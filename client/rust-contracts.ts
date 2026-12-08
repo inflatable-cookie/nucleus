@@ -22,9 +22,7 @@ export const rustPlanningProjects = defineRpc({
 /** Ruling 8: an archived project takes no new work. */
 export const rustProjectArchive = defineRpc({
   name: "rust.project.archive",
-  input: z
-    .object({ project: z.string().min(1), archived: z.boolean() })
-    .strict(),
+  input: z.object({ project: z.string().min(1), archived: z.boolean() }).strict(),
   output: z.object({ ok: z.literal(true) }).strict(),
 });
 
@@ -39,16 +37,11 @@ export const rustProfileUsage = defineRpc({
     recentAssignmentRoles: true,
   }),
 });
-export const RUST_PROFILE_USAGE_KEY = [
-  "nucleus",
-  "rust-profile-usage",
-] as const;
+export const RUST_PROFILE_USAGE_KEY = ["nucleus", "rust-profile-usage"] as const;
 
 export const rustLaneRunwayResume = defineRpc({
   name: "rust.lane-runway.resume",
-  input: z
-    .object({ project: z.string(), key: z.string(), gateId: z.string().min(1) })
-    .strict(),
+  input: z.object({ project: z.string(), key: z.string(), gateId: z.string().min(1) }).strict(),
   output: z.object({ ok: z.literal(true) }).strict(),
 });
 
@@ -56,13 +49,6 @@ export const rustLaneRunwayRead = defineRpc({
   name: "rust.lane-runway.read",
   input: z.object({ project: z.string(), key: z.string() }).strict(),
   output: laneRunwaySchema.omit({ tasks: true }).extend({
-    state: z.enum([
-      "none",
-      "ready",
-      "running",
-      "waiting_at_gate",
-      "paused",
-      "drained",
-    ]),
+    state: z.enum(["none", "ready", "running", "waiting_at_gate", "paused", "drained"]),
   }),
 });

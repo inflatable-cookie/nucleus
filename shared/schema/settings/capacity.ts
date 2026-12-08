@@ -78,11 +78,7 @@ export type CapacityBoundField = keyof typeof capacityBounds;
 
 /** One limit's value schema, under the bound the catalogue records. */
 const capacityValue = (field: CapacityBoundField) =>
-  z
-    .number()
-    .int()
-    .min(capacityBounds[field].min)
-    .max(capacityBounds[field].max);
+  z.number().int().min(capacityBounds[field].min).max(capacityBounds[field].max);
 
 const legacyCapacitySchema = z
   .object({
@@ -95,35 +91,39 @@ const legacyCapacitySchema = z
     // the write boundary refuses a disagreement (see the journal's apply).
     paseoCallLimit: capacityValue("hostCallLimit").optional(),
     threadRetentionDays: capacityValue("threadRetentionDays").optional(),
-    threadRetentionIntervalHours: capacityValue(
-      "threadRetentionIntervalHours",
-    ).optional(),
+    threadRetentionIntervalHours: capacityValue("threadRetentionIntervalHours").optional(),
     operatorDefaultHostKind: hostKindSchema.nullable().optional(),
   })
   .strict();
 
 /** The model that starts a planner in a T3 project with no default model. */
-export const plannerModelSchema = z.object({
-  provider: z.string().min(1),
-  model: z.string().min(1).max(240),
-  effort: z.string().min(1).nullable(),
-}).strict();
+export const plannerModelSchema = z
+  .object({
+    provider: z.string().min(1),
+    model: z.string().min(1).max(240),
+    effort: z.string().min(1).nullable(),
+  })
+  .strict();
 export type PlannerModel = z.infer<typeof plannerModelSchema>;
 
 /** Rust Dispatch uses a u32 for each slot count. */
 export const MAX_GLOBAL_SLOTS = 0xffff_ffff;
 const globalSlots = z.number().int().min(1).max(MAX_GLOBAL_SLOTS);
 const heavySlots = z.number().int().min(0).max(MAX_GLOBAL_SLOTS);
-const slotPatch = z.object({
-  revision: z.string().min(1),
-  heavySlots: heavySlots.optional(),
-  totalSlots: globalSlots.optional(),
-  projectLimit: legacyCapacitySchema.shape.projectLimit.optional(),
-  plannerModel: plannerModelSchema.optional(),
-}).strict().refine(
-  (patch) => Object.entries(patch).some(([key, value]) => key !== "revision" && value !== undefined),
-  "Choose a dispatch limit to change",
-);
+const slotPatch = z
+  .object({
+    revision: z.string().min(1),
+    heavySlots: heavySlots.optional(),
+    totalSlots: globalSlots.optional(),
+    projectLimit: legacyCapacitySchema.shape.projectLimit.optional(),
+    plannerModel: plannerModelSchema.optional(),
+  })
+  .strict()
+  .refine(
+    (patch) =>
+      Object.entries(patch).some(([key, value]) => key !== "revision" && value !== undefined),
+    "Choose a dispatch limit to change",
+  );
 
 export const capacitySchema = z.union([slotPatch, legacyCapacitySchema]);
 export type CapacityInput = z.infer<typeof capacitySchema>;
@@ -144,9 +144,7 @@ export const capacityAuthorityValuesSchema = legacyCapacitySchema
     operatorDefaultHostKind: hostKindSchema.nullable(),
   });
 
-export type CapacityAuthorityValues = z.infer<
-  typeof capacityAuthorityValuesSchema
->;
+export type CapacityAuthorityValues = z.infer<typeof capacityAuthorityValuesSchema>;
 
 /**
  * The capacity fields the board state carries, with the default an absent stored
@@ -154,15 +152,13 @@ export type CapacityAuthorityValues = z.infer<
  * bounds, so a limit has one answer wherever it is read.
  */
 export const capacityStateFields = {
-  hostCallLimit: capacityValue("hostCallLimit").default(
-    capacityBounds.hostCallLimit.fallback,
-  ),
+  hostCallLimit: capacityValue("hostCallLimit").default(capacityBounds.hostCallLimit.fallback),
   threadRetentionDays: capacityValue("threadRetentionDays").default(
     capacityBounds.threadRetentionDays.fallback,
   ),
-  threadRetentionIntervalHours: capacityValue(
-    "threadRetentionIntervalHours",
-  ).default(capacityBounds.threadRetentionIntervalHours.fallback),
+  threadRetentionIntervalHours: capacityValue("threadRetentionIntervalHours").default(
+    capacityBounds.threadRetentionIntervalHours.fallback,
+  ),
   operatorDefaultHostKind: hostKindSchema.nullable().default(DEFAULT_HOST_KIND),
 };
 
@@ -195,13 +191,15 @@ export type CapacityChange = z.infer<typeof capacityChangeSchema>;
  */
 export const capacityAuthorityStateSchema = z
   .object({
-    effective: capacityAuthorityValuesSchema.extend({ globalLimit: globalSlots, heavySlots, totalSlots: globalSlots }),
+    effective: capacityAuthorityValuesSchema.extend({
+      globalLimit: globalSlots,
+      heavySlots,
+      totalSlots: globalSlots,
+    }),
     revision: z.string().min(1),
     plannerModel: plannerModelSchema.optional(),
     changes: z.array(capacityChangeSchema).max(CAPACITY_CHANGE_LOG_LIMIT),
   })
   .strict();
 
-export type CapacityAuthorityState = z.infer<
-  typeof capacityAuthorityStateSchema
->;
+export type CapacityAuthorityState = z.infer<typeof capacityAuthorityStateSchema>;

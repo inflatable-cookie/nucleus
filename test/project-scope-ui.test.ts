@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { planningLaneLeads, type ProjectScope } from "../shared/project-scope";
 
 useNativeStubs();
@@ -26,7 +26,7 @@ const project = (key: string, ...repos: ReturnType<typeof repo>[]): Project =>
       note: "",
     },
   }) as Project;
-const projects = [
+const projects: [Project, Project, Project] = [
   project("consumer-b-v2", repo("consumer")),
   project("project-a-accelerator", repo("project-a")),
   project("other", repo("other")),
@@ -62,10 +62,7 @@ test("1421 rendered: a plain click replaces the selection, Shift-click toggles o
     );
   }
   const ui = mount(h(Harness));
-  assert.equal(
-    ui.get(/^Projects, /).props.accessibilityLabel,
-    "Projects, All projects",
-  );
+  assert.equal(ui.get(/^Projects, /).props.accessibilityLabel, "Projects, All projects");
   assert.equal(ui.query("Project selector"), undefined, "closed until pressed");
   ui.press(/^Projects, /);
   assert.ok(ui.get("Project selector"));
@@ -78,20 +75,13 @@ test("1421 rendered: a plain click replaces the selection, Shift-click toggles o
   // A plain click from empty selects one project and closes the picker.
   ui.press(/^Project consumer-b-v2/);
   assert.deepEqual(seen!.projects, ["consumer-b-v2"]);
-  assert.equal(
-    ui.query("Project selector"),
-    undefined,
-    "a plain click closes the picker",
-  );
+  assert.equal(ui.query("Project selector"), undefined, "a plain click closes the picker");
   // A plain click from a single selection replaces it.
   ui.press(/^Projects, /);
   ui.press(/^Project project-a-accelerator/);
   assert.deepEqual(seen!.projects, ["project-a-accelerator"]);
   assert.equal(ui.query("Project selector"), undefined);
-  assert.equal(
-    ui.get(/^Projects, /).props.accessibilityLabel,
-    "Projects, project-a-accelerator",
-  );
+  assert.equal(ui.get(/^Projects, /).props.accessibilityLabel, "Projects, project-a-accelerator");
   // Clicking the sole selected project keeps it selected.
   ui.press(/^Projects, /);
   ui.press(/^Project project-a-accelerator/);
@@ -102,22 +92,10 @@ test("1421 rendered: a plain click replaces the selection, Shift-click toggles o
   ui.press(/^Projects, /);
   ui.press(/^Project consumer-b-v2/, { nativeEvent: { shiftKey: true } });
   assert.deepEqual(seen!.projects, ["project-a-accelerator", "consumer-b-v2"]);
-  assert.ok(
-    ui.get("Project selector"),
-    "the picker stays open for a sequence of Shift-clicks",
-  );
-  assert.equal(
-    ui.get(/^Project consumer-b-v2/).props.accessibilityState.checked,
-    true,
-  );
-  assert.equal(
-    ui.get(/^Project other/).props.accessibilityState.checked,
-    false,
-  );
-  assert.equal(
-    ui.get(/^Projects, /).props.accessibilityLabel,
-    "Projects, 2 projects",
-  );
+  assert.ok(ui.get("Project selector"), "the picker stays open for a sequence of Shift-clicks");
+  assert.equal(ui.get(/^Project consumer-b-v2/).props.accessibilityState.checked, true);
+  assert.equal(ui.get(/^Project other/).props.accessibilityState.checked, false);
+  assert.equal(ui.get(/^Projects, /).props.accessibilityLabel, "Projects, 2 projects");
   // Shift-click with the React Native Web top-level shape removes one project.
   ui.press(/^Project project-a-accelerator/, { shiftKey: true });
   assert.deepEqual(seen!.projects, ["consumer-b-v2"]);
@@ -137,27 +115,19 @@ test("1421 bundled: the Shift modifier survives the real client bundle (RN Web e
   const { build } = await import("esbuild");
   const { createRequire } = await import("node:module");
   const { boardShellPlugin } = await import("./support/render");
-  const bytes = (
-    await build({
-      entryPoints: [
-        new URL("../client/project-scope-controls.tsx", import.meta.url)
-          .pathname,
-      ],
-      bundle: true,
-      plugins: [boardShellPlugin],
-      platform: "node",
-      format: "cjs",
-      packages: "external",
-      write: false,
-    })
-  ).outputFiles[0].text;
+  const built = await build({
+    entryPoints: [new URL("../client/project-scope-controls.tsx", import.meta.url).pathname],
+    bundle: true,
+    plugins: [boardShellPlugin],
+    platform: "node",
+    format: "cjs",
+    packages: "external",
+    write: false,
+  });
+  const bytes = required(built.outputFiles[0], "the built bundle").text;
   // The bundled handler reads the modifier from the press event itself, so it
   // survives whatever React Native Web wraps the event in.
-  assert.match(
-    bytes,
-    /shiftKey/,
-    "the bundled selector reads the Shift modifier",
-  );
+  assert.match(bytes, /shiftKey/, "the bundled selector reads the Shift modifier");
   const mod = { exports: {} as Record<string, unknown> };
   new Function("require", "module", "exports", bytes)(
     createRequire(import.meta.url),
@@ -186,21 +156,10 @@ test("1421 bundled: the Shift modifier survives the real client bundle (RN Web e
   const ui = mount(h(Harness));
   ui.press(/^Projects, /);
   ui.press(/^Project consumer-b-v2/, { shiftKey: true });
-  assert.deepEqual(
-    seen,
-    [["consumer-b-v2"]],
-    "a top-level Shift press toggles through the bundle",
-  );
-  assert.ok(
-    ui.get("Project selector"),
-    "the bundled picker stays open on Shift-click",
-  );
+  assert.deepEqual(seen, [["consumer-b-v2"]], "a top-level Shift press toggles through the bundle");
+  assert.ok(ui.get("Project selector"), "the bundled picker stays open on Shift-click");
   ui.press(/^Project consumer-b-v2/);
-  assert.deepEqual(
-    seen.at(-1),
-    ["consumer-b-v2"],
-    "a plain press through the bundle selects one",
-  );
+  assert.deepEqual(seen.at(-1), ["consumer-b-v2"], "a plain press through the bundle selects one");
   assert.equal(
     ui.query("Project selector"),
     undefined,
@@ -231,10 +190,7 @@ test("026-14b rendered: single-select, Clear back to all, and one top row of sea
     );
   }
   const ui = mount(h(Harness));
-  assert.equal(
-    ui.get(/^Projects, /).props.accessibilityLabel,
-    "Projects, All projects",
-  );
+  assert.equal(ui.get(/^Projects, /).props.accessibilityLabel, "Projects, All projects");
   assert.equal(ui.query("Project selector"), undefined, "closed until pressed");
   ui.press(/^Projects, /);
   assert.ok(ui.get("Project selector"));
@@ -248,27 +204,15 @@ test("026-14b rendered: single-select, Clear back to all, and one top row of sea
   assert.doesNotMatch(ui.text(), /selected/, "no separate selection-count row");
   ui.press(/^Project consumer-b-v2/);
   assert.deepEqual(seen!.projects, ["consumer-b-v2"]);
-  assert.equal(
-    ui.get(/^Projects, /).props.accessibilityLabel,
-    "Projects, consumer-b-v2",
-  );
+  assert.equal(ui.get(/^Projects, /).props.accessibilityLabel, "Projects, consumer-b-v2");
   ui.press(/^Projects, /);
   ui.press(/^Project project-a-accelerator/, {
     nativeEvent: { shiftKey: true },
   });
   assert.deepEqual(seen!.projects, ["consumer-b-v2", "project-a-accelerator"]);
-  assert.equal(
-    ui.get(/^Project consumer-b-v2/).props.accessibilityState.checked,
-    true,
-  );
-  assert.equal(
-    ui.get(/^Project other/).props.accessibilityState.checked,
-    false,
-  );
-  assert.equal(
-    ui.get(/^Projects, /).props.accessibilityLabel,
-    "Projects, 2 projects",
-  );
+  assert.equal(ui.get(/^Project consumer-b-v2/).props.accessibilityState.checked, true);
+  assert.equal(ui.get(/^Project other/).props.accessibilityState.checked, false);
+  assert.equal(ui.get(/^Projects, /).props.accessibilityLabel, "Projects, 2 projects");
 
   ui.type("Filter projects", "project-a");
   assert.deepEqual(
@@ -284,9 +228,7 @@ test("026-14b rendered: single-select, Clear back to all, and one top row of sea
   assert.deepEqual(seen!.projects, []);
   assert.ok(ui.get("Project selector"), "Clear keeps the picker open");
   assert.equal(
-    ui
-      .all(/^Project /)
-      .filter((node) => node.props.accessibilityRole === "checkbox").length,
+    ui.all(/^Project /).filter((node) => node.props.accessibilityRole === "checkbox").length,
     3,
     "all projects show immediately",
   );
@@ -321,10 +263,7 @@ test("026-14b rendered: the compact selector is a modal", async () => {
   assert.ok(ui.get("Project selector"));
   assert.ok(ui.get("Close project selector"));
   assert.ok(ui.get("Filter projects"), "the search sits in the modal");
-  assert.ok(
-    ui.get("Clear project selection"),
-    "the compact modal carries the same icon action",
-  );
+  assert.ok(ui.get("Clear project selection"), "the compact modal carries the same icon action");
   ui.press("Close project selector");
   assert.equal(ui.query("Project selector"), undefined);
   assert.equal(ui.ofType("Modal").length, 0);
@@ -347,22 +286,10 @@ test("Spec 027 #11 retired 2026-11-22: the rendered selector has no Parked heade
     }),
   );
   ui.press(/^Projects, /);
-  assert.equal(
-    ui.query("Parked"),
-    undefined,
-    "parking is retired: no Parked group",
-  );
-  assert.equal(
-    ui.query("Unpark project-a-accelerator"),
-    undefined,
-    "no Unpark action anywhere",
-  );
+  assert.equal(ui.query("Parked"), undefined, "parking is retired: no Parked group");
+  assert.equal(ui.query("Unpark project-a-accelerator"), undefined, "no Unpark action anywhere");
   ui.press(/^Project project-a-accelerator/);
-  assert.deepEqual(
-    chosen,
-    [["project-a-accelerator"]],
-    "every project can be scoped",
-  );
+  assert.deepEqual(chosen, [["project-a-accelerator"]], "every project can be scoped");
   assert.doesNotMatch(
     ui.text(),
     /owner\/project-a|live tasks|open leads/,
@@ -427,20 +354,12 @@ test("planning selection keeps the project with a lane across scope and partial 
   api!.setLane("shared", "a");
   api!.setStep("lane");
   ui.update(h(Harness, { scope: ["b"], records: both }));
-  assert.equal(
-    api!.lane,
-    "",
-    "a namesake in the new scope does not retain the selection",
-  );
+  assert.equal(api!.lane, "", "a namesake in the new scope does not retain the selection");
   assert.equal(api!.step, "plan");
   api!.setLane("shared", "a");
   api!.setStep("lane");
   ui.update(h(Harness, { scope: ["b"], records: { a: null, b: ["shared"] } }));
-  assert.equal(
-    api!.project,
-    "a",
-    "an incomplete read keeps a cross-scope search selection",
-  );
+  assert.equal(api!.project, "a", "an incomplete read keeps a cross-scope search selection");
   ui.update(h(Harness, { scope: ["b"], records: { a: [], b: ["shared"] } }));
   assert.equal(
     api!.lane,
@@ -453,17 +372,9 @@ test("planning selection keeps the project with a lane across scope and partial 
   api!.setLane("shared", "b");
   api!.setStep("lane");
   ui.update(h(Harness, { scope: ["b"], records: both }));
-  assert.equal(
-    api!.project,
-    "b",
-    "moving into the searched project keeps the lane",
-  );
+  assert.equal(api!.project, "b", "moving into the searched project keeps the lane");
   ui.update(h(Harness, { scope: ["a"], records: both }));
-  assert.equal(
-    api!.lane,
-    "",
-    "returning to the original scope closes the outside lane",
-  );
+  assert.equal(api!.lane, "", "returning to the original scope closes the outside lane");
   assert.equal(api!.step, "plan");
   assert.equal(left, 3);
 });
@@ -477,11 +388,7 @@ test("026-14a a lane shared by two projects shows only the selected projects' le
       lanes: ["shared"],
       repositories: [repo(name)],
     }) as unknown as Lead;
-  const leads = [
-    lead("from-a", "a"),
-    lead("from-b", "b"),
-    lead("closed-a", "a", "dropped"),
-  ];
+  const leads = [lead("from-a", "a"), lead("from-b", "b"), lead("closed-a", "a", "dropped")];
   assert.deepEqual(
     planningLaneLeads(leads, "shared", both, ["a"]).map((item) => item.id),
     ["from-a"],
@@ -514,19 +421,10 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
   });
   const plans = [
     plan("consumer-b-v2", [entry("consumer-a"), entry("consumer-b")]),
-    plan("project-a-accelerator", [
-      entry("project-a-a"),
-      entry("shared", "later"),
-    ]),
+    plan("project-a-accelerator", [entry("project-a-a"), entry("shared", "later")]),
     plan("other", [entry("other-a")]),
   ];
-  const lanes = [
-    "consumer-a",
-    "consumer-b",
-    "project-a-a",
-    "shared",
-    "other-a",
-  ].map((key) => ({
+  const lanes = ["consumer-a", "consumer-b", "project-a-a", "shared", "other-a"].map((key) => ({
     key,
     title: `Lane ${key}`,
     aim: `Aim ${key}`,
@@ -538,13 +436,7 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
     repositories: [],
   }));
   const saves: Array<[string, string[]]> = [];
-  function Harness({
-    compact,
-    storage,
-  }: {
-    compact: boolean;
-    storage: ReturnType<typeof memory>;
-  }) {
+  function Harness({ compact, storage }: { compact: boolean; storage: ReturnType<typeof memory> }) {
     const [scope, setScope] = useProjectScope(() => storage);
     const [edits, setEdits] = React.useState<
       Record<string, { entries: ReturnType<typeof entry>[]; version: number }>
@@ -582,30 +474,19 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
           latest: plans.find((item) => item.project === project.key) as never,
           saved: plans.find((item) => item.project === project.key) as never,
         })),
-        onEdit: (project, edit) =>
-          setEdits((all) => ({ ...all, [project]: edit })),
-        onSave: (project, edit) =>
-          saves.push([project, edit.entries.map((item) => item.lane)]),
+        onEdit: (project, edit) => setEdits((all) => ({ ...all, [project]: edit })),
+        onSave: (project, edit) => saves.push([project, edit.entries.map((item) => item.lane)]),
         onCancel: (project) =>
           setEdits((all) =>
-            Object.fromEntries(
-              Object.entries(all).filter(([key]) => key !== project),
-            ),
+            Object.fromEntries(Object.entries(all).filter(([key]) => key !== project)),
           ),
-        lanePanel: h(
-          "Text",
-          { accessibilityLabel: "Open lane" },
-          planning.lane,
-        ),
+        lanePanel: h("Text", { accessibilityLabel: "Open lane" }, planning.lane),
       }),
     );
   }
   const fresh = () => {
     const storage = memory();
-    storage.setItem(
-      "nucleus:project-scope",
-      JSON.stringify({ projects: [], statusFilter: true }),
-    );
+    storage.setItem("nucleus:project-scope", JSON.stringify({ projects: [], statusFilter: true }));
     return storage;
   };
   const sections = (ui: ReturnType<typeof mount>) =>
@@ -626,15 +507,8 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
   assert.equal(wide.all(/^Project row /).length, 2);
   wide.press("Project row project-a-accelerator");
   wide.press("Project row consumer-b-v2");
-  assert.deepEqual(
-    sections(wide),
-    ["Plan for consumer-b-v2"],
-    "one roadmap at a time",
-  );
-  assert.ok(
-    wide.get("Planning project"),
-    "the list and the roadmap side by side at the wide size",
-  );
+  assert.deepEqual(sections(wide), ["Plan for consumer-b-v2"], "one roadmap at a time");
+  assert.ok(wide.get("Planning project"), "the list and the roadmap side by side at the wide size");
   wide.press("Edit consumer-b-v2 plan");
   // #896 puts lane-order controls behind the per-step Move disclosure.
   wide.press("Move Lane consumer-a in consumer-b-v2");
@@ -658,11 +532,7 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
   wide.press(/^Project project-a-accelerator/, {
     nativeEvent: { shiftKey: true },
   });
-  assert.deepEqual(
-    sections(wide),
-    ["Plan for other"],
-    "one project in scope shows its roadmap",
-  );
+  assert.deepEqual(sections(wide), ["Plan for other"], "one project in scope shows its roadmap");
   assert.equal(wide.all(/^Project row /).length, 1);
 
   const compact = mount(h(Harness, { compact: true, storage: fresh() }));
@@ -674,11 +544,7 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
   });
   compact.press("Project row project-a-accelerator");
   assert.deepEqual(sections(compact), ["Plan for project-a-accelerator"]);
-  assert.equal(
-    compact.query("Planning lane"),
-    undefined,
-    "compact has no lane pane",
-  );
+  assert.equal(compact.query("Planning lane"), undefined, "compact has no lane pane");
   // Without a detail pane the lane opens in a modal over the plan (Tom, 2026-11-21).
   compact.press("Open lane Lane shared");
   assert.ok(compact.get("Lane detail"), "the lane opens in a modal");
@@ -704,10 +570,7 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
 
 test("Planning header carries no Park, Unpark, Delete or planner-missing suffix: they live in Settings → Projects", async () => {
   const { PlanningTab } = await import("../client/planning-panel");
-  for (const project of [
-    projects[1],
-    { ...projects[0], owner: null, planner: null },
-  ]) {
+  for (const project of [projects[1], { ...projects[0], owner: null, planner: null }]) {
     const ui = mount(
       h(PlanningTab, {
         sections: [{ project }],
@@ -727,11 +590,7 @@ test("Planning header carries no Park, Unpark, Delete or planner-missing suffix:
       }),
     );
     for (const verb of ["Delete", "Park", "Unpark"])
-      assert.equal(
-        ui.query(`${verb} ${project.name}`),
-        undefined,
-        `${verb} left Planning`,
-      );
+      assert.equal(ui.query(`${verb} ${project.name}`), undefined, `${verb} left Planning`);
     assert.doesNotMatch(ui.text(), /planner missing/);
   }
 });
@@ -766,18 +625,10 @@ test("chooser settings icon: closes the chooser and opens Settings at Projects; 
         control.height,
         `${compact}: ${label} is an icon control on the search's row`,
       );
-    assert.equal(
-      ui.query("Manage projects"),
-      undefined,
-      "Manage projects is gone",
-    );
+    assert.equal(ui.query("Manage projects"), undefined, "Manage projects is gone");
     ui.press("Project settings");
     assert.equal(opened, 1);
-    assert.equal(
-      ui.query("Project selector"),
-      undefined,
-      `${compact}: the chooser closes`,
-    );
+    assert.equal(ui.query("Project selector"), undefined, `${compact}: the chooser closes`);
     const bare = mount(
       h(ProjectSelector, {
         projects,
@@ -792,10 +643,7 @@ test("chooser settings icon: closes the chooser and opens Settings at Projects; 
     );
     bare.press(/^Projects, /);
     assert.equal(bare.query("Project settings"), undefined);
-    assert.ok(
-      bare.get("Clear project selection"),
-      "Clear stays usable on a host without Settings",
-    );
+    assert.ok(bare.get("Clear project selection"), "Clear stays usable on a host without Settings");
   }
 });
 
@@ -831,15 +679,8 @@ test("1476 rendered: a legacy filter-off preference opens as all projects and Cl
   const stored = () => JSON.parse(storage.getItem("nucleus:project-scope")!);
   // The stored switch's off state is no selection now, so the board opens showing every project.
   assert.deepEqual(seen, { projects: [] }, "opens as all projects");
-  assert.equal(
-    ui.get(/^Projects, /).props.accessibilityLabel,
-    "Projects, All projects",
-  );
-  assert.deepEqual(
-    stored(),
-    { projects: [] },
-    "the retired flag is rewritten on load",
-  );
+  assert.equal(ui.get(/^Projects, /).props.accessibilityLabel, "Projects, All projects");
+  assert.deepEqual(stored(), { projects: [] }, "the retired flag is rewritten on load");
   assert.equal(ui.query("Enabled"), undefined, "the switch is retired");
 
   // A plain pick scopes the board at once, with no second switch to turn back on.
@@ -860,11 +701,7 @@ test("1476 rendered: a legacy filter-off preference opens as all projects and Cl
   assert.deepEqual(seen, { projects: ["other"] });
   ui.press(/^Projects, /);
   ui.press(/^Project other/, { nativeEvent: { shiftKey: true } });
-  assert.deepEqual(
-    seen,
-    { projects: [] },
-    "clearing the last key shows all projects",
-  );
+  assert.deepEqual(seen, { projects: [] }, "clearing the last key shows all projects");
 });
 
 // The selection that the header selector commits is rendered in board-project-lanes.
@@ -943,9 +780,7 @@ test("1544 rendered: the picker shows active / total counts, sorts by total and 
         .filter((node) => node.props.accessibilityRole === "checkbox")
         .map((node) => node.props.accessibilityLabel),
       order,
-      compact
-        ? "the modal keeps the row order"
-        : "the popover keeps the row order",
+      compact ? "the modal keeps the row order" : "the popover keeps the row order",
     );
     assert.match(ui.text(), /2 \/ 4/);
     assert.match(ui.text(), /1 \/ 2/);
@@ -954,11 +789,7 @@ test("1544 rendered: the picker shows active / total counts, sorts by total and 
       ui.press("Project actions for other");
       ui.press("Rename other");
       assert.ok(ui.get("Name for other"));
-      assert.match(
-        ui.text(),
-        /2 \/ 4/,
-        "Rename keeps the active / total count",
-      );
+      assert.match(ui.text(), /2 \/ 4/, "Rename keeps the active / total count");
     }
   }
 });
@@ -978,11 +809,7 @@ test("1909 the project filter is a borderless soft pill at rest, on hover and wh
   });
   const ui = mount(h(ProjectSelector, props([])));
   const trigger = () => ui.get(/^Projects, /);
-  assert.equal(
-    trigger().props.style.borderWidth,
-    undefined,
-    "no border at rest",
-  );
+  assert.equal(trigger().props.style.borderWidth, undefined, "no border at rest");
   assert.equal(trigger().props.style.borderRadius, 8);
   assert.equal(
     trigger().props.style.backgroundColor,
@@ -990,22 +817,14 @@ test("1909 the project filter is a borderless soft pill at rest, on hover and wh
     "the trigger rests as a soft pill",
   );
   trigger().props.onHoverIn();
-  assert.equal(
-    trigger().props.style.backgroundColor,
-    pill(0.08),
-    "hover steps the pill up",
-  );
+  assert.equal(trigger().props.style.backgroundColor, pill(0.08), "hover steps the pill up");
   trigger().props.onHoverOut();
   assert.equal(trigger().props.style.backgroundColor, pill(0.045));
   trigger().props.onFocus();
   assert.ok(
     ui
       .ofType("View")
-      .find(
-        (node) =>
-          node.props.pointerEvents === "none" &&
-          node.props.style?.borderWidth === 2,
-      ),
+      .find((node) => node.props.pointerEvents === "none" && node.props.style?.borderWidth === 2),
     "keyboard focus draws the trigger ring",
   );
   trigger().props.onBlur();

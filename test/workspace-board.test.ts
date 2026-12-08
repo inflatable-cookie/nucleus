@@ -3,10 +3,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // Source and bundled surfaces share these test provider contexts.
-import {
-  PluginClientStateProvider,
-  PluginRpcProvider,
-} from "./support/board-shell";
+import { PluginClientStateProvider, PluginRpcProvider } from "./support/board-shell";
 import type { BoardWorkspace } from "../client/shell/types";
 import { mount, useNativeStubs } from "./support/render";
 import { openPlanning, planningEntry } from "./support/inbox";
@@ -55,17 +52,13 @@ const board = {
 /** RPC stub: project.get resolves by repository path; the board's reads return empty projections. */
 const invoke = (project: unknown) => async (method: string, input: unknown) => {
   if (method === "project.get") {
-    const repository = (
-      input as { repository: { origin: string | null; path: string } }
-    ).repository;
-    return project !== undefined &&
-      repository.origin === null &&
-      repository.path === "/repo"
+    const repository = (input as { repository: { origin: string | null; path: string } })
+      .repository;
+    return project !== undefined && repository.origin === null && repository.path === "/repo"
       ? project
       : null;
   }
-  if (method === "queue.ui-snapshot")
-    return project === undefined ? ({} as never) : board;
+  if (method === "queue.ui-snapshot") return project === undefined ? ({} as never) : board;
   if (method === "queue.service-state")
     return {
       state: "running",
@@ -88,9 +81,7 @@ const invoke = (project: unknown) => async (method: string, input: unknown) => {
 
 const source = (root: string | null) => {
   // The host caches snapshots; a stable identity keeps external-store subscriptions quiet.
-  const workspace = (
-    root === null ? null : { projectRootPath: root, directory: root }
-  );
+  const workspace = root === null ? null : { projectRootPath: root, directory: root };
   return {
     subscribe: () => () => {},
     getWorkspace: (_id: string) => workspace,
@@ -148,14 +139,11 @@ test("026-14c rendered: the panel resolves a workspace inside a project reposito
   // The label starts at the raw project key and settles to the project's name once the board loads.
   await settle(
     () =>
-      ui.query(/^Projects, /)?.props.accessibilityLabel ===
-        "Projects, Consumer-B" && ui.query("Nucleus navigation") !== undefined,
+      ui.query(/^Projects, /)?.props.accessibilityLabel === "Projects, Consumer-B" &&
+      ui.query("Nucleus navigation") !== undefined,
   );
   // The workspace's project root resolved to the project and presets the selector.
-  assert.equal(
-    ui.get(/^Projects, /).props.accessibilityLabel,
-    "Projects, Consumer-B",
-  );
+  assert.equal(ui.get(/^Projects, /).props.accessibilityLabel, "Projects, Consumer-B");
   assert.match(
     ui.text(),
     /Nucleus board · Consumer-B/,
@@ -178,17 +166,10 @@ test("026-14c rendered: the panel resolves a workspace inside a project reposito
     assert.ok(ui.get(entry), `the menu has ${entry}`);
   assert.equal(ui.query(/^Active/), undefined, "no Active entry remains");
   assert.equal(ui.query(/^QA runs/), undefined, "QA runs is not a board view");
-  assert.equal(
-    ui.all(/^Lanes/).length,
-    0,
-    "no Lanes navigation button and no board switch",
-  );
+  assert.equal(ui.all(/^Lanes/).length, 0, "no Lanes navigation button and no board switch");
   openPlanning(ui);
   assert.ok(ui.get("Find lanes"), "Planning carries lane discovery now");
-  assert.ok(
-    ui.query(/^Projects, /),
-    "the header project selector stays available on Planning",
-  );
+  assert.ok(ui.query(/^Projects, /), "the header project selector stays available on Planning");
 });
 
 test("026-14c rendered: a workspace outside every project shows a plain message", async () => {
@@ -196,11 +177,7 @@ test("026-14c rendered: a workspace outside every project shows a plain message"
   const ui = mount(panelTree(null, "/repo"));
   await settle(() => ui.text().includes("outside every Nucleus project"));
   assert.ok(ui.get("Nucleus board message"));
-  assert.equal(
-    ui.query("Nucleus navigation"),
-    undefined,
-    "no board without a project",
-  );
+  assert.equal(ui.query("Nucleus navigation"), undefined, "no board without a project");
   unmount(ui);
 });
 
@@ -218,14 +195,8 @@ test("026-14c rendered: the panel has one project selector and one navigation, n
   const ui = mount(panelTree(project, "/repo"));
   t.after(() => unmount(ui));
   await settle(
-    () =>
-      ui.query("Nucleus navigation") !== undefined &&
-      ui.query(/^Projects, /) !== undefined,
+    () => ui.query("Nucleus navigation") !== undefined && ui.query(/^Projects, /) !== undefined,
   );
-  assert.equal(
-    ui.all(/^Projects, /).length,
-    1,
-    "one selector, preset by the workspace",
-  );
+  assert.equal(ui.all(/^Projects, /).length, 1, "one selector, preset by the workspace");
   assert.equal(ui.all("Nucleus navigation").length, 1, "one navigation");
 });

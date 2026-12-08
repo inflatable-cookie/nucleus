@@ -12,6 +12,8 @@ export interface RpcContract<Input extends ZodType = ZodType, Output extends Zod
 }
 
 /** Names one RPC. Identity at runtime; it keeps shared code free of any host package. */
-export function defineRpc<Input extends ZodType, Output extends ZodType>(definition: RpcContract<Input, Output>): RpcContract<Input, Output> {
+export function defineRpc<Input extends ZodType, Output extends ZodType>(
+  definition: RpcContract<Input, Output>,
+): RpcContract<Input, Output> {
   return definition;
 }

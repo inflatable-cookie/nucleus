@@ -28,12 +28,7 @@ import { Button, DropdownSelect, muted, row, type Colors } from "../controls";
 import { useTick } from "../use-tick";
 import { relativeAge } from "../../shared/pipeline-board";
 import { Badge } from "./badges";
-import {
-  BoardCard,
-  BoardCardVariantContext,
-  CardProject,
-  DecisionCard,
-} from "./cards";
+import { BoardCard, BoardCardVariantContext, CardProject, DecisionCard } from "./cards";
 import { TriageLeadCard } from "./triage-lead-card";
 import { PageSentinel, pageLabel } from "./page-sentinel";
 import { space, type as typeScale } from "../design";
@@ -69,7 +64,7 @@ export function usePipelineState() {
     setPapercutShown,
   };
 }
-export type PipelineState = ReturnType<typeof usePipelineState>;
+type PipelineState = ReturnType<typeof usePipelineState>;
 
 export type InboxBoardInput = {
   state: UiQueueState | undefined;
@@ -135,8 +130,7 @@ export function useInboxBoard({
   // A papercut-tagged lead is never in this list, so the reserved papercut tag is not offered.
   const tagCounts = new Map<string, number>();
   for (const lead of scopeLeads)
-    for (const tag of lead.tags)
-      tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
+    for (const tag of lead.tags) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
   if (triageTag && !tagCounts.has(triageTag)) tagCounts.set(triageTag, 0);
   // Reserved tags lead under their display names; free-form tags follow alphabetically.
   const triageTagOptions = [
@@ -144,8 +138,8 @@ export function useInboxBoard({
     ...[...tagCounts]
       .sort(
         ([a], [b]) =>
-          Number(!api.RESERVED_LEAD_TAGS[a]) -
-            Number(!api.RESERVED_LEAD_TAGS[b]) || a.localeCompare(b),
+          Number(!api.RESERVED_LEAD_TAGS[a]) - Number(!api.RESERVED_LEAD_TAGS[b]) ||
+          a.localeCompare(b),
       )
       .map(([tag, count]) => ({
         value: tag,
@@ -163,16 +157,11 @@ export function useInboxBoard({
   );
   // The menu counts ignore the tag filter: it narrows the list, not the inbox. The list's
   // own header counts what it shows.
-  const counts = useMemo(
-    () => ({ ...inboxCounts(columns, 0), planning }),
-    [columns, planning],
-  );
-  const listCounts = triageTag
-    ? { ...inboxCounts(board, 0), planning }
-    : counts;
+  const counts = useMemo(() => ({ ...inboxCounts(columns, 0), planning }), [columns, planning]);
+  const listCounts = triageTag ? { ...inboxCounts(board, 0), planning } : counts;
   return { board, counts, listCounts, triageTagOptions };
 }
-export type InboxBoard = ReturnType<typeof useInboxBoard>;
+type InboxBoard = ReturnType<typeof useInboxBoard>;
 
 export type InboxListProps = {
   c: Colors;
@@ -199,10 +188,7 @@ export type InboxListProps = {
   leadsLoading: boolean;
   decisions: DecisionView[] | undefined;
   decisionsError?: unknown;
-  projectForRepository: (
-    repoPath: string,
-    origin?: string | null,
-  ) => Project | undefined;
+  projectForRepository: (repoPath: string, origin?: string | null) => Project | undefined;
   recordProject?: string;
   selectedLeadId: string | null;
   openPapercutId: string | null;
@@ -214,9 +200,7 @@ export type InboxListProps = {
   pipeline: PipelineState;
 };
 
-function rustBoardColumn(
-  view: InboxListProps["view"],
-): RustBoardView | undefined {
+function rustBoardColumn(view: InboxListProps["view"]): RustBoardView | undefined {
   switch (view) {
     case "needs":
     case "queue":
@@ -231,10 +215,7 @@ function rustBoardColumn(
   }
 }
 
-const viewTitles: Record<
-  Exclude<BoardView, "planning" | "projects">,
-  string
-> = {
+const viewTitles: Record<Exclude<BoardView, "planning" | "projects">, string> = {
   needs: "Needs you",
   leads: "Leads",
   papercuts: "Papercuts",
@@ -271,27 +252,18 @@ export function InboxList({
   onSelectPapercut,
   pipeline,
 }: InboxListProps) {
-  const {
-    triageTag,
-    setTriageTag,
-    triageShown,
-    setTriageShown,
-    papercutShown,
-    setPapercutShown,
-  } = pipeline;
+  const { triageTag, setTriageTag, triageShown, setTriageShown, papercutShown, setPapercutShown } =
+    pipeline;
   const { board, listCounts: counts, triageTagOptions } = inbox;
   const legacyView = view === "merging" || view === "history" ? null : view;
-  const [triageFilters, setTriageFilters] = useState<
-    Record<"leads" | "papercuts", TriageFilter>
-  >({
+  const [triageFilters, setTriageFilters] = useState<Record<"leads" | "papercuts", TriageFilter>>({
     leads: "All",
     papercuts: "All",
   });
   const triageView = view === "leads" || view === "papercuts" ? view : null;
   const stateOptions = rustTriageStates;
   // Closed: promoted and dropped items, read apart from the board's cards.
-  const closedFilter =
-    triageView !== null && triageFilters[triageView] === "Closed";
+  const closedFilter = triageView !== null && triageFilters[triageView] === "Closed";
   const readClosed = useRpc(api.itemClosed);
   const closedKind = view === "papercuts" ? "papercut" : "lead";
   const closedQuery = useQuery({
@@ -300,27 +272,17 @@ export function InboxList({
     enabled: closedFilter,
   });
   const closedItems = useMemo(
-    () =>
-      closedQuery.data?.filter(
-        (item) => scope.length === 0 || scope.includes(item.projectKey),
-      ),
+    () => closedQuery.data?.filter((item) => scope.length === 0 || scope.includes(item.projectKey)),
     [closedQuery.data, scope],
   );
   const sections = legacyView
-    ? inboxSections(
-        board,
-        legacyView,
-        triageView ? triageFilters[triageView] : undefined,
-      )
+    ? inboxSections(board, legacyView, triageView ? triageFilters[triageView] : undefined)
     : [];
   const loadedPage = useRef({ view, count: triagePageSize });
   const isTriageList = triageView !== null;
   const shown = view === "papercuts" ? papercutShown : triageShown;
   const setShown = view === "papercuts" ? setPapercutShown : setTriageShown;
-  const totalInList = sections.reduce(
-    (total, section) => total + section.cards.length,
-    0,
-  );
+  const totalInList = sections.reduce((total, section) => total + section.cards.length, 0);
   useEffect(() => {
     loadedPage.current = { view, count: triagePageSize };
     setTriageShown(triagePageSize);
@@ -347,21 +309,16 @@ export function InboxList({
     switch (card.kind) {
       case "decision": {
         const asking = card.value.askedBy.project;
-        const project =
-          asking && projectForRepository(asking.path, asking.origin);
+        const project = asking && projectForRepository(asking.path, asking.origin);
         return (
           <DecisionCard
             key={key}
             decision={card.value}
-            projectBadge={
-              asking ? (state?.repositoryBadges?.[asking.path] ?? null) : null
-            }
+            projectBadge={asking ? (state?.repositoryBadges?.[asking.path] ?? null) : null}
             projectLabel={project?.name}
             projectKey={project?.key}
             c={c}
-            selected={
-              openDecisionId === card.id && recordProject === projectKey
-            }
+            selected={openDecisionId === card.id && recordProject === projectKey}
             onPress={() => onSelectDecision(card.id, projectKey)}
           />
         );
@@ -393,10 +350,7 @@ export function InboxList({
     ? totalInList
     : (legacyView ? counts[legacyView] : 0) + (rust?.tasks?.length ?? 0);
   const title = viewTitles[view];
-  const total = sections.reduce(
-    (sum, section) => sum + section.cards.length,
-    0,
-  );
+  const total = sections.reduce((sum, section) => sum + section.cards.length, 0);
   const readState =
     rust && !rust.tasks
       ? rust.error
@@ -422,10 +376,7 @@ export function InboxList({
         ? "Not loaded"
         : "Loading…";
   return (
-    <View
-      accessibilityLabel={`${title} list`}
-      style={{ flex: 1, minHeight: 0 }}
-    >
+    <View accessibilityLabel={`${title} list`} style={{ flex: 1, minHeight: 0 }}>
       <View
         style={{
           gap: space.sm,
@@ -456,22 +407,14 @@ export function InboxList({
           >
             {title}
           </Text>
-          <View
-            style={{ ...row, flexWrap: "nowrap", gap: space.sm, flexShrink: 0 }}
-          >
-            <Text
-              style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}
-            >
-              {countText}
-            </Text>
+          <View style={{ ...row, flexWrap: "nowrap", gap: space.sm, flexShrink: 0 }}>
+            <Text style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}>{countText}</Text>
             {triageView && (
               <DropdownSelect
                 compact
                 c={c}
                 label={
-                  triageView === "leads"
-                    ? "Filter leads by state"
-                    : "Filter papercuts by state"
+                  triageView === "leads" ? "Filter leads by state" : "Filter papercuts by state"
                 }
                 value={triageFilters[triageView]}
                 options={stateOptions.map((state) => ({
@@ -515,13 +458,7 @@ export function InboxList({
       >
         <BoardCardVariantContext.Provider value="row">
           {rust && (
-            <RustListRows
-              key={view}
-              view={view}
-              column={rustBoardColumn(view)}
-              rust={rust}
-              c={c}
-            />
+            <RustListRows key={view} view={view} column={rustBoardColumn(view)} rust={rust} c={c} />
           )}
           {closedFilter && (
             // Closed has no board cards (triageCards returns none), so these rows are the list.
@@ -542,9 +479,7 @@ export function InboxList({
                         };
                 const selectedHere =
                   recordProject === item.projectKey &&
-                  (item.kind === "papercut"
-                    ? openPapercutId
-                    : selectedLeadId) === item.id;
+                  (item.kind === "papercut" ? openPapercutId : selectedLeadId) === item.id;
                 return (
                   <BoardCard
                     key={`${item.projectKey}/${item.id}`}
@@ -553,11 +488,7 @@ export function InboxList({
                     label={`${word}: ${item.title}, Status: ${status.state}`}
                     title={item.title}
                     project={
-                      <CardProject
-                        c={c}
-                        name={item.projectName}
-                        projectKey={item.projectKey}
-                      />
+                      <CardProject c={c} name={item.projectName} projectKey={item.projectKey} />
                     }
                     status={status}
                     age={item.atMs === null ? null : relativeAge(item.atMs)}
@@ -609,34 +540,22 @@ export function InboxList({
         {/* A loading or failed read is never shown as empty (nucleus-ui finding 1). One list has one empty state. */}
         {closedFilter ? (
           closedItems && closedCount === 0 ? (
-            <Text
-              style={{ ...muted(c), textAlign: "center", padding: space.xl }}
-            >
+            <Text style={{ ...muted(c), textAlign: "center", padding: space.xl }}>
               Nothing here.
             </Text>
           ) : !closedItems && !closedQuery.error ? (
-            <Text
-              style={{ ...muted(c), textAlign: "center", padding: space.xl }}
-            >
-              Loading…
-            </Text>
+            <Text style={{ ...muted(c), textAlign: "center", padding: space.xl }}>Loading…</Text>
           ) : null
         ) : (
           ((!rust && boardRead !== "loaded") ||
-            (readState === "loaded" &&
-              total === 0 &&
-              !rust?.tasks?.length)) && (
-            <Text
-              style={{ ...muted(c), textAlign: "center", padding: space.xl }}
-            >
+            (readState === "loaded" && total === 0 && !rust?.tasks?.length)) && (
+            <Text style={{ ...muted(c), textAlign: "center", padding: space.xl }}>
               {boardRead === "failed"
                 ? "The board could not be read; see the error above."
                 : boardRead === "loading" ||
                     ((view === "leads" || view === "papercuts") && leadsLoading)
                   ? "Loading…"
-                  : view === "leads" &&
-                      triageTag &&
-                      triageCards(board, "leads", "All").length === 0
+                  : view === "leads" && triageTag && triageCards(board, "leads", "All").length === 0
                     ? "No records carry this tag."
                     : "Nothing here."}
             </Text>
@@ -669,30 +588,23 @@ export function RustListRows({
     column === "queue"
       ? [...(rust.tasks ?? [])]
       : [...(rust.tasks ?? [])].sort(
-          column
-            ? (a, b) => compareRustTasksForColumn(a, b, column)
-            : compareRustTasks,
+          column ? (a, b) => compareRustTasksForColumn(a, b, column) : compareRustTasks,
         );
   const remaining = tasks.length - limit;
-  const ageAt = (task: RustTask) =>
-    rustCardAgeAt(task, column ?? rustTaskColumn(task));
+  const ageAt = (task: RustTask) => rustCardAgeAt(task, column ?? rustTaskColumn(task));
   // Ages read the clock, as TypeScript cards do; a list without one does not tick.
   useTick(tasks.some((task) => ageAt(task) !== null) ? 30_000 : null);
   return (
     <>
       {tasks.slice(0, limit).map((task) => {
         // The task number alone, as on TypeScript cards; the project shows beside it.
-        const reference =
-          task.number == null ? rustTaskLabel(task) : `#${task.number}`;
+        const reference = task.number == null ? rustTaskLabel(task) : `#${task.number}`;
         const question = view === "needs" ? task.question : null;
-        const title = question
-          ? rustQuestionText(question)
-          : task.title || reference;
+        const title = question ? rustQuestionText(question) : task.title || reference;
         const detail = rustWaitDetail(task) ?? task.hold?.reason;
         const cardAgeAt = ageAt(task);
         const project = rust.project(task);
-        const canPrioritize =
-          task.phase === "queued" || task.wait === "capacity";
+        const canPrioritize = task.phase === "queued" || task.wait === "capacity";
         const promoted = task.queuePriority === "promoted";
         return (
           <BoardCard

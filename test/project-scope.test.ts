@@ -1,6 +1,7 @@
 import type { Project } from "../shared/schema/projects";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { required } from "./support/render";
 import {
   defaultProjectScope,
   effectiveSelection,
@@ -19,30 +20,17 @@ import {
 } from "../shared/project-scope";
 
 const repo = (name: string) => ({ origin: `owner/${name}`, path: `/${name}` });
-const project = (
-  key: string,
-  name: string,
-  ...repos: ReturnType<typeof repo>[]
-): Project => ({
+const project = (key: string, name: string, ...repos: ReturnType<typeof repo>[]): Project => ({
   key,
   name,
   version: 1,
 
   repositories: repos,
-  primary: repos[0],
+  primary: repos[0] ?? null,
   drain: null,
 });
-const consumer = project(
-  "consumer-b-v2",
-  "consumer-b-v2",
-  repo("consumer"),
-  repo("consumer-web"),
-);
-const projectA = project(
-  "project-a-accelerator",
-  "project-a-accelerator",
-  repo("project-a"),
-);
+const consumer = project("consumer-b-v2", "consumer-b-v2", repo("consumer"), repo("consumer-web"));
+const projectA = project("project-a-accelerator", "project-a-accelerator", repo("project-a"));
 const other = project("other", "Other", repo("other"));
 const projects = [other, projectA, consumer];
 
@@ -89,31 +77,19 @@ test("Spec 027 #11 retired 2026-11-22: no project is hidden; a quiet one is Dorm
   );
   assert.equal(scopeContains(all, [])("/project-a", "owner/project-a"), true);
   assert.equal(
-    scopeContains(all, ["project-a-accelerator"])(
-      "/project-a",
-      "owner/project-a",
-    ),
+    scopeContains(all, ["project-a-accelerator"])("/project-a", "owner/project-a"),
     true,
   );
   assert.deepEqual(
-    scopedProjects(all, ["project-a-accelerator"]).map(
-      (project) => project.key,
-    ),
+    scopedProjects(all, ["project-a-accelerator"]).map((project) => project.key),
     ["project-a-accelerator"],
   );
 });
 
 test("026-14b a stale selected key is ignored rather than hiding everything", () => {
   assert.deepEqual(effectiveSelection(projects, ["gone"]), []);
-  assert.equal(
-    scopeContains(projects, ["gone"])("/other", "owner/other"),
-    true,
-  );
-  assert.deepEqual(
-    effectiveSelection([], ["gone"]),
-    ["gone"],
-    "kept until projects load",
-  );
+  assert.equal(scopeContains(projects, ["gone"])("/other", "owner/other"), true);
+  assert.deepEqual(effectiveSelection([], ["gone"]), ["gone"], "kept until projects load");
 });
 
 test("026-14b an empty selection shows every project; clearing the last project restores them", () => {
@@ -137,11 +113,7 @@ test("026-14b an empty selection shows every project; clearing the last project 
     scopedProjects(projects, []),
     "clearing the last project shows all projects",
   );
-  assert.deepEqual(
-    selectProject([], "other"),
-    ["other"],
-    "a plain press replaces the selection",
-  );
+  assert.deepEqual(selectProject([], "other"), ["other"], "a plain press replaces the selection");
   assert.deepEqual(selectProject(["consumer-b-v2"], "other"), ["other"]);
   assert.deepEqual(
     selectProject(["consumer-b-v2"], "consumer-b-v2"),
@@ -168,22 +140,9 @@ test("026-14b the selector lists every project with filter, primary repository, 
       repositories: [repo("project-a")],
     },
   ] as Parameters<typeof projectSelectorRows>[4];
-  const rows = projectSelectorRows(
-    projects,
-    ["project-a-accelerator"],
-    "",
-    tasks,
-    leads,
-  );
+  const rows = projectSelectorRows(projects, ["project-a-accelerator"], "", tasks, leads);
   assert.deepEqual(
-    rows.map((row) => [
-      row.key,
-      row.primary,
-      row.tasks,
-      row.leads,
-      row.total,
-      row.checked,
-    ]),
+    rows.map((row) => [row.key, row.primary, row.tasks, row.leads, row.total, row.checked]),
     [
       ["consumer-b-v2", "owner/consumer", 1, 0, 1, false],
       ["project-a-accelerator", "owner/project-a", 0, 1, 1, true],
@@ -191,9 +150,7 @@ test("026-14b the selector lists every project with filter, primary repository, 
     ],
   );
   assert.deepEqual(
-    projectSelectorRows(projects, [], "PROJECT-A", tasks, leads).map(
-      (row) => row.key,
-    ),
+    projectSelectorRows(projects, [], "PROJECT-A", tasks, leads).map((row) => row.key),
     ["project-a-accelerator"],
   );
   assert.deepEqual(toggleProject(["a"], "b"), ["a", "b"]);
@@ -269,48 +226,27 @@ test("1426 selector totals include every live phase and hidden queued tasks acro
     ],
   );
   assert.deepEqual(
-    rows.map(({ key, tasks: count, leads: leadCount, total }) => [
-      key,
-      count,
-      leadCount,
-      total,
-    ]),
+    rows.map(({ key, tasks: count, leads: leadCount, total }) => [key, count, leadCount, total]),
     [
       ["multi", 8, 2, 10],
       ["empty", 0, 0, 0],
     ],
     "four rendered live tasks plus four hidden queued tasks; terminal tasks and non-task cards do not affect the task total",
   );
-  assert.equal(rows[0].checked, false, "totals are independent of selection");
+  assert.equal(
+    required(rows[0], "the first totals row").checked,
+    false,
+    "totals are independent of selection",
+  );
 });
 
 test("1421 single-select by default: a plain press replaces, Shift toggles one project", () => {
   assert.deepEqual(selectProject([], "a"), ["a"], "empty selects one");
-  assert.deepEqual(
-    selectProject(["a"], "b"),
-    ["b"],
-    "a single selection is replaced",
-  );
-  assert.deepEqual(
-    selectProject(["a", "b"], "c"),
-    ["c"],
-    "a multi-project selection is replaced",
-  );
-  assert.deepEqual(
-    selectProject(["a"], "a"),
-    ["a"],
-    "the sole selected project stays selected",
-  );
-  assert.deepEqual(
-    toggleProject(["a"], "b"),
-    ["a", "b"],
-    "Shift adds through the toggle path",
-  );
-  assert.deepEqual(
-    toggleProject(["a", "b"], "a"),
-    ["b"],
-    "Shift removes through the toggle path",
-  );
+  assert.deepEqual(selectProject(["a"], "b"), ["b"], "a single selection is replaced");
+  assert.deepEqual(selectProject(["a", "b"], "c"), ["c"], "a multi-project selection is replaced");
+  assert.deepEqual(selectProject(["a"], "a"), ["a"], "the sole selected project stays selected");
+  assert.deepEqual(toggleProject(["a"], "b"), ["a", "b"], "Shift adds through the toggle path");
+  assert.deepEqual(toggleProject(["a", "b"], "a"), ["b"], "Shift removes through the toggle path");
   assert.equal(isAdditivePress(undefined), false, "touch carries no event");
   assert.equal(isAdditivePress({}), false, "a plain press carries no modifier");
   assert.equal(isAdditivePress({ shiftKey: false }), false);
@@ -345,11 +281,7 @@ test("026-14b the selection persists in local storage, else for the session", ()
     undefined,
     "only the selection is stored (nucleus#1476)",
   );
-  assert.deepEqual(
-    readProjectScope(undefined),
-    scope,
-    "no storage keeps the session copy",
-  );
+  assert.deepEqual(readProjectScope(undefined), scope, "no storage keeps the session copy");
   items.set("northstar-queue:project-scope", "{broken");
   assert.deepEqual(readProjectScope(storage), scope);
   writeProjectScope(undefined, defaultProjectScope);
@@ -358,9 +290,7 @@ test("026-14b the selection persists in local storage, else for the session", ()
 
 test("1476: a legacy statusFilter=false selection opens as all projects; an active one is kept", () => {
   const stored = (value: unknown) => {
-    const items = new Map<string, string>([
-      ["nucleus:project-scope", JSON.stringify(value)],
-    ]);
+    const items = new Map<string, string>([["nucleus:project-scope", JSON.stringify(value)]]);
     return {
       getItem: (key: string) => items.get(key) ?? null,
       setItem: (key: string, value: string) => void items.set(key, value),
@@ -368,16 +298,12 @@ test("1476: a legacy statusFilter=false selection opens as all projects; an acti
     };
   };
   assert.deepEqual(
-    readProjectScope(
-      stored({ projects: ["consumer-b-v2"], statusFilter: false }),
-    ),
+    readProjectScope(stored({ projects: ["consumer-b-v2"], statusFilter: false })),
     { projects: [] },
     "the retired switch's off state is no selection, so every project shows",
   );
   assert.deepEqual(
-    readProjectScope(
-      stored({ projects: ["consumer-b-v2"], statusFilter: true }),
-    ),
+    readProjectScope(stored({ projects: ["consumer-b-v2"], statusFilter: true })),
     { projects: ["consumer-b-v2"] },
     "an active stored selection is kept",
   );
@@ -386,10 +312,9 @@ test("1476: a legacy statusFilter=false selection opens as all projects; an acti
     { projects: ["consumer-b-v2"] },
     "the shape without the retired field reads as a selection",
   );
-  assert.deepEqual(
-    readProjectScope(stored({ projects: [], statusFilter: false })),
-    { projects: [] },
-  );
+  assert.deepEqual(readProjectScope(stored({ projects: [], statusFilter: false })), {
+    projects: [],
+  });
 });
 
 test("026-14b project scope migrates the old local key once and uses the Nucleus key after", () => {
@@ -446,11 +371,11 @@ test("1476: the old key's statusFilter=false migrates to all projects", () => {
 });
 
 test("1546 Planning menu counts the open lanes in scope, once per lane", () => {
-  const lane = (
-    key: string,
-    status: string,
-    repositories: ReturnType<typeof repo>[],
-  ) => ({ key, status, repositories });
+  const lane = (key: string, status: string, repositories: ReturnType<typeof repo>[]) => ({
+    key,
+    status,
+    repositories,
+  });
   const lanes = [
     lane("shared", "active", [repo("consumer"), repo("project-a")]),
     lane("consumer-only", "active", [repo("consumer-web")]),
@@ -460,20 +385,14 @@ test("1546 Planning menu counts the open lanes in scope, once per lane", () => {
     lane("other", "active", [repo("other")]),
   ];
   // A lane two selected projects list counts once; closed and done lanes never count.
-  assert.deepEqual(
-    openScopeLanes(projects, lanes, ["consumer-b-v2", "project-a-accelerator"]),
-    ["shared", "consumer-only"],
-  );
-  assert.deepEqual(openScopeLanes(projects, lanes, ["other"]), ["other"]);
-  // The count follows the project selection; all projects counts every open lane.
-  assert.deepEqual(openScopeLanes(projects, lanes, ["project-a-accelerator"]), [
-    "shared",
-  ]);
-  assert.deepEqual(openScopeLanes(projects, lanes, []), [
+  assert.deepEqual(openScopeLanes(projects, lanes, ["consumer-b-v2", "project-a-accelerator"]), [
     "shared",
     "consumer-only",
-    "other",
   ]);
+  assert.deepEqual(openScopeLanes(projects, lanes, ["other"]), ["other"]);
+  // The count follows the project selection; all projects counts every open lane.
+  assert.deepEqual(openScopeLanes(projects, lanes, ["project-a-accelerator"]), ["shared"]);
+  assert.deepEqual(openScopeLanes(projects, lanes, []), ["shared", "consumer-only", "other"]);
   assert.deepEqual(openScopeLanes(projects, [], []), []);
   assert.deepEqual(
     openScopeLanes(projects, lanes, ["gone"]),
@@ -485,14 +404,8 @@ test("1546 Planning menu counts the open lanes in scope, once per lane", () => {
 // The header selector and its scope are rendered in board-project-lanes and project-scope-ui.
 
 test("repository matching prefers origin and falls back to path only when needed", () => {
-  assert.equal(
-    projectHasRepository(consumer, "/consumer", "owner/other"),
-    false,
-  );
-  assert.equal(
-    projectHasRepository(consumer, "/elsewhere", "owner/consumer"),
-    true,
-  );
+  assert.equal(projectHasRepository(consumer, "/consumer", "owner/other"), false);
+  assert.equal(projectHasRepository(consumer, "/elsewhere", "owner/consumer"), true);
   const mixed = project("orbit", "Orbit", {
     origin: "Example/Orbit",
     path: "/work/orbit",
@@ -630,9 +543,7 @@ test("1529 held-back queued tasks count toward the selector order", () => {
 });
 
 test("1529 the selector has two groups: active rows, then Dormant (parking is retired, 2026-11-22)", () => {
-  const row = (
-    dormant: boolean,
-  ): Parameters<typeof projectSelectorRowGroup>[0] => ({ dormant });
+  const row = (dormant: boolean): Parameters<typeof projectSelectorRowGroup>[0] => ({ dormant });
   assert.equal(projectSelectorRowGroup(row(false)), 0);
   assert.equal(projectSelectorRowGroup(row(true)), 1);
 });

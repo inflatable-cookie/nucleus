@@ -32,8 +32,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       ctx.addIssue({
         code: "custom",
         path: ["ownerAgentId"],
-        message:
-          "Complete is recorded from the calling thread; owner identity is not a field",
+        message: "Complete is recorded from the calling thread; owner identity is not a field",
       });
   } else if (input.artifact !== undefined)
     ctx.addIssue({
@@ -41,16 +40,11 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       path: ["artifact"],
       message: "An artifact is only valid for complete",
     });
-  if (
-    input.ownerAgentId !== undefined &&
-    input.action !== "complete" &&
-    input.action !== "move"
-  )
+  if (input.ownerAgentId !== undefined && input.action !== "complete" && input.action !== "move")
     ctx.addIssue({
       code: "custom",
       path: ["ownerAgentId"],
-      message:
-        "Owner identity is only valid for a legacy move input",
+      message: "Owner identity is only valid for a legacy move input",
     });
   if (input.action === "route") {
     // Spec 050 `route`: name one role and the profile its next run uses. The
@@ -60,7 +54,8 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       ctx.addIssue({
         code: "custom",
         path: ["role"],
-        message: "A proof executor is never routed; restart role=executor asks the live executor to resend its report",
+        message:
+          "A proof executor is never routed; restart role=executor asks the live executor to resend its report",
       });
     if (!input.role)
       ctx.addIssue({
@@ -113,7 +108,8 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       ctx.addIssue({
         code: "custom",
         path: ["role"],
-        message: "An executor role names the proof-execution re-report continuation, which only restart accepts",
+        message:
+          "An executor role names the proof-execution re-report continuation, which only restart accepts",
       });
     if (input.profileId !== undefined)
       ctx.addIssue({
@@ -128,7 +124,10 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
         message: "A route now flag is only valid for route",
       });
   }
-  if (input.fresh !== undefined && !(input.action === "restart" || (input.action === "move" && input.to === "review")))
+  if (
+    input.fresh !== undefined &&
+    !(input.action === "restart" || (input.action === "move" && input.to === "review"))
+  )
     ctx.addIssue({
       code: "custom",
       path: ["fresh"],
@@ -154,8 +153,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       ctx.addIssue({
         code: "custom",
         path: ["note"],
-        message:
-          "Relayed routing change requires an operator authorization note",
+        message: "Relayed routing change requires an operator authorization note",
       });
     if (!routingFields.some((field) => input[field] !== undefined))
       ctx.addIssue({
@@ -163,10 +161,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
         path: ["action"],
         message: "set_routing requires at least one routing field",
       });
-  } else if (
-    routingFields.some((field) => input[field] !== undefined) &&
-    input.action !== "route"
-  )
+  } else if (routingFields.some((field) => input[field] !== undefined) && input.action !== "route")
     ctx.addIssue({
       code: "custom",
       path: ["action"],
@@ -182,8 +177,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       ctx.addIssue({
         code: "custom",
         path: ["workerExclusion"],
-        message:
-          "Worker exclusion requires exactly one agentId or profileId",
+        message: "Worker exclusion requires exactly one agentId or profileId",
       });
     if (!input.reason)
       ctx.addIssue({
@@ -195,8 +189,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       ctx.addIssue({
         code: "custom",
         path: ["note"],
-        message:
-          "Relayed worker exclusion requires an operator authorization note",
+        message: "Relayed worker exclusion requires an operator authorization note",
       });
   } else if (input.workerExclusion !== undefined)
     ctx.addIssue({
@@ -220,21 +213,28 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
     ctx.addIssue({
       code: "custom",
       path: ["note"],
-      message:
-        `Authorization note is only valid for ${TASK_CONTROL_RELAYED_NOTE_ACTIONS.filter(action => action !== "restart").join(", ")}, or a relayed or delegated restart`,
+      message: `Authorization note is only valid for ${TASK_CONTROL_RELAYED_NOTE_ACTIONS.filter((action) => action !== "restart").join(", ")}, or a relayed or delegated restart`,
     });
   // Task 405: a relayed proof activation carries the operator ruling that
   // authorises it, exactly as a relayed merge acceptance does.
   if (input.budgetAuthority && (input.action !== "extend_budget" || !input.delegated))
-    ctx.addIssue({ code: "custom", path: ["budgetAuthority"], message: "Budget authority is only valid for a delegated budget extension" });
+    ctx.addIssue({
+      code: "custom",
+      path: ["budgetAuthority"],
+      message: "Budget authority is only valid for a delegated budget extension",
+    });
   if (input.delegated && (input.relayed || !input.caller || !input.note))
-    ctx.addIssue({ code: "custom", path: ["delegated"], message: "A delegated answer names the answering agent as caller and records its note, and is never relayed" });
+    ctx.addIssue({
+      code: "custom",
+      path: ["delegated"],
+      message:
+        "A delegated answer names the answering agent as caller and records its note, and is never relayed",
+    });
   if (input.action === "proof" && input.relayed && !input.note)
     ctx.addIssue({
       code: "custom",
       path: ["note"],
-      message:
-        "A relayed proof activation requires the recorded operator authorization note",
+      message: "A relayed proof activation requires the recorded operator authorization note",
     });
   if (input.action !== "amend_brief" && input.brief)
     ctx.addIssue({
@@ -243,7 +243,11 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       message: "Brief text is only valid for amend_brief",
     });
   if (input.action !== "amend_brief" && input.overtakes !== undefined)
-    ctx.addIssue({ code: "custom", path: ["overtakes"], message: "Decision references are only valid for amend_brief" });
+    ctx.addIssue({
+      code: "custom",
+      path: ["overtakes"],
+      message: "Decision references are only valid for amend_brief",
+    });
   if (input.action !== "note" && input.message !== undefined)
     ctx.addIssue({
       code: "custom",
@@ -266,8 +270,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
     ctx.addIssue({
       code: "custom",
       path: ["rebindWorkspaceId"],
-      message:
-        "Workspace rebind is only valid for restart of a pre-dispatch task",
+      message: "Workspace rebind is only valid for restart of a pre-dispatch task",
     });
   if (!["restart", "move"].includes(input.action) && input.instruction)
     ctx.addIssue({
@@ -275,7 +278,10 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       path: ["instruction"],
       message: "Instruction is only valid for a restart or a move to work",
     });
-  if (input.noAutomaticRetry !== undefined && !["move", "restart", "route", "amend_brief"].includes(input.action))
+  if (
+    input.noAutomaticRetry !== undefined &&
+    !["move", "restart", "route", "amend_brief"].includes(input.action)
+  )
     ctx.addIssue({
       code: "custom",
       path: ["noAutomaticRetry"],
@@ -285,8 +291,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
     ctx.addIssue({
       code: "custom",
       path: ["dependsOn"],
-      message:
-        "Dependency changes require the complete prerequisite task ID list",
+      message: "Dependency changes require the complete prerequisite task ID list",
     });
   if (input.action !== "set_dependencies" && input.dependsOn)
     ctx.addIssue({
@@ -298,8 +303,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
     ctx.addIssue({
       code: "custom",
       path: ["waitsFor"],
-      message:
-        "Prerequisite waits require the complete prerequisite task ID list",
+      message: "Prerequisite waits require the complete prerequisite task ID list",
     });
   if (input.action !== "set_prerequisite_wait" && input.waitsFor)
     ctx.addIssue({
@@ -313,21 +317,13 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       path: ["reason"],
       message: "A retained prerequisite wait requires a reason",
     });
-  if (
-    input.action === "set_lane" &&
-    input.lane === undefined &&
-    input.lanes === undefined
-  )
+  if (input.action === "set_lane" && input.lane === undefined && input.lanes === undefined)
     ctx.addIssue({
       code: "custom",
       path: ["lane"],
       message: "set_lane requires a lane key, a lane list or null",
     });
-  if (
-    input.action === "set_lane" &&
-    input.lane !== undefined &&
-    input.lanes !== undefined
-  )
+  if (input.action === "set_lane" && input.lane !== undefined && input.lanes !== undefined)
     ctx.addIssue({
       code: "custom",
       path: ["lanes"],
@@ -357,15 +353,11 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       path: ["replacementTaskId"],
       message: "A replacement task is only valid for supersession",
     });
-  if (
-    input.workDisposition === "retained_by_replacement" &&
-    input.action !== "supersede"
-  )
+  if (input.workDisposition === "retained_by_replacement" && input.action !== "supersede")
     ctx.addIssue({
       code: "custom",
       path: ["workDisposition"],
-      message:
-        "Retained-by-replacement disposition is only valid for supersession",
+      message: "Retained-by-replacement disposition is only valid for supersession",
     });
   // Spec 050 `retry_effect`: an owner re-running a disposition workspace proof
   // may select the existing safe archive_if_empty policy when the recorded
@@ -374,10 +366,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
   if (
     input.workDisposition &&
     !["cancel", "supersede"].includes(input.action) &&
-    !(
-      input.action === "retry_effect" &&
-      input.workDisposition === "archive_if_empty"
-    )
+    !(input.action === "retry_effect" && input.workDisposition === "archive_if_empty")
   )
     ctx.addIssue({
       code: "custom",
@@ -392,10 +381,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       path: ["reason"],
       message: "Withdrawing a cancellation requires an operator reason",
     });
-  if (
-    (input.action === "hold" || input.action === "keep_hold") &&
-    !input.reason
-  )
+  if ((input.action === "hold" || input.action === "keep_hold") && !input.reason)
     ctx.addIssue({
       code: "custom",
       path: ["reason"],
@@ -407,11 +393,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       path: ["until"],
       message: "An until condition is only valid for hold",
     });
-  if (
-    input.action === "hold" &&
-    input.until !== undefined &&
-    !parseHoldUntil(input.until)
-  )
+  if (input.action === "hold" && input.until !== undefined && !parseHoldUntil(input.until))
     ctx.addIssue({
       code: "custom",
       path: ["until"],
@@ -428,11 +410,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       path: ["kind"],
       message: "A hold kind is only valid for hold, release or keep_hold",
     });
-  if (
-    input.agentId &&
-    input.action !== "hold" &&
-    input.action !== "keep_hold"
-  )
+  if (input.agentId && input.action !== "hold" && input.action !== "keep_hold")
     ctx.addIssue({
       code: "custom",
       path: ["agentId"],
@@ -442,8 +420,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
     ctx.addIssue({
       code: "custom",
       path: ["to"],
-      message:
-        "move requires a target step (work, review, merge or closeout) and a reason",
+      message: "move requires a target step (work, review, merge or closeout) and a reason",
     });
   if (input.action === "stop" && !input.reason)
     ctx.addIssue({
@@ -459,10 +436,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
     });
   if (
     input.qualification !== undefined &&
-    !(
-      input.action === "move" &&
-      (input.to === "merge" || input.to === "closeout")
-    )
+    !(input.action === "move" && (input.to === "merge" || input.to === "closeout"))
   )
     ctx.addIssue({
       code: "custom",
@@ -484,10 +458,7 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
       message:
         "A head is only valid for move to merge or closeout with an owner acceptance (qualification)",
     });
-  if (
-    input.prNumber !== undefined &&
-    !(input.action === "move" && input.to === "review")
-  )
+  if (input.prNumber !== undefined && !(input.action === "move" && input.to === "review"))
     ctx.addIssue({
       code: "custom",
       path: ["prNumber"],
@@ -495,19 +466,33 @@ export function checkTaskControlRules(input: TaskControlFields, ctx: z.Refinemen
     });
   if (input.action === "extend_budget") {
     if (!input.reason)
-      ctx.addIssue({ code: "custom", path: ["reason"], message: "Extending a task budget requires the operator's reason" });
+      ctx.addIssue({
+        code: "custom",
+        path: ["reason"],
+        message: "Extending a task budget requires the operator's reason",
+      });
     if (input.relayed && !input.note)
-      ctx.addIssue({ code: "custom", path: ["note"], message: "A relayed budget extension requires the operator's authorization note" });
+      ctx.addIssue({
+        code: "custom",
+        path: ["note"],
+        message: "A relayed budget extension requires the operator's authorization note",
+      });
   }
   if (input.action === "retry_effect" && !input.reason)
     ctx.addIssue({
       code: "custom",
       path: ["reason"],
-      message:
-        "Retrying a recorded side effect requires the owner's reason",
+      message: "Retrying a recorded side effect requires the owner's reason",
     });
   if (input.force && input.action !== "move")
-    ctx.addIssue({ code: "custom", path: ["force"], message: input.action === "retry_effect" ? "Use run.release or record.clear kind=effect for explicit settlement" : "force applies only to move" });
+    ctx.addIssue({
+      code: "custom",
+      path: ["force"],
+      message:
+        input.action === "retry_effect"
+          ? "Use run.release or record.clear kind=effect for explicit settlement"
+          : "force applies only to move",
+    });
   if (input.effect !== undefined && input.action !== "retry_effect")
     ctx.addIssue({
       code: "custom",

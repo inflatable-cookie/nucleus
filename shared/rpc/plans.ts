@@ -1,10 +1,6 @@
 import { defineRpc } from "../rpc";
 import { z } from "zod";
-import {
-  planEntriesSchema,
-  planningPlanSnapshotSchema,
-  projectPlanSchema,
-} from "../schema/plans";
+import { planEntriesSchema, planningPlanSnapshotSchema, projectPlanSchema } from "../schema/plans";
 
 export const planGet = defineRpc({
   name: "plan.get",
@@ -49,13 +45,10 @@ export const planSet = defineRpc({
     .refine(
       (input) =>
         !input.idle ||
-        !input.entries.some(
-          (entry) => entry.horizon === "now" || entry.horizon === "next",
-        ),
+        !input.entries.some((entry) => entry.horizon === "now" || entry.horizon === "next"),
       {
         path: ["idle"],
-        message:
-          "An idle plan has no now or next lane; move them to later or drop idle",
+        message: "An idle plan has no now or next lane; move them to later or drop idle",
       },
     ),
   output: projectPlanSchema,

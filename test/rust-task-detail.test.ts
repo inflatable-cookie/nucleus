@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { waitFor } from "./support/budgets";
 import type { RustTaskDetail } from "../client/web/rust-board";
 
@@ -35,7 +35,7 @@ const postReplies = new Map<string, { status: number; body: unknown }>();
 const responses = new Map<string, unknown>();
 const posts: Array<{ path: string; command: unknown }> = [];
 // The board's module transport reads the global fetch when it loads.
-globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
   const path = String(input).replace(/^\/api\/engine/, "");
   if (init?.method === "POST") {
     posts.push({ path, command: JSON.parse(String(init.body)) });
@@ -45,10 +45,9 @@ globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   }
   const before = path.match(/[?&]before=(\d+)/)?.[1];
   const key = path.replace(/\?.*$/, "") + (before ? `?before=${before}` : "");
-  if (!responses.has(key))
-    return Response.json({ error: "missing" }, { status: 404 });
+  if (!responses.has(key)) return Response.json({ error: "missing" }, { status: 404 });
   return Response.json(responses.get(key));
-});
+};
 
 let dialog: Promise<typeof import("../client/task/rust-task")> | undefined;
 const load = () => {
@@ -231,10 +230,7 @@ test("working: no panel, a live round, the worker's activity and routine actions
     undefined,
     "non-batch task detail keeps its existing Progress card",
   );
-  assert.match(
-    ui.get(/^Step Queued:/).props.accessibilityLabel,
-    /^Step Queued: done · 17h 9m$/,
-  );
+  assert.match(ui.get(/^Step Queued:/).props.accessibilityLabel, /^Step Queued: done · 17h 9m$/);
   assert.match(
     ui.get(/^Step Working:/).props.accessibilityLabel,
     /^Step Working: current · 5[01]m \d+s$/,
@@ -353,18 +349,10 @@ test("batch Progress card shows aggregate state and per-shard status with an ope
   assert.ok(ui.query("Batch progress"));
   assert.match(ui.text(), /3 shards · Wave review/);
   assert.match(ui.text(), /6\/12 items/);
-  assert.ok(
-    ui.query(
-      "Batch items: Done \/ approved 6, Skipped 2, Failed 2, Leased \/ pending 2",
-    ),
-  );
+  assert.ok(ui.query("Batch items: Done \/ approved 6, Skipped 2, Failed 2, Leased \/ pending 2"));
   assert.ok(ui.query("Shard status, 3 shards"));
-  assert.ok(
-    ui.query(/^Shard 0: Working, wave 2, reviewed wave 1, Worker active/),
-  );
-  assert.ok(
-    ui.query(/^Shard 1: Blocked, wave 1, reviewed wave 1, Open question/),
-  );
+  assert.ok(ui.query(/^Shard 0: Working, wave 2, reviewed wave 1, Worker active/));
+  assert.ok(ui.query(/^Shard 1: Blocked, wave 1, reviewed wave 1, Open question/));
   assert.match(ui.text(), /Items · 1 done · 2 failed · 1 skipped/);
   assert.match(ui.text(), /Shard 2/);
 
@@ -421,30 +409,15 @@ test("planner question: a warning panel with the Answer form collapsed, then ans
   });
   assert.deepEqual(panel(ui), ["Planner question"]);
   assert.match(ui.text(), /Delete the v1 importer now/);
-  assert.deepEqual(segments(ui).slice(1, 2), [
-    "Working round 1 · asked a question",
-  ]);
+  assert.deepEqual(segments(ui).slice(1, 2), ["Working round 1 · asked a question"]);
   assert.deepEqual(looks(ui).slice(1, 2), ["wait warning"]);
   assert.match(
     ui.get(/^Step Working:/).props.accessibilityLabel,
     /^Step Working: current · waiting 14m \d+s · 1h 50m$/,
   );
-  assert.deepEqual(actions(ui), [
-    "Hold",
-    "Move, Move",
-    "Cancel",
-    "Amend",
-    "Open answer",
-  ]);
-  assert.equal(
-    ui.query("Option, Option"),
-    undefined,
-    "the form starts collapsed",
-  );
-  assert.ok(
-    ui.query("Activity, collapsed"),
-    "activity collapses while someone must act",
-  );
+  assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel", "Amend", "Open answer"]);
+  assert.equal(ui.query("Option, Option"), undefined, "the form starts collapsed");
+  assert.ok(ui.query("Activity, collapsed"), "activity collapses while someone must act");
 
   ui.press("Open answer");
   ui.press("Option, Option");
@@ -455,12 +428,9 @@ test("planner question: a warning panel with the Answer form collapsed, then ans
     5000,
     "answer posted",
   );
-  assert.deepEqual(
-    posts.find(({ path }) => path === "/tasks/question/commands")?.command,
-    {
-      answer: { work: "Keep it behind the flag" },
-    },
-  );
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/question/commands")?.command, {
+    answer: { work: "Keep it behind the flag" },
+  });
 });
 
 test("changes on round 2: Review stays lit amber, the PR card shows the latest findings", async () => {
@@ -509,14 +479,10 @@ test("changes on round 2: Review stays lit amber, the PR card shows the latest f
         startedAtMs: now - HOUR,
         endedAtMs: now - 20 * MINUTE,
         elapsedMs: 37 * MINUTE,
-        outcome: review(
-          "changes",
-          "The retry path still writes the legacy header.",
-          [
-            "Retry path still writes the legacy header",
-            "Envelope size guard measures characters, not bytes",
-          ],
-        ),
+        outcome: review("changes", "The retry path still writes the legacy header.", [
+          "Retry path still writes the legacy header",
+          "Envelope size guard measures characters, not bytes",
+        ]),
       }),
       card("worker", 3, { startedAtMs: now - 12 * MINUTE, ended: false }),
     ],
@@ -563,10 +529,7 @@ test("changes on round 2: Review stays lit amber, the PR card shows the latest f
   assert.match(ui.text(), /PR #233/);
   assert.match(ui.text(), /Changes requested/);
   assert.match(ui.text(), /Envelope size guard measures characters, not bytes/);
-  assert.ok(
-    ui.query("Round 1 · changes requested"),
-    "earlier rounds sit collapsed",
-  );
+  assert.ok(ui.query("Round 1 · changes requested"), "earlier rounds sit collapsed");
   assert.doesNotMatch(ui.text(), /No migration for stored export jobs/);
   assert.ok(ui.query("Open reviewer thread"));
   assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel", "Amend"]);
@@ -595,10 +558,7 @@ test("merging with checks pending: a drifting merge step and the wait line, no p
       card("worker", 1, { elapsedMs: 46 * MINUTE, outcome: work(false) }),
       card("reviewer", 1, {
         elapsedMs: 21 * MINUTE,
-        outcome: review(
-          "approve",
-          "Pins the wire and updates both call sites.",
-        ),
+        outcome: review("approve", "Pins the wire and updates both call sites."),
       }),
     ],
     pullRequest: { url: prUrl, head },
@@ -660,9 +620,7 @@ test("done: the merged PR comes first, steps are complete and there is no footer
       card("worker", 1, { elapsedMs: 60 * MINUTE, outcome: work(false) }),
       card("reviewer", 1, {
         elapsedMs: 30 * MINUTE,
-        outcome: review("changes", "", [
-          "Settings migration leaves the old key readable",
-        ]),
+        outcome: review("changes", "", ["Settings migration leaves the old key readable"]),
       }),
       card("worker", 2, { elapsedMs: 31 * MINUTE, outcome: work(true) }),
       card("reviewer", 2, {
@@ -728,9 +686,7 @@ test("done: the merged PR comes first, steps are complete and there is no footer
   assert.match(ui.text(), /Merged/);
   assert.match(ui.text(), /Approved · round 2/);
   assert.deepEqual(actions(ui), []);
-  const order = ui
-    .all(/^(Pull request|Progress)$/)
-    .map((node) => node.props.accessibilityLabel);
+  const order = ui.all(/^(Pull request|Progress)$/).map((node) => node.props.accessibilityLabel);
   assert.deepEqual(order, ["Pull request", "Progress"]);
 });
 
@@ -773,10 +729,7 @@ test("blocked with Recheck: a mechanical merge block leads with Recheck, which p
     commands: [...baseCommands, { name: "recheck", preflight: "ready" }],
   });
   assert.deepEqual(panel(ui), ["Needs attention"]);
-  assert.match(
-    ui.text(),
-    /no longer on the task’s base branch\. Use Recheck after the repair\./,
-  );
+  assert.match(ui.text(), /no longer on the task’s base branch\. Use Recheck after the repair\./);
   assert.deepEqual(segments(ui).slice(3, 4), ["Merge · blocked"]);
   assert.deepEqual(looks(ui).slice(3, 4), ["solid danger"]);
   assert.equal(
@@ -788,13 +741,7 @@ test("blocked with Recheck: a mechanical merge block leads with Recheck, which p
     ui.get(/^Step Merge:/).props.accessibilityLabel,
     /^Step Merge: current · blocked · 4[78]m \d+s$/,
   );
-  assert.deepEqual(actions(ui), [
-    "Hold",
-    "Move, Move",
-    "Cancel",
-    "Recheck",
-    "Amend",
-  ]);
+  assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel", "Recheck", "Amend"]);
   assert.ok(ui.query("Open pull request"));
   ui.press("Recheck");
   await waitFor(
@@ -802,10 +749,9 @@ test("blocked with Recheck: a mechanical merge block leads with Recheck, which p
     5000,
     "recheck posted",
   );
-  assert.deepEqual(
-    posts.find(({ path }) => path === "/tasks/blocked/commands")?.command,
-    { recheck: 7 },
-  );
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/blocked/commands")?.command, {
+    recheck: 7,
+  });
 });
 
 test("a repair question is a block with Answer and no Recheck, as the engine offers it", async () => {
@@ -843,13 +789,7 @@ test("a repair question is a block with Answer and no Recheck, as the engine off
     ui.get(/^Step Merge:/).props.accessibilityLabel,
     /^Step Merge: current · blocked · 1[23]m \d+s$/,
   );
-  assert.deepEqual(actions(ui), [
-    "Hold",
-    "Move, Move",
-    "Cancel",
-    "Amend",
-    "Open answer",
-  ]);
+  assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel", "Amend", "Open answer"]);
   ui.press("Open answer");
   ui.type("Guidance", "Rerun the e2e job, then merge.");
   ui.press("Answer");
@@ -858,12 +798,9 @@ test("a repair question is a block with Answer and no Recheck, as the engine off
     5000,
     "answer posted",
   );
-  assert.deepEqual(
-    posts.find(({ path }) => path === "/tasks/repair/commands")?.command,
-    {
-      answer: { work: "Rerun the e2e job, then merge." },
-    },
-  );
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/repair/commands")?.command, {
+    answer: { work: "Rerun the e2e job, then merge." },
+  });
 });
 
 test("a dirty review shows its paths and recovery without an answer action", async () => {
@@ -914,9 +851,7 @@ test("an unanswered merge offers one resend, and only when the engine offers an 
       verdict: {
         reviewed: { head, decision: "approve", summary: "Drops the endpoint." },
       },
-      commands: offered
-        ? [...baseCommands, { name: "answer", preflight: "ready" }]
-        : baseCommands,
+      commands: offered ? [...baseCommands, { name: "answer", preflight: "ready" }] : baseCommands,
     });
     assert.match(ui.text(), /GitHub never answered the merge\./);
     assert.ok(!ui.query("Open answer"), "there is no guidance to write");
@@ -928,10 +863,9 @@ test("an unanswered merge offers one resend, and only when the engine offers an 
       5000,
       "resend posted",
     );
-    assert.deepEqual(
-      posts.find(({ path }) => path === "/tasks/resend/commands")?.command,
-      { answer: "retry" },
-    );
+    assert.deepEqual(posts.find(({ path }) => path === "/tasks/resend/commands")?.command, {
+      answer: "retry",
+    });
   }
 });
 
@@ -957,14 +891,12 @@ test("a contradicted merge receipt shows the conflict and offers one resend when
   assert.ok(!ui.query("Open answer"), "there is no guidance to write");
   ui.press("Send merge again");
   await waitFor(
-    () =>
-      posts.some(({ path }) => path === "/tasks/receipt-contradicted/commands"),
+    () => posts.some(({ path }) => path === "/tasks/receipt-contradicted/commands"),
     5000,
     "resend posted",
   );
   assert.deepEqual(
-    posts.find(({ path }) => path === "/tasks/receipt-contradicted/commands")
-      ?.command,
+    posts.find(({ path }) => path === "/tasks/receipt-contradicted/commands")?.command,
     { answer: "retry" },
   );
 });
@@ -1026,19 +958,12 @@ test("queued on a prerequisite: the prerequisites, Promoted, and Cancel asks fir
     "track muted",
     "track muted",
   ]);
-  assert.match(
-    ui.get(/^Step Queued:/).props.accessibilityLabel,
-    /^Step Queued: current · 1d 2h$/,
-  );
+  assert.match(ui.get(/^Step Queued:/).props.accessibilityLabel, /^Step Queued: current · 1d 2h$/);
   assert.match(ui.text(), /board-fixture#87.*Pin the publishing wire.*Merging/);
   assert.match(ui.text(), /silo#41.*Cut the release.*Done/);
   assert.ok(ui.query("Edit prerequisites"));
   ui.press("Open board-fixture#87");
-  assert.deepEqual(
-    opened,
-    ["t-pin"],
-    "a prerequisite reference opens that task",
-  );
+  assert.deepEqual(opened, ["t-pin"], "a prerequisite reference opens that task");
   assert.deepEqual(actions(ui), ["Promoted", "Hold", "Cancel", "Amend"]);
   ui.press("Cancel");
   assert.match(ui.text(), /Cancel this task\?/);
@@ -1053,10 +978,7 @@ test("queued on a prerequisite: the prerequisites, Promoted, and Cancel asks fir
     5000,
     "cancel posted",
   );
-  assert.deepEqual(
-    posts.find(({ path }) => path === "/tasks/queued/commands")?.command,
-    "cancel",
-  );
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/queued/commands")?.command, "cancel");
 });
 
 test("an audit with no PR finishes with Done and a reason", async () => {
@@ -1091,12 +1013,9 @@ test("an audit with no PR finishes with Done and a reason", async () => {
     5000,
     "done posted",
   );
-  assert.deepEqual(
-    posts.find(({ path }) => path === "/tasks/audit/commands")?.command,
-    {
-      done: { reason: "Audit reported; nothing to merge" },
-    },
-  );
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/audit/commands")?.command, {
+    done: { reason: "Audit reported; nothing to merge" },
+  });
 });
 
 test("every history record kind renders, and an unknown one is skipped", async () => {
@@ -1230,11 +1149,7 @@ test("every history record kind renders, and an unknown one is skipped", async (
       },
     ],
   });
-  await waitFor(
-    () => Boolean(ui.query("More activity")),
-    5000,
-    "history renders",
-  );
+  await waitFor(() => Boolean(ui.query("More activity")), 5000, "history renders");
   ui.press("More activity");
   for (const text of [
     "Done",
@@ -1282,26 +1197,14 @@ test("a new question resets the answer form, so an old draft never pairs with a 
     commands: [...baseCommands, { name: "answer", preflight: "ready" }],
   });
   const { ui, client } = await open("accept", fixture(head));
-  assert.deepEqual(
-    panel(ui),
-    ["Your decision"],
-    "the engine's label names Tom as the answerer",
-  );
+  assert.deepEqual(panel(ui), ["Your decision"], "the engine's label names Tom as the answerer");
   ui.type("Reason", "Merged by hand at the first head");
   const { detail, next } = engineTask("accept", fixture(pushed));
   responses.set("/tasks/accept", { ...detail, version: 8 });
   responses.set("/tasks/accept/next", { ...next, version: 8 });
   await client.invalidateQueries();
-  await waitFor(
-    () => ui.text().includes(pushed),
-    5000,
-    "the new question arrives",
-  );
-  assert.equal(
-    ui.get("Reason").props.value,
-    "",
-    "the draft cleared with the old question",
-  );
+  await waitFor(() => ui.text().includes(pushed), 5000, "the new question arrives");
+  assert.equal(ui.get("Reason").props.value, "", "the draft cleared with the old question");
   ui.type("Reason", "Merged by hand at the new head");
   ui.press("Answer");
   await waitFor(
@@ -1309,14 +1212,11 @@ test("a new question resets the answer form, so an old draft never pairs with a 
     5000,
     "answer posted",
   );
-  assert.deepEqual(
-    posts.find(({ path }) => path === "/tasks/accept/commands")?.command,
-    {
-      answer: {
-        accept: { head: pushed, reason: "Merged by hand at the new head" },
-      },
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/accept/commands")?.command, {
+    answer: {
+      accept: { head: pushed, reason: "Merged by hand at the new head" },
     },
-  );
+  });
 });
 
 test("without a committed verdict the PR shows no approval, and a reported review is evidence only", async () => {
@@ -1366,14 +1266,8 @@ test("a reported run stops ticking, and an unrecorded attempt keeps the total un
     ],
     commands: baseCommands,
   });
-  assert.deepEqual(segments(ui).slice(3, 5), [
-    "Review round 1 · approved",
-    "Merge · not started",
-  ]);
-  assert.equal(
-    ui.get(/^Step Review:/).props.accessibilityLabel,
-    "Step Review: current · 5m",
-  );
+  assert.deepEqual(segments(ui).slice(3, 5), ["Review round 1 · approved", "Merge · not started"]);
+  assert.equal(ui.get(/^Step Review:/).props.accessibilityLabel, "Step Review: current · 5m");
   assert.equal(
     ui.get(/^Step Working:/).props.accessibilityLabel,
     "Step Working: done · Round 2",
@@ -1396,25 +1290,17 @@ test("a cancelled task stops its timeline, shows where it stopped and keeps no p
       { key: "merge", state: "todo" },
       { key: "close", state: "todo" },
     ),
-    cards: [
-      card("worker", 1, { elapsedMs: 40 * MINUTE, outcome: work(false) }),
-    ],
+    cards: [card("worker", 1, { elapsedMs: 40 * MINUTE, outcome: work(false) })],
     commands: [],
     history: [
       {
         sequence: 9,
         content: { at: cancelled },
-        presentation: [
-          { kind: "finished", phase: "cancelled", previousPhase: "working" },
-        ],
+        presentation: [{ kind: "finished", phase: "cancelled", previousPhase: "working" }],
       },
     ],
   });
-  await waitFor(
-    () => ui.text().includes("Cancelled from Working"),
-    5000,
-    "cancellation evidence",
-  );
+  await waitFor(() => ui.text().includes("Cancelled from Working"), 5000, "cancellation evidence");
   assert.deepEqual(panel(ui), [], "a cancelled hold needs no one");
   assert.deepEqual(
     segments(ui).slice(1, 2),
@@ -1468,17 +1354,9 @@ test("a full history page with no milestones still offers the next page", async 
     commands: baseCommands,
     history: sparse,
   });
-  await waitFor(
-    () => Boolean(ui.query("More activity")),
-    5000,
-    "More is offered on a sparse page",
-  );
+  await waitFor(() => Boolean(ui.query("More activity")), 5000, "More is offered on a sparse page");
   ui.press("More activity");
-  await waitFor(
-    () => ui.text().includes("Merged"),
-    5000,
-    "the next page loads",
-  );
+  await waitFor(() => ui.text().includes("Merged"), 5000, "the next page loads");
 });
 
 test("a prerequisite edit saves against the version it opened at and keeps the draft on conflict", async () => {
@@ -1515,10 +1393,7 @@ test("a prerequisite edit saves against the version it opened at and keeps the d
   ui.press("Edit prerequisites");
   ui.type("Prerequisites", "fixture#1\nfixture#3");
   // Another session adds fixture#2, moving the task to version 8.
-  const { detail, next } = engineTask(
-    "prereq",
-    fixture([dependency(1), dependency(2)]),
-  );
+  const { detail, next } = engineTask("prereq", fixture([dependency(1), dependency(2)]));
   responses.set("/tasks/prereq", { ...detail, version: 8 });
   responses.set("/tasks/prereq/next", { ...next, version: 8 });
   await client.invalidateQueries();
@@ -1532,17 +1407,10 @@ test("a prerequisite edit saves against the version it opened at and keeps the d
     body: { error: "The task changed. Reopen to edit." },
   });
   ui.press("Save prerequisites");
-  await waitFor(
-    () => ui.text().includes("The task changed"),
-    5000,
-    "the conflict is shown",
-  );
-  assert.deepEqual(
-    posts.find(({ path }) => path === "/tasks/prereq/commands")?.command,
-    {
-      set_dependencies: { version: 7, depends_on: ["fixture#1", "fixture#3"] },
-    },
-  );
+  await waitFor(() => ui.text().includes("The task changed"), 5000, "the conflict is shown");
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/prereq/commands")?.command, {
+    set_dependencies: { version: 7, depends_on: ["fixture#1", "fixture#3"] },
+  });
   assert.equal(
     ui.get("Prerequisites").props.value,
     "fixture#1\nfixture#3",
@@ -1599,12 +1467,7 @@ test("a retried round with an unrecorded attempt keeps its total unknown and nam
   // The tooltip names the live attempt's model and time, and no earlier attempt's end.
   const { rustTimeline } = await import("../client/task/rust-timeline");
   // The lifecycle as the board's transport parsed it.
-  const parsed = client.getQueryData<RustTaskDetail>([
-    "rust-board",
-    "task",
-    "retry",
-    "detail",
-  ]);
+  const parsed = client.getQueryData<RustTaskDetail>(["rust-board", "task", "retry", "detail"]);
   assert.ok(parsed, "the board read the detail");
   const lifecycle = parsed.lifecycle;
   const working = rustTimeline(lifecycle, {
@@ -1616,13 +1479,10 @@ test("a retried round with an unrecorded attempt keeps its total unknown and nam
     stateSinceMs: null,
     now: Date.now(),
   })[1];
-  const tip = working.segments.find(
+  const tip = required(working, "the working timeline segment").segments.find(
     (segment) => segment.label === "Working round 2 · in progress",
   )!.hint;
-  assert.match(
-    tip,
-    /second-attempt-model · round time not recorded, this attempt [34]m \d+s/,
-  );
+  assert.match(tip, /second-attempt-model · round time not recorded, this attempt [34]m \d+s/);
   assert.doesNotMatch(tip, /first-attempt-model|→/);
 });
 
@@ -1713,26 +1573,15 @@ test("an open prerequisite draft survives a refresh that empties the list, and t
     body: { error: "The task changed. Reopen to edit." },
   });
   ui.press("Save prerequisites");
-  await waitFor(
-    () => ui.text().includes("The task changed"),
-    5000,
-    "the conflict is shown",
-  );
-  assert.deepEqual(
-    posts.find(({ path }) => path === "/tasks/prereq-empty/commands")?.command,
-    {
-      set_dependencies: { version: 7, depends_on: ["fixture#1", "fixture#3"] },
-    },
-  );
+  await waitFor(() => ui.text().includes("The task changed"), 5000, "the conflict is shown");
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/prereq-empty/commands")?.command, {
+    set_dependencies: { version: 7, depends_on: ["fixture#1", "fixture#3"] },
+  });
   assert.equal(
     ui.get("Prerequisites").props.value,
     "fixture#1\nfixture#3",
     "the draft survives the refusal",
   );
   ui.press("Close prerequisites");
-  assert.equal(
-    ui.query("Prerequisites"),
-    undefined,
-    "closing the draft leaves no empty editor",
-  );
+  assert.equal(ui.query("Prerequisites"), undefined, "closing the draft leaves no empty editor");
 });

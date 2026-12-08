@@ -56,10 +56,7 @@ function cacheStateOf(queryClient: QueryClient): BoardCacheState {
   return state;
 }
 
-function mergeAckCounters(
-  retained: RetainedBoard,
-  ack: UnchangedBoard,
-): RetainedBoard {
+function mergeAckCounters(retained: RetainedBoard, ack: UnchangedBoard): RetainedBoard {
   return {
     ...retained,
     connected: ack.connected,
@@ -100,16 +97,14 @@ export function nextBoardState(
       ? mergeAckCounters(retained, response)
       : retained;
   }
-  return options.allowReplacement || response.revision >= retained.revision
-    ? response
-    : retained;
+  return options.allowReplacement || response.revision >= retained.revision ? response : retained;
 }
 
 /**
  * Snapshot the board revision and cache commit epoch before an async RPC read
  * starts so commit time can detect updates that landed while awaiting.
  */
-export function beginBoardRead(queryClient: QueryClient): BoardReadTicket {
+function beginBoardRead(queryClient: QueryClient): BoardReadTicket {
   const cached = queryClient.getQueryData<UiBoard>(BOARD_STATE_KEY);
   const retained = cached && !isUnchangedBoard(cached) ? cached : undefined;
   return {
@@ -122,7 +117,7 @@ export function beginBoardRead(queryClient: QueryClient): BoardReadTicket {
  * Commit a completed RPC board response against the latest cache state rather
  * than the pre-await projection, enforcing revision and ack ordering rules.
  */
-export function commitBoardRead(
+function commitBoardRead(
   queryClient: QueryClient,
   response: UiBoard,
   started: BoardReadTicket,
@@ -138,10 +133,7 @@ export function commitBoardRead(
   } else if (!current) {
     next = response;
   } else if (isUnchangedBoard(response)) {
-    next =
-      isUnchangedBoard(current) && response.revision > current.revision
-        ? response
-        : current;
+    next = isUnchangedBoard(current) && response.revision > current.revision ? response : current;
   } else if (isUnchangedBoard(current)) {
     next = response.revision >= current.revision ? response : current;
   } else {
@@ -194,12 +186,8 @@ export function useBoardState(enabled = true) {
           const nextBoard = guard.committed;
           const strictlyNewer =
             !isUnchangedBoard(nextBoard) &&
-            (isUnchangedBoard(prevBoard) ||
-              nextBoard.revision > prevBoard.revision);
-          return replaceEqualDeep(
-            prevData,
-            strictlyNewer ? nextBoard : prevBoard,
-          );
+            (isUnchangedBoard(prevBoard) || nextBoard.revision > prevBoard.revision);
+          return replaceEqualDeep(prevData, strictlyNewer ? nextBoard : prevBoard);
         }
       }
       return replaceEqualDeep(prevData, nextData);
@@ -210,9 +198,7 @@ export function useBoardState(enabled = true) {
 }
 
 /** The full board projection a surface renders; the bounded ack never reaches a view. */
-export function boardOf(stateQuery: {
-  data?: UiBoard;
-}): RetainedBoard | undefined {
+function boardOf(stateQuery: { data?: UiBoard }): RetainedBoard | undefined {
   const data = stateQuery.data;
   return data && !isUnchangedBoard(data) ? data : undefined;
 }
@@ -222,10 +208,3 @@ export function boardOf(stateQuery: {
  * event or telemetry write never refetches it. A service without per-domain revisions
  * falls back to the board revision; a bounded acknowledgement has neither.
  */
-export function domainRevision(
-  board: UiBoard | undefined,
-  domain: keyof PlanningRevisions,
-): number | undefined {
-  if (!board || isUnchangedBoard(board)) return undefined;
-  return board.planning?.[domain] ?? board.revision;
-}

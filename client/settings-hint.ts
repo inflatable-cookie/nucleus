@@ -24,14 +24,21 @@ export function takeSettingsSection(): SettingsTarget | null {
 }
 
 /** The Settings screen's section: a waiting hint, else `initial`; a later hint moves it. */
-export function useSettingsSection(initial: SettingsSectionId): [SettingsSectionId, (target: SettingsTarget) => void] {
+export function useSettingsSection(
+  initial: SettingsSectionId,
+): [SettingsSectionId, (target: SettingsTarget) => void] {
   const [at, setAt] = useState<SettingsSectionId>(() => takeSettingsSection() ?? initial);
   useEffect(() => {
-    const listener = (next: SettingsTarget) => { pending = null; setAt(next); };
+    const listener = (next: SettingsTarget) => {
+      pending = null;
+      setAt(next);
+    };
     listeners.add(listener);
     const late = takeSettingsSection();
     if (late) setAt(late);
-    return () => { listeners.delete(listener); };
+    return () => {
+      listeners.delete(listener);
+    };
   }, []);
   return [at, setAt];
 }

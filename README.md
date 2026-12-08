@@ -79,7 +79,7 @@ From a checkout:
 
 ```sh
 effigy setup        # install the locked browser and test dependencies
-effigy check        # typecheck, type-aware lint and publication
+effigy check        # typecheck, type-aware lint, formatting, dead code and publication
 effigy qa:docs      # docs checks
 effigy tasks        # task inventory
 effigy test --plan  # the test shape

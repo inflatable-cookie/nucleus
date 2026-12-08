@@ -4,11 +4,7 @@ import type { TaskSummary } from "../shared/schema/task-view";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  projectLastActivity,
-  projectStatus,
-  projectStatusParts,
-} from "../shared/planning-read";
+import { projectLastActivity, projectStatus, projectStatusParts } from "../shared/planning-read";
 
 const repo = { origin: "fixture/app", path: "/fixture/app" };
 const project = projectSchema.parse({
@@ -24,10 +20,7 @@ test("1531 a project row's last activity is its own work however old", () => {
     items: [],
     lastAt: "2026-07-01T00:00:00.000Z",
   };
-  assert.equal(
-    projectLastActivity({ project, activity, tasks: [] }),
-    "2026-07-01T00:00:00.000Z",
-  );
+  assert.equal(projectLastActivity({ project, activity, tasks: [] }), "2026-07-01T00:00:00.000Z");
   // A live task in the project's repository or a plan save newer than that wins; another project's task never counts.
   const tasks = [
     {
@@ -41,10 +34,7 @@ test("1531 a project row's last activity is its own work however old", () => {
       phase: "working",
     },
   ] as Pick<TaskSummary, "repoPath" | "repository" | "updatedAt" | "phase">[];
-  assert.equal(
-    projectLastActivity({ project, activity, tasks }),
-    "2026-09-05T10:00:00.000Z",
-  );
+  assert.equal(projectLastActivity({ project, activity, tasks }), "2026-09-05T10:00:00.000Z");
   assert.equal(
     projectLastActivity({
       project,
@@ -105,10 +95,7 @@ test("1531 a project row's last activity keeps its lanes' own record times but n
     updatedAt: "2026-11-22T00:00:00.000Z",
     lastActivityAt: "2026-11-22T00:00:00.000Z",
   });
-  assert.equal(
-    projectLastActivity({ project, lanes: [theirs], tasks: [] }),
-    null,
-  );
+  assert.equal(projectLastActivity({ project, lanes: [theirs], tasks: [] }), null);
 });
 
 test("1531 a project row counts a task in two lanes once, and adds the queued tasks the board holds back", () => {

@@ -12,10 +12,7 @@ import {
   type Colors,
 } from "./controls";
 import { space, type } from "./design";
-import type {
-  WorkStorageInput,
-  WorkStorageState,
-} from "../shared/schema/work-storage";
+import type { WorkStorageInput, WorkStorageState } from "../shared/schema/work-storage";
 
 /** One class the Storage page edits: its resolved path, its settings key and what lives there. */
 type StorageClass = {
@@ -123,15 +120,11 @@ export function StoragePanel({
     savedAt !== undefined &&
     (workRoot !== (savedAt.overrides.workRoot ?? "") ||
       classesOf(savedAt).some(
-        (item) =>
-          (drafts[item.field] ?? "") !== (savedAt.overrides[item.field] ?? ""),
+        (item) => (drafts[item.field] ?? "") !== (savedAt.overrides[item.field] ?? ""),
       ));
   const invalid = CLASSES.find((item) => failure.includes(item.setting));
   const problem =
-    failure ||
-    (loadError
-      ? `Couldn't load the storage paths: ${errorText(loadError)}`
-      : null);
+    failure || (loadError ? `Couldn't load the storage paths: ${errorText(loadError)}` : null);
   const workLabel = state?.home ? "Worktrees" : "Work root";
   const placementHelp = state?.placement
     ? "Placement sets the defaults for worktrees, scratch and build output. Internal uses the platform defaults. With Barge, each default comes from its storage class. "
@@ -204,13 +197,7 @@ export function StoragePanel({
         >
           Storage
         </Text>
-        <HelpTip
-          c={c}
-          label="Storage"
-          text={help}
-          open={helpOpen}
-          onOpenChange={setHelpOpen}
-        />
+        <HelpTip c={c} label="Storage" text={help} open={helpOpen} onOpenChange={setHelpOpen} />
         <View style={{ flex: 1 }} />
         <Button
           c={c}
@@ -221,15 +208,9 @@ export function StoragePanel({
           onPress={() => void reset()}
         />
       </View>
-      {helpOpen && (
-        <HelpPopover c={c} anchor={anchor} label="Storage" text={help} />
-      )}
-      <Text style={muted(c)}>
-        Changes apply when the Nucleus service next starts.
-      </Text>
-      {!state && loading && (
-        <Text style={muted(c)}>Loading storage paths…</Text>
-      )}
+      {helpOpen && <HelpPopover c={c} anchor={anchor} label="Storage" text={help} />}
+      <Text style={muted(c)}>Changes apply when the Nucleus service next starts.</Text>
+      {!state && loading && <Text style={muted(c)}>Loading storage paths…</Text>}
       {problem && (
         <Text
           accessibilityRole="alert"
@@ -265,8 +246,7 @@ export function StoragePanel({
           {classesOf(state).map((item) => {
             const stored = state.overrides[item.field];
             const fallback = state.defaults?.[item.field];
-            const inForce =
-              fallback !== undefined && state[item.field] !== (stored ?? fallback);
+            const inForce = fallback !== undefined && state[item.field] !== (stored ?? fallback);
             return (
               <Field
                 key={item.field}
@@ -293,16 +273,10 @@ export function StoragePanel({
               c={c}
               text={saving ? "Saving…" : "Save paths"}
               disabled={saving || !dirty}
-              hint={
-                dirty ? "Validate and save these paths" : "No path has changed"
-              }
+              hint={dirty ? "Validate and save these paths" : "No path has changed"}
               onPress={() => void press()}
             />
-            {saved && (
-              <Text style={muted(c)}>
-                Saved. Applies on the next service start.
-              </Text>
-            )}
+            {saved && <Text style={muted(c)}>Saved. Applies on the next service start.</Text>}
           </View>
           {state.placement && (
             <DropdownSelect
@@ -315,7 +289,9 @@ export function StoragePanel({
                 { value: "barge", label: "Barge" },
               ]}
               onChange={(value) =>
-                void persist({ placement: value === "barge" ? "barge" : "internal" }).catch(() => {})
+                void persist({ placement: value === "barge" ? "barge" : "internal" }).catch(
+                  () => {},
+                )
               }
             />
           )}
@@ -331,21 +307,32 @@ export function StoragePanel({
                 .join(" · ")}
             </Text>
           )}
-          {([
-            ["Database backups", state.backups, "24 six-hourly · 14 daily · 8 weekly"],
-            ["Configuration backups", state.configBackups, state.retention
-              ? `keeps the newest ${state.retention.keepNewest}${state.retention.maxAgeDays === null ? "" : `, up to ${state.retention.maxAgeDays} days old`}`
-              : null],
-          ] as const).map(([label, copies, policy]) => copies && (
-            <Text key={label} style={muted(c)} accessibilityLabel={label}>
-              {[
-                `${label}: ${copies.verified} verified`,
-                copies.newestAt && `newest ${copies.newestAt}`,
-                copies.issues ? `${copies.issues} could not be verified` : null,
-                policy,
-              ].filter(Boolean).join(" · ")}
-            </Text>
-          ))}
+          {(
+            [
+              ["Database backups", state.backups, "24 six-hourly · 14 daily · 8 weekly"],
+              [
+                "Configuration backups",
+                state.configBackups,
+                state.retention
+                  ? `keeps the newest ${state.retention.keepNewest}${state.retention.maxAgeDays === null ? "" : `, up to ${state.retention.maxAgeDays} days old`}`
+                  : null,
+              ],
+            ] as const
+          ).map(
+            ([label, copies, policy]) =>
+              copies && (
+                <Text key={label} style={muted(c)} accessibilityLabel={label}>
+                  {[
+                    `${label}: ${copies.verified} verified`,
+                    copies.newestAt && `newest ${copies.newestAt}`,
+                    copies.issues ? `${copies.issues} could not be verified` : null,
+                    policy,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </Text>
+              ),
+          )}
         </>
       )}
     </ScrollView>

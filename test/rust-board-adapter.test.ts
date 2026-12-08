@@ -1,26 +1,109 @@
 import { uiSnapshot as contract_uiSnapshot } from "../shared/rpc/state";
-import { workStorage as contract_workStorage, saveWorkStorage as contract_saveWorkStorage } from "../shared/rpc/work-storage";
+import {
+  workStorage as contract_workStorage,
+  saveWorkStorage as contract_saveWorkStorage,
+} from "../shared/rpc/work-storage";
 import { projectSettings as contract_projectSettings } from "../shared/rpc/project-settings";
-import { configureUsage as contract_configureUsage, queueControl as contract_queueControl, stopThreads as contract_stopThreads, configureProfile as contract_configureProfile, capacityState as contract_capacityState, configureCapacity as contract_configureCapacity, configureProjectDispatchLimit as contract_configureProjectDispatchLimit, refreshCatalog as contract_refreshCatalog, createNucleusProfile as contract_createNucleusProfile, updateNucleusProfile as contract_updateNucleusProfile, listNucleusProfiles as contract_listNucleusProfiles, readProfileVocabulary as contract_readProfileVocabulary, readProfileCompatibility as contract_readProfileCompatibility, availabilityControl as contract_availabilityControl, configurePool as contract_configurePool, removeNucleusProfile as contract_removeNucleusProfile } from "../shared/rpc/settings";
-import { plans as contract_plans, planGet as contract_planGet, planSet as contract_planSet } from "../shared/rpc/plans";
-import { projects as contract_projects, projectSetPlanner as contract_projectSetPlanner, projectUpsert as contract_projectUpsert, repositorySet as contract_repositorySet, projectGet as contract_projectGet, repositories as contract_repositories } from "../shared/rpc/projects";
+import {
+  configureUsage as contract_configureUsage,
+  queueControl as contract_queueControl,
+  stopThreads as contract_stopThreads,
+  configureProfile as contract_configureProfile,
+  capacityState as contract_capacityState,
+  configureCapacity as contract_configureCapacity,
+  configureProjectDispatchLimit as contract_configureProjectDispatchLimit,
+  refreshCatalog as contract_refreshCatalog,
+  createNucleusProfile as contract_createNucleusProfile,
+  updateNucleusProfile as contract_updateNucleusProfile,
+  listNucleusProfiles as contract_listNucleusProfiles,
+  readProfileVocabulary as contract_readProfileVocabulary,
+  readProfileCompatibility as contract_readProfileCompatibility,
+  availabilityControl as contract_availabilityControl,
+  configurePool as contract_configurePool,
+  removeNucleusProfile as contract_removeNucleusProfile,
+} from "../shared/rpc/settings";
+import {
+  plans as contract_plans,
+  planGet as contract_planGet,
+  planSet as contract_planSet,
+} from "../shared/rpc/plans";
+import {
+  projects as contract_projects,
+  projectSetPlanner as contract_projectSetPlanner,
+  projectUpsert as contract_projectUpsert,
+  repositorySet as contract_repositorySet,
+  projectGet as contract_projectGet,
+  repositories as contract_repositories,
+} from "../shared/rpc/projects";
 import { leadBoard as contract_leadBoard } from "../shared/rpc/leads";
-import { decisionList as contract_decisionList, decisionGet as contract_decisionGet, decisionAnswer as contract_decisionAnswer } from "../shared/rpc/decisions";
-import { laneDocumentEdit as contract_laneDocumentEdit, laneDocumentGet as contract_laneDocumentGet, laneStatus as contract_laneStatus } from "../shared/rpc/lanes";
-import { DEFAULT_HOST_CALL_LIMIT as contract_DEFAULT_HOST_CALL_LIMIT, MAX_GLOBAL_SLOTS as contract_MAX_GLOBAL_SLOTS, MAX_HOST_CALL_LIMIT as contract_MAX_HOST_CALL_LIMIT, capacityAuthorityValuesSchema as contract_capacityAuthorityValuesSchema, capacityBounds as contract_capacityBounds, capacitySchema as contract_capacitySchema, capacityStateFields as contract_capacityStateFields } from "../shared/schema/settings/capacity";
+import {
+  decisionList as contract_decisionList,
+  decisionGet as contract_decisionGet,
+  decisionAnswer as contract_decisionAnswer,
+} from "../shared/rpc/decisions";
+import {
+  laneDocumentEdit as contract_laneDocumentEdit,
+  laneDocumentGet as contract_laneDocumentGet,
+  laneStatus as contract_laneStatus,
+} from "../shared/rpc/lanes";
+import {
+  DEFAULT_HOST_CALL_LIMIT as contract_DEFAULT_HOST_CALL_LIMIT,
+  MAX_GLOBAL_SLOTS as contract_MAX_GLOBAL_SLOTS,
+  MAX_HOST_CALL_LIMIT as contract_MAX_HOST_CALL_LIMIT,
+  capacityAuthorityValuesSchema as contract_capacityAuthorityValuesSchema,
+  capacityBounds as contract_capacityBounds,
+  capacitySchema as contract_capacitySchema,
+  capacityStateFields as contract_capacityStateFields,
+} from "../shared/schema/settings/capacity";
 import type { CapacityAuthorityValues as contract_CapacityAuthorityValues } from "../shared/schema/settings/capacity";
-import { hostList as contract_hostList, hostRemove as contract_hostRemove } from "../shared/rpc/hosts";
-import { projectManagementPreview as contract_projectManagementPreview, projectManage as contract_projectManage, projectMergeCheck as contract_projectMergeCheck, projectMerge as contract_projectMerge } from "../shared/rpc/project-management";
-import { planEntriesSchema as contract_planEntriesSchema, planEntrySchema as contract_planEntrySchema, planningPlanSnapshotSchema as contract_planningPlanSnapshotSchema } from "../shared/schema/plans";
+import {
+  hostList as contract_hostList,
+  hostRemove as contract_hostRemove,
+} from "../shared/rpc/hosts";
+import {
+  projectManagementPreview as contract_projectManagementPreview,
+  projectManage as contract_projectManage,
+  projectMergeCheck as contract_projectMergeCheck,
+  projectMerge as contract_projectMerge,
+} from "../shared/rpc/project-management";
+import {
+  planEntriesSchema as contract_planEntriesSchema,
+  planEntrySchema as contract_planEntrySchema,
+  planningPlanSnapshotSchema as contract_planningPlanSnapshotSchema,
+} from "../shared/schema/plans";
 import type { PlanningPlanSnapshot as contract_PlanningPlanSnapshot } from "../shared/schema/plans";
-import { clipDecisionQuestion as contract_clipDecisionQuestion, DECISION_QUESTION_CLIP_MARKER as contract_DECISION_QUESTION_CLIP_MARKER, decisionViewSchema as contract_decisionViewSchema } from "../shared/schema/decisions";
-import { itemGet as contract_itemGet, itemAssess as contract_itemAssess, itemDrop as contract_itemDrop, itemReopen as contract_itemReopen, itemEdit as contract_itemEdit, itemClosed as contract_itemClosed, itemPark as contract_itemPark } from "../shared/rpc/items";
-import { blockingHoldKind as contract_blockingHoldKind, holdsOf as contract_holdsOf, syncHoldProjection as contract_syncHoldProjection } from "../shared/holds";
-import { HOST_KIND_LABELS as contract_HOST_KIND_LABELS, hostKindOf as contract_hostKindOf } from "../shared/host-kind";
+import {
+  clipDecisionQuestion as contract_clipDecisionQuestion,
+  DECISION_QUESTION_CLIP_MARKER as contract_DECISION_QUESTION_CLIP_MARKER,
+  decisionViewSchema as contract_decisionViewSchema,
+} from "../shared/schema/decisions";
+import {
+  itemGet as contract_itemGet,
+  itemAssess as contract_itemAssess,
+  itemDrop as contract_itemDrop,
+  itemReopen as contract_itemReopen,
+  itemEdit as contract_itemEdit,
+  itemClosed as contract_itemClosed,
+  itemPark as contract_itemPark,
+} from "../shared/rpc/items";
+import {
+  blockingHoldKind as contract_blockingHoldKind,
+  holdsOf as contract_holdsOf,
+  syncHoldProjection as contract_syncHoldProjection,
+} from "../shared/holds";
+import {
+  HOST_KIND_LABELS as contract_HOST_KIND_LABELS,
+  hostKindOf as contract_hostKindOf,
+} from "../shared/host-kind";
 import { BACKUP_STALE_AFTER_MS as contract_BACKUP_STALE_AFTER_MS } from "../shared/schema/backup";
 import { hostRunRecordSchema as contract_hostRunRecordSchema } from "../shared/schema/host-runs";
 import { laneViewSchema as contract_laneViewSchema } from "../shared/schema/lanes";
-import { LEAD_PREVIEW_MAX as contract_LEAD_PREVIEW_MAX, RESERVED_LEAD_TAGS as contract_RESERVED_LEAD_TAGS, boardLeadSchema as contract_boardLeadSchema, leadActionsSchema as contract_leadActionsSchema } from "../shared/schema/leads";
+import {
+  LEAD_PREVIEW_MAX as contract_LEAD_PREVIEW_MAX,
+  RESERVED_LEAD_TAGS as contract_RESERVED_LEAD_TAGS,
+  boardLeadSchema as contract_boardLeadSchema,
+  leadActionsSchema as contract_leadActionsSchema,
+} from "../shared/schema/leads";
 import { milestoneSchema as contract_milestoneSchema } from "../shared/schema/milestones";
 import { projectSchema as contract_projectSchema } from "../shared/schema/projects";
 import { authorDeclarationSchema as contract_authorDeclarationSchema } from "../shared/schema/review/acceptance";
@@ -28,15 +111,37 @@ import { completionSchema as contract_completionSchema } from "../shared/schema/
 import { reviewEntryInputSchema as contract_reviewEntryInputSchema } from "../shared/schema/review/entry";
 import { retiredSubmissionRefusals as contract_retiredSubmissionRefusals } from "../shared/schema/review/retired-submission";
 import { submissionSchema as contract_submissionSchema } from "../shared/schema/review/submission";
-import { DEFAULT_PROFILE_WEIGHT as contract_DEFAULT_PROFILE_WEIGHT, capabilityLevelSchema as contract_capabilityLevelSchema, profileCapabilityLevels as contract_profileCapabilityLevels, profileWeightLevels as contract_profileWeightLevels, profileWeightSchema as contract_profileWeightSchema, usageLevels as contract_usageLevels } from "../shared/schema/settings/capability";
+import {
+  DEFAULT_PROFILE_WEIGHT as contract_DEFAULT_PROFILE_WEIGHT,
+  capabilityLevelSchema as contract_capabilityLevelSchema,
+  profileCapabilityLevels as contract_profileCapabilityLevels,
+  profileWeightLevels as contract_profileWeightLevels,
+  profileWeightSchema as contract_profileWeightSchema,
+  usageLevels as contract_usageLevels,
+} from "../shared/schema/settings/capability";
 import { poolRecordFromLegacy as contract_poolRecordFromLegacy } from "../shared/schema/settings/legacy";
-import { poolSchema as contract_poolSchema, profileSchema as contract_profileSchema } from "../shared/schema/settings/pool";
-import { availabilitySchema as contract_availabilitySchema, eventSchema as contract_eventSchema } from "../shared/schema/state";
+import {
+  poolSchema as contract_poolSchema,
+  profileSchema as contract_profileSchema,
+} from "../shared/schema/settings/pool";
+import {
+  availabilitySchema as contract_availabilitySchema,
+  eventSchema as contract_eventSchema,
+} from "../shared/schema/state";
 import { legacyHoldProjectionFields as contract_legacyHoldProjectionFields } from "../shared/schema/task-holds";
-import { taskNextSchema as contract_taskNextSchema, taskNextVerbSchema as contract_taskNextVerbSchema } from "../shared/schema/task-next";
+import {
+  taskNextSchema as contract_taskNextSchema,
+  taskNextVerbSchema as contract_taskNextVerbSchema,
+} from "../shared/schema/task-next";
 import { taskSummarySchema as contract_taskSummarySchema } from "../shared/schema/task-view";
 import { taskSchema as contract_taskSchema } from "../shared/schema/tasks";
-import { isUnchangedBoard as contract_isUnchangedBoard, summarizeTask as contract_summarizeTask, taskDetailView as contract_taskDetailView, taskNumberLabel as contract_taskNumberLabel, visibleTaskSummaries as contract_visibleTaskSummaries } from "../shared/task-view";
+import {
+  isUnchangedBoard as contract_isUnchangedBoard,
+  summarizeTask as contract_summarizeTask,
+  taskDetailView as contract_taskDetailView,
+  taskNumberLabel as contract_taskNumberLabel,
+  visibleTaskSummaries as contract_visibleTaskSummaries,
+} from "../shared/task-view";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -49,10 +154,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import {
-  createRustBoardTransport,
-  createRustInvalidator,
-} from "../client/web/rust-board";
+import { createRustBoardTransport, createRustInvalidator } from "../client/web/rust-board";
 import { rustTaskCard } from "./support/rust-task-card";
 import { useNativeStubs, mount } from "./support/render";
 import { waitFor, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
@@ -66,7 +168,11 @@ import {
 } from "../client/web/rust-adapter";
 import { readProjectScope, writeProjectScope } from "../shared/project-scope";
 import { listenForPlanningIssues, listenForPlanningProgress } from "../client/web/rust-planning";
-import { rustPlanningProjects, rustProfileUsage, rustProjectArchive } from "../client/rust-contracts";
+import {
+  rustPlanningProjects,
+  rustProfileUsage,
+  rustProjectArchive,
+} from "../client/rust-contracts";
 import { defineRpc } from "../shared/rpc";
 import { profileUsage } from "../client/settings-profile-helpers";
 import { nightlyProviders } from "./support/pool-shapes";
@@ -203,14 +309,17 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     revision: String(revisions[domain] ?? 1),
     configured: true,
   });
-  let archives: Record<string, {
-    project: string;
-    action: "archive";
-    actor: string;
-    actorLabel?: string;
-    reason: string;
-    atMs: number;
-  }> = {};
+  let archives: Record<
+    string,
+    {
+      project: string;
+      action: "archive";
+      actor: string;
+      actorLabel?: string;
+      reason: string;
+      atMs: number;
+    }
+  > = {};
   const views: Record<string, () => unknown> = {
     dispatch: () => snap(dispatch, "dispatch"),
     profiles: () => {
@@ -270,6 +379,11 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace("/api/engine", "");
     assert.equal(new Headers(init?.headers).get("x-nucleus-board"), "1");
+    const readView = (name: string) => {
+      const read = views[name];
+      if (read === undefined) throw new Error(`no fixture view named ${name}`);
+      return json(read());
+    };
     const json = (body: unknown) =>
       new Response(JSON.stringify(body), {
         status: 200,
@@ -287,7 +401,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       });
       projects.projects.Orbit_Main.plannerClaim = undefined;
       revisions.projects = (revisions.projects ?? 1) + 1;
-      return json(views.projects());
+      return readView("projects");
     }
     if (path === "/settings/projects/Orbit_Main/removal") {
       const project = projects.projects.Orbit_Main;
@@ -329,20 +443,17 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
         hostProject?: string;
         hostProjectTitle?: string;
       };
-      const all: Record<string, { repositories: FixtureRepository[] }> =
-        projects.projects;
+      const all: Record<string, { repositories: FixtureRepository[] }> = projects.projects;
       const from = Object.values(all).find((project) =>
         project.repositories.some((repo) => repo.origin === body.origin),
       )!;
-      const repo = from.repositories.find(
-        (candidate) => candidate.origin === body.origin,
-      )!;
-      from.repositories = from.repositories.filter(
-        (candidate) => candidate !== repo,
-      );
-      all[body.toProject].repositories.push(repo);
+      const repo = from.repositories.find((candidate) => candidate.origin === body.origin)!;
+      from.repositories = from.repositories.filter((candidate) => candidate !== repo);
+      const destination = all[body.toProject];
+      assert.ok(destination);
+      destination.repositories.push(repo);
       revisions.projects = (revisions.projects ?? 1) + 1;
-      return json(views.projects());
+      return readView("projects");
     }
     const domain = /^\/settings\/(\w+)$/.exec(path)?.[1];
     if (domain && init?.method === "PUT") {
@@ -351,10 +462,9 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
         value: never;
       };
       if (Number(body.revision) !== revisions[domain]) {
-        return new Response(
-          JSON.stringify({ error: { message: "Revision changed" } }),
-          { status: 409 },
-        );
+        return new Response(JSON.stringify({ error: { message: "Revision changed" } }), {
+          status: 409,
+        });
       }
       writes.push({ domain, body });
       if (domain === "projects") projects = body.value;
@@ -363,16 +473,14 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       if (domain === "projects") projects = body.value;
       revisions[domain] = (revisions[domain] ?? 1) + 1;
     }
-    if (domain) return json(views[domain]());
+    if (domain) return readView(domain);
     const [, project, collection] =
-      /^\/planning\/([^/]+)\/(plan|items|decisions|milestones)$/.exec(
-        path.split("?")[0],
-      ) ?? [];
+      /^\/planning\/([^/]+)\/(plan|items|decisions|milestones)$/.exec(path.split("?")[0] ?? "") ??
+      [];
     if (
       project &&
       (denied.has(project) ||
-        (session.planningProjects !== null &&
-          !session.planningProjects.includes(project)))
+        (session.planningProjects !== null && !session.planningProjects.includes(project)))
     ) {
       return Response.json(
         { error: "controller is not authorized for this project" },
@@ -386,10 +494,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       const input = JSON.parse(String(init?.body));
       if (init?.method === "PUT" && !laneAction) {
         if (input.version !== lane.version) {
-          return Response.json(
-            { error: "Lane version changed" },
-            { status: 409 },
-          );
+          return Response.json({ error: "Lane version changed" }, { status: 409 });
         }
         lane.version++;
         lane.document = input.document;
@@ -401,10 +506,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
           !["open", "done", "dropped"].includes(input.status) ||
           (input.status !== "open" && !input.note?.trim())
         ) {
-          return Response.json(
-            { error: "Invalid lane disposition" },
-            { status: 400 },
-          );
+          return Response.json({ error: "Invalid lane disposition" }, { status: 400 });
         }
         lane.status = input.status;
         lane.note = input.note;
@@ -469,8 +571,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
           id: `d-${project}`,
           projectId: project,
           author: "planner",
-          question:
-            questions.get(project ?? "") ?? "Which path should we take?",
+          question: questions.get(project ?? "") ?? "Which path should we take?",
           createdAtMs: 1_790_000_000_000,
           options: [
             { id: "first", label: "First" },
@@ -488,15 +589,16 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     fetcher,
     writes,
     reads,
-    setDispatch: (next: Partial<typeof dispatch>) => { dispatch = { ...dispatch, ...next }; },
+    setDispatch: (next: Partial<typeof dispatch>) => {
+      dispatch = { ...dispatch, ...next };
+    },
     denied,
     questions,
     dispositions,
     loseNextRemovalReply: () => {
       loseRemovalReply = true;
     },
-    planningReads: () =>
-      reads.filter((path) => path.startsWith("GET /planning/")),
+    planningReads: () => reads.filter((path) => path.startsWith("GET /planning/")),
     setSession: (next: RustBrowserSession) => {
       session = next;
     },
@@ -541,15 +643,31 @@ test("Limits refreshes the wire dispatch at expiry and cancels obsolete deadline
   let refreshes = 0;
   const h = React.createElement;
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const render = () => h(QueryClientProvider, { client, children: h(PluginRpcProvider, {
-    invoke: async () => ({}), children: h(DispatchLimits, {
-      c: new Proxy({}, { get: () => "#123" }) as never,
-      state: board, busy: false, authority: undefined, authorityError: null,
-      retryAuthority: () => {},
-      refreshBoard: async () => { refreshes++; board = await read(); ui.update(render()); },
-      saveUsage: async () => { throw new Error("refused"); }, saveCapacity: async () => {}, saveProjectLimit: async () => {},
-    }),
-  }) });
+  const render = () =>
+    h(QueryClientProvider, {
+      client,
+      children: h(PluginRpcProvider, {
+        invoke: async () => ({}),
+        children: h(DispatchLimits, {
+          c: new Proxy({}, { get: () => "#123" }) as never,
+          state: board,
+          busy: false,
+          authority: undefined,
+          authorityError: null,
+          retryAuthority: () => {},
+          refreshBoard: async () => {
+            refreshes++;
+            board = await read();
+            ui.update(render());
+          },
+          saveUsage: async () => {
+            throw new Error("refused");
+          },
+          saveCapacity: async () => {},
+          saveProjectLimit: async () => {},
+        }),
+      }),
+    });
   const ui = mount(render());
   try {
     ui.press("Usage Maximum");
@@ -560,14 +678,21 @@ test("Limits refreshes the wire dispatch at expiry and cancels obsolete deadline
     t.mock.timers.tick(1);
     for (let i = 0; i < 50; i++) await Promise.resolve();
     assert.equal(refreshes, 1);
-    assert.deepEqual(board.usage, { level: "normal", setLevel: "high", until: new Date(now + 1000).toISOString(), expired: true });
+    assert.deepEqual(board.usage, {
+      level: "normal",
+      setLevel: "high",
+      until: new Date(now + 1000).toISOString(),
+      expired: true,
+    });
     assert.match(ui.text(), /Normal in force/);
     assert.ok(ui.query("Usage level slider, Maximum"), "the failed draft survives the refresh");
     assert.equal(fake.reads.filter((path) => path === "GET /settings/storage").length, 0);
     fake.setDispatch({ usage: "maximum", usageUntilMs: now + 3000 });
-    board = await read(); ui.update(render());
+    board = await read();
+    ui.update(render());
     fake.setDispatch({ usage: "high", usageUntilMs: now + 5000 });
-    board = await read(); ui.update(render());
+    board = await read();
+    ui.update(render());
     t.mock.timers.tick(2000);
     assert.equal(refreshes, 1, "the replaced deadline was cancelled");
     ui.update(h(React.Fragment));
@@ -602,19 +727,33 @@ test("an open usage picker retains its draft across expiry and resolves on Done 
     let finishSave: (() => void) | undefined;
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const h = React.createElement;
-    const render = () => h(QueryClientProvider, { client, children: h(PluginRpcProvider, {
-      invoke: async () => ({}), children: h(DispatchLimits, {
-        c: new Proxy({}, { get: () => "#123" }) as never,
-        state: board, busy: false, authority: undefined, authorityError: null,
-        retryAuthority: () => {},
-        refreshBoard: async () => { board = await read(); ui.update(render()); },
-        saveUsage: async (level, until) => {
-          saves.push({ level, until });
-          await new Promise<void>((resolve) => { finishSave = resolve; });
-        },
-        saveCapacity: async () => {}, saveProjectLimit: async () => {},
-      }),
-    }) });
+    const render = () =>
+      h(QueryClientProvider, {
+        client,
+        children: h(PluginRpcProvider, {
+          invoke: async () => ({}),
+          children: h(DispatchLimits, {
+            c: new Proxy({}, { get: () => "#123" }) as never,
+            state: board,
+            busy: false,
+            authority: undefined,
+            authorityError: null,
+            retryAuthority: () => {},
+            refreshBoard: async () => {
+              board = await read();
+              ui.update(render());
+            },
+            saveUsage: async (level, until) => {
+              saves.push({ level, until });
+              await new Promise<void>((resolve) => {
+                finishSave = resolve;
+              });
+            },
+            saveCapacity: async () => {},
+            saveProjectLimit: async () => {},
+          }),
+        }),
+      });
     const ui = mount(render());
     try {
       if (action === "Saving") {
@@ -625,7 +764,10 @@ test("an open usage picker retains its draft across expiry and resolves on Done 
         assert.ok(ui.query("Usage level slider, Maximum"), "the in-flight edit remains visible");
         finishSave?.();
         for (let i = 0; i < 10; i++) await Promise.resolve();
-        assert.ok(ui.query("Usage level slider, Normal"), "the new projection applies after an in-flight save settles");
+        assert.ok(
+          ui.query("Usage level slider, Normal"),
+          "the new projection applies after an in-flight save settles",
+        );
       } else {
         ui.press(/^Return to Normal: until /);
         ui.press("In 3 days");
@@ -647,11 +789,16 @@ test("an open usage picker retains its draft across expiry and resolves on Done 
           assert.ok(ui.query("Usage level slider, Normal"));
         } else {
           assert.equal(saves.length, 1);
-          assert.equal(saves[0].level, "high");
-          assert.equal(saves[0].until, selected.toISOString());
+          const saved = saves[0];
+          assert.ok(saved);
+          assert.equal(saved.level, "high");
+          assert.equal(saved.until, selected.toISOString());
           finishSave?.();
           for (let i = 0; i < 10; i++) await Promise.resolve();
-          assert.ok(ui.query("Usage level slider, Normal"), "deferred projection applies after the save settles");
+          assert.ok(
+            ui.query("Usage level slider, Normal"),
+            "deferred projection applies after the save settles",
+          );
         }
       }
     } finally {
@@ -677,8 +824,10 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
       ["lantern", "Lantern"],
     ],
   );
+  const [firstProject] = board.projects;
+  assert.ok(firstProject);
   assert.deepEqual(
-    board.projects[0].repositories.map((repo) => repo.origin),
+    firstProject.repositories.map((repo) => repo.origin),
     ["example/orbit", "example/orbit-docs"],
   );
   assert.deepEqual(board.projectLimitOverrides, {
@@ -689,9 +838,23 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
     board.pool.map((entry) => [entry.profileId, entry.group]),
     [["w", "team"]],
   );
-  assert.deepEqual(fake.reads, ["GET /settings/profiles", "GET /settings/dispatch", "GET /settings/projects", "GET /settings/hosts", "GET /session"], "the board never reads Storage");
+  assert.deepEqual(
+    fake.reads,
+    [
+      "GET /settings/profiles",
+      "GET /settings/dispatch",
+      "GET /settings/projects",
+      "GET /settings/hosts",
+      "GET /session",
+    ],
+    "the board never reads Storage",
+  );
   const storage = await adapter.rpc(contract_workStorage, {});
-  assert.deepEqual(fake.reads.slice(5), ["GET /settings/storage"], "the Storage screen reads its inventory");
+  assert.deepEqual(
+    fake.reads.slice(5),
+    ["GET /settings/storage"],
+    "the Storage screen reads its inventory",
+  );
   assert.deepEqual(storage.backups, {
     newestAt: "2026-11-24T08:00:00Z",
     verified: 1,
@@ -747,9 +910,13 @@ test("board and Planning reads finish without Storage, even when its inventory i
     if (!String(url).endsWith("/settings/storage")) return fake.fetcher(url, init);
     storageRequests++;
     if (storageMode === "down") {
-      return new Response(JSON.stringify({ error: { message: "backup scan failed" } }), { status: 503 });
+      return new Response(JSON.stringify({ error: { message: "backup scan failed" } }), {
+        status: 503,
+      });
     }
-    await new Promise<void>((resolve) => { releaseSlowStorage = resolve; });
+    await new Promise<void>((resolve) => {
+      releaseSlowStorage = resolve;
+    });
     return fake.fetcher(url, init);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
@@ -757,7 +924,9 @@ test("board and Planning reads finish without Storage, even when its inventory i
   const finishes = async <T>(read: Promise<T>) => {
     const outcome = await Promise.race([
       read,
-      new Promise<typeof waitedForStorage>((resolve) => setTimeout(() => resolve(waitedForStorage), 2000)),
+      new Promise<typeof waitedForStorage>((resolve) =>
+        setTimeout(() => resolve(waitedForStorage), 2000),
+      ),
     ]);
     assert.notEqual(outcome, waitedForStorage, "the read waited for Storage");
     return outcome as T;
@@ -775,7 +944,10 @@ test("board and Planning reads finish without Storage, even when its inventory i
     assert.ok(!fake.reads.includes("GET /settings/storage"));
 
     storageMode = "down";
-    await assert.rejects(adapter.rpc(contract_workStorage, {}), "the Storage screen reports its own failure");
+    await assert.rejects(
+      adapter.rpc(contract_workStorage, {}),
+      "the Storage screen reports its own failure",
+    );
     assert.equal(storageRequests, 1, "the Storage screen is the only reader");
   } finally {
     releaseSlowStorage?.();
@@ -783,7 +955,14 @@ test("board and Planning reads finish without Storage, even when its inventory i
 });
 
 test("Planning discovers and edits through Projects while other settings fail or stall", async () => {
-  const lane: RustLane = { key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "Before", status: "open" };
+  const lane: RustLane = {
+    key: "delivery",
+    version: 1,
+    title: "Delivery",
+    aim: "Ship",
+    document: "Before",
+    status: "open",
+  };
   const fake = engine({ Orbit_Main: lane });
   fake.setSession({ id: "scoped", canEditSettings: false, planningProjects: ["Orbit_Main"] });
   const blocked: string[] = [];
@@ -797,32 +976,53 @@ test("Planning discovers and edits through Projects while other settings fail or
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
   const projects = await adapter.rpc(contract_projects, {});
-  assert.deepEqual(projects.map(p => p.name), ["Orbit"]);
+  assert.deepEqual(
+    projects.map((p) => p.name),
+    ["Orbit"],
+  );
   const plans = await adapter.rpc(contract_plans, {});
-  assert.deepEqual(plans.map(p => p.project), [projectKey("Orbit_Main")]);
+  assert.deepEqual(
+    plans.map((p) => p.project),
+    [projectKey("Orbit_Main")],
+  );
   assert.equal((await adapter.rpc(contract_leadBoard, {})).cards[0]?.title, "An idea");
   assert.equal((await adapter.rpc(contract_decisionList, { status: "open" })).length, 1);
-  await adapter.rpc(contract_laneDocumentEdit, { project: projectKey("Orbit_Main"), key: "delivery", version: 1, text: "After", author: "fixture" });
+  await adapter.rpc(contract_laneDocumentEdit, {
+    project: projectKey("Orbit_Main"),
+    key: "delivery",
+    version: 1,
+    text: "After",
+    author: "fixture",
+  });
   assert.equal(lane.document, "After");
   assert.equal(blocked.length, 0);
   assert.ok(fake.reads.includes("PUT /planning/Orbit_Main/lanes/delivery"));
-  assert.ok(!fake.reads.some(path => path.includes("/planning/lantern/")));
+  assert.ok(!fake.reads.some((path) => path.includes("/planning/lantern/")));
   await assert.rejects(adapter.rpc(contract_uiSnapshot, {}));
-  assert.ok(blocked.some(path => path.endsWith("/settings/profiles")));
+  assert.ok(blocked.some((path) => path.endsWith("/settings/profiles")));
 });
 
 test("a stalled board snapshot cannot hold Planning reads and writes", async () => {
-  const lane: RustLane = { key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "Before", status: "open" };
+  const lane: RustLane = {
+    key: "delivery",
+    version: 1,
+    title: "Delivery",
+    aim: "Ship",
+    document: "Before",
+    status: "open",
+  };
   const fake = engine({ Orbit_Main: lane });
   const pending: Array<() => void> = [];
   const requests: string[] = [];
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    const path = String(url);
-    requests.push(`${init?.method ?? "GET"} ${path}`);
-    if (/\/settings\/(profiles|dispatch|hosts|storage)$/.test(path))
-      await new Promise<void>(resolve => pending.push(resolve));
-    return fake.fetcher(url, init);
-  }));
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      const path = String(url);
+      requests.push(`${init?.method ?? "GET"} ${path}`);
+      if (/\/settings\/(profiles|dispatch|hosts|storage)$/.test(path))
+        await new Promise<void>((resolve) => pending.push(resolve));
+      return fake.fetcher(url, init);
+    }),
+  );
   const snapshot = adapter.rpc(contract_uiSnapshot, {});
   try {
     await waitFor(() => pending.length === 3, 2000, "stalled Settings requests");
@@ -830,67 +1030,103 @@ test("a stalled board snapshot cannot hold Planning reads and writes", async () 
     const outcome = await Promise.race([
       (async () => {
         await adapter.rpc(contract_plans, {});
-        await adapter.rpc(contract_laneDocumentEdit, { project: projectKey("Orbit_Main"), key: "delivery", version: 1, text: "After", author: "fixture" });
+        await adapter.rpc(contract_laneDocumentEdit, {
+          project: projectKey("Orbit_Main"),
+          key: "delivery",
+          version: 1,
+          text: "After",
+          author: "fixture",
+        });
         return "complete";
       })(),
-      new Promise<string>(resolve => setTimeout(() => resolve("stalled"), 2000)),
+      new Promise<string>((resolve) => setTimeout(() => resolve("stalled"), 2000)),
     ]);
     assert.equal(outcome, "complete");
     assert.equal(lane.document, "After");
-    assert.ok(!requests.slice(before).some(path => /\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)));
+    assert.ok(
+      !requests
+        .slice(before)
+        .some((path) => /\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)),
+    );
   } finally {
-    pending.forEach(release => release());
+    pending.forEach((release) => release());
     await snapshot;
   }
 });
 
-for (const mode of ["failed", "stalled"] as const) test(`Planning selector renames and archives with Settings ${mode}`, async (t) => {
-  const fake = engine();
-  const blocked: string[] = [];
-  const releases: Array<() => void> = [];
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    const path = String(url);
-    if (/\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
-      blocked.push(path);
-      if (mode === "stalled") await new Promise<void>(resolve => releases.push(resolve));
-      return new Response("unavailable", { status: 503 });
-    }
-    return fake.fetcher(url, init);
-  }));
-  useNativeStubs();
-  const { MainSurface } = await import("../client/queue");
-  const { bindBoardShell } = await import("../client/shell");
-  const web = await import("../client/web/shell");
-  bindBoardShell({ ...web, Icon: () => null });
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const h = React.createElement;
-  const boardTransport = createRustBoardTransport(async () => Response.json([]));
-  const ui = mount(h(QueryClientProvider, { client, children: h(web.WebContext.Provider, {
-    value: { transport: adapter, settings: false }, children: h(MainSurface, {
-      theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
-      layout: { compact: false }, rustBoard: () => {}, boardTransport,
-    }),
-  }) }));
-  t.after(() => { releases.forEach(release => release()); ui.update(h(React.Fragment)); client.clear(); useNativeStubs(); });
-  await waitFor(() => blocked.length === 3, 4000, "failed initial board snapshot");
-  ui.press(/^Planning/);
-  await waitFor(() => Boolean(ui.query("Project row Orbit")), 4000, "Planning projects");
-  const before = blocked.length;
-  ui.press("Projects, All projects");
-  ui.press("Project actions for Orbit");
-  assert.ok(ui.query("Archive Orbit"));
-  assert.ok(ui.query("Remove Orbit from Nucleus"));
-  ui.press("Rename Orbit");
-  ui.type("Name for Orbit", "Orbit renamed");
-  ui.press("Save name for Orbit");
-  await waitFor(() => Boolean(ui.query("Project actions for Orbit renamed")), 4000, "renamed project");
-  ui.press("Project actions for Orbit renamed");
-  ui.press("Archive Orbit renamed");
-  await waitFor(() => !ui.query("Project row Orbit renamed"), 4000, "archived project hidden");
-  assert.equal(blocked.length, before, "selector writes do not fetch unrelated Settings");
-  assert.deepEqual((await adapter.rpc(contract_projects, {})).map(p => p.name), ["Lantern"]);
-  assert.deepEqual((await adapter.rpc(contract_plans, {})).map(p => p.project), ["lantern"]);
-});
+for (const mode of ["failed", "stalled"] as const)
+  test(`Planning selector renames and archives with Settings ${mode}`, async (t) => {
+    const fake = engine();
+    const blocked: string[] = [];
+    const releases: Array<() => void> = [];
+    const adapter = createRustAdapter(
+      createRustApi(async (url, init) => {
+        const path = String(url);
+        if (/\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
+          blocked.push(path);
+          if (mode === "stalled") await new Promise<void>((resolve) => releases.push(resolve));
+          return new Response("unavailable", { status: 503 });
+        }
+        return fake.fetcher(url, init);
+      }),
+    );
+    useNativeStubs();
+    const { MainSurface } = await import("../client/queue");
+    const { bindBoardShell } = await import("../client/shell");
+    const web = await import("../client/web/shell");
+    bindBoardShell({ ...web, Icon: () => null });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const h = React.createElement;
+    const boardTransport = createRustBoardTransport(async () => Response.json([]));
+    const ui = mount(
+      h(QueryClientProvider, {
+        client,
+        children: h(web.WebContext.Provider, {
+          value: { transport: adapter, settings: false },
+          children: h(MainSurface, {
+            theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
+            layout: { compact: false },
+            rustBoard: () => {},
+            boardTransport,
+          }),
+        }),
+      }),
+    );
+    t.after(() => {
+      releases.forEach((release) => release());
+      ui.update(h(React.Fragment));
+      client.clear();
+      useNativeStubs();
+    });
+    await waitFor(() => blocked.length === 3, 4000, "failed initial board snapshot");
+    ui.press(/^Planning/);
+    await waitFor(() => Boolean(ui.query("Project row Orbit")), 4000, "Planning projects");
+    const before = blocked.length;
+    ui.press("Projects, All projects");
+    ui.press("Project actions for Orbit");
+    assert.ok(ui.query("Archive Orbit"));
+    assert.ok(ui.query("Remove Orbit from Nucleus"));
+    ui.press("Rename Orbit");
+    ui.type("Name for Orbit", "Orbit renamed");
+    ui.press("Save name for Orbit");
+    await waitFor(
+      () => Boolean(ui.query("Project actions for Orbit renamed")),
+      4000,
+      "renamed project",
+    );
+    ui.press("Project actions for Orbit renamed");
+    ui.press("Archive Orbit renamed");
+    await waitFor(() => !ui.query("Project row Orbit renamed"), 4000, "archived project hidden");
+    assert.equal(blocked.length, before, "selector writes do not fetch unrelated Settings");
+    assert.deepEqual(
+      (await adapter.rpc(contract_projects, {})).map((p) => p.name),
+      ["Lantern"],
+    );
+    assert.deepEqual(
+      (await adapter.rpc(contract_plans, {})).map((p) => p.project),
+      ["lantern"],
+    );
+  });
 
 test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrides separate", async () => {
   useNativeStubs();
@@ -1001,13 +1237,24 @@ test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrid
     { active: running, status: "unavailable", saved: staged, state: "Offline", next: staged },
     { active: staged, status: "reachable", saved: staged, state: "Online", next: null },
     { active: staged, status: "unknown", saved: null, state: "Unknown", next: "No saved override" },
-    { active: restarted, status: "reachable", saved: null, state: "Online", next: "No saved override" },
+    {
+      active: restarted,
+      status: "reachable",
+      saved: null,
+      state: "Online",
+      next: "No saved override",
+    },
   ] as const;
   for (const { active, status, saved, state, next } of cases) {
-    fake.setHosts(saved === null ? null : {
-      endpoint: saved,
-      credentialRef: "T3_SYNTHETIC_KEY",
-    }, { endpoint: active, status });
+    fake.setHosts(
+      saved === null
+        ? null
+        : {
+            endpoint: saved,
+            credentialRef: "T3_SYNTHETIC_KEY",
+          },
+      { endpoint: active, status },
+    );
     const readsBefore = fake.reads.length;
     const current = await adapter.rpc(contract_hostList, {});
     assert.deepEqual(fake.reads.slice(readsBefore), ["GET /settings/hosts"]);
@@ -1021,7 +1268,8 @@ test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrid
       assert.ok(panel.ui.query(`T3 Code host t3, ${state}, default`));
       assert.equal(panel.ui.query("Default host, Unavailable"), undefined);
       assert.doesNotMatch(panel.ui.text(), /Paseo|BB/);
-      const details = panel.ui.ofType("Text")
+      const details = panel.ui
+        .ofType("Text")
         .filter(({ props }) => props.selectable)
         .flatMap(({ children }) => children);
       assert.deepEqual(details, next === null ? [active] : [active, next]);
@@ -1045,12 +1293,112 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       candidateReads++;
       throw new RustUnsupported(method);
     }
-    const contract = Object.values({ contract_blockingHoldKind, contract_holdsOf, contract_syncHoldProjection, contract_HOST_KIND_LABELS, contract_hostKindOf, contract_decisionAnswer, contract_decisionGet, contract_decisionList, contract_hostList, contract_hostRemove, contract_itemAssess, contract_itemClosed, contract_itemDrop, contract_itemEdit, contract_itemGet, contract_itemPark, contract_itemReopen, contract_laneDocumentEdit, contract_laneDocumentGet, contract_laneStatus, contract_leadBoard, contract_planGet, contract_planSet, contract_plans, contract_projectManage, contract_projectManagementPreview, contract_projectMerge, contract_projectMergeCheck, contract_projectSettings, contract_projectGet, contract_projectSetPlanner, contract_projectUpsert, contract_projects, contract_repositories, contract_repositorySet, contract_availabilityControl, contract_capacityState, contract_configureCapacity, contract_configurePool, contract_configureProfile, contract_configureProjectDispatchLimit, contract_configureUsage, contract_createNucleusProfile, contract_listNucleusProfiles, contract_queueControl, contract_readProfileCompatibility, contract_readProfileVocabulary, contract_refreshCatalog, contract_removeNucleusProfile, contract_stopThreads, contract_updateNucleusProfile, contract_uiSnapshot, contract_saveWorkStorage, contract_workStorage, contract_BACKUP_STALE_AFTER_MS, contract_DECISION_QUESTION_CLIP_MARKER, contract_clipDecisionQuestion, contract_decisionViewSchema, contract_hostRunRecordSchema, contract_laneViewSchema, contract_LEAD_PREVIEW_MAX, contract_RESERVED_LEAD_TAGS, contract_boardLeadSchema, contract_leadActionsSchema, contract_milestoneSchema, contract_planEntriesSchema, contract_planEntrySchema, contract_planningPlanSnapshotSchema, contract_projectSchema, contract_authorDeclarationSchema, contract_completionSchema, contract_reviewEntryInputSchema, contract_retiredSubmissionRefusals, contract_submissionSchema, contract_DEFAULT_PROFILE_WEIGHT, contract_capabilityLevelSchema, contract_profileCapabilityLevels, contract_profileWeightLevels, contract_profileWeightSchema, contract_usageLevels, contract_DEFAULT_HOST_CALL_LIMIT, contract_MAX_GLOBAL_SLOTS, contract_MAX_HOST_CALL_LIMIT, contract_capacityAuthorityValuesSchema, contract_capacityBounds, contract_capacitySchema, contract_capacityStateFields, contract_poolRecordFromLegacy, contract_poolSchema, contract_profileSchema, contract_availabilitySchema, contract_eventSchema, contract_legacyHoldProjectionFields, contract_taskNextSchema, contract_taskNextVerbSchema, contract_taskSummarySchema, contract_taskSchema, contract_isUnchangedBoard, contract_summarizeTask, contract_taskDetailView, contract_taskNumberLabel, contract_visibleTaskSummaries }).find(
+    const contract = Object.values({
+      contract_blockingHoldKind,
+      contract_holdsOf,
+      contract_syncHoldProjection,
+      contract_HOST_KIND_LABELS,
+      contract_hostKindOf,
+      contract_decisionAnswer,
+      contract_decisionGet,
+      contract_decisionList,
+      contract_hostList,
+      contract_hostRemove,
+      contract_itemAssess,
+      contract_itemClosed,
+      contract_itemDrop,
+      contract_itemEdit,
+      contract_itemGet,
+      contract_itemPark,
+      contract_itemReopen,
+      contract_laneDocumentEdit,
+      contract_laneDocumentGet,
+      contract_laneStatus,
+      contract_leadBoard,
+      contract_planGet,
+      contract_planSet,
+      contract_plans,
+      contract_projectManage,
+      contract_projectManagementPreview,
+      contract_projectMerge,
+      contract_projectMergeCheck,
+      contract_projectSettings,
+      contract_projectGet,
+      contract_projectSetPlanner,
+      contract_projectUpsert,
+      contract_projects,
+      contract_repositories,
+      contract_repositorySet,
+      contract_availabilityControl,
+      contract_capacityState,
+      contract_configureCapacity,
+      contract_configurePool,
+      contract_configureProfile,
+      contract_configureProjectDispatchLimit,
+      contract_configureUsage,
+      contract_createNucleusProfile,
+      contract_listNucleusProfiles,
+      contract_queueControl,
+      contract_readProfileCompatibility,
+      contract_readProfileVocabulary,
+      contract_refreshCatalog,
+      contract_removeNucleusProfile,
+      contract_stopThreads,
+      contract_updateNucleusProfile,
+      contract_uiSnapshot,
+      contract_saveWorkStorage,
+      contract_workStorage,
+      contract_BACKUP_STALE_AFTER_MS,
+      contract_DECISION_QUESTION_CLIP_MARKER,
+      contract_clipDecisionQuestion,
+      contract_decisionViewSchema,
+      contract_hostRunRecordSchema,
+      contract_laneViewSchema,
+      contract_LEAD_PREVIEW_MAX,
+      contract_RESERVED_LEAD_TAGS,
+      contract_boardLeadSchema,
+      contract_leadActionsSchema,
+      contract_milestoneSchema,
+      contract_planEntriesSchema,
+      contract_planEntrySchema,
+      contract_planningPlanSnapshotSchema,
+      contract_projectSchema,
+      contract_authorDeclarationSchema,
+      contract_completionSchema,
+      contract_reviewEntryInputSchema,
+      contract_retiredSubmissionRefusals,
+      contract_submissionSchema,
+      contract_DEFAULT_PROFILE_WEIGHT,
+      contract_capabilityLevelSchema,
+      contract_profileCapabilityLevels,
+      contract_profileWeightLevels,
+      contract_profileWeightSchema,
+      contract_usageLevels,
+      contract_DEFAULT_HOST_CALL_LIMIT,
+      contract_MAX_GLOBAL_SLOTS,
+      contract_MAX_HOST_CALL_LIMIT,
+      contract_capacityAuthorityValuesSchema,
+      contract_capacityBounds,
+      contract_capacitySchema,
+      contract_capacityStateFields,
+      contract_poolRecordFromLegacy,
+      contract_poolSchema,
+      contract_profileSchema,
+      contract_availabilitySchema,
+      contract_eventSchema,
+      contract_legacyHoldProjectionFields,
+      contract_taskNextSchema,
+      contract_taskNextVerbSchema,
+      contract_taskSummarySchema,
+      contract_taskSchema,
+      contract_isUnchangedBoard,
+      contract_summarizeTask,
+      contract_taskDetailView,
+      contract_taskNumberLabel,
+      contract_visibleTaskSummaries,
+    }).find(
       (value) =>
-        typeof value === "object" &&
-        value !== null &&
-        "name" in value &&
-        value.name === method,
+        typeof value === "object" && value !== null && "name" in value && value.name === method,
     );
     if (!contract) throw new Error(`Unknown RPC ${method}`);
     return adapter.rpc(contract as never, input);
@@ -1107,7 +1455,8 @@ test("the board identifies malformed projects and profiles without losing health
   const fetcher: typeof fetch = async (url, init) => {
     const response = await fake.fetcher(url, init);
     const path = String(url);
-    if (!corrupt || (!path.endsWith("/settings/projects") && !path.endsWith("/settings/profiles"))) return response;
+    if (!corrupt || (!path.endsWith("/settings/projects") && !path.endsWith("/settings/profiles")))
+      return response;
     const wire = await response.json();
     if (path.endsWith("/profiles")) {
       wire.value.profiles.push({ name: "Damaged", selection: null });
@@ -1143,9 +1492,7 @@ test("the board identifies malformed projects and profiles without losing health
   assert.match(board.error, /Project broken: repositories/);
   assert.match(board.error, /Project renamed: name/);
   assert.match(board.error, /Profile Damaged: selection/);
-  await assert.rejects(
-    adapter.rpc(rustProjectArchive, { project: "lantern", archived: true }),
-  );
+  await assert.rejects(adapter.rpc(rustProjectArchive, { project: "lantern", archived: true }));
   assert.equal(fake.writes.length, 0);
   fake.setSession({
     id: "restricted",
@@ -1189,12 +1536,16 @@ test("a profile write keeps the engine's fields this client does not know", asyn
     weight: "more",
   });
   assert.equal(result.entry?.group, "team-b");
-  const written = fake.writes[0].body.value as {
+  const write = fake.writes[0];
+  assert.ok(write);
+  const written = write.body.value as {
     profiles: Array<Record<string, unknown>>;
   };
-  assert.equal(written.profiles[0].unrated, true);
-  assert.equal(written.profiles[0].providerInstanceId, "codex-1");
-  assert.deepEqual(written.profiles[0].selection, {
+  const writtenProfile = written.profiles[0];
+  assert.ok(writtenProfile);
+  assert.equal(writtenProfile.unrated, true);
+  assert.equal(writtenProfile.providerInstanceId, "codex-1");
+  assert.deepEqual(writtenProfile.selection, {
     id: "w",
     provider: "codex",
     model: "m",
@@ -1269,10 +1620,7 @@ test("two Limits tabs preserve untouched slots and refuse an edit against an old
   assert.equal(fake.writes.length, 1);
   const refreshed = await second.rpc(contract_capacityState, {});
   assert.equal(refreshed.effective.globalLimit, 96);
-  assert.deepEqual(
-    [refreshed.effective.heavySlots, refreshed.effective.totalSlots],
-    [2, 96],
-  );
+  assert.deepEqual([refreshed.effective.heavySlots, refreshed.effective.totalSlots], [2, 96]);
   assert.ok(refreshed.revision);
   await second.rpc(contract_configureCapacity, {
     revision: refreshed.revision,
@@ -1289,16 +1637,7 @@ test("retired machinery is refused by name instead of guessed", async () => {
 });
 
 test("project keys round-trip independent of the registry, including the encoding prefix", () => {
-  const ids = [
-    "orbit",
-    "p-orbit-main",
-    "Orbit_Main",
-    "orbit.main",
-    "rust-id-41",
-    "A",
-    "9",
-    "_",
-  ];
+  const ids = ["orbit", "p-orbit-main", "Orbit_Main", "orbit.main", "rust-id-41", "A", "9", "_"];
   assert.equal(new Set(ids.map(projectKey)).size, ids.length);
   assert.deepEqual(
     ids.map((id) => projectId(projectKey(id))),
@@ -1341,10 +1680,7 @@ test("a saved filter keeps its owner across a registry collision and a fresh boa
   bindBoardShell({ ...web, Icon: () => null });
   const storage = new Map<string, string>();
   const priorScope = readProjectScope(undefined);
-  const priorStorage = Object.getOwnPropertyDescriptor(
-    globalThis,
-    "localStorage",
-  );
+  const priorStorage = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
   Object.defineProperty(globalThis, "localStorage", {
     configurable: true,
     value: {
@@ -1353,14 +1689,12 @@ test("a saved filter keeps its owner across a registry collision and a fresh boa
     },
   });
   t.after(() => {
-    if (priorStorage)
-      Object.defineProperty(globalThis, "localStorage", priorStorage);
+    if (priorStorage) Object.defineProperty(globalThis, "localStorage", priorStorage);
     else Reflect.deleteProperty(globalThis, "localStorage");
     writeProjectScope(undefined, priorScope);
   });
   const key = "nucleus:project-scope";
-  const seed = (selection: string) =>
-    storage.set(key, JSON.stringify({ projects: [selection] }));
+  const seed = (selection: string) => storage.set(key, JSON.stringify({ projects: [selection] }));
   const saved = () => JSON.parse(storage.get(key) ?? "{}").projects;
   seed("rust:p-orbit-main");
   const h = React.createElement;
@@ -1426,15 +1760,17 @@ test("a saved filter keeps its owner across a registry collision and a fresh boa
     "a new pick binds to the chosen owner",
   );
   assert.deepEqual(saved(), ["rust:" + projectKey("Orbit_Main")]);
-
 });
 
 test("Projects shows and clears the claimed planner when another thread is most recently verified", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   const key = projectKey("Orbit_Main");
-  const entry = async () =>
-    (await adapter.rpc(contract_projectSettings, { project: key })).projects[0];
+  const entry = async () => {
+    const [found] = (await adapter.rpc(contract_projectSettings, { project: key })).projects;
+    assert.ok(found);
+    return found;
+  };
   assert.equal((await entry()).project.planner?.agentId, "claimed-thread");
   assert.equal((await entry()).plannerLive, true);
   await adapter.rpc(contract_projectSetPlanner, {
@@ -1448,8 +1784,8 @@ test("Projects shows and clears the claimed planner when another thread is most 
 test("a full-length Rust project name round-trips through the board and Settings beside its sibling", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const entry = (await adapter.rpc(contract_projectSettings, { project: "lantern" }))
-    .projects[0];
+  const [entry] = (await adapter.rpc(contract_projectSettings, { project: "lantern" })).projects;
+  assert.ok(entry);
   const name = "x".repeat(238) + "é";
   await adapter.rpc(contract_projectUpsert, {
     key: entry.project.key,
@@ -1496,11 +1832,12 @@ test("the archive control writes the Projects domain and decodes current or unav
     project: projectKey("Orbit_Main"),
     archived: true,
   });
-  const projects = fake.writes.find((write) => write.domain === "projects")!
-    .body.value as {
+  const projects = fake.writes.find((write) => write.domain === "projects")!.body.value as {
     projects: Record<string, { archived: boolean }>;
   };
-  assert.equal(projects.projects.Orbit_Main.archived, true);
+  const storedOrbit = projects.projects.Orbit_Main;
+  assert.ok(storedOrbit);
+  assert.equal(storedOrbit.archived, true);
   const archivedSettings = await adapter.rpc(contract_projectSettings, {
     project: projectKey("Orbit_Main"),
   });
@@ -1560,15 +1897,9 @@ test("the Rust adapter ports project removal through one native resource", async
     reason: "Retired",
   };
   fake.loseNextRemovalReply();
-  await assert.rejects(
-    adapter.rpc(contract_projectManage, confirmation),
-    /removal reply lost/,
-  );
+  await assert.rejects(adapter.rpc(contract_projectManage, confirmation), /removal reply lost/);
   const board = await adapter.rpc(contract_uiSnapshot, {});
-  assert.ok(
-    !("unchanged" in board) &&
-      !board.projects.some((project) => project.key === key),
-  );
+  assert.ok(!("unchanged" in board) && !board.projects.some((project) => project.key === key));
   const removed = await adapter.rpc(contract_projectManage, confirmation);
   assert.deepEqual(removed, {
     key,
@@ -1593,30 +1924,40 @@ test("built board blocks project removal until checkout cleanup settles and the 
   const fake = engine();
   const output = await mkdtemp(join(process.env.TMPDIR!, "checkout-removal-board-"));
   t.after(() => rm(output, { recursive: true, force: true }));
-  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  const { buildEngineBoard } = await (new Function(
+    "return import('../scripts/build-web.mjs')",
+  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
   await buildEngineBoard(output);
   const bundle = await readFile(join(output, "app.js"), "utf8");
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
-    url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true,
+    url: "http://127.0.0.1:4319/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
   });
   t.after(() => dom.window.close());
   let pending = true;
   const removalPreviewDigestSchema = z.object({ digest: z.string().min(1).max(128) }).passthrough();
-  const removalPostBodySchema = z.object({
-    digest: z.string().min(1).max(128),
-    reason: z.string().trim().min(1).max(80),
-  }).strict();
+  const removalPostBodySchema = z
+    .object({
+      digest: z.string().min(1).max(128),
+      reason: z.string().trim().min(1).max(80),
+    })
+    .strict();
   let freshRemovalDigest: string | null = null;
   let submittedRemovalBody: z.infer<typeof removalPostBodySchema> | null = null;
-  let acceptedRemovalPost: { body: z.infer<typeof removalPostBodySchema>; status: number } | null = null;
+  let acceptedRemovalPost: { body: z.infer<typeof removalPostBodySchema>; status: number } | null =
+    null;
   const fetcher: typeof fetch = async (input, init) => {
     const path = String(input);
-    if (path === "/api/engine/events") return new Response(new ReadableStream({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
-        init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
-      },
-    }));
+    if (path === "/api/engine/events")
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+            init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }),
+      );
     if (path === "/api/engine/theme") return Response.json({ theme: null });
     const isRemovalPath = path.endsWith("/Orbit_Main/removal");
     const isRemovalPost = isRemovalPath && init?.method === "POST";
@@ -1632,23 +1973,31 @@ test("built board blocks project removal until checkout cleanup settles and the 
     }
     if (isRemovalPath && init?.method !== "POST" && pending) {
       return Response.json({
-        ...await response.json(), digest: "unresolved-revision",
+        ...(await response.json()),
+        digest: "unresolved-revision",
         checkoutCleanups: [{ taskId: "retained-checkout", obligationId: 42, label: "orbit#12" }],
       });
     }
     return response;
   };
   Object.assign(dom.window, {
-    innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
-    fetch: fetcher, TextDecoder, TextEncoder, AbortController,
+    innerWidth: 1280,
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+    fetch: fetcher,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
   });
   Object.defineProperty(dom.window, "crypto", { value: webcrypto });
-  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
+    value: () => ({ fillStyle: "" }),
+  });
   const doc = dom.window.document;
   const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
   const removalDialog = () => control("Remove Orbit dialog");
   const deleteControl = () =>
-    removalDialog()?.querySelector<HTMLButtonElement>('button[aria-label="Delete project"]') ?? null;
+    removalDialog()?.querySelector<HTMLButtonElement>('button[aria-label="Delete project"]') ??
+    null;
   const finalConfirmationControl = () =>
     removalDialog()?.querySelector<HTMLElement>('[aria-label="Delete project Orbit"]') ?? null;
   const reasonControl = () =>
@@ -1657,24 +2006,38 @@ test("built board blocks project removal until checkout cleanup settles and the 
     button?.getAttribute("aria-disabled") !== "true";
   const isActionable = (button: HTMLButtonElement | null): button is HTMLButtonElement =>
     Boolean(
-      button?.isConnected &&
-        !button.disabled &&
-        button.getAttribute("aria-disabled") !== "true",
+      button?.isConnected && !button.disabled && button.getAttribute("aria-disabled") !== "true",
     );
   const isActionableConfirmation = (control: HTMLElement | null): control is HTMLElement =>
     Boolean(
       control?.isConnected &&
-        !control.hasAttribute("disabled") &&
-        control.getAttribute("aria-disabled") !== "true",
+      !control.hasAttribute("disabled") &&
+      control.getAttribute("aria-disabled") !== "true",
     );
   const nativeDisabledProbe = doc.createElement("button");
   doc.body.append(nativeDisabledProbe);
   nativeDisabledProbe.disabled = true;
   assert.equal(nativeDisabledProbe.getAttribute("aria-disabled"), null);
-  assert.equal(ariaOnlyReady(null), true, "the previous readiness predicate accepted a missing control");
-  assert.equal(ariaOnlyReady(nativeDisabledProbe), true, "the previous readiness predicate accepted a natively disabled control");
-  assert.equal(isActionable(null), false, "the repaired readiness predicate rejects a missing control");
-  assert.equal(isActionable(nativeDisabledProbe), false, "the repaired readiness predicate rejects a natively disabled control");
+  assert.equal(
+    ariaOnlyReady(null),
+    true,
+    "the previous readiness predicate accepted a missing control",
+  );
+  assert.equal(
+    ariaOnlyReady(nativeDisabledProbe),
+    true,
+    "the previous readiness predicate accepted a natively disabled control",
+  );
+  assert.equal(
+    isActionable(null),
+    false,
+    "the repaired readiness predicate rejects a missing control",
+  );
+  assert.equal(
+    isActionable(nativeDisabledProbe),
+    false,
+    "the repaired readiness predicate rejects a natively disabled control",
+  );
   nativeDisabledProbe.remove();
   const removalReads = () =>
     fake.reads.filter((read) => read.endsWith("/settings/projects/Orbit_Main/removal"));
@@ -1720,16 +2083,25 @@ test("built board blocks project removal until checkout cleanup settles and the 
   control("Projects, All projects")?.click();
   await waitForFixture(() => Boolean(control("Project actions for Orbit")), "project actions");
   control("Project actions for Orbit")?.click();
-  await waitForFixture(() => Boolean(control("Remove Orbit from Nucleus")), "project removal action");
+  await waitForFixture(
+    () => Boolean(control("Remove Orbit from Nucleus")),
+    "project removal action",
+  );
   control("Remove Orbit from Nucleus")?.click();
-  await waitForFixture(() => Boolean(doc.body.textContent?.includes("Checkout cleanup · orbit#12")), "checkout cleanup visible");
+  await waitForFixture(
+    () => Boolean(doc.body.textContent?.includes("Checkout cleanup · orbit#12")),
+    "checkout cleanup visible",
+  );
   const blockedDelete = deleteControl();
   assert.ok(blockedDelete?.isConnected);
   assert.equal(blockedDelete.disabled, true);
   assert.equal(blockedDelete.getAttribute("aria-disabled"), "true");
   const reason = reasonControl();
   assert.ok(reason);
-  const setValue = Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set;
+  const setValue = Object.getOwnPropertyDescriptor(
+    dom.window.HTMLInputElement.prototype,
+    "value",
+  )?.set;
   setValue?.call(reason, "Retired");
   reason.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   assert.equal(deleteControl()?.getAttribute("aria-disabled"), "true");
@@ -1740,39 +2112,61 @@ test("built board blocks project removal until checkout cleanup settles and the 
   await waitForFixture(() => {
     const dialog = removalDialog();
     const currentReason = reasonControl();
-    return removalReads().filter((read) => read.startsWith("GET ")).length > previewReadsBeforeRefresh
-      && Boolean(dialog?.isConnected && dialog.textContent?.includes("No open work"))
-      && !dialog?.textContent?.includes("Checkout cleanup · orbit#12")
-      && currentReason?.isConnected === true
-      && currentReason.value === "Retired"
-      && freshRemovalDigest !== null
-      && isActionable(deleteControl());
+    return (
+      removalReads().filter((read) => read.startsWith("GET ")).length > previewReadsBeforeRefresh &&
+      Boolean(dialog?.isConnected && dialog.textContent?.includes("No open work")) &&
+      !dialog?.textContent?.includes("Checkout cleanup · orbit#12") &&
+      currentReason?.isConnected === true &&
+      currentReason.value === "Retired" &&
+      freshRemovalDigest !== null &&
+      isActionable(deleteControl())
+    );
   }, "refreshed preview permits removal");
   const readyDelete = deleteControl();
   assert.ok(isActionable(readyDelete), "the current connected Delete control is actionable");
   readyDelete.click();
-  await waitForFixture(() => isActionableConfirmation(finalConfirmationControl()), "final removal confirmation");
-  assert.deepEqual(removalReads(), [
-    "GET /settings/projects/Orbit_Main/removal",
-    "GET /settings/projects/Orbit_Main/removal",
-  ], "the first confirmation does not submit a removal");
+  await waitForFixture(
+    () => isActionableConfirmation(finalConfirmationControl()),
+    "final removal confirmation",
+  );
+  assert.deepEqual(
+    removalReads(),
+    ["GET /settings/projects/Orbit_Main/removal", "GET /settings/projects/Orbit_Main/removal"],
+    "the first confirmation does not submit a removal",
+  );
   const finalConfirmation = finalConfirmationControl();
   assert.ok(isActionableConfirmation(finalConfirmation));
   finalConfirmation.click();
-  await waitForFixture(() =>
-    acceptedRemovalPost !== null && fake.reads.includes("POST /settings/projects/Orbit_Main/removal"),
-  "successful fresh removal POST");
-  assert.ok(freshRemovalDigest, `the refreshed preview has a digest; fixture=${JSON.stringify(fixtureState())}`);
+  await waitForFixture(
+    () =>
+      acceptedRemovalPost !== null &&
+      fake.reads.includes("POST /settings/projects/Orbit_Main/removal"),
+    "successful fresh removal POST",
+  );
+  assert.ok(
+    freshRemovalDigest,
+    `the refreshed preview has a digest; fixture=${JSON.stringify(fixtureState())}`,
+  );
   const expectedRemovalBody = { digest: freshRemovalDigest, reason: "Retired" };
-  assert.deepEqual(submittedRemovalBody, expectedRemovalBody,
-    `the submitted body carries the fresh digest and retained reason; fixture=${JSON.stringify(fixtureState())}`);
-  assert.deepEqual(acceptedRemovalPost, { body: expectedRemovalBody, status: 200 },
-    `the fake accepted the fresh digest and retained reason; fixture=${JSON.stringify(fixtureState())}`);
-  assert.deepEqual(removalReads(), [
-    "GET /settings/projects/Orbit_Main/removal",
-    "GET /settings/projects/Orbit_Main/removal",
-    "POST /settings/projects/Orbit_Main/removal",
-  ], "the removal POST follows the refreshed preview and both confirmations");
+  assert.deepEqual(
+    submittedRemovalBody,
+    expectedRemovalBody,
+    `the submitted body carries the fresh digest and retained reason; fixture=${JSON.stringify(fixtureState())}`,
+  );
+  assert.deepEqual(
+    acceptedRemovalPost,
+    { body: expectedRemovalBody, status: 200 },
+    `the fake accepted the fresh digest and retained reason; fixture=${JSON.stringify(fixtureState())}`,
+  );
+  assert.deepEqual(
+    removalReads(),
+    [
+      "GET /settings/projects/Orbit_Main/removal",
+      "GET /settings/projects/Orbit_Main/removal",
+      "POST /settings/projects/Orbit_Main/removal",
+    ],
+    "the removal POST follows the refreshed preview and both confirmations",
+  );
 });
 
 test("moving a repository in the shared Projects editor reassigns it in the engine", async () => {
@@ -1804,12 +2198,11 @@ test("moving a repository in the shared Projects editor reassigns it in the engi
     moved.source?.repositories.map((repo) => repo.origin),
     ["example/orbit"],
   );
-  const reassign = fake.writes.find((write) => write.domain === "reassign")!
-    .body.value as Record<string, string>;
-  assert.deepEqual(
-    [reassign.origin, reassign.toProject],
-    ["example/orbit-docs", "lantern"],
-  );
+  const reassign = fake.writes.find((write) => write.domain === "reassign")!.body.value as Record<
+    string,
+    string
+  >;
+  assert.deepEqual([reassign.origin, reassign.toProject], ["example/orbit-docs", "lantern"]);
   await assert.rejects(
     adapter.rpc(contract_projectUpsert, {
       key: "lantern",
@@ -1882,10 +2275,7 @@ test("profile identity and pool saves persist independently through the paired s
 test("Refresh takes the newest held revision and retains usable choices on failure", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  assert.equal(
-    (await adapter.rpc(contract_readProfileVocabulary, {})).cacheStatus,
-    "pending",
-  );
+  assert.equal((await adapter.rpc(contract_readProfileVocabulary, {})).cacheStatus, "pending");
   await assert.rejects(
     adapter.rpc(contract_readProfileVocabulary, { refresh: true }),
     /not published/,
@@ -2142,19 +2532,14 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
     assert.doesNotMatch(ui.text(), /Reading subscriptions/);
     assert.equal(Boolean(ui.query("Clear codex-team pause")), canEditSettings);
     if (canEditSettings) {
-      assert.match(
-        ui.text(),
-        /Reset unknown, clear in Profiles after topping up/,
-      );
+      assert.match(ui.text(), /Reset unknown, clear in Profiles after topping up/);
       ui.press("Clear codex-team pause");
       await waitFor(() => clears.length === 1);
       assert.deepEqual(clears, [{ untilMs: deadline }]);
       assert.equal(ui.query("Pause codex"), undefined);
       ui.press("Edit codex-team");
       ui.press("Mark codex-team unavailable");
-      await waitFor(() =>
-        fake.writes.some(({ domain }) => domain === "profiles"),
-      );
+      await waitFor(() => fake.writes.some(({ domain }) => domain === "profiles"));
       const saved = await adapter.rust.storedProfiles();
       assert.deepEqual(saved.value.pausedGroups, ["codex-team", "team"]);
       const reserve = board.pool.find(({ profileId }) => profileId === "r");
@@ -2168,8 +2553,7 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
       assert.equal(updated.entry?.group, "codex-other");
       const edited = await adapter.rust.storedProfiles();
       assert.equal(
-        edited.value.profiles.find(({ selection }) => selection.id === "r")
-          ?.group,
+        edited.value.profiles.find(({ selection }) => selection.id === "r")?.group,
         undefined,
       );
       fake.setOfferedGroups({ r: "codex-team" });
@@ -2180,8 +2564,7 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
       !canEditSettings,
     );
     assert.equal(
-      ui.get(canEditSettings ? "Enable Reserve" : "Reserve: Off").props
-        .disabled,
+      ui.get(canEditSettings ? "Enable Reserve" : "Reserve: Off").props.disabled,
       !canEditSettings,
     );
   }
@@ -2219,11 +2602,7 @@ test("Rust board loads scoped collections on entry and shares them across views"
     }
   };
   const h = React.createElement;
-  function Records({
-    view,
-  }: {
-    view: "needs" | "planning" | "leads" | "queue";
-  }) {
+  function Records({ view }: { view: "needs" | "planning" | "leads" | "queue" }) {
     const { state, stateQuery } = useBoardState();
     const records = useRecordQueries();
     const inbox = useInboxBoard({
@@ -2264,11 +2643,7 @@ test("Rust board loads scoped collections on entry and shares them across views"
     client.clear();
   });
   const wait = (pattern: RegExp) =>
-    waitFor(
-      () => pattern.test(ui.text()),
-      HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
-      pattern.source,
-    );
+    waitFor(() => pattern.test(ui.text()), HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, pattern.source);
   await wait(
     new RegExp(
       projectKey("Orbit_Main") +
@@ -2342,13 +2717,31 @@ test("Rust projections keep saved membership and show finished lane metadata", a
     const response = await fake.fetcher(url, init);
     if (!String(url).endsWith("/planning/lantern/plan")) return response;
     const current = await response.json();
-    return Response.json({ ...current, lanes: [step], activeLanes: [], finishedLanes: [{ ...step, status: "abandoned", closedAtMs: 1000 }], documents: [{ ...current.documents[0], status: "dropped", note: "Superseded" }], idle: true });
+    return Response.json({
+      ...current,
+      lanes: [step],
+      activeLanes: [],
+      finishedLanes: [{ ...step, status: "abandoned", closedAtMs: 1000 }],
+      documents: [{ ...current.documents[0], status: "dropped", note: "Superseded" }],
+      idle: true,
+    });
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
   const plan = (await adapter.rpc(contract_plans, {})).find((row) => row.project === "lantern");
   assert.deepEqual(plan?.entries, []);
-  assert.deepEqual(plan?.savedEntries, [{ lane: "delivery", horizon: "now", doneWhen: "Shipped", note: "Saved note" }]);
-  assert.deepEqual(plan?.done, [{ lane: "delivery", horizon: "now", doneWhen: "Shipped", note: "Saved note", status: "abandoned", closedAt: "1970-01-01T00:00:01.000Z" }]);
+  assert.deepEqual(plan?.savedEntries, [
+    { lane: "delivery", horizon: "now", doneWhen: "Shipped", note: "Saved note" },
+  ]);
+  assert.deepEqual(plan?.done, [
+    {
+      lane: "delivery",
+      horizon: "now",
+      doneWhen: "Shipped",
+      note: "Saved note",
+      status: "abandoned",
+      closedAt: "1970-01-01T00:00:01.000Z",
+    },
+  ]);
   assert.equal(plan?.laneViews?.[0]?.note, "Superseded");
 });
 
@@ -2364,13 +2757,11 @@ test("an older completion criterion stays readable and can be corrected", async 
   const adapter = createRustAdapter(createRustApi(fetcher));
   const plans = await adapter.rpc(contract_plans, {});
   assert.equal(plans.length, 2);
-  const entry = plans.find((row) => row.project === "lantern")
-    ?.savedEntries?.[0];
+  const entry = plans.find((row) => row.project === "lantern")?.savedEntries?.[0];
   assert.equal(entry?.doneWhen, doneWhen);
   assert.equal(contract_planEntriesSchema.safeParse([entry]).success, false);
   assert.equal(
-    contract_planEntriesSchema.safeParse([{ ...entry, doneWhen: "Shipped" }])
-      .success,
+    contract_planEntriesSchema.safeParse([{ ...entry, doneWhen: "Shipped" }]).success,
     true,
   );
 });
@@ -2395,24 +2786,17 @@ test("an unavailable project leaves the other project readable and clears its di
   let status = 500;
   const fetcher: typeof fetch = (url, init) => {
     if (status && String(url).endsWith("/planning/lantern/plan"))
-      return Promise.resolve(
-        Response.json({ error: "could not read plan" }, { status }),
-      );
+      return Promise.resolve(Response.json({ error: "could not read plan" }, { status }));
     return fake.fetcher(url, init);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
   const notices = new Map<string, string[]>();
-  listenForPlanningIssues(adapter.rust, (key, issues) =>
-    notices.set(key, issues),
-  );
+  listenForPlanningIssues(adapter.rust, (key, issues) => notices.set(key, issues));
   assert.deepEqual(
     (await adapter.rpc(contract_plans, {})).map((plan) => plan.project),
     [projectKey("Orbit_Main")],
   );
-  assert.match(
-    notices.get("Plans")?.join() ?? "",
-    /lantern Plans:.*could not read plan/,
-  );
+  assert.match(notices.get("Plans")?.join() ?? "", /lantern Plans:.*could not read plan/);
   status = 0;
   assert.equal((await adapter.rpc(contract_plans, {})).length, 2);
   assert.deepEqual(notices.get("Plans"), []);
@@ -2424,14 +2808,18 @@ test("older failed plan reads cannot replace recovered project state", async () 
   const fake = engine();
   let release: (() => void) | undefined;
   let first = true;
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    if (String(url).endsWith("/planning/lantern/plan") && first) {
-      first = false;
-      await new Promise<void>((resolve) => { release = resolve; });
-      return Response.json({ lanes: "malformed" });
-    }
-    return fake.fetcher(url, init);
-  }));
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      if (String(url).endsWith("/planning/lantern/plan") && first) {
+        first = false;
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return Response.json({ lanes: "malformed" });
+      }
+      return fake.fetcher(url, init);
+    }),
+  );
   let failures: Record<string, string> = {};
   listenForPlanningIssues(adapter.rust, (collection, _issues, projects) => {
     if (collection === "Plans") failures = projects;
@@ -2449,15 +2837,21 @@ test("Planning rows show a project read failure and recover through retry", asyn
   let mode: "pending" | "failed" | "healthy" = "pending";
   let release: (() => void) | undefined;
   const paths: string[] = [];
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    const path = String(url);
-    paths.push(path);
-    if (path.endsWith("/planning/lantern/plan")) {
-      if (mode === "pending") await new Promise<void>((resolve) => { release = resolve; });
-      if (mode !== "healthy") return Response.json({ error: "plan unavailable" }, { status: 500 });
-    }
-    return fake.fetcher(url, init);
-  }));
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      const path = String(url);
+      paths.push(path);
+      if (path.endsWith("/planning/lantern/plan")) {
+        if (mode === "pending")
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        if (mode !== "healthy")
+          return Response.json({ error: "plan unavailable" }, { status: 500 });
+      }
+      return fake.fetcher(url, init);
+    }),
+  );
   useNativeStubs();
   const { MainSurface } = await import("../client/queue");
   const { bindBoardShell } = await import("../client/shell");
@@ -2468,20 +2862,42 @@ test("Planning rows show a project read failure and recover through retry", asyn
   const boardTransport = createRustBoardTransport(async () => Response.json([]));
   function Harness() {
     const [failedPlans, setFailedPlans] = React.useState<Record<string, string>>({});
-    React.useEffect(() => listenForPlanningIssues(adapter.rust, (collection, _issues, failures) => {
-      if (collection === "Plans") setFailedPlans(failures);
-    }), []);
+    React.useEffect(
+      () =>
+        listenForPlanningIssues(adapter.rust, (collection, _issues, failures) => {
+          if (collection === "Plans") setFailedPlans(failures);
+        }),
+      [],
+    );
     return h(MainSurface, {
       theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
-      layout: { compact: false }, rustBoard: () => {}, boardTransport, failedPlans,
+      layout: { compact: false },
+      rustBoard: () => {},
+      boardTransport,
+      failedPlans,
     });
   }
-  const ui = mount(h(QueryClientProvider, { client, children: h(web.WebContext.Provider, {
-    value: { transport: adapter, settings: false }, children: h(Harness),
-  }) }));
-  t.after(() => { release?.(); ui.update(h(React.Fragment)); client.clear(); useNativeStubs(); });
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h(web.WebContext.Provider, {
+        value: { transport: adapter, settings: false },
+        children: h(Harness),
+      }),
+    }),
+  );
+  t.after(() => {
+    release?.();
+    ui.update(h(React.Fragment));
+    client.clear();
+    useNativeStubs();
+  });
   ui.press(/^Planning/);
-  await waitFor(() => Boolean(ui.query("Loading plan for Lantern")) && Boolean(release), 4000, "pending plan");
+  await waitFor(
+    () => Boolean(ui.query("Loading plan for Lantern")) && Boolean(release),
+    4000,
+    "pending plan",
+  );
   paths.length = 0;
   mode = "failed";
   release?.();
@@ -2499,48 +2915,79 @@ test("built board recovers a failed project plan", async (t) => {
   const fake = engine();
   let failed = true;
   const output = join(process.env.TMPDIR!, "planning-read-board");
-  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  const { buildEngineBoard } = await (new Function(
+    "return import('../scripts/build-web.mjs')",
+  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
   await buildEngineBoard(output);
   const bundle = await readFile(join(output, "app.js"), "utf8");
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
-    url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true,
+    url: "http://127.0.0.1:4319/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
   });
   t.after(() => dom.window.close());
   const fetcher: typeof fetch = async (input, init) => {
     const path = String(input);
-    if (path === "/api/engine/events") return new Response(new ReadableStream({
-      start(controller) {
-        controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
-        init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
-      },
-    }));
+    if (path === "/api/engine/events")
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+            init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }),
+      );
     if (path === "/api/engine/theme") return Response.json({ theme: null });
     if (failed && path.endsWith("/planning/lantern/plan"))
       return Response.json({ error: "plan unavailable" }, { status: 500 });
     return fake.fetcher(input, init);
   };
-  Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+  Object.assign(dom.window, {
+    innerWidth: 1280,
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+    fetch: fetcher,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
+  });
   Object.defineProperty(dom.window, "crypto", { value: webcrypto });
-  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
-  const control = (label: string) => dom.window.document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
+    value: () => ({ fillStyle: "" }),
+  });
+  const control = (label: string) =>
+    dom.window.document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
   dom.window.eval(`(() => { ${bundle} })()`);
-  await waitFor(() => Boolean(dom.window.document.querySelector('[aria-label^="Planning,"]')), 10000, "built board ready");
+  await waitFor(
+    () => Boolean(dom.window.document.querySelector('[aria-label^="Planning,"]')),
+    10000,
+    "built board ready",
+  );
   dom.window.document.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
-  await waitFor(() => Boolean(control("Plan unavailable for Lantern")), 10000, "built board failure");
+  await waitFor(
+    () => Boolean(control("Plan unavailable for Lantern")),
+    10000,
+    "built board failure",
+  );
   assert.ok(dom.window.document.querySelector('[aria-label^="Status for Orbit:"]'));
   failed = false;
   control("Retry plan and lane reads for Lantern")?.click();
-  await waitFor(() => Boolean(dom.window.document.querySelector('[aria-label^="Status for Lantern:"]')), 10000, "built board recovery");
+  await waitFor(
+    () => Boolean(dom.window.document.querySelector('[aria-label^="Status for Lantern:"]')),
+    10000,
+    "built board recovery",
+  );
 });
 
 test("a failed plan refresh keeps that project's last readable plan, reported as failed, while the other project stays fresh", async () => {
   const fake = engine();
   let mode: "healthy" | "failed" = "healthy";
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    if (String(url).endsWith("/planning/lantern/plan") && mode === "failed")
-      return Response.json({ error: "plan unavailable" }, { status: 500 });
-    return fake.fetcher(url, init);
-  }));
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      if (String(url).endsWith("/planning/lantern/plan") && mode === "failed")
+        return Response.json({ error: "plan unavailable" }, { status: 500 });
+      return fake.fetcher(url, init);
+    }),
+  );
   let failures: Record<string, string> = {};
   listenForPlanningIssues(adapter.rust, (collection, _issues, failed) => {
     if (collection === "Plans") failures = failed;
@@ -2554,7 +3001,11 @@ test("a failed plan refresh keeps that project's last readable plan, reported as
 
   mode = "failed";
   const stale = await adapter.rpc(contract_plans, {});
-  assert.deepEqual(plan(stale, "lantern"), plan(healthy, "lantern"), "the last readable plan is kept as read");
+  assert.deepEqual(
+    plan(stale, "lantern"),
+    plan(healthy, "lantern"),
+    "the last readable plan is kept as read",
+  );
   assert.deepEqual(Object.keys(failures), ["lantern"]);
   assert.match(failures.lantern ?? "", /lantern/);
   assert.deepEqual(plan(stale, orbit), plan(healthy, orbit), "the other project reads fresh");
@@ -2567,31 +3018,39 @@ test("a failed plan refresh keeps that project's last readable plan, reported as
 
 test("a project whose first plan read fails has no kept plan to show", async () => {
   const fake = engine();
-  const adapter = createRustAdapter(createRustApi(async (url, init) =>
-    String(url).endsWith("/planning/lantern/plan")
-      ? Response.json({ error: "plan unavailable" }, { status: 500 })
-      : fake.fetcher(url, init),
-  ));
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) =>
+      String(url).endsWith("/planning/lantern/plan")
+        ? Response.json({ error: "plan unavailable" }, { status: 500 })
+        : fake.fetcher(url, init),
+    ),
+  );
   let failures: Record<string, string> = {};
   listenForPlanningIssues(adapter.rust, (collection, _issues, failed) => {
     if (collection === "Plans") failures = failed;
   });
   const plans = await adapter.rpc(contract_plans, {});
-  assert.equal(plans.some((plan) => plan.project === "lantern"), false);
+  assert.equal(
+    plans.some((plan) => plan.project === "lantern"),
+    false,
+  );
   assert.deepEqual(Object.keys(failures), ["lantern"]);
 });
 
 test("authorization loss clears the kept plans, so a later failure shows none of the lost pairing's plan", async () => {
   const fake = engine();
   let mode: "healthy" | "expired" | "failed" = "healthy";
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    if (String(url).endsWith("/planning/lantern/plan")) {
-      if (mode === "expired") return Response.json({ error: "expired" }, { status: 401 });
-      if (mode === "failed") return Response.json({ error: "plan unavailable" }, { status: 500 });
-    }
-    return fake.fetcher(url, init);
-  }));
-  const hasLantern = (plans: { project: string }[]) => plans.some((plan) => plan.project === "lantern");
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      if (String(url).endsWith("/planning/lantern/plan")) {
+        if (mode === "expired") return Response.json({ error: "expired" }, { status: 401 });
+        if (mode === "failed") return Response.json({ error: "plan unavailable" }, { status: 500 });
+      }
+      return fake.fetcher(url, init);
+    }),
+  );
+  const hasLantern = (plans: { project: string }[]) =>
+    plans.some((plan) => plan.project === "lantern");
   assert.ok(hasLantern(await adapter.rpc(contract_plans, {})));
   mode = "expired";
   await assert.rejects(adapter.rpc(contract_plans, {}));
@@ -2603,24 +3062,31 @@ test("an archived project leaves the plans, and its kept plan does not return wh
   const fake = engine();
   let archived = false;
   let failing = false;
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    const path = String(url);
-    if (path.endsWith("/planning/lantern/plan") && failing)
-      return Response.json({ error: "plan unavailable" }, { status: 500 });
-    if (path.endsWith("/settings/projects") && archived) {
-      const settings = await (await fake.fetcher(url, init)).json();
-      settings.settings.value.projects.lantern.archived = true;
-      return Response.json(settings);
-    }
-    return fake.fetcher(url, init);
-  }));
-  const hasLantern = (plans: { project: string }[]) => plans.some((plan) => plan.project === "lantern");
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith("/planning/lantern/plan") && failing)
+        return Response.json({ error: "plan unavailable" }, { status: 500 });
+      if (path.endsWith("/settings/projects") && archived) {
+        const settings = await (await fake.fetcher(url, init)).json();
+        settings.settings.value.projects.lantern.archived = true;
+        return Response.json(settings);
+      }
+      return fake.fetcher(url, init);
+    }),
+  );
+  const hasLantern = (plans: { project: string }[]) =>
+    plans.some((plan) => plan.project === "lantern");
   assert.ok(hasLantern(await adapter.rpc(contract_plans, {})));
   archived = true;
   assert.equal(hasLantern(await adapter.rpc(contract_plans, {})), false);
   archived = false;
   failing = true;
-  assert.equal(hasLantern(await adapter.rpc(contract_plans, {})), false, "the archived project's kept plan was dropped");
+  assert.equal(
+    hasLantern(await adapter.rpc(contract_plans, {})),
+    false,
+    "the archived project's kept plan was dropped",
+  );
 });
 
 test("a late plan read cannot replace a newer result for the same project", async () => {
@@ -2628,18 +3094,22 @@ test("a late plan read cannot replace a newer result for the same project", asyn
   let mode: "healthy" | "failed" = "healthy";
   let holdNext = false;
   let release: (() => void) | undefined;
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    if (String(url).endsWith("/planning/lantern/plan")) {
-      const requested = mode;
-      if (holdNext) {
-        holdNext = false;
-        await new Promise<void>((resolve) => { release = resolve; });
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      if (String(url).endsWith("/planning/lantern/plan")) {
+        const requested = mode;
+        if (holdNext) {
+          holdNext = false;
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+        }
+        if (requested === "failed")
+          return Response.json({ error: "plan unavailable" }, { status: 500 });
       }
-      if (requested === "failed")
-        return Response.json({ error: "plan unavailable" }, { status: 500 });
-    }
-    return fake.fetcher(url, init);
-  }));
+      return fake.fetcher(url, init);
+    }),
+  );
   let failures: Record<string, string> = {};
   listenForPlanningIssues(adapter.rust, (collection, _issues, failed) => {
     if (collection === "Plans") failures = failed;
@@ -2654,66 +3124,119 @@ test("a late plan read cannot replace a newer result for the same project", asyn
   assert.deepEqual(Object.keys(failures), ["lantern"]);
   release?.();
   await late;
-  assert.deepEqual(Object.keys(failures), ["lantern"], "the late read did not clear the newer failure");
+  assert.deepEqual(
+    Object.keys(failures),
+    ["lantern"],
+    "the late read did not clear the newer failure",
+  );
 });
 
 test("built board keeps a project's last plan through a delayed, then failed, refresh, disables its writes, and recovers on retry", async (t) => {
-  const fake = engine({ lantern: { key: "delivery", version: 1, title: "Delivery", aim: "Ship the change", document: "Fixture Markdown", status: "done", note: "Landed safely" } });
+  const fake = engine({
+    lantern: {
+      key: "delivery",
+      version: 1,
+      title: "Delivery",
+      aim: "Ship the change",
+      document: "Fixture Markdown",
+      status: "done",
+      note: "Landed safely",
+    },
+  });
   let failing = false;
   let expired = false;
   let hold = false;
   let release: (() => void) | undefined;
   let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
   const output = join(process.env.TMPDIR!, "planning-stale-board");
-  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  const { buildEngineBoard } = await (new Function(
+    "return import('../scripts/build-web.mjs')",
+  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
   await buildEngineBoard(output);
   const bundle = await readFile(join(output, "app.js"), "utf8");
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
-    url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true,
+    url: "http://127.0.0.1:4319/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
   });
   t.after(() => dom.window.close());
   const fetcher: typeof fetch = async (input, init) => {
     const path = String(input);
-    if (path === "/api/engine/events") return new Response(new ReadableStream({
-      start(controller) {
-        frames = controller;
-        controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
-        init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
-      },
-    }));
+    if (path === "/api/engine/events")
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            frames = controller;
+            controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+            init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }),
+      );
     if (path === "/api/engine/theme") return Response.json({ theme: null });
     if (path.endsWith("/planning/lantern/plan")) {
-      if (hold) await new Promise<void>((resolve) => { release = resolve; });
+      if (hold)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
       if (expired) return Response.json({ error: "expired" }, { status: 401 });
       if (failing) return Response.json({ error: "plan unavailable" }, { status: 500 });
       const response = await fake.fetcher(input, init);
       const plan = await response.json();
       const step = plan.lanes[0];
       const closed = plan.documents[0].status === "done";
-      return Response.json({ ...plan, activeLanes: closed ? [] : [step], finishedLanes: closed ? [{ ...step, status: "done", closedAtMs: 1790985600000 }] : [], idle: closed });
+      return Response.json({
+        ...plan,
+        activeLanes: closed ? [] : [step],
+        finishedLanes: closed ? [{ ...step, status: "done", closedAtMs: 1790985600000 }] : [],
+        idle: closed,
+      });
     }
     return fake.fetcher(input, init);
   };
-  Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+  Object.assign(dom.window, {
+    innerWidth: 1280,
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+    fetch: fetcher,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
+  });
   Object.defineProperty(dom.window, "crypto", { value: webcrypto });
-  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
+    value: () => ({ fillStyle: "" }),
+  });
   const doc = dom.window.document;
   const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
   const status = (name: string) => doc.querySelector(`[aria-label^="Status for ${name}:"]`);
   const disabled = (label: string) => {
     const el = control(label);
-    return Boolean(el && (el.getAttribute("aria-disabled") === "true" || (el as HTMLButtonElement).disabled));
+    return Boolean(
+      el && (el.getAttribute("aria-disabled") === "true" || (el as HTMLButtonElement).disabled),
+    );
   };
-  const planFrame = () => frames?.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\n"));
+  const planFrame = () =>
+    frames?.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\n"));
   const hasText = (text: string) => doc.body.textContent?.includes(text) ?? false;
   dom.window.eval(`(() => { ${bundle} })()`);
-  await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "built board ready");
+  await waitFor(
+    () => Boolean(doc.querySelector('[aria-label^="Planning,"]')),
+    10000,
+    "built board ready",
+  );
   doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
-  await waitFor(() => Boolean(status("Lantern")) && Boolean(status("Orbit")), 10000, "built board plans");
+  await waitFor(
+    () => Boolean(status("Lantern")) && Boolean(status("Orbit")),
+    10000,
+    "built board plans",
+  );
   assert.equal(disabled("Edit Lantern plan"), false);
   await waitFor(() => Boolean(control("Finished lanes, 1")), 10000, "finished lane count");
   control("Finished lanes, 1")?.click();
-  await waitFor(() => hasText("Landed safely") && hasText("2026-10-03"), 10000, "finished lane details");
+  await waitFor(
+    () => hasText("Landed safely") && hasText("2026-10-03"),
+    10000,
+    "finished lane details",
+  );
   assert.ok(control("Reopen lane Delivery"));
 
   // A refresh held open shows the last plan and keeps its writes available until it fails.
@@ -2737,20 +3260,32 @@ test("built board keeps a project's last plan through a delayed, then failed, re
 
   failing = false;
   control("Retry refreshing Lantern plan")?.click();
-  await waitFor(() => !hasText("The latest plan could not be refreshed"), 10000, "refresh recovered");
+  await waitFor(
+    () => !hasText("The latest plan could not be refreshed"),
+    10000,
+    "refresh recovered",
+  );
   assert.equal(disabled("Edit Lantern plan"), false);
   if (!control("Reopen lane Delivery")) control("Finished lanes, 1")?.click();
   await waitFor(() => Boolean(control("Reopen lane Delivery")), 10000, "reopen available");
   control("Reopen lane Delivery")?.click();
   await waitFor(() => fake.dispositions.length === 1, 10000, "reopen reaches engine");
   planFrame();
-  await waitFor(() => Boolean(control("Now column")?.textContent?.includes("Delivery")), 10000, "reopened lane returns to plan");
+  await waitFor(
+    () => Boolean(control("Now column")?.textContent?.includes("Delivery")),
+    10000,
+    "reopened lane returns to plan",
+  );
   assert.equal(control("Finished lanes, 1"), null);
 
   // An expired authorization drops the kept plans with the rest of the lost pairing.
   expired = true;
   planFrame();
-  await waitFor(() => !status("Lantern") && hasText("Couldn’t load this plan"), 10000, "expired pairing");
+  await waitFor(
+    () => !status("Lantern") && hasText("Couldn’t load this plan"),
+    10000,
+    "expired pairing",
+  );
   assert.equal(hasText("The latest plan could not be refreshed"), false);
 });
 
@@ -2758,11 +3293,15 @@ test("a stalled project's plan read does not hold a healthy project back: each p
   const fake = engine();
   let hold = false;
   let release: (() => void) | undefined;
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    if (String(url).endsWith("/planning/lantern/plan") && hold)
-      await new Promise<void>((resolve) => { release = resolve; });
-    return fake.fetcher(url, init);
-  }));
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      if (String(url).endsWith("/planning/lantern/plan") && hold)
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      return fake.fetcher(url, init);
+    }),
+  );
   const settled: string[] = [];
   listenForPlanningProgress(adapter.rust, (event) => {
     if (event.kind === "settle") settled.push(`${event.project}:${event.plan ? "plan" : "none"}`);
@@ -2785,37 +3324,62 @@ test("built board shows a healthy project's plan while another project's first p
   let release: (() => void) | undefined;
   let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
   const output = join(process.env.TMPDIR!, "planning-cold-board");
-  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  const { buildEngineBoard } = await (new Function(
+    "return import('../scripts/build-web.mjs')",
+  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
   await buildEngineBoard(output);
   const bundle = await readFile(join(output, "app.js"), "utf8");
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
-    url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true,
+    url: "http://127.0.0.1:4319/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
   });
   t.after(() => dom.window.close());
   const fetcher: typeof fetch = async (input, init) => {
     const path = String(input);
-    if (path === "/api/engine/events") return new Response(new ReadableStream({
-      start(controller) {
-        frames = controller;
-        controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
-        init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
-      },
-    }));
+    if (path === "/api/engine/events")
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            frames = controller;
+            controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+            init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }),
+      );
     if (path === "/api/engine/theme") return Response.json({ theme: null });
     if (path.endsWith("/planning/lantern/plan") && hold)
-      await new Promise<void>((resolve) => { release = resolve; });
+      await new Promise<void>((resolve) => {
+        release = resolve;
+      });
     return fake.fetcher(input, init);
   };
-  Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+  Object.assign(dom.window, {
+    innerWidth: 1280,
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+    fetch: fetcher,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
+  });
   Object.defineProperty(dom.window, "crypto", { value: webcrypto });
-  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
+    value: () => ({ fillStyle: "" }),
+  });
   const doc = dom.window.document;
   const status = (name: string) => doc.querySelector(`[aria-label^="Status for ${name}:"]`);
   dom.window.eval(`(() => { ${bundle} })()`);
-  await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "built board ready");
+  await waitFor(
+    () => Boolean(doc.querySelector('[aria-label^="Planning,"]')),
+    10000,
+    "built board ready",
+  );
   doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
   await waitFor(() => Boolean(status("Orbit")), 10000, "healthy project while the other is held");
-  assert.ok(doc.querySelector('[aria-label="Loading plan for Lantern"]'), "the held project still reads");
+  assert.ok(
+    doc.querySelector('[aria-label="Loading plan for Lantern"]'),
+    "the held project still reads",
+  );
   assert.equal(status("Lantern"), null);
   await waitFor(() => Boolean(release), 10000, "held first read");
   hold = false;
@@ -2845,11 +3409,7 @@ test("Needs you uses the pending inventory and history retains older task decisi
     pending.map((row) => row.id),
     ["d-Orbit_Main", "d-lantern"],
   );
-  assert.ok(
-    (await adapter.rpc(contract_decisionList, {})).some(
-      (row) => row.id === "obsolete",
-    ),
-  );
+  assert.ok((await adapter.rpc(contract_decisionList, {})).some((row) => row.id === "obsolete"));
 });
 
 test("project-scoped decisions address the selected copy and ambiguous bare IDs refuse", async () => {
@@ -2888,21 +3448,15 @@ test("project-scoped decisions address the selected copy and ambiguous bare IDs 
     answeredBy: "operator",
     version: 1,
   };
-  await assert.rejects(
-    adapter.rpc(contract_decisionGet, { id: "shared" }),
-    /ambiguous/,
-  );
+  await assert.rejects(adapter.rpc(contract_decisionGet, { id: "shared" }), /ambiguous/);
   await assert.rejects(adapter.rpc(contract_decisionAnswer, answer), /ambiguous/);
   assert.equal(writes.length, 0);
   assert.equal(
-    (await adapter.rpc(contract_decisionGet, { id: "shared", project: "lantern" }))
-      ?.question,
+    (await adapter.rpc(contract_decisionGet, { id: "shared", project: "lantern" }))?.question,
     "lantern question",
   );
   await adapter.rpc(contract_decisionAnswer, { ...answer, project: "lantern" });
-  assert.deepEqual(writes, [
-    "/api/engine/planning/lantern/decisions/shared/answer",
-  ]);
+  assert.deepEqual(writes, ["/api/engine/planning/lantern/decisions/shared/answer"]);
 });
 
 test("lane detail reads the full stored Markdown and edits use the native byte limit", async () => {
@@ -2923,10 +3477,7 @@ test("lane detail reads the full stored Markdown and edits use the native byte l
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   const saved = await adapter.rpc(contract_laneDocumentGet, address);
   assert.equal(saved?.text.length, text.length);
-  assert.equal(
-    saved?.digest,
-    "sha256:" + createHash("sha256").update(text).digest("hex"),
-  );
+  assert.equal(saved?.digest, "sha256:" + createHash("sha256").update(text).digest("hex"));
   const edit = { ...address, version: 1, text, author: "planner" };
   assert.doesNotThrow(() => contract_laneDocumentEdit.input.parse(edit));
   assert.throws(
@@ -3005,10 +3556,7 @@ test("planning detail reads the requested revision from the scoped store history
     author: "planner",
     createdAt: new Date(8000).toISOString(),
   });
-  assert.deepEqual(
-    await adapter.rpc(contract_planGet, { project, version: 3 }),
-    previous,
-  );
+  assert.deepEqual(await adapter.rpc(contract_planGet, { project, version: 3 }), previous);
   const doc = await adapter.rpc(contract_laneDocumentGet, {
     project,
     key,
@@ -3020,8 +3568,7 @@ test("planning detail reads the requested revision from the scoped store history
     text: lane.document,
     author: "planner",
     createdAt: new Date(6000).toISOString(),
-    digest:
-      "sha256:" + createHash("sha256").update(lane.document).digest("hex"),
+    digest: "sha256:" + createHash("sha256").update(lane.document).digest("hex"),
   });
   await assert.rejects(
     adapter.rpc(contract_planGet, { project, version: 4 }),
@@ -3036,29 +3583,68 @@ test("planning detail reads the requested revision from the scoped store history
 test("current lane metadata follows the matching stored revision on read and save", async () => {
   const project = "lantern";
   const key = "delivery";
-  const lane = { key, version: 1, title: "Delivery", aim: "Ship", document: "First", status: "open" as const };
+  const lane = {
+    key,
+    version: 1,
+    title: "Delivery",
+    aim: "Ship",
+    document: "First",
+    status: "open" as const,
+  };
   const fake = engine({ [project]: lane });
   let unavailable = false;
   let legacy = false;
   const history = () => [
-    { sequence: 1, actor: "planner", atMs: 1000, action: "put", snapshot: { ...lane, version: 1, document: "First" } },
+    {
+      sequence: 1,
+      actor: "planner",
+      atMs: 1000,
+      action: "put",
+      snapshot: { ...lane, version: 1, document: "First" },
+    },
     { sequence: 2, actor: "editor", atMs: 2000, action: "put", snapshot: { ...lane } },
-    ...(legacy ? [{ sequence: 3, actor: "importer", atMs: 3000, action: "legacy_version", snapshot: { key, version: lane.version, text: lane.document, digest: `sha256:${"0".repeat(64)}`, author: "original", createdAt: "" } }] : []),
+    ...(legacy
+      ? [
+          {
+            sequence: 3,
+            actor: "importer",
+            atMs: 3000,
+            action: "legacy_version",
+            snapshot: {
+              key,
+              version: lane.version,
+              text: lane.document,
+              digest: `sha256:${"0".repeat(64)}`,
+              author: "original",
+              createdAt: "",
+            },
+          },
+        ]
+      : []),
   ];
   const paths: string[] = [];
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    const path = String(url);
-    paths.push(path);
-    if (path.endsWith(`/planning/${project}/history/lane/${key}`)) {
-      return unavailable ? new Response("unavailable", { status: 503 }) : Response.json(history());
-    }
-    return fake.fetcher(url, init);
-  }));
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      const path = String(url);
+      paths.push(path);
+      if (path.endsWith(`/planning/${project}/history/lane/${key}`)) {
+        return unavailable
+          ? new Response("unavailable", { status: 503 })
+          : Response.json(history());
+      }
+      return fake.fetcher(url, init);
+    }),
+  );
   const address = { project, key };
   const first = await adapter.rpc(contract_laneDocumentGet, address);
   assert.equal(first?.author, "planner");
   assert.equal(first?.createdAt, new Date(1000).toISOString());
-  const saved = await adapter.rpc(contract_laneDocumentEdit, { ...address, version: 1, text: "Second", author: "ignored" });
+  const saved = await adapter.rpc(contract_laneDocumentEdit, {
+    ...address,
+    version: 1,
+    text: "Second",
+    author: "ignored",
+  });
   assert.equal(saved.author, "editor");
   assert.equal(saved.createdAt, new Date(2000).toISOString());
   assert.deepEqual(await adapter.rpc(contract_laneDocumentGet, address), saved);
@@ -3094,15 +3680,11 @@ test("unreadable planning records leave healthy siblings readable in lists and d
   };
   const notices = new Map<string, string[]>();
   const adapter = createRustAdapter(createRustApi(fetcher));
-  listenForPlanningIssues(adapter.rust, (collection, issues) =>
-    notices.set(collection, issues),
-  );
+  listenForPlanningIssues(adapter.rust, (collection, issues) => notices.set(collection, issues));
   const plans = await adapter.rpc(contract_plans, {});
   assert.equal(plans.length, 2);
   assert.deepEqual(
-    plans
-      .find((plan) => plan.project === "lantern")
-      ?.laneViews?.map((l) => l.key),
+    plans.find((plan) => plan.project === "lantern")?.laneViews?.map((l) => l.key),
     ["delivery"],
   );
   const doc = await adapter.rpc(contract_laneDocumentGet, {
@@ -3116,21 +3698,12 @@ test("unreadable planning records leave healthy siblings readable in lists and d
     [projectKey("Orbit_Main"), "lantern"],
   );
   assert.ok(leads.activity?.every((activity) => activity.id !== "bad-item"));
-  assert.equal(
-    (await adapter.rpc(contract_itemGet, { id: "i-lantern" }))?.title,
-    "An idea",
-  );
+  assert.equal((await adapter.rpc(contract_itemGet, { id: "i-lantern" }))?.title, "An idea");
   assert.equal((await adapter.rpc(contract_decisionList, {})).length, 2);
-  assert.equal(
-    (await adapter.rpc(contract_decisionGet, { id: "d-lantern" }))?.id,
-    "d-lantern",
-  );
+  assert.equal((await adapter.rpc(contract_decisionGet, { id: "d-lantern" }))?.id, "d-lantern");
   assert.match(notices.get("Plans")?.join() ?? "", /lantern lane bad-lane/);
   assert.match(notices.get("Items")?.join() ?? "", /lantern item bad-item/);
-  assert.match(
-    notices.get("Decisions")?.join() ?? "",
-    /lantern decision bad-decision/,
-  );
+  assert.match(notices.get("Decisions")?.join() ?? "", /lantern decision bad-decision/);
   badStep = true;
   const intact = await adapter.rpc(contract_plans, {});
   // The unreadable step withholds this read; the last readable plan stays, and the failure is reported.
@@ -3139,25 +3712,17 @@ test("unreadable planning records leave healthy siblings readable in lists and d
     [projectKey("Orbit_Main"), "lantern"].sort(),
   );
   assert.deepEqual(
-    intact
-      .find((plan) => plan.project === "lantern")
-      ?.laneViews?.map((l) => l.key),
+    intact.find((plan) => plan.project === "lantern")?.laneViews?.map((l) => l.key),
     ["delivery"],
   );
-  assert.match(
-    notices.get("Plans")?.join() ?? "",
-    /lantern plan step bad-step/,
-  );
+  assert.match(notices.get("Plans")?.join() ?? "", /lantern plan step bad-step/);
   assert.equal(fake.writes.length, 0);
 });
 
 test("a board click and action address the selected project's colliding decision and items", async (t) => {
   const fake = engine();
   const answers = new Map<string, string>();
-  const dropped = new Map<
-    string,
-    { reason: string | null; disposition: string }
-  >();
+  const dropped = new Map<string, { reason: string | null; disposition: string }>();
   const parked = new Set<string>();
   const assessments: unknown[] = [];
   const calls: string[] = [];
@@ -3169,10 +3734,10 @@ test("a board click and action address the selected project's colliding decision
       );
     if (!match) return fake.fetcher(url, init);
     const project = match[1];
+    if (project === undefined) return fake.fetcher(url, init);
     calls.push(path);
     if (match[2] === "decisions") {
-      if (match[4] === "answer")
-        answers.set(project, JSON.parse(String(init?.body)).optionId);
+      if (match[4] === "answer") answers.set(project, JSON.parse(String(init?.body)).optionId);
       const record = {
         id: "shared",
         projectId: project,
@@ -3193,19 +3758,14 @@ test("a board click and action address the selected project's colliding decision
           : null,
       };
       return Response.json(
-        match[4]
-          ? record
-          : path.endsWith("?pending=true") && record.answer
-            ? []
-            : [record],
+        match[4] ? record : path.endsWith("?pending=true") && record.answer ? [] : [record],
       );
     }
     if (match[4] === "assess") {
       assessments.push({ project, ...JSON.parse(String(init?.body)) });
     }
     if (match[4] === "park") parked.add(project);
-    if (match[4] === "drop")
-      dropped.set(project, JSON.parse(String(init?.body)));
+    if (match[4] === "drop") dropped.set(project, JSON.parse(String(init?.body)));
     const item = {
       id: "shared",
       title: project + " lead",
@@ -3223,11 +3783,7 @@ test("a board click and action address the selected project's colliding decision
       title: project + " cut",
       body: project + " cut body",
       kind: "papercut",
-      state: dropped.has(project)
-        ? "dropped"
-        : parked.has(project)
-          ? "parked"
-          : "open",
+      state: dropped.has(project) ? "dropped" : parked.has(project) ? "parked" : "open",
       reason: parked.has(project) ? "Later" : null,
       ...dropped.get(project),
     };
@@ -3263,13 +3819,11 @@ test("a board click and action address the selected project's colliding decision
     useNativeStubs();
   });
   const visible = async (label: string | RegExp) => {
-    await waitFor(() => Boolean(ui.query(label)), 4000, String(label)).catch(
-      (error) => {
-        throw new Error(
-          `${String(error)}; board text: ${ui.text()}; calls: ${calls.slice(-10).join(", ")}`,
-        );
-      },
-    );
+    await waitFor(() => Boolean(ui.query(label)), 4000, String(label)).catch((error) => {
+      throw new Error(
+        `${String(error)}; board text: ${ui.text()}; calls: ${calls.slice(-10).join(", ")}`,
+      );
+    });
   };
 
   const press = async (label: string | RegExp) => {
@@ -3284,11 +3838,7 @@ test("a board click and action address the selected project's colliding decision
   assert.deepEqual([...answers], [["lantern", "second"]]);
   await press(/^Leads, 2$/);
   await press(/^Lead: lantern lead,/);
-  await waitFor(
-    () => ui.text().includes("lantern lead body"),
-    4000,
-    "second project lead",
-  );
+  await waitFor(() => ui.text().includes("lantern lead body"), 4000, "second project lead");
   await press(/^Papercuts, 2$/);
   await press(/^Papercut: Orbit_Main cut,/);
   await press("Send papercut to planner");
@@ -3388,15 +3938,17 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
     useNativeStubs();
   });
   const press = async (label: string | RegExp) => {
-    await waitFor(() => Boolean(ui.query(label)), 4000, String(label)).catch(
-      (error) => {
-        throw new Error(`${String(error)}; board text: ${ui.text()}`);
-      },
-    );
+    await waitFor(() => Boolean(ui.query(label)), 4000, String(label)).catch((error) => {
+      throw new Error(`${String(error)}; board text: ${ui.text()}`);
+    });
     ui.press(label);
   };
   await press(/^Papercuts, /);
-  assert.equal(ui.query(/^Papercut: Fixed,/), undefined, "closed items stay out of the default list");
+  assert.equal(
+    ui.query(/^Papercut: Fixed,/),
+    undefined,
+    "closed items stay out of the default list",
+  );
   await press(/^Filter papercuts by state, /);
   await press("Filter papercuts by state: Closed");
   await waitFor(
@@ -3422,7 +3974,9 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
     String(ui.all(/^Papercut: /)[0]?.props.accessibilityLabel),
     /^Papercut: Dropped cut, Status: Dropped · completed$/,
   );
-  ui.all(/^Papercut: Fixed, Status: Promoted$/)[0].props.onPress();
+  const promoted = ui.all(/^Papercut: Fixed, Status: Promoted$/)[0];
+  assert.ok(promoted);
+  promoted.props.onPress();
   await waitFor(() => Boolean(ui.query("State: Promoted")), 4000, "promoted detail");
   assert.ok(ui.query("Open task finished"), "the linked task card");
   await press("Papercut: Dropped cut, Status: Dropped · completed");
@@ -3470,8 +4024,7 @@ test("the mounted Rust board counts parked leads and papercuts like their All li
   ];
   const fetcher: typeof fetch = async (url, init) => {
     const path = String(url);
-    if (path === "/api/engine/planning/Orbit_Main/items")
-      return Response.json(items);
+    if (path === "/api/engine/planning/Orbit_Main/items") return Response.json(items);
     if (path === "/api/engine/planning/lantern/items") return Response.json([]);
     return fake.fetcher(url, init);
   };
@@ -3511,17 +4064,14 @@ test("the mounted Rust board counts parked leads and papercuts like their All li
 
   await press(/^Leads, 2$/);
   await waitFor(
-    () =>
-      ui.text().includes("2 items") && Boolean(ui.query(/^Lead: Parked lead,/)),
+    () => ui.text().includes("2 items") && Boolean(ui.query(/^Lead: Parked lead,/)),
     4000,
     "All leads and matching menu count",
   );
   assert.ok(ui.query(/^Lead: Open lead,/));
   await press(/^Papercuts, 1$/);
   await waitFor(
-    () =>
-      ui.text().includes("1 item") &&
-      Boolean(ui.query(/^Papercut: Parked papercut,/)),
+    () => ui.text().includes("1 item") && Boolean(ui.query(/^Papercut: Parked papercut,/)),
     4000,
     "All papercuts and matching menu count",
   );
@@ -3579,10 +4129,7 @@ test("the board reads, edits, and closes the selected project's lane when keys c
   );
   const logStart = fake.reads.length;
   const missing = { key: "Delivery_Q4" };
-  await assert.rejects(
-    adapter.rpc(contract_laneDocumentGet, missing as never),
-    /project/,
-  );
+  await assert.rejects(adapter.rpc(contract_laneDocumentGet, missing as never), /project/);
   await assert.rejects(
     adapter.rpc(contract_laneDocumentEdit, {
       ...missing,
@@ -3621,12 +4168,7 @@ test("the board reads, edits, and closes the selected project's lane when keys c
       lanes: ["Delivery_Q4"],
     },
     {
-      ...rustTaskCard(
-        "lantern-live",
-        "working",
-        "lantern#2",
-        "example/lantern",
-      ),
+      ...rustTaskCard("lantern-live", "working", "lantern#2", "example/lantern"),
       title: "Lantern work",
       attention: "attention",
       wait: "permission",
@@ -3643,10 +4185,7 @@ test("the board reads, edits, and closes the selected project's lane when keys c
     },
   ];
   const transport = createRustBoardTransport(async () => Response.json(rows));
-  client.setQueryData(
-    ["rust-board", "list"],
-    await transport.list(new AbortController().signal),
-  );
+  client.setQueryData(["rust-board", "list"], await transport.list(new AbortController().signal));
   const h = React.createElement;
   const ui = mount(
     h(QueryClientProvider, {
@@ -3669,13 +4208,11 @@ test("the board reads, edits, and closes the selected project's lane when keys c
     useNativeStubs();
   });
   const visible = async (label: string | RegExp) => {
-    await waitFor(() => Boolean(ui.query(label)), 4000, String(label)).catch(
-      (error) => {
-        throw new Error(
-          `${String(error)}; board text: ${ui.text()}; calls: ${fake.reads.join(", ")}`,
-        );
-      },
-    );
+    await waitFor(() => Boolean(ui.query(label)), 4000, String(label)).catch((error) => {
+      throw new Error(
+        `${String(error)}; board text: ${ui.text()}; calls: ${fake.reads.join(", ")}`,
+      );
+    });
   };
 
   ui.press(/^Planning(?:,|$)/);
@@ -3711,15 +4248,14 @@ test("the board reads, edits, and closes the selected project's lane when keys c
   await visible("Live tasks: 1");
   await visible("Need you: 1");
   assert.equal(ui.query("orbit#1, Orbit work"), undefined);
-  assert.doesNotMatch(
-    ui.text(),
-    /Different lane|Finished work|Couldn’t load work/,
-  );
+  assert.doesNotMatch(ui.text(), /Different lane|Finished work|Couldn’t load work/);
   ui.press("lantern#2, Lantern work");
   await visible("Task detail");
   assert.match(ui.text(), /lantern#2/);
   assert.match(ui.text(), /Lantern work/);
-  ui.query("Close task").props.onPress();
+  const closeTask = ui.query("Close task");
+  assert.ok(closeTask);
+  closeTask.props.onPress();
 
   ui.press("Edit the Lantern delivery document");
   await visible("Lane document text");
@@ -3773,9 +4309,7 @@ test("the board reads, edits, and closes the selected project's lane when keys c
     HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
     "Lantern lane dropped",
   );
-  const nativeCases = JSON.parse(
-    readFileSync("test/fixtures/lane-dispositions.json", "utf8"),
-  );
+  const nativeCases = JSON.parse(readFileSync("test/fixtures/lane-dispositions.json", "utf8"));
   assert.deepEqual(fake.dispositions, nativeCases);
   assert.deepEqual(lanes.Orbit_Main, lane("Orbit"));
   assert.equal(lanes.lantern.document, "# Revised Lantern document");
@@ -3796,10 +4330,7 @@ test("item assessment sends the version seen to the selected project", async () 
   const fake = engine();
   const sent: unknown[] = [];
   const fetcher: typeof fetch = async (input, init) => {
-    if (
-      String(input) !==
-      "/api/engine/planning/Orbit_Main/items/i-Orbit_Main/assess"
-    )
+    if (String(input) !== "/api/engine/planning/Orbit_Main/items/i-Orbit_Main/assess")
       return fake.fetcher(input, init);
     assert.equal(init?.method, "POST");
     sent.push(JSON.parse(String(init.body)));
@@ -3839,11 +4370,7 @@ test("a project refusal settles lists until the paired session changes", async (
     "GET /planning/lantern/decisions?pending=true",
   ]);
   fake.denied.clear();
-  assert.equal(
-    await adapter.refreshSession(),
-    false,
-    "the same session reconnects",
-  );
+  assert.equal(await adapter.refreshSession(), false, "the same session reconnects");
   await adapter.rpc(contract_plans, {});
   const leads = await adapter.rpc(contract_leadBoard, {});
   assert.deepEqual(
@@ -3861,10 +4388,7 @@ test("a project refusal settles lists until the paired session changes", async (
     (await decisions()).map(({ id }) => id),
     ["d-Orbit_Main"],
   );
-  assert.equal(
-    fake.planningReads().filter((path) => path.includes("/lantern/")).length,
-    1,
-  );
+  assert.equal(fake.planningReads().filter((path) => path.includes("/lantern/")).length, 1);
   assert.equal((await adapter.rpc(rustPlanningProjects, {})).canEditSettings, true);
   fake.setSession({
     id: "new-operator-session",
@@ -3884,10 +4408,7 @@ test("the selected item's project scopes detail, drop, reopen and assessment", a
   const writes: Array<{ path: string; body: unknown }> = [];
   const fetcher: typeof fetch = async (url, init) => {
     const path = String(url);
-    const match =
-      /\/planning\/([^/]+)\/items(?:\/shared\/(drop|reopen|assess))?$/.exec(
-        path,
-      );
+    const match = /\/planning\/([^/]+)\/items(?:\/shared\/(drop|reopen|assess))?$/.exec(path);
     if (!match) return fake.fetcher(url, init);
     const item = {
       id: "shared",
@@ -3914,9 +4435,7 @@ test("the selected item's project scopes detail, drop, reopen and assessment", a
   const detail = await adapter.rpc(contract_itemGet, { project, id });
   assert.equal(detail.title, "lantern item");
   assert.equal(detail.projectKey, "lantern");
-  assert.deepEqual(detail.repositories, [
-    { origin: "example/lantern", bound: false },
-  ]);
+  assert.deepEqual(detail.repositories, [{ origin: "example/lantern", bound: false }]);
   await adapter.rpc(contract_itemDrop, {
     project,
     id,
@@ -3945,10 +4464,7 @@ test("the selected item's project scopes detail, drop, reopen and assessment", a
 test("item editing refuses ambiguous and out-of-scope records before a write", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  await assert.rejects(
-    adapter.rpc(contract_itemGet, { id: "promoted" }),
-    /ambiguous/,
-  );
+  await assert.rejects(adapter.rpc(contract_itemGet, { id: "promoted" }), /ambiguous/);
   fake.setSession({
     id: "planner",
     canEditSettings: false,
@@ -3992,14 +4508,8 @@ test("the paired Profiles panel adds, edits, and duplicates using the shared con
   });
   t.after(() => client.clear());
   const vocabulary = ["nucleus", "profile-vocabulary", ""];
-  client.setQueryData(
-    vocabulary,
-    await adapter.rpc(contract_readProfileVocabulary, {}),
-  );
-  client.setQueryData(
-    ["nucleus", "profiles"],
-    await adapter.rpc(contract_listNucleusProfiles, {}),
-  );
+  client.setQueryData(vocabulary, await adapter.rpc(contract_readProfileVocabulary, {}));
+  client.setQueryData(["nucleus", "profiles"], await adapter.rpc(contract_listNucleusProfiles, {}));
   const invoke = (method: string, input: never): Promise<unknown> => {
     switch (method) {
       case "profile.vocabulary":
@@ -4047,24 +4557,17 @@ test("the paired Profiles panel adds, edits, and duplicates using the shared con
   ui.press("Model: Luna, gpt-6-luna");
   const wait = (ready: () => boolean, reason: string) =>
     waitFor(ready, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, reason);
-  await wait(
-    () => Boolean(ui.query("Duplicate Shared profile")),
-    "the new profile's editor",
-  );
+  await wait(() => Boolean(ui.query("Duplicate Shared profile")), "the new profile's editor");
   assert.equal(ui.all(/^Thinking, /).length, 1);
   ui.press("Provider, Codex");
   ui.press("Provider: Claude");
   ui.press("Model, Choose a model");
   ui.press("Model: Haiku, claude-haiku-5-5");
   await wait(() => fake.writes.length === 2, "the provider and model edit");
-  const list = () =>
-    adapter.rpc(contract_listNucleusProfiles, {}).then((value) => value.profiles);
+  const list = () => adapter.rpc(contract_listNucleusProfiles, {}).then((value) => value.profiles);
   const initial = (await list()).find(({ name }) => name === "Shared profile");
   assert.ok(initial);
-  assert.deepEqual(
-    [initial.provider, initial.model],
-    ["claude", "claude-haiku-5-5"],
-  );
+  assert.deepEqual([initial.provider, initial.model], ["claude", "claude-haiku-5-5"]);
   await wait(
     () =>
       client
@@ -4076,9 +4579,7 @@ test("the paired Profiles panel adds, edits, and duplicates using the shared con
   );
   ui.press("Duplicate Shared profile");
   await wait(() => fake.writes.length === 3, "the duplicate to save");
-  const copy = (await list()).find(
-    ({ name }) => name === "Shared profile copy",
-  );
+  const copy = (await list()).find(({ name }) => name === "Shared profile copy");
   assert.ok(copy);
   assert.notEqual(copy.id, initial.id);
   assert.deepEqual(copy, { ...initial, id: copy.id, name: copy.name });
@@ -4092,17 +4593,11 @@ test("the paired Profiles panel adds, edits, and duplicates using the shared con
   );
 
   ui.press("Refresh providers and models");
-  await wait(
-    () => ui.text().includes("Providers and models refreshed."),
-    "the Refresh receipt",
-  );
+  await wait(() => ui.text().includes("Providers and models refreshed."), "the Refresh receipt");
   fake.setCatalog({ ...catalog, status: "stale" });
   ui.press("Refresh providers and models");
   await wait(() => ui.text().includes("Refresh failed"), "the Refresh failure");
-  assert.ok(
-    ui.query("Model, Haiku, claude-haiku-5-5"),
-    "the last usable options remain",
-  );
+  assert.ok(ui.query("Model, Haiku, claude-haiku-5-5"), "the last usable options remain");
 });
 
 test("Planning preserves native lane titles, aims and closing notes", async () => {
@@ -4118,9 +4613,7 @@ test("Planning preserves native lane titles, aims and closing notes", async () =
     status: "done",
     note,
   };
-  const adapter = createRustAdapter(
-    createRustApi(engine({ lantern: lane }).fetcher),
-  );
+  const adapter = createRustAdapter(createRustApi(engine({ lantern: lane }).fetcher));
   const plans = await adapter.rpc(contract_plans, {});
   const view = plans.find((plan) => plan.project === "lantern")?.laneViews?.[0];
   assert.deepEqual([view?.title, view?.aim, view?.note], [title, aim, note]);
@@ -4139,10 +4632,7 @@ test("retained items preserve all valid native lane keys", async () => {
     }),
   );
   const leads = await adapter.rpc(contract_leadBoard, {});
-  assert.deepEqual(
-    leads.cards.find((card) => card.projectKey === "lantern")?.lanes,
-    lanes,
-  );
+  assert.deepEqual(leads.cards.find((card) => card.projectKey === "lantern")?.lanes, lanes);
 });
 
 test("reassigning the final repository leaves its source project and lanes readable", async () => {
@@ -4171,8 +4661,7 @@ test("reassigning the final repository leaves its source project and lanes reada
   assert.deepEqual(project?.repositories, []);
   assert.equal(project?.primary, null);
   const plans = await fresh.rpc(contract_plans, {});
-  const saved = plans.find((plan) => plan.project === "lantern")
-    ?.laneViews?.[0];
+  const saved = plans.find((plan) => plan.project === "lantern")?.laneViews?.[0];
   assert.deepEqual([saved?.key, saved?.repositories], ["retained", []]);
   assert.equal(
     (
@@ -4187,28 +4676,67 @@ test("reassigning the final repository leaves its source project and lanes reada
 
 test("built board acknowledges the committed plan independently of refresh and refusal", async (t) => {
   const output = join(process.env.TMPDIR!, "plan-save-board");
-  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  const { buildEngineBoard } = await (new Function(
+    "return import('../scripts/build-web.mjs')",
+  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
   await buildEngineBoard(output);
   const bundle = await readFile(join(output, "app.js"), "utf8");
-  for (const scenario of ["failed refresh", "later writer", "refused", "registry 503", "registry held"] as const) {
+  for (const scenario of [
+    "failed refresh",
+    "later writer",
+    "refused",
+    "registry 503",
+    "registry held",
+  ] as const) {
     const fake = engine();
-    const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true });
+    const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+      url: "http://127.0.0.1:4319/",
+      runScripts: "dangerously",
+      pretendToBeVisual: true,
+    });
     t.after(() => dom.window.close());
     let writes = 0;
     let saved = false;
     let refused = false;
     let release: (() => void) | undefined;
     let releaseRegistry: (() => void) | undefined;
-    const initial = { version: 1, lanes: [{ key: "delivery", horizon: "now", doneWhen: "", statusNote: "In progress" }] };
-    const committed = { version: 2, lanes: [{ key: "delivery", horizon: "later", doneWhen: "", statusNote: "In progress" }] };
-    const documents = [{ key: "delivery", version: 1, title: "Delivery", aim: "Ship the change", document: "Fixture Markdown", status: "open" }];
+    const initial = {
+      version: 1,
+      lanes: [{ key: "delivery", horizon: "now", doneWhen: "", statusNote: "In progress" }],
+    };
+    const committed = {
+      version: 2,
+      lanes: [{ key: "delivery", horizon: "later", doneWhen: "", statusNote: "In progress" }],
+    };
+    const documents = [
+      {
+        key: "delivery",
+        version: 1,
+        title: "Delivery",
+        aim: "Ship the change",
+        document: "Fixture Markdown",
+        status: "open",
+      },
+    ];
     const fetcher: typeof fetch = async (input, init) => {
       const path = String(input);
-      if (path === "/api/engine/events") return new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n")); init?.signal?.addEventListener("abort", () => controller.close(), { once: true }); } }));
+      if (path === "/api/engine/events")
+        return new Response(
+          new ReadableStream({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+              init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+            },
+          }),
+        );
       if (path === "/api/engine/theme") return Response.json({ theme: null });
       if (saved && path === "/api/engine/settings/projects") {
-        if (scenario === "registry 503") return Response.json({ error: "registry unavailable" }, { status: 503 });
-        if (scenario === "registry held") await new Promise<void>((resolve) => { releaseRegistry = resolve; });
+        if (scenario === "registry 503")
+          return Response.json({ error: "registry unavailable" }, { status: 503 });
+        if (scenario === "registry held")
+          await new Promise<void>((resolve) => {
+            releaseRegistry = resolve;
+          });
       }
       if (path.endsWith("/planning/lantern/plan")) {
         if (init?.method === "PUT") {
@@ -4224,53 +4752,97 @@ test("built board acknowledges the committed plan independently of refresh and r
         }
         if (refused) return Response.json({ ...initial, version: 3, documents, idle: false });
         if (saved) {
-          await new Promise<void>((resolve) => { release = resolve; });
-          if (scenario === "failed refresh") return Response.json({ error: "plan unavailable" }, { status: 500 });
+          await new Promise<void>((resolve) => {
+            release = resolve;
+          });
+          if (scenario === "failed refresh")
+            return Response.json({ error: "plan unavailable" }, { status: 500 });
           return Response.json({ ...initial, version: 3, documents, idle: false });
         }
         return Response.json({ ...initial, documents, idle: false });
       }
       return fake.fetcher(input, init);
     };
-    Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+    Object.assign(dom.window, {
+      innerWidth: 1280,
+      matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+      fetch: fetcher,
+      TextDecoder,
+      TextEncoder,
+      AbortController,
+    });
     Object.defineProperty(dom.window, "crypto", { value: webcrypto });
-    Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+    Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
+      value: () => ({ fillStyle: "" }),
+    });
     const doc = dom.window.document;
     const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
     const hasText = (text: string) => doc.body.textContent?.includes(text) ?? false;
     dom.window.eval(`(() => { ${bundle} })()`);
-    await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "board ready");
+    await waitFor(
+      () => Boolean(doc.querySelector('[aria-label^="Planning,"]')),
+      10000,
+      "board ready",
+    );
     doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
     await waitFor(() => Boolean(control("Edit Lantern plan")), 10000, "plan ready");
     control("Edit Lantern plan")?.click();
     await waitFor(() => Boolean(control("Move Delivery in Lantern")), 10000, "draft open");
     control("Move Delivery in Lantern")?.click();
-    await waitFor(() => Boolean(control("Move Delivery to Later in Lantern")), 10000, "move menu open");
+    await waitFor(
+      () => Boolean(control("Move Delivery to Later in Lantern")),
+      10000,
+      "move menu open",
+    );
     control("Move Delivery to Later in Lantern")?.click();
-    await waitFor(() => !(control("Save Lantern plan") as HTMLButtonElement | null)?.disabled, 10000, "draft changed");
+    await waitFor(
+      () => !(control("Save Lantern plan") as HTMLButtonElement | null)?.disabled,
+      10000,
+      "draft changed",
+    );
     control("Save Lantern plan")?.click();
     await waitFor(() => writes === 1, 10000, "PUT sent");
     if (scenario === "refused") {
-      await waitFor(() => hasText("Version 3 is saved now. Your draft is based on version 1"), 10000, "conflict shown");
+      await waitFor(
+        () => hasText("Version 3 is saved now. Your draft is based on version 1"),
+        10000,
+        "conflict shown",
+      );
       assert.ok(control("Draft plan for Lantern"));
       assert.ok(control("Reapply my changes to Lantern plan"));
       assert.equal(hasText("Saved version 2."), false);
     } else if (scenario === "registry 503" || scenario === "registry held") {
-      await waitFor(() => hasText("Saved version 2."), 10000, "committed acknowledgment despite registry");
+      await waitFor(
+        () => hasText("Saved version 2."),
+        10000,
+        "committed acknowledgment despite registry",
+      );
       assert.equal(control("Draft plan for Lantern"), null);
       if (scenario === "registry held") {
         assert.ok(releaseRegistry);
         releaseRegistry();
       }
     } else {
-      await waitFor(() => Boolean(release) && hasText("Saved version 2."), 10000, "committed acknowledgment while refresh waits");
+      await waitFor(
+        () => Boolean(release) && hasText("Saved version 2."),
+        10000,
+        "committed acknowledgment while refresh waits",
+      );
       assert.ok(control("Later column")?.textContent?.includes("Delivery"));
       release?.();
       if (scenario === "failed refresh") {
-        await waitFor(() => hasText("The latest plan could not be refreshed"), 10000, "refresh failure shown");
+        await waitFor(
+          () => hasText("The latest plan could not be refreshed"),
+          10000,
+          "refresh failure shown",
+        );
         assert.ok(hasText("Showing version 2."));
       } else {
-        await waitFor(() => Boolean(control("Now column")?.textContent?.includes("Delivery")), 10000, "later plan shown");
+        await waitFor(
+          () => Boolean(control("Now column")?.textContent?.includes("Delivery")),
+          10000,
+          "later plan shown",
+        );
         assert.ok(hasText("Saved version 2."));
       }
     }
@@ -4283,31 +4855,63 @@ test("plan settlement keeps canonical membership separate from finished projecti
   const fake = engine();
   const active = { key: "active", horizon: "now", doneWhen: "", statusNote: "Active" };
   const closed = { key: "closed", horizon: "next", doneWhen: "Done", statusNote: "Before" };
-  const documents = [active, closed].map((lane) => ({ key: lane.key, version: 1, title: lane.key, aim: "Ship", document: "", status: lane.key === "closed" ? "done" : "open" }));
-  let writes = 0;
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    if (String(url).endsWith("/planning/lantern/plan")) {
-      if (init?.method === "PUT") {
-        writes++;
-        const body = JSON.parse(String(init.body));
-        return Response.json({ version: 2, lanes: body.lanes });
-      }
-      return Response.json({ version: 1, lanes: [active, closed], documents, activeLanes: [active], finishedLanes: [{ ...closed, status: "done", closedAtMs: 1000 }], idle: false });
-    }
-    return fake.fetcher(url, init);
+  const documents = [active, closed].map((lane) => ({
+    key: lane.key,
+    version: 1,
+    title: lane.key,
+    aim: "Ship",
+    document: "",
+    status: lane.key === "closed" ? "done" : "open",
   }));
+  let writes = 0;
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      if (String(url).endsWith("/planning/lantern/plan")) {
+        if (init?.method === "PUT") {
+          writes++;
+          const body = JSON.parse(String(init.body));
+          return Response.json({ version: 2, lanes: body.lanes });
+        }
+        return Response.json({
+          version: 1,
+          lanes: [active, closed],
+          documents,
+          activeLanes: [active],
+          finishedLanes: [{ ...closed, status: "done", closedAtMs: 1000 }],
+          idle: false,
+        });
+      }
+      return fake.fetcher(url, init);
+    }),
+  );
   await adapter.rpc(contract_plans, {});
   const events: Array<{ project?: string; plan?: contract_PlanningPlanSnapshot }> = [];
-  const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
-  const entries = [{ lane: "closed", horizon: "later" as const, note: "Saved", doneWhen: "Done" }, { lane: "active", horizon: "now" as const, note: "Active" }];
-  const result = await adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries, author: "operator" });
-  await waitFor(() => events.some((event) => event.project === "lantern"), 4000, "saved plan published");
+  const stop = listenForPlanningProgress(adapter.rust, (event) => {
+    if (event.kind === "settle") events.push(event);
+  });
+  const entries = [
+    { lane: "closed", horizon: "later" as const, note: "Saved", doneWhen: "Done" },
+    { lane: "active", horizon: "now" as const, note: "Active" },
+  ];
+  const result = await adapter.rpc(contract_planSet, {
+    project: "lantern",
+    version: 1,
+    entries,
+    author: "operator",
+  });
+  await waitFor(
+    () => events.some((event) => event.project === "lantern"),
+    4000,
+    "saved plan published",
+  );
   const snapshot = events.find((event) => event.project === "lantern")?.plan;
   assert.equal(result.version, 2);
   assert.deepEqual(result.entries, entries);
   assert.deepEqual(snapshot?.savedEntries, entries);
   assert.deepEqual(snapshot?.entries, [entries[1]]);
-  assert.deepEqual(snapshot?.done, [{ ...entries[0], status: "done", closedAt: "1970-01-01T00:00:01.000Z" }]);
+  assert.deepEqual(snapshot?.done, [
+    { ...entries[0], status: "done", closedAt: "1970-01-01T00:00:01.000Z" },
+  ]);
   assert.equal(writes, 1);
   stop();
 });
@@ -4315,32 +4919,57 @@ test("plan settlement keeps canonical membership separate from finished projecti
 test("a newer read during a plan write stays displayed while the write acknowledges its own version", async () => {
   const fake = engine();
   const lane = { key: "delivery", horizon: "now", doneWhen: "", statusNote: "In progress" };
-  const documents = [{ key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "", status: "open" }];
-  let version = 1, writes = 0;
+  const documents = [
+    { key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "", status: "open" },
+  ];
+  let version = 1,
+    writes = 0;
   let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    if (String(url).endsWith("/planning/lantern/plan")) {
-      if (init?.method === "PUT") {
-        writes++;
-        await held;
-        return Response.json({ version: 2, lanes: [{ ...lane, horizon: "later" }] });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      if (String(url).endsWith("/planning/lantern/plan")) {
+        if (init?.method === "PUT") {
+          writes++;
+          await held;
+          return Response.json({ version: 2, lanes: [{ ...lane, horizon: "later" }] });
+        }
+        return Response.json({
+          version,
+          lanes: [lane],
+          documents,
+          activeLanes: [lane],
+          finishedLanes: [],
+          idle: false,
+        });
       }
-      return Response.json({ version, lanes: [lane], documents, activeLanes: [lane], finishedLanes: [], idle: false });
-    }
-    return fake.fetcher(url, init);
-  }));
+      return fake.fetcher(url, init);
+    }),
+  );
   await adapter.rpc(contract_plans, {});
   const events: Array<{ project?: string; plan?: contract_PlanningPlanSnapshot }> = [];
-  const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
-  const write = adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "In progress" }], author: "operator" });
+  const stop = listenForPlanningProgress(adapter.rust, (event) => {
+    if (event.kind === "settle") events.push(event);
+  });
+  const write = adapter.rpc(contract_planSet, {
+    project: "lantern",
+    version: 1,
+    entries: [{ lane: "delivery", horizon: "later", note: "In progress" }],
+    author: "operator",
+  });
   await waitFor(() => writes === 1, 4000, "write held");
   version = 3;
   await adapter.rpc(contract_plans, {});
   release();
   const result = await write;
   assert.equal(result.version, 2);
-  await waitFor(() => events.filter((event) => event.project === "lantern").length >= 2, 4000, "saved plan publication");
+  await waitFor(
+    () => events.filter((event) => event.project === "lantern").length >= 2,
+    4000,
+    "saved plan publication",
+  );
   const snapshot = events.filter((event) => event.project === "lantern").at(-1)?.plan;
   assert.equal(snapshot?.version, 3);
   assert.equal(snapshot?.entries[0]?.horizon, "now");
@@ -4350,16 +4979,26 @@ test("a newer read during a plan write stays displayed while the write acknowled
 
 test("built board keeps a lane closed during editing in Finished after the save", async (t) => {
   const output = join(process.env.TMPDIR!, "closed-plan-save-board");
-  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  const { buildEngineBoard } = await (new Function(
+    "return import('../scripts/build-web.mjs')",
+  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
   await buildEngineBoard(output);
   const bundle = await readFile(join(output, "app.js"), "utf8");
   const fake = engine();
-  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true });
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1:4319/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+  });
   t.after(() => dom.window.close());
   let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
-  let closed = false, saved = false, writes = 0;
+  let closed = false,
+    saved = false,
+    writes = 0;
   let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   t.after(() => release());
   const delivery = { key: "delivery", horizon: "now", doneWhen: "", statusNote: "In progress" };
   const other = { key: "other", horizon: "now", doneWhen: "", statusNote: "Active" };
@@ -4369,11 +5008,16 @@ test("built board keeps a lane closed during editing in Finished after the save"
   ];
   const fetcher: typeof fetch = async (input, init) => {
     const path = String(input);
-    if (path === "/api/engine/events") return new Response(new ReadableStream({ start(controller) {
-      frames = controller;
-      controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
-      init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
-    } }));
+    if (path === "/api/engine/events")
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            frames = controller;
+            controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+            init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }),
+      );
     if (path === "/api/engine/theme") return Response.json({ theme: null });
     if (path.endsWith("/planning/lantern/plan")) {
       if (init?.method === "PUT") {
@@ -4385,17 +5029,48 @@ test("built board keeps a lane closed during editing in Finished after the save"
       }
       if (saved) await held;
       const lanes = saved ? [other, { ...delivery, horizon: "later" }] : [delivery, other];
-      return Response.json({ version: saved ? 2 : 1, lanes, documents: documents.map((doc) => doc.key === "delivery" && closed ? { ...doc, status: "done" } : doc), activeLanes: closed ? [other] : lanes, finishedLanes: closed ? [{ ...delivery, ...(saved ? { horizon: "later" } : {}), status: "done", closedAtMs: 1000 }] : [], idle: false });
+      return Response.json({
+        version: saved ? 2 : 1,
+        lanes,
+        documents: documents.map((doc) =>
+          doc.key === "delivery" && closed ? { ...doc, status: "done" } : doc,
+        ),
+        activeLanes: closed ? [other] : lanes,
+        finishedLanes: closed
+          ? [
+              {
+                ...delivery,
+                ...(saved ? { horizon: "later" } : {}),
+                status: "done",
+                closedAtMs: 1000,
+              },
+            ]
+          : [],
+        idle: false,
+      });
     }
     return fake.fetcher(input, init);
   };
-  Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+  Object.assign(dom.window, {
+    innerWidth: 1280,
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+    fetch: fetcher,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
+  });
   Object.defineProperty(dom.window, "crypto", { value: webcrypto });
-  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
+    value: () => ({ fillStyle: "" }),
+  });
   const doc = dom.window.document;
   const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
   dom.window.eval(`(() => { ${bundle} })()`);
-  await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "board ready");
+  await waitFor(
+    () => Boolean(doc.querySelector('[aria-label^="Planning,"]')),
+    10000,
+    "board ready",
+  );
   doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
   await waitFor(() => Boolean(control("Edit Lantern plan")), 10000, "plan ready");
   control("Edit Lantern plan")?.click();
@@ -4405,9 +5080,17 @@ test("built board keeps a lane closed during editing in Finished after the save"
   control("Move Delivery to Later in Lantern")?.click();
   closed = true;
   frames?.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\n"));
-  await waitFor(() => Boolean(doc.body.textContent?.includes("Done · 1")), 10000, "closed projection read");
+  await waitFor(
+    () => Boolean(doc.body.textContent?.includes("Done · 1")),
+    10000,
+    "closed projection read",
+  );
   control("Save Lantern plan")?.click();
-  await waitFor(() => Boolean(doc.body.textContent?.includes("Saved version 2.")), 10000, "save acknowledged");
+  await waitFor(
+    () => Boolean(doc.body.textContent?.includes("Saved version 2.")),
+    10000,
+    "save acknowledged",
+  );
   assert.equal(writes, 1);
   assert.ok(control("Now column")?.textContent?.includes("Other"));
   assert.ok(!control("Later column")?.textContent?.includes("Delivery"));
@@ -4418,34 +5101,61 @@ test("built board keeps a lane closed during editing in Finished after the save"
 test("built board refreshes and saves one project while another plan read is held", async (t) => {
   const fake = engine();
   const output = join(process.env.TMPDIR!, "planning-isolation-board");
-  const { buildEngineBoard } = await (new Function("return import('../scripts/build-web.mjs')")() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  const { buildEngineBoard } = await (new Function(
+    "return import('../scripts/build-web.mjs')",
+  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
   await buildEngineBoard(output);
   const bundle = await readFile(join(output, "app.js"), "utf8");
-  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: "http://127.0.0.1:4319/", runScripts: "dangerously", pretendToBeVisual: true });
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1:4319/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+  });
   t.after(() => dom.window.close());
   let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
   let releaseReads!: () => void;
-  const readsHeld = new Promise<void>((resolve) => { releaseReads = resolve; });
+  const readsHeld = new Promise<void>((resolve) => {
+    releaseReads = resolve;
+  });
   t.after(() => releaseReads());
   let releaseWrite!: () => void;
-  const writeHeld = new Promise<void>((resolve) => { releaseWrite = resolve; });
+  const writeHeld = new Promise<void>((resolve) => {
+    releaseWrite = resolve;
+  });
   t.after(() => releaseWrite());
-  let lanternReads = 0, orbitReads = 0, writes = 0;
+  let lanternReads = 0,
+    orbitReads = 0,
+    writes = 0;
   let version = 1;
   let horizon = "now";
-  const documents = [{ key: "delivery", version: 1, title: "Delivery", aim: "Ship the change", document: "Fixture Markdown", status: "open" }];
+  const documents = [
+    {
+      key: "delivery",
+      version: 1,
+      title: "Delivery",
+      aim: "Ship the change",
+      document: "Fixture Markdown",
+      status: "open",
+    },
+  ];
   const fetcher: typeof fetch = async (input, init) => {
     const path = String(input);
-    if (path === "/api/engine/events") return new Response(new ReadableStream({ start(controller) {
-      frames = controller;
-      controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
-      init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
-    } }));
+    if (path === "/api/engine/events")
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            frames = controller;
+            controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+            init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }),
+      );
     if (path === "/api/engine/theme") return Response.json({ theme: null });
     if (path === "/api/engine/settings/projects") {
       const settings = await (await fake.fetcher(input, init)).json();
       settings.settings.value.projects.nebula = {
-        name: "Nebula", archived: false,
+        name: "Nebula",
+        archived: false,
         repositories: [{ origin: "example/nebula", path: "/work/nebula", base: "main" }],
       };
       return Response.json(settings);
@@ -4466,27 +5176,56 @@ test("built board refreshes and saves one project while another plan read is hel
         return Response.json({ version, lanes: body.lanes });
       }
       orbitReads++;
-      const snapshot = { version, lanes: [{ key: "delivery", horizon, doneWhen: "", statusNote: "In progress" }], documents, idle: false };
+      const snapshot = {
+        version,
+        lanes: [{ key: "delivery", horizon, doneWhen: "", statusNote: "In progress" }],
+        documents,
+        idle: false,
+      };
       return Response.json(snapshot);
     }
     return fake.fetcher(input, init);
   };
-  Object.assign(dom.window, { innerWidth: 1280, matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }), fetch: fetcher, TextDecoder, TextEncoder, AbortController });
+  Object.assign(dom.window, {
+    innerWidth: 1280,
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+    fetch: fetcher,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
+  });
   Object.defineProperty(dom.window, "crypto", { value: webcrypto });
-  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", { value: () => ({ fillStyle: "" }) });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
+    value: () => ({ fillStyle: "" }),
+  });
   const doc = dom.window.document;
   const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
-  const framesTogether = () => frames?.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\nevent: planning\ndata: {}\n\n"));
+  const framesTogether = () =>
+    frames?.enqueue(
+      new TextEncoder().encode("event: planning\ndata: {}\n\nevent: planning\ndata: {}\n\n"),
+    );
   dom.window.eval(`(() => { ${bundle} })()`);
-  await waitFor(() => Boolean(doc.querySelector('[aria-label^="Planning,"]')), 10000, "board ready");
+  await waitFor(
+    () => Boolean(doc.querySelector('[aria-label^="Planning,"]')),
+    10000,
+    "board ready",
+  );
   doc.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
-  await waitFor(() => lanternReads >= 1 && Boolean(doc.querySelector('[aria-label^="Status for Orbit:"]')), 10000, "first project held and Orbit ready");
+  await waitFor(
+    () => lanternReads >= 1 && Boolean(doc.querySelector('[aria-label^="Status for Orbit:"]')),
+    10000,
+    "first project held and Orbit ready",
+  );
   doc.querySelector<HTMLElement>('[aria-label^="Status for Orbit:"]')?.click();
   await waitFor(() => Boolean(control("Edit Orbit plan")), 10000, "Orbit selected");
   version = 2;
   horizon = "next";
   framesTogether();
-  await waitFor(() => orbitReads >= 2 && Boolean(control("Next column")?.textContent?.includes("Delivery")), 10000, "later Orbit revision while Lantern held");
+  await waitFor(
+    () => orbitReads >= 2 && Boolean(control("Next column")?.textContent?.includes("Delivery")),
+    10000,
+    "later Orbit revision while Lantern held",
+  );
   assert.equal(orbitReads, 2, "coalesced pushes trigger one Orbit read");
   assert.equal(lanternReads, 2, "coalesced pushes trigger one Lantern read");
   assert.doesNotMatch(doc.body.textContent ?? "", /CancelledError|could not be refreshed/);
@@ -4500,42 +5239,82 @@ test("built board refreshes and saves one project while another plan read is hel
   await waitFor(() => writes === 1, 10000, "write held");
   control("Save Orbit plan")?.click();
   assert.equal(writes, 1, "pending project cannot submit twice");
-  assert.doesNotMatch(doc.body.textContent ?? "", /CancelledError|could not be refreshed|Save when it reads again/);
+  assert.doesNotMatch(
+    doc.body.textContent ?? "",
+    /CancelledError|could not be refreshed|Save when it reads again/,
+  );
   doc.querySelector<HTMLElement>('[aria-label^="Status for Nebula:"]')?.click();
-  await waitFor(() => Boolean(control("Edit Nebula plan")), 10000, "Nebula selected while Orbit saves");
+  await waitFor(
+    () => Boolean(control("Edit Nebula plan")),
+    10000,
+    "Nebula selected while Orbit saves",
+  );
   assert.equal((control("Edit Nebula plan") as HTMLButtonElement).disabled, false);
   assert.doesNotMatch(doc.body.textContent ?? "", /CancelledError|could not be refreshed/);
   doc.querySelector<HTMLElement>('[aria-label^="Status for Orbit:"]')?.click();
   releaseWrite();
-  await waitFor(() => Boolean(doc.body.textContent?.includes("Saved version 3.")) && Boolean(control("Edit Orbit plan")), 10000, "save acknowledged and editing released");
+  await waitFor(
+    () =>
+      Boolean(doc.body.textContent?.includes("Saved version 3.")) &&
+      Boolean(control("Edit Orbit plan")),
+    10000,
+    "save acknowledged and editing released",
+  );
   assert.equal((control("Edit Orbit plan") as HTMLButtonElement).disabled, false);
   assert.equal(writes, 1);
   releaseReads();
-  await waitFor(() => Boolean(doc.querySelector('[aria-label^="Status for Lantern:"]')), 10000, "held project settles after release");
+  await waitFor(
+    () => Boolean(doc.querySelector('[aria-label^="Status for Lantern:"]')),
+    10000,
+    "held project settles after release",
+  );
   assert.ok(control("Later column")?.textContent?.includes("Delivery"));
 });
 
 test("a committed plan wins over an overlapping read without suppressing another project", async () => {
   const fake = engine();
   let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   let lanternRead = false;
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    const path = String(url);
-    if (path.endsWith("/planning/lantern/plan")) {
-      lanternRead = true;
-      await held;
-    }
-    if (path.endsWith("/planning/Orbit_Main/plan") && init?.method === "PUT")
-      return Response.json({ version: 2, lanes: [{ key: "delivery", horizon: "later", doneWhen: "", statusNote: "In progress" }] });
-    return fake.fetcher(url, init);
-  }));
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      const path = String(url);
+      if (path.endsWith("/planning/lantern/plan")) {
+        lanternRead = true;
+        await held;
+      }
+      if (path.endsWith("/planning/Orbit_Main/plan") && init?.method === "PUT")
+        return Response.json({
+          version: 2,
+          lanes: [{ key: "delivery", horizon: "later", doneWhen: "", statusNote: "In progress" }],
+        });
+      return fake.fetcher(url, init);
+    }),
+  );
   const events: Array<{ kind: string; project?: string; plan?: { version: number } }> = [];
   const stop = listenForPlanningProgress(adapter.rust, (event) => events.push(event));
   const reading = adapter.rpc(contract_plans, {});
-  await waitFor(() => lanternRead && events.some((event) => event.project === projectKey("Orbit_Main")), 4000, "overlapping read");
-  await adapter.rpc(contract_planSet, { project: projectKey("Orbit_Main"), version: 1, entries: [{ lane: "delivery", note: "In progress", horizon: "later", doneWhen: "" }], author: "operator" });
-  await waitFor(() => events.some((event) => event.project === projectKey("Orbit_Main") && event.plan?.version === 2), 4000, "saved plan published");
+  await waitFor(
+    () => lanternRead && events.some((event) => event.project === projectKey("Orbit_Main")),
+    4000,
+    "overlapping read",
+  );
+  await adapter.rpc(contract_planSet, {
+    project: projectKey("Orbit_Main"),
+    version: 1,
+    entries: [{ lane: "delivery", note: "In progress", horizon: "later", doneWhen: "" }],
+    author: "operator",
+  });
+  await waitFor(
+    () =>
+      events.some(
+        (event) => event.project === projectKey("Orbit_Main") && event.plan?.version === 2,
+      ),
+    4000,
+    "saved plan published",
+  );
   release();
   const plans = await reading;
   assert.equal(plans.find((plan) => plan.project === projectKey("Orbit_Main"))?.version, 2);
@@ -4546,32 +5325,50 @@ test("a committed plan wins over an overlapping read without suppressing another
 test("plan acknowledgment does not wait for scope verification or publish into changed scope", async () => {
   for (const scenario of ["allowed", "removed", "repaired", "failed"] as const) {
     const fake = engine();
-    let committed = false, writes = 0, registryStarted = false, registryFinished = false;
+    let committed = false,
+      writes = 0,
+      registryStarted = false,
+      registryFinished = false;
     let release!: () => void;
-    const held = new Promise<void>((resolve) => { release = resolve; });
-    const adapter = createRustAdapter(createRustApi(async (url, init) => {
-      const path = String(url);
-      if (path.endsWith("/planning/lantern/plan") && init?.method === "PUT") {
-        writes++;
-        committed = true;
-        return Response.json({ version: 2, lanes: [{ key: "delivery", horizon: "later", doneWhen: "", statusNote: "Saved" }] });
-      }
-      if (committed && path === "/api/engine/settings/projects") {
-        registryStarted = true;
-        await held;
-        registryFinished = true;
-        if (scenario === "failed") return Response.json({ error: "unavailable" }, { status: 503 });
-        const response = await fake.fetcher(url, init);
-        const body = await response.json();
-        if (scenario === "removed") delete body.settings.value.projects.lantern;
-        return Response.json(body);
-      }
-      return fake.fetcher(url, init);
-    }));
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const adapter = createRustAdapter(
+      createRustApi(async (url, init) => {
+        const path = String(url);
+        if (path.endsWith("/planning/lantern/plan") && init?.method === "PUT") {
+          writes++;
+          committed = true;
+          return Response.json({
+            version: 2,
+            lanes: [{ key: "delivery", horizon: "later", doneWhen: "", statusNote: "Saved" }],
+          });
+        }
+        if (committed && path === "/api/engine/settings/projects") {
+          registryStarted = true;
+          await held;
+          registryFinished = true;
+          if (scenario === "failed")
+            return Response.json({ error: "unavailable" }, { status: 503 });
+          const response = await fake.fetcher(url, init);
+          const body = await response.json();
+          if (scenario === "removed") delete body.settings.value.projects.lantern;
+          return Response.json(body);
+        }
+        return fake.fetcher(url, init);
+      }),
+    );
     await adapter.rpc(contract_plans, {});
     const events: Array<{ project?: string; plan?: contract_PlanningPlanSnapshot }> = [];
-    const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
-    const saved = await adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "Saved" }], author: "operator" });
+    const stop = listenForPlanningProgress(adapter.rust, (event) => {
+      if (event.kind === "settle") events.push(event);
+    });
+    const saved = await adapter.rpc(contract_planSet, {
+      project: "lantern",
+      version: 1,
+      entries: [{ lane: "delivery", horizon: "later", note: "Saved" }],
+      author: "operator",
+    });
     assert.equal(saved.version, 2);
     await waitFor(() => registryStarted, 4000, "scope verification held");
     assert.equal(events.length, 0);
@@ -4582,7 +5379,11 @@ test("plan acknowledgment does not wait for scope verification or publish into c
     release();
     await waitFor(() => registryFinished, 4000, "scope verification released");
     if (scenario === "allowed") {
-      await waitFor(() => events.some((event) => event.project === "lantern"), 4000, "authorized publication");
+      await waitFor(
+        () => events.some((event) => event.project === "lantern"),
+        4000,
+        "authorized publication",
+      );
       assert.equal(events[0]?.plan?.version, 2);
     } else {
       // Let the verification continuation settle before checking for publication.
@@ -4596,30 +5397,49 @@ test("plan acknowledgment does not wait for scope verification or publish into c
 
 test("a newer plan read held across save publication is retained", async () => {
   const fake = engine();
-  let holdRead = false, readStarted = false;
+  let holdRead = false,
+    readStarted = false;
   let release!: () => void;
-  const held = new Promise<void>((resolve) => { release = resolve; });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
   const lane = { key: "delivery", horizon: "now", doneWhen: "", statusNote: "Newer" };
-  const documents = [{ key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "", status: "open" }];
-  const adapter = createRustAdapter(createRustApi(async (url, init) => {
-    if (String(url).endsWith("/planning/lantern/plan")) {
-      if (init?.method === "PUT") return Response.json({ version: 2, lanes: [{ ...lane, horizon: "later" }] });
-      if (holdRead) {
-        readStarted = true;
-        await held;
-        return Response.json({ version: 3, lanes: [lane], documents, idle: false });
+  const documents = [
+    { key: "delivery", version: 1, title: "Delivery", aim: "Ship", document: "", status: "open" },
+  ];
+  const adapter = createRustAdapter(
+    createRustApi(async (url, init) => {
+      if (String(url).endsWith("/planning/lantern/plan")) {
+        if (init?.method === "PUT")
+          return Response.json({ version: 2, lanes: [{ ...lane, horizon: "later" }] });
+        if (holdRead) {
+          readStarted = true;
+          await held;
+          return Response.json({ version: 3, lanes: [lane], documents, idle: false });
+        }
       }
-    }
-    return fake.fetcher(url, init);
-  }));
+      return fake.fetcher(url, init);
+    }),
+  );
   await adapter.rpc(contract_plans, {});
   const events: Array<{ project?: string; plan?: contract_PlanningPlanSnapshot }> = [];
-  const stop = listenForPlanningProgress(adapter.rust, (event) => { if (event.kind === "settle") events.push(event); });
+  const stop = listenForPlanningProgress(adapter.rust, (event) => {
+    if (event.kind === "settle") events.push(event);
+  });
   holdRead = true;
   const reading = adapter.rpc(contract_plans, {});
   await waitFor(() => readStarted, 4000, "newer read held");
-  await adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: [{ lane: "delivery", horizon: "later", note: "Newer" }], author: "operator" });
-  await waitFor(() => events.some((event) => event.project === "lantern" && event.plan?.version === 2), 4000, "save published");
+  await adapter.rpc(contract_planSet, {
+    project: "lantern",
+    version: 1,
+    entries: [{ lane: "delivery", horizon: "later", note: "Newer" }],
+    author: "operator",
+  });
+  await waitFor(
+    () => events.some((event) => event.project === "lantern" && event.plan?.version === 2),
+    4000,
+    "save published",
+  );
   release();
   const plans = await reading;
   assert.equal(plans.find((plan) => plan.project === "lantern")?.version, 3);
@@ -4631,43 +5451,69 @@ test("plan reads retain the newest version across a same-pairing session refresh
   for (const readVersion of [2, 4]) {
     const fake = engine();
     let releasePlan!: () => void, releaseRegistry!: () => void, releaseSession!: () => void;
-    const planGate = new Promise<void>((resolve) => { releasePlan = resolve; });
-    const registryGate = new Promise<void>((resolve) => { releaseRegistry = resolve; });
-    const sessionGate = new Promise<void>((resolve) => { releaseSession = resolve; });
-    let holdPlan = false, holdRegistry = false, holdSession = false;
-    let planStarted = false, registryStarted = false, sessionStarted = false;
+    const planGate = new Promise<void>((resolve) => {
+      releasePlan = resolve;
+    });
+    const registryGate = new Promise<void>((resolve) => {
+      releaseRegistry = resolve;
+    });
+    const sessionGate = new Promise<void>((resolve) => {
+      releaseSession = resolve;
+    });
+    let holdPlan = false,
+      holdRegistry = false,
+      holdSession = false;
+    let planStarted = false,
+      registryStarted = false,
+      sessionStarted = false;
     const lane = { key: "delivery", horizon: "now", doneWhen: "", statusNote: "Plan" };
-    const adapter = createRustAdapter(createRustApi(async (url, init) => {
-      const path = String(url);
-      if (holdSession && path.endsWith("/session")) {
-        sessionStarted = true;
-        await sessionGate;
-      }
-      if (holdRegistry && path.endsWith("/settings/projects")) {
-        registryStarted = true;
-        await registryGate;
-      }
-      if (path.endsWith("/planning/lantern/plan")) {
-        if (init?.method === "PUT") { holdRegistry = true; return Response.json({ version: 3, lanes: [lane] }); }
-        if (holdPlan) {
-          planStarted = true;
-          await planGate;
-          return Response.json({ version: readVersion, lanes: [lane], documents: [], idle: false });
+    const adapter = createRustAdapter(
+      createRustApi(async (url, init) => {
+        const path = String(url);
+        if (holdSession && path.endsWith("/session")) {
+          sessionStarted = true;
+          await sessionGate;
         }
-        return Response.json({ version: 1, lanes: [lane], documents: [], idle: false });
-      }
-      return fake.fetcher(url, init);
-    }));
+        if (holdRegistry && path.endsWith("/settings/projects")) {
+          registryStarted = true;
+          await registryGate;
+        }
+        if (path.endsWith("/planning/lantern/plan")) {
+          if (init?.method === "PUT") {
+            holdRegistry = true;
+            return Response.json({ version: 3, lanes: [lane] });
+          }
+          if (holdPlan) {
+            planStarted = true;
+            await planGate;
+            return Response.json({
+              version: readVersion,
+              lanes: [lane],
+              documents: [],
+              idle: false,
+            });
+          }
+          return Response.json({ version: 1, lanes: [lane], documents: [], idle: false });
+        }
+        return fake.fetcher(url, init);
+      }),
+    );
     const initial = await adapter.rpc(contract_plans, {});
     assert.equal(initial.find((p) => p.project === "lantern")?.version, 1);
     const versions: Array<number | undefined> = [];
     const stop = listenForPlanningProgress(adapter.rust, (event) => {
-      if (event.kind === "settle" && event.project === "lantern") versions.push(event.plan?.version);
+      if (event.kind === "settle" && event.project === "lantern")
+        versions.push(event.plan?.version);
     });
     holdPlan = true;
     const read = adapter.rpc(contract_plans, {});
     await waitFor(() => planStarted, 4000, "older project read pending");
-    const saved = await adapter.rpc(contract_planSet, { project: "lantern", version: 2, entries: [{ lane: "delivery", horizon: "now", note: "Plan" }], author: "operator" });
+    const saved = await adapter.rpc(contract_planSet, {
+      project: "lantern",
+      version: 2,
+      entries: [{ lane: "delivery", horizon: "now", note: "Plan" }],
+      author: "operator",
+    });
     assert.equal(saved.version, 3);
     await waitFor(() => registryStarted, 4000, "publication registry pending");
     holdSession = true;
@@ -4694,7 +5540,26 @@ test("plan projection reads milestone status and keeps the plan on refresh failu
   const fetcher: typeof fetch = async (url, init) => {
     if (String(url).endsWith("/planning/Orbit_Main/milestones")) {
       if (fail) return Response.json({ error: "milestones unavailable" }, { status: 500 });
-      return Response.json([{ projectId: "Orbit_Main", id: "m1", revision: 3, title: "Cut", scope: "", targetKind: "release", status: "qa", waitingState: "qa_running", members: [{ laneKey: "Delivery", state: "active", laneStatus: "done" }], currentBarrier: { attempt: 1, state: "running", phase: "qa", pinSha: "abc", qaTaskPhase: "working" } }]);
+      return Response.json([
+        {
+          projectId: "Orbit_Main",
+          id: "m1",
+          revision: 3,
+          title: "Cut",
+          scope: "",
+          targetKind: "release",
+          status: "qa",
+          waitingState: "qa_running",
+          members: [{ laneKey: "Delivery", state: "active", laneStatus: "done" }],
+          currentBarrier: {
+            attempt: 1,
+            state: "running",
+            phase: "qa",
+            pinSha: "abc",
+            qaTaskPhase: "working",
+          },
+        },
+      ]);
     }
     return fake.fetcher(url, init);
   };
@@ -4706,16 +5571,22 @@ test("plan projection reads milestone status and keeps the plan on refresh failu
   assert.equal(milestone?.currentBarrier?.pinSha, "abc");
   fail = true;
   const retained = await adapter.rpc(contract_plans, {});
-  assert.deepEqual(retained.find((plan) => plan.project === result.find((item) => item.milestones?.length)?.project)?.milestones, []);
+  assert.deepEqual(
+    retained.find(
+      (plan) => plan.project === result.find((item) => item.milestones?.length)?.project,
+    )?.milestones,
+    [],
+  );
 });
-
 
 test("a failed or malformed milestone read leaves a cold plan visible and reports the issue", async () => {
   for (const mode of ["error", "malformed"] as const) {
     const fake = engine();
     const fetcher: typeof fetch = async (url, init) => {
       if (String(url).endsWith("/planning/Orbit_Main/milestones"))
-        return mode === "error" ? Response.json({ error: "milestones unavailable" }, { status: 500 }) : Response.json([{ id: "invalid" }]);
+        return mode === "error"
+          ? Response.json({ error: "milestones unavailable" }, { status: 500 })
+          : Response.json([{ id: "invalid" }]);
       return fake.fetcher(url, init);
     };
     const adapter = createRustAdapter(createRustApi(fetcher));

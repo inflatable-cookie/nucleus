@@ -79,10 +79,7 @@ export const RUNTIME_MODES = [
 ] as const;
 export type RuntimeMode = (typeof RUNTIME_MODES)[number];
 
-export const RUNTIME_MODE_LABELS: Record<
-  RuntimeMode,
-  { label: string; description: string }
-> = {
+export const RUNTIME_MODE_LABELS: Record<RuntimeMode, { label: string; description: string }> = {
   plan: { label: "Plan", description: "Plans only; no edits or commands." },
   supervised: {
     label: "Supervised",
@@ -123,12 +120,7 @@ export const RUNTIME_MODE_LABELS: Record<
  * host stores every option that host offers, and its defaults must not make the
  * profile ineligible on a host that lacks the option.
  */
-export const CANONICAL_OPTIONS = [
-  "speed",
-  "plan-mode",
-  "cyber-access",
-  "ultracode",
-] as const;
+export const CANONICAL_OPTIONS = ["speed", "plan-mode", "cyber-access", "ultracode"] as const;
 export type CanonicalOption = (typeof CANONICAL_OPTIONS)[number];
 
 export interface CanonicalOptionDefinition {
@@ -141,10 +133,7 @@ export interface CanonicalOptionDefinition {
   valueLabels: Record<string, string>;
 }
 
-const onOff = (
-  label: string,
-  description: string,
-): CanonicalOptionDefinition => ({
+const onOff = (label: string, description: string): CanonicalOptionDefinition => ({
   label,
   description,
   values: ["off", "on"],
@@ -152,10 +141,7 @@ const onOff = (
   valueLabels: { off: "Off", on: "On" },
 });
 
-export const CANONICAL_OPTION_DEFINITIONS: Record<
-  CanonicalOption,
-  CanonicalOptionDefinition
-> = {
+export const CANONICAL_OPTION_DEFINITIONS: Record<CanonicalOption, CanonicalOptionDefinition> = {
   speed: {
     label: "Speed",
     description: "Processing speed. Faster tiers use more of the subscription.",
@@ -182,16 +168,10 @@ export const isCanonicalOption = (value: string): value is CanonicalOption =>
   (CANONICAL_OPTIONS as readonly string[]).includes(value);
 
 /** A canonical option value in the operator's words. */
-export const canonicalOptionValueLabel = (
-  option: CanonicalOption,
-  value: unknown,
-): string =>
-  CANONICAL_OPTION_DEFINITIONS[option].valueLabels[String(value)] ??
-  String(value);
+export const canonicalOptionValueLabel = (option: CanonicalOption, value: unknown): string =>
+  CANONICAL_OPTION_DEFINITIONS[option].valueLabels[String(value)] ?? String(value);
 
-export const isCanonicalProvider = (
-  value: string,
-): value is CanonicalProvider =>
+export const isCanonicalProvider = (value: string): value is CanonicalProvider =>
   (CANONICAL_PROVIDERS as readonly string[]).includes(value);
 export const isThinkingLevel = (value: string): value is ThinkingLevel =>
   (THINKING_LEVELS as readonly string[]).includes(value);
@@ -199,9 +179,7 @@ export const isRuntimeMode = (value: string): value is RuntimeMode =>
   (RUNTIME_MODES as readonly string[]).includes(value);
 
 /** How a host carries one canonical runtime mode: its own mode id, or option values. */
-export type NativeMode =
-  | { modeId: string }
-  | { featureValues: Record<string, unknown> };
+export type NativeMode = { modeId: string } | { featureValues: Record<string, unknown> };
 
 /**
  * How one host carries one canonical option for one provider: its own option id,
@@ -250,9 +228,7 @@ export function thinkingCarriers(
   vocabulary: HostVocabulary,
   entry: ProviderTranslation,
 ): readonly string[] {
-  return entry.thinkingOption
-    ? [entry.thinkingOption]
-    : (vocabulary.thinkingSelects ?? []);
+  return entry.thinkingOption ? [entry.thinkingOption] : (vocabulary.thinkingSelects ?? []);
 }
 
 /** The canonical fields a profile carries. */
@@ -278,28 +254,18 @@ export type Translation =
   | { ok: false; reason: string; launch: LaunchValues };
 
 /** Option ids the table itself uses for one provider's thinking, mode or canonical options; a profile can't set them directly. */
-export function ownedOptions(
-  vocabulary: HostVocabulary,
-  entry: ProviderTranslation,
-): Set<string> {
+export function ownedOptions(vocabulary: HostVocabulary, entry: ProviderTranslation): Set<string> {
   const owned = new Set<string>(thinkingCarriers(vocabulary, entry));
   for (const mode of Object.values(entry.modes))
     if (mode && "featureValues" in mode)
       for (const key of Object.keys(mode.featureValues)) owned.add(key);
-  for (const carrier of Object.values(entry.options ?? {}))
-    if (carrier) owned.add(carrier.id);
+  for (const carrier of Object.values(entry.options ?? {})) if (carrier) owned.add(carrier.id);
   return owned;
 }
 
 /** The canonical option one host option id carries for this provider, or null. */
-export function optionCarriedBy(
-  entry: ProviderTranslation,
-  id: string,
-): CanonicalOption | null {
-  return (
-    CANONICAL_OPTIONS.find((option) => entry.options?.[option]?.id === id) ??
-    null
-  );
+export function optionCarriedBy(entry: ProviderTranslation, id: string): CanonicalOption | null {
+  return CANONICAL_OPTIONS.find((option) => entry.options?.[option]?.id === id) ?? null;
 }
 
 /**
@@ -332,9 +298,7 @@ export function translateProfile(
     provider: profile.provider,
     model: profile.model,
     ...(profile.modeId ? { modeId: profile.modeId } : {}),
-    ...(profile.thinkingOptionId
-      ? { thinkingOptionId: profile.thinkingOptionId }
-      : {}),
+    ...(profile.thinkingOptionId ? { thinkingOptionId: profile.thinkingOptionId } : {}),
     ...(profile.featureValues && Object.keys(profile.featureValues).length
       ? { featureValues: profile.featureValues }
       : {}),
@@ -345,9 +309,7 @@ export function translateProfile(
     launch: fallback,
   });
   if (!isCanonicalProvider(profile.provider))
-    return refuse(
-      `Provider ${profile.provider} is not in Nucleus's vocabulary`,
-    );
+    return refuse(`Provider ${profile.provider} is not in Nucleus's vocabulary`);
   const entry = vocabulary.providers[profile.provider];
   if (!entry) return refuse(`${label} has no ${profile.provider} provider`);
   const translated: string[] = [];
@@ -361,9 +323,7 @@ export function translateProfile(
       // Unset (the editor's Host default) is the provider's default too.
       if (value === null || value === undefined) continue;
       if (typeof value !== "string" || !definition.values.includes(value))
-        return refuse(
-          `${definition.label} ${String(value)} is not in Nucleus's vocabulary`,
-        );
+        return refuse(`${definition.label} ${String(value)} is not in Nucleus's vocabulary`);
       // The provider's default needs no option: it is never sent, so a host
       // that lacks the option still runs the profile (nucleus#1386).
       if (value === definition.defaultValue) continue;
@@ -393,9 +353,7 @@ export function translateProfile(
       return refuse(`Thinking level ${level} is not in Nucleus's vocabulary`);
     const value = entry.thinking[level];
     if (value === undefined)
-      return refuse(
-        `${label} can't express thinking level ${level} for ${profile.provider}`,
-      );
+      return refuse(`${label} can't express thinking level ${level} for ${profile.provider}`);
     if (entry.thinkingOption) {
       features[entry.thinkingOption] = value;
       translated.push("thinking");
@@ -406,11 +364,9 @@ export function translateProfile(
   }
   if (profile.modeId) {
     const mode = profile.modeId;
-    if (!isRuntimeMode(mode))
-      return refuse(`Runtime mode ${mode} is not in Nucleus's vocabulary`);
+    if (!isRuntimeMode(mode)) return refuse(`Runtime mode ${mode} is not in Nucleus's vocabulary`);
     const native = entry.modes[mode];
-    if (!native)
-      return refuse(`${label} can't run ${profile.provider} in mode ${mode}`);
+    if (!native) return refuse(`${label} can't run ${profile.provider} in mode ${mode}`);
     if ("modeId" in native) {
       launch.modeId = native.modeId;
       if (native.modeId !== mode) translated.push("mode");
@@ -424,8 +380,7 @@ export function translateProfile(
 }
 
 const hasOption = (feature: HostFeature | undefined, value: string) =>
-  feature?.type === "select" &&
-  feature.options.some((option) => option.id === value);
+  feature?.type === "select" && feature.options.some((option) => option.id === value);
 
 /**
  * The canonical thinking levels one provider's model on this host can express:
@@ -463,10 +418,7 @@ export function canonicalThinkingValue(
   entry: ProviderTranslation,
   value: string,
 ): ThinkingLevel | null {
-  return (
-    THINKING_LEVELS.find((candidate) => entry.thinking[candidate] === value) ??
-    null
-  );
+  return THINKING_LEVELS.find((candidate) => entry.thinking[candidate] === value) ?? null;
 }
 
 /**
@@ -486,8 +438,7 @@ export function launchThinkingLevel(
     return launch.thinkingOptionId && isThinkingLevel(launch.thinkingOptionId)
       ? launch.thinkingOptionId
       : null;
-  if (launch.thinkingOptionId)
-    return canonicalThinkingValue(entry, launch.thinkingOptionId);
+  if (launch.thinkingOptionId) return canonicalThinkingValue(entry, launch.thinkingOptionId);
   for (const carrier of thinkingCarriers(vocabulary, entry)) {
     const value = launch.featureValues?.[carrier];
     if (typeof value === "string") return canonicalThinkingValue(entry, value);
@@ -529,16 +480,11 @@ export function nearestThinkingLevel(
  * the host reports. Options a table uses to carry thinking or a mode are left
  * out of the features. Settings builds its dropdowns from these.
  */
-export function canonicalCatalog(
-  vocabulary: HostVocabulary,
-  catalog: HostCatalog,
-): HostCatalog {
+export function canonicalCatalog(vocabulary: HostVocabulary, catalog: HostCatalog): HostCatalog {
   const providers: HostProvider[] = [];
   for (const canonical of CANONICAL_PROVIDERS) {
     const entry = vocabulary.providers[canonical];
-    const native =
-      entry &&
-      catalog.providers.find((candidate) => candidate.key === entry.key);
+    const native = entry && catalog.providers.find((candidate) => candidate.key === entry.key);
     if (!entry || !native) continue;
     const owned = ownedOptions(vocabulary, entry);
     providers.push({
@@ -548,9 +494,7 @@ export function canonicalCatalog(
       problem: native.problem,
       models: native.models.map((model): HostModel => {
         const carrier = entry.thinkingOption
-          ? model.features.find(
-              (feature) => feature.id === entry.thinkingOption,
-            )
+          ? model.features.find((feature) => feature.id === entry.thinkingOption)
           : undefined;
         const levels = canonicalThinkingLevels(entry, model);
         const nativeDefault = entry.thinkingOption
@@ -560,15 +504,12 @@ export function canonicalCatalog(
             : null
           : model.defaultThinkingOptionId;
         const defaultLevel =
-          levels.find((level) => entry.thinking[level] === nativeDefault) ??
-          null;
+          levels.find((level) => entry.thinking[level] === nativeDefault) ?? null;
         const modes = RUNTIME_MODES.filter((mode) => {
           const value = entry.modes[mode];
           if (!value) return false;
           if ("modeId" in value)
-            return model.modes.some(
-              (candidate) => candidate.id === value.modeId,
-            );
+            return model.modes.some((candidate) => candidate.id === value.modeId);
           return (
             catalog.featuresDeferred === true ||
             Object.keys(value.featureValues).every((key) =>
@@ -593,11 +534,7 @@ export function canonicalCatalog(
             const carried = optionCarriedBy(entry, feature.id);
             const option = carried ? entry.options?.[carried] : undefined;
             if (carried && option) {
-              const control = canonicalOptionFeature(
-                carried,
-                option,
-                feature,
-              );
+              const control = canonicalOptionFeature(carried, option, feature);
               return control ? [control] : [];
             }
             return owned.has(feature.id) ? [] : [feature];
@@ -631,8 +568,7 @@ function canonicalOptionFeature(
     if (native === undefined) return false;
     return feature.type === "toggle"
       ? typeof native === "boolean"
-      : typeof native === "string" &&
-          feature.options.some((choice) => choice.id === native);
+      : typeof native === "string" && feature.options.some((choice) => choice.id === native);
   });
   if (!values.length) return null;
   const current = canonicalOptionValue(carrier, option, feature.value);
@@ -641,8 +577,7 @@ function canonicalOptionFeature(
     id: option,
     label: definition.label,
     description: definition.description,
-    value:
-      current && values.includes(current) ? current : definition.defaultValue,
+    value: current && values.includes(current) ? current : definition.defaultValue,
     options: values.map((value) => ({
       id: value,
       label: definition.valueLabels[value] ?? value,
@@ -652,15 +587,8 @@ function canonicalOptionFeature(
 }
 
 /** One canonical option control from several hosts: every value at least one host offers. */
-function mergeOptionFeature(
-  known: HostFeature,
-  other: HostFeature,
-): HostFeature {
-  if (
-    !isCanonicalOption(known.id) ||
-    known.type !== "select" ||
-    other.type !== "select"
-  )
+function mergeOptionFeature(known: HostFeature, other: HostFeature): HostFeature {
+  if (!isCanonicalOption(known.id) || known.type !== "select" || other.type !== "select")
     return known;
   const definition = CANONICAL_OPTION_DEFINITIONS[known.id];
   const ids = new Set([
@@ -683,15 +611,11 @@ function mergeOptionFeature(
  * Several hosts' canonical catalogs as one: a provider, model, level or mode at
  * least one host can run. A provider is available when any host has it ready.
  */
-export function mergeCanonicalCatalogs(
-  catalogs: readonly HostCatalog[],
-): HostCatalog {
+export function mergeCanonicalCatalogs(catalogs: readonly HostCatalog[]): HostCatalog {
   const providers: HostProvider[] = [];
   for (const catalog of catalogs)
     for (const provider of catalog.providers) {
-      const current = providers.find(
-        (candidate) => candidate.key === provider.key,
-      );
+      const current = providers.find((candidate) => candidate.key === provider.key);
       if (!current) {
         providers.push({
           ...provider,
@@ -704,9 +628,7 @@ export function mergeCanonicalCatalogs(
         current.problem = "";
       }
       for (const model of provider.models) {
-        const known = current.models.find(
-          (candidate) => candidate.id === model.id,
-        );
+        const known = current.models.find((candidate) => candidate.id === model.id);
         if (!known) {
           current.models.push({ ...model });
           continue;
@@ -719,8 +641,7 @@ export function mergeCanonicalCatalogs(
         known.defaultThinkingOptionId ??= model.defaultThinkingOptionId;
         // A model is unsettled only while every host that reports it is: one
         // host's settled report answers for this entry (nucleus#1375).
-        if (known.unsettled === true && model.unsettled !== true)
-          delete known.unsettled;
+        if (known.unsettled === true && model.unsettled !== true) delete known.unsettled;
         known.modes = RUNTIME_MODES.filter(
           (mode) =>
             known.modes.some((item) => item.id === mode) ||
@@ -743,9 +664,7 @@ export function mergeCanonicalCatalogs(
 }
 
 /** Each canonical level spelled the same on the host. */
-export const sameLevels = (
-  ...levels: ThinkingLevel[]
-): Partial<Record<ThinkingLevel, string>> =>
+export const sameLevels = (...levels: ThinkingLevel[]): Partial<Record<ThinkingLevel, string>> =>
   Object.fromEntries(levels.map((level) => [level, level]));
 
 /**
@@ -753,22 +672,15 @@ export const sameLevels = (
  * adapter that carries no table of its own (test doubles); Paseo and T3Code each
  * own an explicit table.
  */
-export function canonicalVocabulary(
-  kind: HostKind,
-  label: string,
-): HostVocabulary {
+export function canonicalVocabulary(kind: HostKind, label: string): HostVocabulary {
   const entry = (key: string): ProviderTranslation => ({
     key,
     thinking: sameLevels(...THINKING_LEVELS),
-    modes: Object.fromEntries(
-      RUNTIME_MODES.map((mode) => [mode, { modeId: mode }]),
-    ),
+    modes: Object.fromEntries(RUNTIME_MODES.map((mode) => [mode, { modeId: mode }])),
   });
   return {
     kind,
     label,
-    providers: Object.fromEntries(
-      CANONICAL_PROVIDERS.map((key) => [key, entry(key)]),
-    ),
+    providers: Object.fromEntries(CANONICAL_PROVIDERS.map((key) => [key, entry(key)])),
   };
 }

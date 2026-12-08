@@ -29,11 +29,7 @@ import { isSettledWaitProse } from "./task-stop";
  * task is attention for that hold generation (nucleus#1419).
  */
 
-export type TaskAttentionState =
-  | "finished"
-  | "attention"
-  | "waiting"
-  | "active";
+export type TaskAttentionState = "finished" | "attention" | "waiting" | "active";
 
 export type TaskAttention =
   | { state: "finished" }
@@ -93,9 +89,7 @@ const bounded = (text: string | undefined | null, fallback: string): string => {
 
 /** The named cause of a wait, as a card or row states it. */
 const waitCause = (facts: TaskAttentionFacts, fallback: string): string =>
-  facts.waitingOn
-    ? `Waiting on ${facts.waitingOn}`
-    : bounded(facts.reason, fallback);
+  facts.waitingOn ? `Waiting on ${facts.waitingOn}` : bounded(facts.reason, fallback);
 
 /**
  * The blocking fence with a release condition: the wait this task already named.
@@ -109,8 +103,7 @@ function releasingHold(facts: TaskAttentionFacts): AttentionFence | null {
 
 /** The blocking fence of this task, whatever kind of hold it is. */
 function blockingFence(facts: TaskAttentionFacts): AttentionFence | null {
-  const dispatch =
-    Boolean(facts.holds?.dispatch) || facts.holdKind === "dispatch";
+  const dispatch = Boolean(facts.holds?.dispatch) || facts.holdKind === "dispatch";
   const merge = Boolean(facts.holds?.merge) || facts.holdKind === "merge";
   const kind = blockingHoldKind(facts.phase, dispatch, merge);
   return kind ? (facts.holds?.[kind] ?? null) : null;

@@ -6,9 +6,17 @@ import { legacyWeightStop } from "./capability";
  * boundary. A record carrying both spellings is refused rather than guessed, and
  * the returned record is a shallow copy: stored bytes never change here.
  */
-function renameLegacyKey(record: Record<string, unknown>, legacy: string, current: string, where: string): Record<string, unknown> {
+function renameLegacyKey(
+  record: Record<string, unknown>,
+  legacy: string,
+  current: string,
+  where: string,
+): Record<string, unknown> {
   if (!(legacy in record)) return record;
-  if (current in record) throw new Error(`${where} carries both the legacy "${legacy}" and the current "${current}" field; remove one`);
+  if (current in record)
+    throw new Error(
+      `${where} carries both the legacy "${legacy}" and the current "${current}" field; remove one`,
+    );
   const { [legacy]: value, ...rest } = record;
   return { ...rest, [current]: value };
 }
@@ -32,7 +40,9 @@ export function poolRecordFromLegacy(raw: unknown): unknown {
  * through `legacyWeightStop`; every other field is kept as it came. Stored bytes
  * never change here: the next profile write emits the canonical form.
  */
-export function retiredCostAndNumericWeight(record: Record<string, unknown>): Record<string, unknown> {
+export function retiredCostAndNumericWeight(
+  record: Record<string, unknown>,
+): Record<string, unknown> {
   const hasCost = "cost" in record;
   const mapped = legacyWeightStop(record.weight);
   if (!hasCost && mapped === record.weight) return record;

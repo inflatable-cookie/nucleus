@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { formatAgentId } from "../shared/agent-identity";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 
 useNativeStubs();
 
@@ -78,11 +78,7 @@ test("a failed web question refresh keeps the last known request; a successful e
     "unknown after a failed read stays distinct from no questions",
   );
   assert.deepEqual(await refreshWebQuestions(id, async () => []), { ok: true });
-  assert.deepEqual(
-    webQuestionsForAgent(id),
-    [],
-    "only a successful empty read clears the request",
-  );
+  assert.deepEqual(webQuestionsForAgent(id), [], "only a successful empty read clears the request");
 });
 
 test("the detail answer control submits through the web binding and refuses without it", async () => {
@@ -121,7 +117,7 @@ test("the detail answer control submits through the web binding and refuses with
   );
   try {
     assert.equal(
-      ui.query("Submit answer").props.accessibilityState.disabled,
+      required(ui.query("Submit answer"), "the submit control").props.accessibilityState.disabled,
       true,
     );
     const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
@@ -134,10 +130,18 @@ test("the detail answer control submits through the web binding and refuses with
     main().props.onHoverOut();
     assert.equal(main().props.style.backgroundColor, pill(0.045));
     ui.press("Answer Question 1: release");
-    assert.equal(release().props.style.backgroundColor, pill(0.145), "the chosen option takes the selected pill");
-    assert.equal(main().props.style.backgroundColor, pill(0.045), "the other option returns to rest");
     assert.equal(
-      ui.query("Submit answer").props.accessibilityState.disabled,
+      release().props.style.backgroundColor,
+      pill(0.145),
+      "the chosen option takes the selected pill",
+    );
+    assert.equal(
+      main().props.style.backgroundColor,
+      pill(0.045),
+      "the other option returns to rest",
+    );
+    assert.equal(
+      required(ui.query("Submit answer"), "the submit control").props.accessibilityState.disabled,
       false,
     );
     ui.press("Submit answer");

@@ -24,8 +24,7 @@ const dark = {
 } as const;
 const c = dark as never;
 
-const escapeRegExp = (value: string) =>
-  value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+const escapeRegExp = (value: string) => value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 
 /**
  * nucleus#1546: the Planning menu entry counts the open lanes in scope through
@@ -80,8 +79,7 @@ test("1546 the Planning menu entry counts the open lanes in scope", async () => 
     panel.props.onLayout({ nativeEvent: { layout: { width, height: 800 } } });
   };
   // A menu entry's dimming lives on its pressable frame.
-  const opacityOf = (label: string | RegExp) =>
-    ui.get(label).props.style.opacity;
+  const opacityOf = (label: string | RegExp) => ui.get(label).props.style.opacity;
   // The project selector's trigger and one project row. A Shift-press leaves
   // the popover open for the next pick, so the trigger is only pressed when
   // the rows are not already showing.
@@ -98,16 +96,10 @@ test("1546 the Planning menu entry counts the open lanes in scope", async () => 
     // containers, benchmark and the shared lane counted once. The done lanes
     // (board-ui, spike) never count.
     await waitFor("Planning, 6 open lanes");
-    assert.equal(
-      opacityOf("Planning, 6 open lanes"),
-      1,
-      "a non-zero Planning count never dims",
-    );
+    assert.equal(opacityOf("Planning, 6 open lanes"), 1, "a non-zero Planning count never dims");
     // The count uses the same resting title tint as other menu text.
     const entry = ui.get("Planning, 6 open lanes");
-    const count = (
-      entry.children as Array<{ type?: string; children?: unknown[] } | string>
-    ).find(
+    const count = (entry.children as Array<{ type?: string; children?: unknown[] } | string>).find(
       (child) =>
         typeof child !== "string" &&
         child.type === "Text" &&
@@ -158,35 +150,17 @@ test("1546 the Planning menu entry counts the open lanes in scope", async () => 
 
     // Medium width keeps the same menu inline.
     setWidth(900);
-    assert.ok(
-      ui.query("Planning, 6 open lanes"),
-      "the medium layout keeps the Planning count",
-    );
+    assert.ok(ui.query("Planning, 6 open lanes"), "the medium layout keeps the Planning count");
     // The narrow drawer carries the same entry behind the menu button.
     setWidth(400);
-    assert.equal(
-      ui.query("Nucleus navigation"),
-      undefined,
-      "the drawer starts closed",
-    );
+    assert.equal(ui.query("Nucleus navigation"), undefined, "the drawer starts closed");
     ui.press("Open the board menu");
     ui.get("Board menu");
-    assert.ok(
-      ui.query("Planning, 6 open lanes"),
-      "the narrow drawer carries the Planning count",
-    );
+    assert.ok(ui.query("Planning, 6 open lanes"), "the narrow drawer carries the Planning count");
     ui.press(/^Planning, \d+ open lanes$/);
-    assert.equal(
-      ui.query("Board menu"),
-      undefined,
-      "picking the entry closes the drawer",
-    );
+    assert.equal(ui.query("Board menu"), undefined, "picking the entry closes the drawer");
     // Narrow drills into the roadmap in place: project rows first, then the plan.
-    for (
-      let i = 0;
-      i < 400 && ui.all(/^Plan for |^Project row /).length === 0;
-      i++
-    )
+    for (let i = 0; i < 400 && ui.all(/^Plan for |^Project row /).length === 0; i++)
       await new Promise((resolve) => setTimeout(resolve, 5));
     assert.ok(
       ui.all(/^Plan for |^Project row /).length > 0,

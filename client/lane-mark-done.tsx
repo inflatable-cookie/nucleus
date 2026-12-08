@@ -3,29 +3,15 @@ import { Text, View, type ViewInstance } from "react-native";
 import type { LaneView, Project, ProjectPlan } from "../shared/board-contracts";
 import { lanePlaces } from "../shared/lane-finder";
 import { horizonTitle } from "../shared/planning-read";
-import {
-  Button,
-  Dialog,
-  Field,
-  HelpPopover,
-  HelpTip,
-  row,
-  type Colors,
-} from "./controls";
+import { Button, Dialog, Field, HelpPopover, HelpTip, row, type Colors } from "./controls";
 import { roles, type } from "./design";
 
 /** The lane facts a mark-done confirmation needs: its plans and its live work. */
-export type MarkDoneLane = Pick<
-  LaneView,
-  "key" | "title" | "repositories" | "liveByPhase"
->;
+export type MarkDoneLane = Pick<LaneView, "key" | "title" | "repositories" | "liveByPhase">;
 
 /** Live tasks summed across phases, the count the confirmation names. */
-export function markDoneLiveTasks(lane: Pick<LaneView, "liveByPhase">): number {
-  return Object.values(lane.liveByPhase).reduce(
-    (sum, count) => sum + count,
-    0,
-  );
+function markDoneLiveTasks(lane: Pick<LaneView, "liveByPhase">): number {
+  return Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0);
 }
 
 /**
@@ -60,9 +46,7 @@ export function MarkDoneConfirm({
     fontSize: type.body.fontSize,
     lineHeight: type.body.lineHeight,
   } as const;
-  const listed = lanePlaces(lane, projects, plans).filter(
-    (place) => place.horizon,
-  );
+  const listed = lanePlaces(lane, projects, plans).filter((place) => place.horizon);
   const live = markDoneLiveTasks(lane);
   return (
     <Dialog
@@ -87,22 +71,23 @@ export function MarkDoneConfirm({
             small
             c={c}
             text="Cancel"
-            label={disposition === "done" ? `Cancel marking ${lane.title} done` : `Cancel abandoning ${lane.title}`}
+            label={
+              disposition === "done"
+                ? `Cancel marking ${lane.title} done`
+                : `Cancel abandoning ${lane.title}`
+            }
             onPress={onCancel}
           />
         </View>
       }
     >
       <Text style={body}>
-        It moves to Finished lanes on every plan that lists it. You can reopen
-        it.
+        It moves to Finished lanes on every plan that lists it. You can reopen it.
       </Text>
       <Text selectable style={body}>
         {listed.length
           ? `Plans: ${listed
-              .map(
-                (place) => `${place.name} (${place.horizon ? horizonTitle(place.horizon) : ""})`,
-              )
+              .map((place) => `${place.name} (${place.horizon ? horizonTitle(place.horizon) : ""})`)
               .join(", ")}.`
           : "No plan lists this lane yet."}
       </Text>
@@ -120,13 +105,7 @@ export function MarkDoneConfirm({
  * The (?) beside Reopen: the explanation lives in the popover, not inline
  * (the settings UI convention, Tom 2026-11-08).
  */
-export function ReopenHelp({
-  c,
-  laneTitle,
-}: {
-  c: Colors;
-  laneTitle: string;
-}) {
+export function ReopenHelp({ c, laneTitle }: { c: Colors; laneTitle: string }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<ViewInstance | null>(null);
   const text = "Returns the lane to its saved plan position.";
@@ -139,14 +118,7 @@ export function ReopenHelp({
         open={open}
         onOpenChange={setOpen}
       />
-      {open && (
-        <HelpPopover
-          c={c}
-          anchor={anchor}
-          label={`Reopen lane ${laneTitle}`}
-          text={text}
-        />
-      )}
+      {open && <HelpPopover c={c} anchor={anchor} label={`Reopen lane ${laneTitle}`} text={text} />}
     </View>
   );
 }

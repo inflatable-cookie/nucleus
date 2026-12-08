@@ -1,12 +1,7 @@
 import type { BoardLead } from "./schema/leads";
 import type { Project } from "./schema/projects";
-import type {
-  PipelineBoard,
-  PipelineCard,
-  PipelineColumn,
-} from "./pipeline-board";
+import type { PipelineBoard, PipelineCard, PipelineColumn } from "./pipeline-board";
 import { pipelineBoard, triageKind } from "./pipeline-board";
-
 
 /**
  * The inbox board (Tom, 2026-11-21): a menu, a list and a detail pane replace the
@@ -50,16 +45,13 @@ export function triageCards(
     (card) =>
       card.kind === "lead" &&
       triageKind(card.value) === kind &&
-      (filter === "All" ||
-        Boolean(card.value.parked) === (filter === "Parked")),
+      (filter === "All" || Boolean(card.value.parked) === (filter === "Parked")),
   );
 }
 
 /** Menu counts use the same open-plus-parked set as each list's default view. */
-export const leadsCards = (board: PipelineBoard) =>
-  triageCards(board, "leads", "All");
-export const papercutCards = (board: PipelineBoard) =>
-  triageCards(board, "papercuts", "All");
+export const leadsCards = (board: PipelineBoard) => triageCards(board, "leads", "All");
+export const papercutCards = (board: PipelineBoard) => triageCards(board, "papercuts", "All");
 
 /**
  * One project's open Leads and Papercuts (nucleus#1666, nucleus#1667): the same
@@ -114,11 +106,11 @@ export function inboxSections(
   view: InboxView,
   triageFilter: TriageFilter = "All",
 ): InboxSection[] {
-  const column = (
-    id: string,
-    label: string,
-    name: PipelineColumn,
-  ): InboxSection => ({ id, label, cards: board.cards[name] });
+  const column = (id: string, label: string, name: PipelineColumn): InboxSection => ({
+    id,
+    label,
+    cards: board.cards[name],
+  });
   switch (view) {
     case "needs":
       return [{ id: "needs", label: "Needs you", cards: needsCards(board) }];

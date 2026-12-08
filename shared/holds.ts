@@ -129,8 +129,7 @@ export function taskStateHolds(task: {
   holdKind?: HoldKind;
   holds?: { dispatch?: unknown; merge?: unknown };
 }) {
-  const dispatch =
-    Boolean(task.holds?.dispatch) || task.holdKind === "dispatch";
+  const dispatch = Boolean(task.holds?.dispatch) || task.holdKind === "dispatch";
   const merge = Boolean(task.holds?.merge) || task.holdKind === "merge";
   return { dispatch, merge, any: task.held || dispatch || merge };
 }
@@ -140,8 +139,7 @@ export function taskStateHolds(task: {
  * planner of the project that holds this origin, whatever that project's key is.
  * The slug is the repository's real name on the forge; it never renames here.
  */
-export const QUEUE_REPOSITORY_ORIGIN =
-  "inflatable-cookie/paseo-northstar-queue";
+export const QUEUE_REPOSITORY_ORIGIN = "inflatable-cookie/paseo-northstar-queue";
 
 export const NUCLEUS_REPOSITORY_ORIGIN = "inflatable-cookie/nucleus";
 
@@ -189,7 +187,11 @@ export function holdOwnerOf(
 
 /** The owner value a new hold fence stores: the marker when the placing thread owns the task. */
 export function storedHoldOwner(
-  task: { notificationAgentId?: string | null; originAgentId: string; originHostId?: string | null },
+  task: {
+    notificationAgentId?: string | null;
+    originAgentId: string;
+    originHostId?: string | null;
+  },
   owner: string,
 ): string {
   return owner !== TASK_OWNER_HOLD &&
@@ -264,10 +266,7 @@ export function plannerAnswerUnanswered(fence: {
  * worker, reviewer, coordinator or any other participant placed, is not the
  * planner's; those keep their existing treatment and are never a planner park.
  */
-export function fenceIsPlannerHold(
-  task: HoldFields,
-  fence: HoldFence,
-): boolean {
+export function fenceIsPlannerHold(task: HoldFields, fence: HoldFence): boolean {
   const owner = holdOwnerOf(task, fence.owner);
   if (isOperatorOwner(owner)) return false;
   return sameCallerIdentity(owner, taskPlanner(task), undefined, task.originHostId);
@@ -308,16 +307,10 @@ export function taskHoldKind(task: HoldFields): HoldKind | null {
 }
 
 /** Phases a dispatch fence blocks: the task has not started. */
-export const DISPATCH_BLOCKED_PHASES: readonly Task["phase"][] = [
-  "queued",
-  "dispatching",
-];
+export const DISPATCH_BLOCKED_PHASES: readonly Task["phase"][] = ["queued", "dispatching"];
 
 /** Phases a merge fence blocks: the task is ready to merge. */
-export const MERGE_BLOCKED_PHASES: readonly Task["phase"][] = [
-  "verifying",
-  "merging",
-];
+export const MERGE_BLOCKED_PHASES: readonly Task["phase"][] = ["verifying", "merging"];
 
 /** Shared client/server derivation; parked tasks wait on their live fence, dispatch first. */
 export function blockingHoldKind(
@@ -326,8 +319,7 @@ export function blockingHoldKind(
   merge: boolean,
 ): HoldKind | null {
   const parked = phase === "blocked" || phase === "needs_attention";
-  if (dispatch && (parked || DISPATCH_BLOCKED_PHASES.includes(phase)))
-    return "dispatch";
+  if (dispatch && (parked || DISPATCH_BLOCKED_PHASES.includes(phase))) return "dispatch";
   if (merge && (parked || MERGE_BLOCKED_PHASES.includes(phase))) return "merge";
   return null;
 }
@@ -336,30 +328,16 @@ export function blockingHoldKind(
  * The fence that is the task's wait right now, or null. When both fences block,
  * the dispatch fence is the wait; the merge fence stays on the task beside it.
  */
-export function blockingHoldFence(
-  task: HoldFields,
-): { kind: HoldKind; fence: HoldFence } | null {
+export function blockingHoldFence(task: HoldFields): { kind: HoldKind; fence: HoldFence } | null {
   const holds = holdsOf(task);
-  const kind = blockingHoldKind(
-    task.phase,
-    Boolean(holds.dispatch),
-    Boolean(holds.merge),
-  );
+  const kind = blockingHoldKind(task.phase, Boolean(holds.dispatch), Boolean(holds.merge));
   const fence = kind ? holds[kind] : undefined;
   return kind && fence ? { kind, fence } : null;
 }
 
 /** Spec 040: a merge hold that is still the last blocker at the reviewed head and has waited past the escalation time. */
 export function holdEscalated(
-  task: Pick<
-    Task,
-    | "held"
-    | "phase"
-    | "prHead"
-    | "holdOwner"
-    | "holdBlocking"
-    | "holdGeneration"
-  > &
+  task: Pick<Task, "held" | "phase" | "prHead" | "holdOwner" | "holdBlocking" | "holdGeneration"> &
     Partial<HoldFields>,
 ): boolean {
   const merge = holdsOf(task).merge;

@@ -16,10 +16,7 @@ export function LaneMilestoneList({
   roadmap: Roadmap;
   milestones: readonly Milestone[];
   c: Colors;
-  renderMember: (
-    member: Milestone["members"][number],
-    step: RoadmapStep | undefined,
-  ) => ReactNode;
+  renderMember: (member: Milestone["members"][number], step: RoadmapStep | undefined) => ReactNode;
   memberSteps?: (milestone: Milestone) => RoadmapStep[];
   children: (list: { milestones: ReactNode; roadmap: Roadmap }) => ReactNode;
 }) {
@@ -28,25 +25,16 @@ export function LaneMilestoneList({
   );
   const grouped = new Set(
     active.flatMap((item) =>
-      item.members
-        .filter((member) => member.state === "active")
-        .map((member) => member.laneKey),
+      item.members.filter((member) => member.state === "active").map((member) => member.laneKey),
     ),
   );
-  const steps = [
-    ...roadmap.now,
-    ...roadmap.next,
-    ...roadmap.later,
-    ...roadmap.unplanned,
-  ];
+  const steps = [...roadmap.now, ...roadmap.next, ...roadmap.later, ...roadmap.unplanned];
   const ungrouped = <T extends { lane: string }>(items: T[]) =>
     items.filter((item) => !grouped.has(item.lane));
   const groups = active.map((milestone) => (
     <MilestoneGroup key={milestone.id} milestone={milestone} c={c}>
       {(() => {
-        const members = milestone.members.filter(
-          (member) => member.state === "active",
-        );
+        const members = milestone.members.filter((member) => member.state === "active");
         const orderedSteps = memberSteps?.(milestone);
         const ordered = orderedSteps
           ? orderedSteps.flatMap((step) =>
@@ -59,9 +47,7 @@ export function LaneMilestoneList({
               step: steps.find((step) => step.lane === member.laneKey),
             }));
         return ordered.map(({ member, step }) => (
-          <React.Fragment key={member.laneKey}>
-            {renderMember(member, step)}
-          </React.Fragment>
+          <React.Fragment key={member.laneKey}>{renderMember(member, step)}</React.Fragment>
         ));
       })()}
     </MilestoneGroup>

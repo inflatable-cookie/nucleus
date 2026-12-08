@@ -11,7 +11,6 @@ import { useState } from "react";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
 
-
 import type { PlanEdit } from "../client/planning-panel";
 
 useNativeStubs();
@@ -112,15 +111,10 @@ const plan: ProjectPlan = {
   version: 1,
   author: "planner-agent",
   createdAt: "2026-10-01T00:00:00.000Z",
-  entries: [
-    { lane: "alpha", note: "", horizon: "now", doneWhen: "Alpha shipped" },
-  ],
+  entries: [{ lane: "alpha", note: "", horizon: "now", doneWhen: "Alpha shipped" }],
 };
 
-async function settle(
-  probe: () => boolean,
-  what = "the surface did not settle",
-) {
+async function settle(probe: () => boolean, what = "the surface did not settle") {
   for (let attempt = 0; attempt < 300; attempt++) {
     if (probe()) return;
     await new Promise((resolve) => setTimeout(resolve, 5));
@@ -144,8 +138,7 @@ test("041 rendered: a drained plan lane shows the Drained flag with its age in t
       lanePanel: null,
       onStep: () => {},
       onOpenLane: () => {},
-      onEdit: (p: string, edit: PlanEdit) =>
-        setEdits((prev) => ({ ...prev, [p]: edit })),
+      onEdit: (p: string, edit: PlanEdit) => setEdits((prev) => ({ ...prev, [p]: edit })),
       onSave: () => {},
       onCancel: () => {},
       c,

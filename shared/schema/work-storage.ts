@@ -32,11 +32,13 @@ export const workStorageRetiredSchema = z
   })
   .strict();
 
-const backupSummary = z.object({
-  verified: z.number().int().nonnegative(),
-  newestAt: z.string().nullable(),
-  issues: z.number().int().nonnegative(),
-}).strict();
+const backupSummary = z
+  .object({
+    verified: z.number().int().nonnegative(),
+    newestAt: z.string().nullable(),
+    issues: z.number().int().nonnegative(),
+  })
+  .strict();
 
 export const workStorageStateSchema = z
   .object({

@@ -1,13 +1,17 @@
-import type { CapacityAuthorityState, CapacityAuthorityValues, CapacityChange, CapacityInput } from "../shared/schema/settings/capacity";
+import type {
+  CapacityAuthorityState,
+  CapacityAuthorityValues,
+  CapacityChange,
+  CapacityInput,
+} from "../shared/schema/settings/capacity";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { waitFor } from "./support/budgets";
 import { formatLocalDateTime } from "../shared/date-time";
-
 
 useNativeStubs();
 const h = React.createElement;
@@ -47,15 +51,11 @@ const change = (
   surface: "paseo",
   before: {
     ...CAPACITY,
-    ...Object.fromEntries(
-      Object.entries(moves).map(([key, [from]]) => [key, from]),
-    ),
+    ...Object.fromEntries(Object.entries(moves).map(([key, [from]]) => [key, from])),
   },
   after: {
     ...CAPACITY,
-    ...Object.fromEntries(
-      Object.entries(moves).map(([key, [, to]]) => [key, to]),
-    ),
+    ...Object.fromEntries(Object.entries(moves).map(([key, [, to]]) => [key, to])),
   },
 });
 const SLOTS = { heavySlots: 5, totalSlots: 32 };
@@ -127,7 +127,9 @@ async function mountLimits(overrides: Record<string, unknown> = {}) {
 test("Limits sends the edited field at the displayed Dispatch revision", async () => {
   const saves: unknown[] = [];
   const { ui, done } = await mountLimits({
-    saveCapacity: async (input: unknown) => { saves.push(input); },
+    saveCapacity: async (input: unknown) => {
+      saves.push(input);
+    },
   });
   try {
     const label = "Per project dispatch limit (slots, 1–32)";
@@ -146,7 +148,10 @@ test("the planner model saves its model and thinking level at the displayed revi
     id,
     label,
     aliases: [],
-    thinkingOptions: levels.map((level) => ({ id: level, label: level === "high" ? "High" : "Medium" })),
+    thinkingOptions: levels.map((level) => ({
+      id: level,
+      label: level === "high" ? "High" : "Medium",
+    })),
     defaultThinkingOptionId: levels[0] ?? null,
     modes: [],
     features: [],
@@ -170,7 +175,9 @@ test("the planner model saves its model and thinking level at the displayed revi
         },
       ],
     },
-    saveCapacity: async (input: unknown) => { saves.push(input); },
+    saveCapacity: async (input: unknown) => {
+      saves.push(input);
+    },
   });
   try {
     ui.press("Thinking, High");
@@ -180,9 +187,15 @@ test("the planner model saves its model and thinking level at the displayed revi
     ui.press("Model: Claude · Sonnet 5.5");
     await settle(() => saves.length === 2);
     assert.deepEqual(saves, [
-      { revision: "shown", plannerModel: { provider: "claude", model: "claude-opus-5-5", effort: "medium" } },
+      {
+        revision: "shown",
+        plannerModel: { provider: "claude", model: "claude-opus-5-5", effort: "medium" },
+      },
       // A level the new model doesn't offer gives way to its default.
-      { revision: "shown", plannerModel: { provider: "claude", model: "claude-sonnet-5-5", effort: "medium" } },
+      {
+        revision: "shown",
+        plannerModel: { provider: "claude", model: "claude-sonnet-5-5", effort: "medium" },
+      },
     ]);
   } finally {
     done();
@@ -192,7 +205,9 @@ test("the planner model saves its model and thinking level at the displayed revi
 test("Heavy and Total edits autosave together at the displayed revision", async () => {
   const saves: CapacityInput[] = [];
   const { ui, done } = await mountLimits({
-    saveCapacity: async (input: CapacityInput) => { saves.push(input); },
+    saveCapacity: async (input: CapacityInput) => {
+      saves.push(input);
+    },
   });
   try {
     assert.equal(ui.get(HEAVY).props.value, "5");
@@ -218,14 +233,19 @@ test("Heavy and Total stay within each other's bounds", async () => {
   const saves: CapacityInput[] = [];
   const { ui, done } = await mountLimits({
     authority: authority({ effective: { heavySlots: 5, totalSlots: 5, globalLimit: 5 } }),
-    saveCapacity: async (input: CapacityInput) => { saves.push(input); },
+    saveCapacity: async (input: CapacityInput) => {
+      saves.push(input);
+    },
   });
   try {
     const heavy = "Heavy dispatch limit (slots, 0–5)";
     const total = totalControl(5);
     assert.equal(ui.get(`Increase ${heavy}`).props.accessibilityState.disabled, true);
     assert.equal(ui.get(`Decrease ${total}`).props.accessibilityState.disabled, true);
-    for (const [label, invalid] of [[heavy, "6"], [total, "4"]] as const) {
+    for (const [label, invalid] of [
+      [heavy, "6"],
+      [total, "4"],
+    ] as const) {
       ui.get(label).props.onFocus();
       ui.get(label).props.onChangeText(invalid);
       ui.get(label).props.onBlur();
@@ -244,10 +264,7 @@ test("limits show applied values beside controls, and the recorded changes stay 
   const { ui, done } = await mountLimits({
     authority: authority({
       effective: applied,
-      changes: [
-        change(1, { globalLimit: [32, 21] }, v1),
-        change(2, { projectLimit: [5, 6] }, v2),
-      ],
+      changes: [change(1, { globalLimit: [32, 21] }, v1), change(2, { projectLimit: [5, 6] }, v2)],
     }),
   });
   try {
@@ -259,10 +276,7 @@ test("limits show applied values beside controls, and the recorded changes stay 
     );
     assert.doesNotMatch(ui.text(), /Last saved/);
     // The change log stays for the CLI through queue.capacity-state; Settings shows no view of it (Tom, 2026-11-08).
-    assert.doesNotMatch(
-      ui.text(),
-      /Recorded changes|Change history|Version 2 ·|Global 32 → 21/,
-    );
+    assert.doesNotMatch(ui.text(), /Recorded changes|Change history|Version 2 ·|Global 32 → 21/);
     assert.doesNotMatch(ui.text(), new RegExp(escape(formatLocalDateTime(v2))));
     assert.equal(ui.query("View change history"), undefined);
     assert.equal(ui.query("Dispatch limit change history"), undefined);
@@ -299,11 +313,7 @@ test("a full record adds nothing to the screen: Project overrides is the last se
           "Frontier grants",
         ].includes(text),
       );
-    assert.deepEqual(titles, [
-      "Usage level",
-      "Task slots",
-      "Project overrides",
-    ]);
+    assert.deepEqual(titles, ["Usage level", "Task slots", "Project overrides"]);
     assert.doesNotMatch(
       ui.text(),
       /Role demand/,
@@ -343,28 +353,16 @@ test("a project override is one row: the name, the bare slots control and one re
       undefined,
       "the in-flight cap is always twice the slots, so it has no control",
     );
-    assert.equal(
-      ui.query("Project-A actions"),
-      undefined,
-      "no ⋯ menu for a single action",
-    );
+    assert.equal(ui.query("Project-A actions"), undefined, "no ⋯ menu for a single action");
     const remove = ui.get("Remove the Project-A override");
     assert.equal(
       remove.props.accessibilityHint,
       "Remove the Project-A override",
       "the icon button names its action and its object",
     );
-    assert.doesNotMatch(
-      ui.text(),
-      /Slots|In flight/,
-      "the only input needs no label",
-    );
+    assert.doesNotMatch(ui.text(), /Slots|In flight/, "the only input needs no label");
     ui.press("Remove the Project-A override");
-    assert.match(
-      ui.text(),
-      /Remove this override\?/,
-      "removing asks first, inside the row",
-    );
+    assert.match(ui.text(), /Remove this override\?/, "removing asks first, inside the row");
     ui.press("Keep Project-A dispatch limit override");
     assert.doesNotMatch(ui.text(), /Remove this override\?/);
   } finally {
@@ -379,10 +377,7 @@ test("the value in force appears under a limit only once the entered value diffe
     ui.get(HEAVY).props.onFocus();
     ui.get(HEAVY).props.onChangeText("6");
     await settle(() => /In force 5 slots/.test(ui.text()));
-    assert.equal(
-      ui.get(HEAVY).props.value,
-      "6",
-    );
+    assert.equal(ui.get(HEAVY).props.value, "6");
   } finally {
     done();
   }
@@ -392,11 +387,7 @@ test("loading, a failed first read and a failed refresh each say what is and is 
   const loading = await mountLimits({ authority: undefined });
   try {
     assert.match(loading.ui.text(), /Reading the dispatch limits…/);
-    assert.equal(
-      loading.ui.query(HEAVY),
-      undefined,
-      "no field is shown as applied while reading",
-    );
+    assert.equal(loading.ui.query(HEAVY), undefined, "no field is shown as applied while reading");
     assert.doesNotMatch(loading.ui.text(), /Recorded changes/);
     assert.equal(
       loading.ui.query("Retry reading the dispatch limits"),
@@ -417,21 +408,13 @@ test("loading, a failed first read and a failed refresh each say what is and is 
       /Couldn't read the dispatch limits, so none is shown as applied\. Nothing was changed\./,
     );
     assert.match(failed.ui.text(), /capacity store offline/);
+    assert.equal(failed.ui.query(HEAVY), undefined);
     assert.equal(
-      failed.ui.query(HEAVY),
-      undefined,
-    );
-    assert.equal(
-      failed.ui.get("Retry reading the dispatch limits").props
-        .accessibilityRole,
+      failed.ui.get("Retry reading the dispatch limits").props.accessibilityRole,
       "button",
     );
     failed.ui.press("Retry reading the dispatch limits");
-    assert.equal(
-      failed.calls.retry,
-      1,
-      "a failed read is safe to retry: nothing was written",
-    );
+    assert.equal(failed.calls.retry, 1, "a failed read is safe to retry: nothing was written");
   } finally {
     failed.done();
   }
@@ -462,10 +445,7 @@ test("empty states name what is absent and the next meaningful action", async ()
       /None yet\. The first change made here is recorded\./,
       "no empty change log",
     );
-    assert.match(
-      ui.text(),
-      /None\. Every project uses the per-project limit\./,
-    );
+    assert.match(ui.text(), /None\. Every project uses the per-project limit\./);
     assert.doesNotMatch(ui.text(), /Frontier grants/);
   } finally {
     done();
@@ -473,8 +453,7 @@ test("empty states name what is absent and the next meaningful action", async ()
 });
 
 test("long names and reasons wrap instead of running past their row", async () => {
-  const longName =
-    "Project-A Integration Workspace For Long Project Names On A Narrow Board";
+  const longName = "Project-A Integration Workspace For Long Project Names On A Narrow Board";
   const { ui, done } = await mountLimits({
     state: state({
       projects: [{ key: "project-a", name: longName }],
@@ -482,23 +461,11 @@ test("long names and reasons wrap instead of running past their row", async () =
     }),
   });
   try {
-    const name = ui
-      .ofType("Text")
-      .find((node) => node.children.join("") === longName);
+    const name = ui.ofType("Text").find((node) => node.children.join("") === longName);
     assert.ok(name, "the project name renders in full");
-    assert.equal(
-      name.props.style.flexShrink,
-      1,
-      "the name wraps inside its row",
-    );
-    assert.equal(
-      name.props.numberOfLines,
-      undefined,
-      "the name is never truncated",
-    );
-    const status = ui.get(
-      `Task slots for ${longName} (0–64; 0 admits nothing)`,
-    );
+    assert.equal(name.props.style.flexShrink, 1, "the name wraps inside its row");
+    assert.equal(name.props.numberOfLines, undefined, "the name is never truncated");
+    const status = ui.get(`Task slots for ${longName} (0–64; 0 admits nothing)`);
     assert.ok(status, "the long-named field keeps its accessible name");
   } finally {
     done();
@@ -566,8 +533,7 @@ test("the number control steps inside its bounds, and typing reaches the same ow
 
 test("the number control looks like a bold number: no box, a fixed width, optional label and card", async () => {
   const { NumberStepper } = await import("../client/controls");
-  const signed = (value: number) =>
-    value > 0 ? `+${value}` : value < 0 ? `−${-value}` : "0";
+  const signed = (value: number) => (value > 0 ? `+${value}` : value < 0 ? `−${-value}` : "0");
   const values: number[] = [];
   const card = mount(
     h(NumberStepper as never, {
@@ -583,11 +549,7 @@ test("the number control looks like a bold number: no box, a fixed width, option
     }),
   );
   const input = card.get("coordinator demand offset");
-  assert.equal(
-    input.props.value,
-    "−2",
-    "at rest the number reads in its own format",
-  );
+  assert.equal(input.props.value, "−2", "at rest the number reads in its own format");
   assert.equal(input.props.style.borderWidth, 0, "no visible box");
   assert.equal(input.props.style.width, 24, "as wide as a two-digit number");
   assert.equal(input.props.style.fontWeight, "600");
@@ -597,8 +559,7 @@ test("the number control looks like a bold number: no box, a fixed width, option
       .ofType("View")
       .some(
         (node) =>
-          node.props.style?.borderRadius !== undefined &&
-          node.props.style?.flexBasis === 200,
+          node.props.style?.borderRadius !== undefined && node.props.style?.flexBasis === 200,
       ),
     "the card wraps it",
   );
@@ -609,11 +570,7 @@ test("the number control looks like a bold number: no box, a fixed width, option
     "focus edits the plain number",
   );
   card.get("coordinator demand offset").props.onChangeText("-3");
-  assert.deepEqual(
-    values,
-    [-3],
-    "a leading minus is kept where the range allows",
-  );
+  assert.deepEqual(values, [-3], "a leading minus is kept where the range allows");
   const bare = mount(
     h(NumberStepper as never, {
       c,
@@ -648,9 +605,7 @@ test("the task slots sit on one wrapping row of steppers at narrow and wide size
     assert.equal(
       ui
         .ofType("TextInput")
-        .filter((node) =>
-          /dispatch limit \(/.test(node.props.accessibilityLabel ?? ""),
-        ).length,
+        .filter((node) => /dispatch limit \(/.test(node.props.accessibilityLabel ?? "")).length,
       3,
       "every limit is a typeable stepper",
     );
@@ -696,14 +651,9 @@ const textNode = (ui: { ofType: (type: string) => Node[] }, content: string) =>
   ui.ofType("Text").find((node) => node.children.join("") === content);
 const contains = (node: Node, target: Node): boolean =>
   node === target ||
-  node.children.some(
-    (child) => typeof child !== "string" && contains(child, target),
-  );
+  node.children.some((child) => typeof child !== "string" && contains(child, target));
 /** The innermost View holding every target (views come in document order, so the last match is the deepest). */
-const sharedView = (
-  ui: { ofType: (type: string) => Node[] },
-  ...targets: Node[]
-) =>
+const sharedView = (ui: { ofType: (type: string) => Node[] }, ...targets: Node[]) =>
   ui
     .ofType("View")
     .filter((view) => targets.every((target) => contains(view, target)))
@@ -739,26 +689,17 @@ test("a stacked number control puts its label on its own line and the control, w
   assert.equal(text.props.style.flexShrink, undefined);
   const field = ui.get(`${label} dispatch limit (minutes, 1–10080)`);
   const row = sharedView(ui, field, textNode(ui, "min")!);
-  assert.equal(
-    row.props.style.flexDirection,
-    "row",
-    "− value + and the unit share one line",
-  );
+  assert.equal(row.props.style.flexDirection, "row", "− value + and the unit share one line");
   assert.equal(
     parentView(ui, row).props.style.justifyContent,
     "flex-start",
     "the control is left-aligned",
   );
   const card = sharedView(ui, text, field);
-  assert.notEqual(
-    card.props.style.flexDirection,
-    "row",
-    "label above control, not beside it",
-  );
+  assert.notEqual(card.props.style.flexDirection, "row", "label above control, not beside it");
   assert.equal(card.props.style.flexBasis, 200, "still a card");
   assert.equal(
-    ui.get(`Increase ${label} dispatch limit (minutes, 1–10080)`).props
-      .accessibilityRole,
+    ui.get(`Increase ${label} dispatch limit (minutes, 1–10080)`).props.accessibilityRole,
     "button",
   );
 });
@@ -779,11 +720,7 @@ test("an inline label never shrinks into its words: a tight card wraps the contr
   );
   const text = textNode(ui, "Coordinator")!;
   assert.equal(text.props.style.flexShrink, 0, "the label keeps its own width");
-  assert.equal(
-    text.props.style.maxWidth,
-    "100%",
-    "and wraps only between words inside the card",
-  );
+  assert.equal(text.props.style.maxWidth, "100%", "and wraps only between words inside the card");
   const row = sharedView(ui, text, ui.get("coordinator demand offset"));
   assert.equal(row.props.style.flexDirection, "row");
   assert.equal(
@@ -798,12 +735,14 @@ test("Heavy, Total and Per project share a row and each stacks its label above i
   try {
     for (const name of ["Heavy", "Total", "Per project"]) {
       assert.ok(
-        ui.ofType("Text").some(
-          (node) =>
-            node.children.join("") === name &&
-            node.props.style?.flexShrink === undefined &&
-            node.props.style?.flex === undefined,
-        ),
+        ui
+          .ofType("Text")
+          .some(
+            (node) =>
+              node.children.join("") === name &&
+              node.props.style?.flexShrink === undefined &&
+              node.props.style?.flex === undefined,
+          ),
         `${name} takes its own line`,
       );
     }
@@ -843,41 +782,27 @@ test("a revealer centres its label and Show/Hide in one touch-target line, and i
     "center",
     "label and Show/Hide sit in the middle of the touch target",
   );
-  assert.equal(
-    style.minHeight,
-    touchTarget,
-    "the touch target stays full height",
-  );
+  assert.equal(style.minHeight, touchTarget, "the touch target stays full height");
   assert.equal(style.maxWidth, "100%", "a long label stays inside its column");
-  assert.equal(
-    style.marginTop,
-    undefined,
-    "no gap unless the screen asks for one",
-  );
+  assert.equal(style.marginTop, undefined, "no gap unless the screen asks for one");
   assert.notEqual(style.marginTop, space.sm);
   assert.equal(
     textNode(ui, longLabel)!.props.style.flexShrink,
     1,
     "a long label wraps inside itself",
   );
+  assert.equal(textNode(ui, "Show")!.props.style.flexShrink, 0, "Show stays whole beside it");
   assert.equal(
-    textNode(ui, "Show")!.props.style.flexShrink,
-    0,
-    "Show stays whole beside it",
-  );
-  assert.equal(
-    revealer.children.filter(
-      (child) => typeof child !== "string" && child.type === "View",
-    ).length,
+    revealer.children.filter((child) => typeof child !== "string" && child.type === "View").length,
     0,
     "no focus ring before focus",
   );
   revealer.props.onFocus();
   const ring = ui
     .get(longLabel)
-    .children.find(
-      (child) => typeof child !== "string" && child.type === "View",
-    ) as Node | undefined;
+    .children.find((child) => typeof child !== "string" && child.type === "View") as
+    | Node
+    | undefined;
   assert.ok(ring, "focus draws the ring");
   assert.equal(
     ring.props.style.position,
@@ -894,11 +819,7 @@ const usage = (level: string, until: string | null = null) => ({
   usage: { level, setLevel: level, until, expired: false },
 });
 /** Mount Limits with a usage level and record each usage save. `fail` rejects every save. */
-async function mountUsage(
-  level: string,
-  until: string | null = null,
-  fail = false,
-) {
+async function mountUsage(level: string, until: string | null = null, fail = false) {
   const saves: Array<{ level: string; until: string | null }> = [];
   const mounted = await mountLimits({
     state: state(usage(level, until)),
@@ -912,26 +833,14 @@ async function mountUsage(
 const header = (ui: { ofType: (type: string) => Node[] }, title: string) =>
   ui
     .ofType("Text")
-    .find(
-      (node) =>
-        node.props.accessibilityRole === "header" &&
-        node.children.join("") === title,
-    )!;
+    .find((node) => node.props.accessibilityRole === "header" && node.children.join("") === title)!;
 
 test("Low and Normal show no end time; the slider is the section body on its own", async () => {
   for (const level of ["low", "normal"]) {
     const { ui, done } = await mountUsage(level);
     try {
-      assert.equal(
-        ui.query(/^Return to Normal/),
-        undefined,
-        `${level}: no end-time link`,
-      );
-      assert.doesNotMatch(
-        ui.text(),
-        /No end|until /,
-        `${level}: no end-time text`,
-      );
+      assert.equal(ui.query(/^Return to Normal/), undefined, `${level}: no end-time link`);
+      assert.doesNotMatch(ui.text(), /No end|until /, `${level}: no end-time text`);
       assert.ok(
         !ui.ofType("View").some((node) => node.props.style?.width === 200),
         `${level}: no fixed-width field`,
@@ -959,10 +868,7 @@ test('High and Extra high carry the end time; High with no date reads "No end" a
   for (const level of ["high", "extra_high", "maximum"]) {
     const mounted = await mountUsage(level);
     try {
-      assert.ok(
-        mounted.ui.query(/^Return to Normal/),
-        `${level}: the end time is offered`,
-      );
+      assert.ok(mounted.ui.query(/^Return to Normal/), `${level}: the end time is offered`);
     } finally {
       mounted.done();
     }
@@ -974,26 +880,17 @@ test('High and Extra high carry the end time; High with no date reads "No end" a
     assert.equal(link.props.accessibilityRole, "button");
     const label = textNode(ui, "No end")!;
     assert.equal(label.props.style.color, roles(c).muted, "muted, not accent");
-    assert.equal(
-      label.props.style.fontSize,
-      type.metadata.fontSize,
-      "metadata size",
-    );
+    assert.equal(label.props.style.fontSize, type.metadata.fontSize, "metadata size");
     assert.equal(label.props.numberOfLines, 1);
     assert.equal(
       ui
         .ofType("TextInput")
-        .filter((node) =>
-          /Return to Normal|until/.test(node.props.accessibilityLabel ?? ""),
-        ).length,
+        .filter((node) => /Return to Normal|until/.test(node.props.accessibilityLabel ?? ""))
+        .length,
       0,
       "no input box",
     );
-    assert.doesNotMatch(
-      ui.text(),
-      /Never/,
-      "the old caption and empty text are gone",
-    );
+    assert.doesNotMatch(ui.text(), /Never/, "the old caption and empty text are gone");
     // Same row as the section title, pushed to its right; on a narrow width it wraps and stays right-aligned.
     const row = sharedView(ui, header(ui, "Usage level"), link);
     assert.equal(row.props.style.flexWrap, "wrap", "the heading row");
@@ -1021,13 +918,9 @@ test('High with a date reads "until <local time>" and lights up on hover', async
     const link = ui.get(`Return to Normal: ${shown}`);
     assert.equal(textNode(ui, shown)!.props.style.color, roles(c).muted);
     link.props.onHoverIn();
-    await settle(
-      () => textNode(ui, shown)!.props.style.color === roles(c).accent,
-    );
+    await settle(() => textNode(ui, shown)!.props.style.color === roles(c).accent);
     ui.get(`Return to Normal: ${shown}`).props.onHoverOut();
-    await settle(
-      () => textNode(ui, shown)!.props.style.color === roles(c).muted,
-    );
+    await settle(() => textNode(ui, shown)!.props.style.color === roles(c).muted);
   } finally {
     done();
   }
@@ -1042,9 +935,7 @@ test("a long end-time label stays on one line inside the heading row, at narrow 
   const until = "2099-12-31T23:45:00.000Z";
   for (const width of [320, 1280]) {
     for (const value of [null, until]) {
-      const shown = value
-        ? `${longPrefix}${formatLocalDateTime(value)}`
-        : longEmpty;
+      const shown = value ? `${longPrefix}${formatLocalDateTime(value)}` : longEmpty;
       const ui = mount(
         h(
           "View",
@@ -1066,10 +957,7 @@ test("a long end-time label stays on one line inside the heading row, at narrow 
         const link = ui.get(`Return to Normal: ${shown}`);
         assert.equal(link.props.accessibilityRole, "button");
         const text = textNode(ui, shown)!;
-        assert.ok(
-          text,
-          `${width}: the whole text is rendered, the host truncates it`,
-        );
+        assert.ok(text, `${width}: the whole text is rendered, the host truncates it`);
         assert.equal(
           text.props.numberOfLines,
           1,
@@ -1081,11 +969,7 @@ test("a long end-time label stays on one line inside the heading row, at narrow 
           `${width}: the link shrinks before it overflows`,
         );
         assert.equal(link.props.style.minWidth, 0);
-        assert.equal(
-          link.props.style.maxWidth,
-          "100%",
-          `${width}: never wider than its row`,
-        );
+        assert.equal(link.props.style.maxWidth, "100%", `${width}: never wider than its row`);
       } finally {
         ui.update(h("View", null));
       }
@@ -1094,17 +978,12 @@ test("a long end-time label stays on one line inside the heading row, at narrow 
   // In the section, the far-future date and its holder shrink too, so the title group keeps its space.
   const { ui, done } = await mountUsage("maximum", until);
   try {
-    const link = ui.get(
-      `Return to Normal: until ${formatLocalDateTime(until)}`,
-    );
+    const link = ui.get(`Return to Normal: until ${formatLocalDateTime(until)}`);
     const holder = parentView(ui, link);
     assert.equal(holder.props.style.flexShrink, 1);
     assert.equal(holder.props.style.minWidth, 0);
     assert.equal(holder.props.style.maxWidth, "100%");
-    assert.equal(
-      textNode(ui, `until ${formatLocalDateTime(until)}`)!.props.numberOfLines,
-      1,
-    );
+    assert.equal(textNode(ui, `until ${formatLocalDateTime(until)}`)!.props.numberOfLines, 1);
   } finally {
     done();
   }
@@ -1126,18 +1005,11 @@ test("the link opens the shared picker; Clear and a picked time each save once w
     ui.press("In 3 days");
     ui.press("Done");
     await settle(() => saves.length === 2);
-    assert.equal(saves[1].level, "high");
-    assert.ok(saves[1].until && Date.parse(saves[1].until) > Date.now());
-    assert.equal(
-      ui.query("Pick Return to Normal"),
-      undefined,
-      "the picker closes",
-    );
-    assert.ok(
-      ui.query(
-        `Return to Normal: until ${formatLocalDateTime(saves[1].until)}`,
-      ),
-    );
+    const save = required(saves[1], "the second save");
+    assert.equal(save.level, "high");
+    assert.ok(save.until && Date.parse(save.until) > Date.now());
+    assert.equal(ui.query("Pick Return to Normal"), undefined, "the picker closes");
+    assert.ok(ui.query(`Return to Normal: until ${formatLocalDateTime(save.until)}`));
   } finally {
     done();
   }
@@ -1154,11 +1026,7 @@ test("Cancel leaves the end time alone, and moving to Low drops the end time it 
     assert.equal(saves.length, 0, "Cancel saves nothing");
     ui.press("Usage High");
     await settle(() => saves.length === 1);
-    assert.deepEqual(
-      saves[0],
-      { level: "high", until },
-      "High keeps the end time",
-    );
+    assert.deepEqual(saves[0], { level: "high", until }, "High keeps the end time");
     ui.press("Usage Low");
     await settle(() => saves.length === 2);
     assert.deepEqual(saves[1], { level: "low", until: null });
@@ -1178,7 +1046,7 @@ test("a refused save shows Not saved and keeps the picked end time on screen", a
     await settle(() => saves.length === 1 && /Not saved/.test(ui.text()));
     assert.ok(
       ui.query(
-        `Return to Normal: until ${formatLocalDateTime(saves[0].until!)}`,
+        `Return to Normal: until ${formatLocalDateTime(required(saves[0], "the first save").until!)}`,
       ),
       "the draft stays, so the operator sees what failed",
     );

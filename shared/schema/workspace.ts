@@ -41,15 +41,8 @@ export type RuntimeRetirement = z.infer<typeof runtimeRetirementSchema>;
  * for the next continuation, `link` a symlink left in place with its target
  * untouched, `empty` no build output root present at all.
  */
-export const buildOutputObservationSchema = z.enum([
-  "removed",
-  "retained",
-  "link",
-  "empty",
-]);
-export type BuildOutputObservation = z.infer<
-  typeof buildOutputObservationSchema
->;
+export const buildOutputObservationSchema = z.enum(["removed", "retained", "link", "empty"]);
+export type BuildOutputObservation = z.infer<typeof buildOutputObservationSchema>;
 
 export const buildOutputCleanupSchema = z
   .object({
@@ -123,10 +116,7 @@ export const externalWorkspaceArchiveSchema = z
     state: z.enum(["intent", "archived", "held", "uncertain", "failed"]),
     /** The catalog placement proved immediately before the native request. */
     observed: z
-      .preprocess(
-        externalWorkspacePlacementFromLegacy,
-        externalWorkspacePlacementSchema,
-      )
+      .preprocess(externalWorkspacePlacementFromLegacy, externalWorkspacePlacementSchema)
       .nullable()
       .default(null),
     /** The task's own thread identities the entry held when the attempt observed it. */
@@ -182,19 +172,12 @@ export const externalWorkspaceArchiveSchema = z
   })
   .strict();
 
-export type ExternalWorkspaceArchive = z.infer<
-  typeof externalWorkspaceArchiveSchema
->;
+export type ExternalWorkspaceArchive = z.infer<typeof externalWorkspaceArchiveSchema>;
 
 export const externalArchiveOccurrence = (
   workspaceId: string,
   record?: ExternalWorkspaceArchive | null,
-) =>
-  JSON.stringify([
-    workspaceId,
-    record?.attempts ?? null,
-    record?.intentAt ?? null,
-  ]);
+) => JSON.stringify([workspaceId, record?.attempts ?? null, record?.intentAt ?? null]);
 
 export const ownerSettlementMatches = (
   task: {
@@ -210,17 +193,12 @@ export const ownerSettlementMatches = (
   );
 
 /** True while this catalog archive still owes an attempt or a visible decision. */
-export const externalWorkspaceArchivePending = (
-  record: Pick<ExternalWorkspaceArchive, "state">,
-) =>
-  record.state === "intent" ||
-  record.state === "held" ||
-  record.state === "uncertain";
+export const externalWorkspaceArchivePending = (record: Pick<ExternalWorkspaceArchive, "state">) =>
+  record.state === "intent" || record.state === "held" || record.state === "uncertain";
 
 /** A settled entry: archived, or a hard failure that is never replayed. */
-export const externalWorkspaceArchiveSettled = (
-  record: Pick<ExternalWorkspaceArchive, "state">,
-) => record.state === "archived" || record.state === "failed";
+export const externalWorkspaceArchiveSettled = (record: Pick<ExternalWorkspaceArchive, "state">) =>
+  record.state === "archived" || record.state === "failed";
 
 /**
  * Spec 017: whether every catalog registration Queue observed at a merged
@@ -253,9 +231,7 @@ export function externalWorkspaceArchivesSettled(task: {
   return [...observed].every(
     (workspaceId) =>
       archives.some(
-        (record) =>
-          record.workspaceId === workspaceId &&
-          externalWorkspaceArchiveSettled(record),
+        (record) => record.workspaceId === workspaceId && externalWorkspaceArchiveSettled(record),
       ) ||
       ownerSettlementMatches(
         task,
@@ -319,13 +295,7 @@ export const stalledTurnStopSchema = z
     observedInactiveAt: z.string().nullable().default(null),
     detail: z.string().max(2000).default(""),
     /** Spec 050 `restart`: the continuation recorded with the stop. Once inactivity is observed the run is released and this instruction goes to the next run instead of parking. */
-    restartInstruction: z
-      .string()
-      .trim()
-      .min(1)
-      .max(12000)
-      .nullable()
-      .optional(),
+    restartInstruction: z.string().trim().min(1).max(12000).nullable().optional(),
     restartFresh: z.boolean().optional(),
   })
   .strict();
@@ -355,8 +325,7 @@ export function runtimeRetirementFailure(task: {
       ),
   );
   return (
-    failed?.error ||
-    (failed ? `runtime retirement failed: workspace ${failed.workspaceId}` : "")
+    failed?.error || (failed ? `runtime retirement failed: workspace ${failed.workspaceId}` : "")
   );
 }
 
@@ -422,9 +391,7 @@ export const checkoutSiblingFindingSchema = z
   })
   .strict();
 
-export type CheckoutSiblingFinding = z.infer<
-  typeof checkoutSiblingFindingSchema
->;
+export type CheckoutSiblingFinding = z.infer<typeof checkoutSiblingFindingSchema>;
 
 /** Links-only provisioning of a new task checkout (Tom, 2026-10-23): one placed or refused sibling link. */
 export const worktreeLinkSchema = z
@@ -551,18 +518,14 @@ export const displacedHostWorkspaceSchema = z
     head: z.string().nullable().default(null),
     agentIds: z.array(z.string().min(1).max(240)).default([]),
     external: z.boolean().default(false),
-    state: z
-      .enum(["pending", "intent", "uncertain", "archived"])
-      .default("pending"),
+    state: z.enum(["pending", "intent", "uncertain", "archived"]).default("pending"),
     intentAt: z.string().nullable().default(null),
     archivedAt: z.string().nullable().default(null),
     detail: z.string().max(2000).default(""),
   })
   .strict();
 
-export type DisplacedHostWorkspace = z.infer<
-  typeof displacedHostWorkspaceSchema
->;
+export type DisplacedHostWorkspace = z.infer<typeof displacedHostWorkspaceSchema>;
 
 export const workspaceProviderSchema = z.enum(["local", "barge"]);
 export type WorkspaceProvider = z.infer<typeof workspaceProviderSchema>;

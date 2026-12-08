@@ -47,7 +47,10 @@ export interface BoardSurfaceProps {
   readonly navigation?: BoardNavigation;
 }
 
-export type BoardWorkspacePanelProps = BoardSurfaceProps & { readonly context: "workspace"; readonly workspaceId: string };
+export type BoardWorkspacePanelProps = BoardSurfaceProps & {
+  readonly context: "workspace";
+  readonly workspaceId: string;
+};
 
 export interface BoardIconProps {
   readonly name: string;
@@ -66,15 +69,23 @@ export type BoardRpc = <Input extends ZodType, Output extends ZodType>(
 ) => (input: ZodInput<Input>) => Promise<ZodOutput<Output>>;
 
 /** Where a composer pill's popover opens: on a workspace or on one agent's thread. */
-export type BoardPillContext = { readonly context: "workspace"; readonly workspaceId: string } | { readonly context: "agent"; readonly workspaceId: string; readonly agentId: string };
+export type BoardPillContext =
+  | { readonly context: "workspace"; readonly workspaceId: string }
+  | { readonly context: "agent"; readonly workspaceId: string; readonly agentId: string };
 
-export type BoardPillContentProps = BoardPillContext & { readonly theme: BoardTheme; close(): void };
+export type BoardPillContentProps = BoardPillContext & {
+  readonly theme: BoardTheme;
+  close(): void;
+};
 
 export interface BoardPill {
   readonly title: string;
   readonly label: string;
   readonly icon: string;
-  readonly behavior: { readonly kind: "popover"; readonly Content: ComponentType<BoardPillContentProps> };
+  readonly behavior: {
+    readonly kind: "popover";
+    readonly Content: ComponentType<BoardPillContentProps>;
+  };
 }
 
 export interface BoardPillRegistration {
@@ -92,11 +103,16 @@ export interface BoardAgentRecord {
   readonly pendingPermissions?: unknown;
 }
 
-export type BoardAgentUpdate = { kind: "upsert"; agent: BoardAgentRecord } | { kind: "remove"; agentId: string };
+export type BoardAgentUpdate =
+  | { kind: "upsert"; agent: BoardAgentRecord }
+  | { kind: "remove"; agentId: string };
 
 export interface BoardAgentRef {
   refresh(): Promise<{ agent: BoardAgentRecord } | undefined>;
-  respondToPermission(input: { requestId: string; response: { behavior: "allow"; updatedInput: { answers: Record<string, string> } } }): Promise<unknown>;
+  respondToPermission(input: {
+    requestId: string;
+    response: { behavior: "allow"; updatedInput: { answers: Record<string, string> } };
+  }): Promise<unknown>;
 }
 
 export interface BoardAgentListing {
@@ -119,23 +135,38 @@ export interface BoardAgentListing {
  */
 export interface BoardAgents {
   subscribe?(handler: (update: BoardAgentUpdate) => void): () => void;
-  list(options: { subscribe?: Record<string, never>; page?: { limit: number; cursor?: string }; signal?: AbortSignal }): Promise<BoardAgentListing>;
+  list(options: {
+    subscribe?: Record<string, never>;
+    page?: { limit: number; cursor?: string };
+    signal?: AbortSignal;
+  }): Promise<BoardAgentListing>;
   ref(agentId: string): BoardAgentRef;
 }
 
 /** Everything a board feature needs from the host, bound to one plugin installation. */
 export interface BoardHost {
-  rpc<Input extends ZodType, Output extends ZodType>(contract: RpcContract<Input, Output>, input: ZodInput<Input>): Promise<ZodOutput<Output>>;
+  rpc<Input extends ZodType, Output extends ZodType>(
+    contract: RpcContract<Input, Output>,
+    input: ZodInput<Input>,
+  ): Promise<ZodOutput<Output>>;
   openPanel(id: string, options: { workspaceId: string; agentId?: string }): void;
   /** Opens a settings screen; `section` asks it to show that section (the hint lives in `client/settings-hint.ts`). */
   openSettings(id: string, options?: { section?: SettingsTarget }): void;
-  addComposerPill(contribution: { id: string; workspaceId: string; agentId: string; button: BoardPill }): BoardPillRegistration;
+  addComposerPill(contribution: {
+    id: string;
+    workspaceId: string;
+    agentId: string;
+    button: BoardPill;
+  }): BoardPillRegistration;
   agents: BoardAgents;
 }
 
 /** The hooks and the icon the components render with. */
 export interface BoardShell {
   useRpc: BoardRpc;
-  useWorkspace<Selection>(workspaceId: string, selector: (workspace: BoardWorkspace) => Selection): Selection | null;
+  useWorkspace<Selection>(
+    workspaceId: string,
+    selector: (workspace: BoardWorkspace) => Selection,
+  ): Selection | null;
   Icon: ComponentType<BoardIconProps>;
 }

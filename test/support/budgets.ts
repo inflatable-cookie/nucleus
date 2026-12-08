@@ -9,21 +9,21 @@ import assert from "node:assert/strict";
  * ceiling (32.3 s each) with no code fault. Tests that exercise the timeout itself
  * set their own short value.
  */
-export const HOOK_TEST_TIMEOUT_MS = 120_000;
+const HOOK_TEST_TIMEOUT_MS = 120_000;
 
 /** Half the test-file budget; 30s was too short on a heavily loaded host. */
 export const HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS = 60_000;
 
-/**
- * Answer window for a mock that answers at once, and ceiling on the positive wait
- * after it. Neither is ever used up: both end when the answer lands, and a short
- * one only closes first on a busy host (real windows are about ten minutes).
- */
-export const ANSWERING_WINDOW_MS = 30_000;
-
 /** Poll a condition every 25 ms until it holds or the ceiling passes. */
-export async function waitFor(check: () => boolean, timeoutMs = HOOK_TEST_TIMEOUT_MS, message = "condition"): Promise<void> {
+export async function waitFor(
+  check: () => boolean,
+  timeoutMs = HOOK_TEST_TIMEOUT_MS,
+  message = "condition",
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 25)); }
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
   assert.fail(`Timed out waiting for ${message}`);
 }

@@ -32,8 +32,8 @@ async function start() {
       if (!response.ok) {
         root.render(
           <p role="alert">
-            This board link was refused or has expired. Run{" "}
-            <code>nucleus ui</code> to open a fresh link.
+            This board link was refused or has expired. Run <code>nucleus ui</code> to open a fresh
+            link.
           </p>,
         );
         return;
@@ -41,8 +41,8 @@ async function start() {
     } catch {
       root.render(
         <p role="alert">
-          Could not connect to pair this board. Check that Nucleus is running,
-          then run <code>nucleus ui</code> to open a fresh link.
+          Could not connect to pair this board. Check that Nucleus is running, then run{" "}
+          <code>nucleus ui</code> to open a fresh link.
         </p>,
       );
       return;

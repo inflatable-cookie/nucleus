@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { createRustApi } from "../client/web/rust-api";
 import { createRustAdapter } from "../client/web/rust-adapter";
+import { required } from "./support/render";
 
 /**
  * A native plan with more than 200 steps round-trips through the board's
@@ -46,10 +47,7 @@ function seededPlan(count: number) {
   }));
 }
 
-function nativeFake(
-  entries: ReturnType<typeof seededPlan>,
-  stalledRunways = 0,
-) {
+function nativeFake(entries: ReturnType<typeof seededPlan>, stalledRunways = 0) {
   let version = 1;
   let lanes = entries;
   const documents = nativeLanes(LANE_COUNT);
@@ -127,7 +125,16 @@ function nativeFake(
     }
     return reject(404, `unexpected ${method} ${path}`);
   };
-  return { fetcher, writes, get version() { return version; }, get lanes() { return lanes; } };
+  return {
+    fetcher,
+    writes,
+    get version() {
+      return version;
+    },
+    get lanes() {
+      return lanes;
+    },
+  };
 }
 
 function boardEntries(lanes: ReturnType<typeof seededPlan>) {
@@ -164,10 +171,11 @@ test("a native plan of 205 steps keeps its exact order, count, version and field
   // change a note and a completion criterion on either side of it, then save.
   const edited = boardEntries(seededPlan(LANE_COUNT));
   const [moved] = edited.splice(10, 1);
+  assert.ok(moved);
   edited.splice(202, 0, moved);
-  edited[199].note = "Edited before the cutoff";
-  edited[201].doneWhen = "Edited across the cutoff";
-  edited[202].horizon = "now";
+  required(edited[199], "the edited entry before the cutoff").note = "Edited before the cutoff";
+  required(edited[201], "the edited entry across the cutoff").doneWhen = "Edited across the cutoff";
+  required(edited[202], "the moved entry").horizon = "now";
 
   const saved = await adapter.rpc(contract_planSet, {
     project: "lantern",
@@ -192,16 +200,19 @@ test("a native plan of 205 steps keeps its exact order, count, version and field
     edited.map((entry) => entry.lane),
   );
   // After moving lane_010 to index 202: index 199 is lane_200, 201 is lane_202, 202 is lane_010.
+  const source = required(seededPlan(LANE_COUNT)[200], "the source entry");
   assert.deepEqual(stored[199], {
     key: laneKey(200),
-    horizon: seededPlan(LANE_COUNT)[200].horizon,
-    doneWhen: seededPlan(LANE_COUNT)[200].doneWhen,
+    horizon: source.horizon,
+    doneWhen: source.doneWhen,
     statusNote: "Edited before the cutoff",
   });
-  assert.equal(stored[201].key, laneKey(202));
-  assert.equal(stored[201].doneWhen, "Edited across the cutoff");
-  assert.equal(stored[202].key, laneKey(10));
-  assert.equal(stored[202].horizon, "now");
+  const across = required(stored[201], "the entry across the cutoff");
+  assert.equal(across.key, laneKey(202));
+  assert.equal(across.doneWhen, "Edited across the cutoff");
+  const movedEntry = required(stored[202], "the moved entry");
+  assert.equal(movedEntry.key, laneKey(10));
+  assert.equal(movedEntry.horizon, "now");
 
   const reread = await adapter.rpc(contract_plans, {});
   assert.equal(reread[0]?.savedEntries?.length, LANE_COUNT);
@@ -216,20 +227,45 @@ test("the board refuses what the native store refuses, and no 205-step save is p
   const adapter = createRustAdapter(createRustApi(native.fetcher));
   const base = boardEntries(seededPlan(LANE_COUNT));
 
-  const duplicate = [...base, { ...base[0] }];
+  const duplicate = [...base, { ...required(base[0], "the first entry") }];
   assert.equal(contract_planEntriesSchema.safeParse(duplicate).success, false);
-  await assert.rejects(adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: duplicate, author: "operator" }));
+  await assert.rejects(
+    adapter.rpc(contract_planSet, {
+      project: "lantern",
+      version: 1,
+      entries: duplicate,
+      author: "operator",
+    }),
+  );
 
   const unknown = [...base.slice(0, -1), { ...base.at(-1)!, lane: "no_such_lane" }];
-  await assert.rejects(adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: unknown, author: "operator" }));
+  await assert.rejects(
+    adapter.rpc(contract_planSet, {
+      project: "lantern",
+      version: 1,
+      entries: unknown,
+      author: "operator",
+    }),
+  );
 
-  const newline = base.map((entry, index) => (index === 150 ? { ...entry, doneWhen: "a\nb" } : entry));
+  const newline = base.map((entry, index) =>
+    index === 150 ? { ...entry, doneWhen: "a\nb" } : entry,
+  );
   assert.equal(contract_planEntriesSchema.safeParse(newline).success, false);
 
-  const tooLong = base.map((entry, index) => (index === 150 ? { ...entry, doneWhen: "x".repeat(301) } : entry));
+  const tooLong = base.map((entry, index) =>
+    index === 150 ? { ...entry, doneWhen: "x".repeat(301) } : entry,
+  );
   assert.equal(contract_planEntriesSchema.safeParse(tooLong).success, false);
 
-  await assert.rejects(adapter.rpc(contract_planSet, { project: "lantern", version: 0, entries: base, author: "operator" }));
+  await assert.rejects(
+    adapter.rpc(contract_planSet, {
+      project: "lantern",
+      version: 0,
+      entries: base,
+      author: "operator",
+    }),
+  );
 
   assert.equal(native.version, 1, "no refused save changed the native plan");
   assert.equal(native.lanes.length, LANE_COUNT);

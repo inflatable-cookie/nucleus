@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import React from "react";
 import { JSDOM } from "jsdom";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { rustTaskCard as task } from "./support/rust-task-card";
 import { nightlyProviders } from "./support/pool-shapes";
 import { profilesSnapshot, type storageView } from "../client/web/rust-api";
@@ -20,15 +20,9 @@ import {
   type RustCommand,
   type RustTask,
 } from "../client/web/rust-board";
-import {
-  projectActive,
-  PROJECT_ACTIVITY_WINDOW_MS,
-} from "../shared/project-activity";
+import { projectActive, PROJECT_ACTIVITY_WINDOW_MS } from "../shared/project-activity";
 import { projectSchema } from "../shared/schema/projects";
-import {
-  generatedProjectBadge,
-  projectBadgeWebStyle,
-} from "../shared/t3/project-badge";
+import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/project-badge";
 
 const repository = "https://github.com/example/board-fixture";
 
@@ -106,26 +100,16 @@ test("task-card progress shows batch totals and failures while leaving ordinary 
       skipped: 2,
     },
   };
-  const listTransport = createRustBoardTransport(async () =>
-    Response.json([batch]),
-  );
+  const listTransport = createRustBoardTransport(async () => Response.json([batch]));
   const [listBatch] = await listTransport.list(new AbortController().signal);
   assert.ok(listBatch);
-  assert.deepEqual(
-    listBatch.batch,
-    batch.batch,
-    "the task-list parser keeps the batch projection",
-  );
+  assert.deepEqual(listBatch.batch, batch.batch, "the task-list parser keeps the batch projection");
 
   const h = React.createElement;
   const ui = mount(h(RustTaskProgress, { task: listBatch, c: colors }));
   assert.match(ui.text(), /3 shards · 6\/12 items/);
   assert.ok(ui.query("2 failed items"), "the card flags failed items");
-  assert.ok(
-    ui.query(
-      "Batch progress: 3 shards, 6 of 12 items done or approved, 2 failed",
-    ),
-  );
+  assert.ok(ui.query("Batch progress: 3 shards, 6 of 12 items done or approved, 2 failed"));
 
   const plainTransport = createRustBoardTransport(async () =>
     Response.json([task("ordinary-progress", "working")]),
@@ -149,10 +133,7 @@ test("task-card progress shows batch totals and failures while leaving ordinary 
 
 async function capturedTaskOrderRows(): Promise<RustTask[]> {
   const raw: unknown = JSON.parse(
-    await readFile(
-      new URL("./fixtures/rust-task-order-rows.json", import.meta.url),
-      "utf8",
-    ),
+    await readFile(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
   );
   const transport = createRustBoardTransport(async () => Response.json(raw));
   return transport.list(new AbortController().signal);
@@ -274,7 +255,7 @@ test("Rust task columns sort captured /v1/tasks rows by stable lifecycle times",
     },
   ];
 
-  assert.equal(needs[1].stateSinceMs, null);
+  assert.equal(required(needs[1], "the tie needs task").stateSinceMs, null);
   assert.deepEqual(
     groupRustTasks(needs).needs.map(({ identity }) => identity.id),
     ["test-needs-old", "test-needs-tie", "test-needs-new"],
@@ -303,9 +284,12 @@ test("Rust task columns sort captured /v1/tasks rows by stable lifecycle times",
     groupRustTasks(history).history.map(({ identity }) => identity.id),
     ["test-history-new", "test-history-old"],
   );
-  assert.equal(rustCardAgeAt(needs[1]), admittedAtMs);
+  assert.equal(rustCardAgeAt(required(needs[1], "the tie needs task")), admittedAtMs);
   assert.equal(
-    rustCardAgeAt({ ...needs[0], latestEventAtMs: admittedAtMs + 199_000 }),
+    rustCardAgeAt({
+      ...required(needs[0], "the oldest needs task"),
+      latestEventAtMs: admittedAtMs + 199_000,
+    }),
     admittedAtMs + 1_000,
   );
 });
@@ -416,9 +400,7 @@ test("Board queue column interleaves projects round-robin with active counts, pr
     makeTask("b2", "queued", betaRepo, 110),
   ];
   assert.deepEqual(
-    groupRustTasks(unequalTwoEach, projects).queue.map(
-      ({ identity }) => identity.id,
-    ),
+    groupRustTasks(unequalTwoEach, projects).queue.map(({ identity }) => identity.id),
     ["a1", "b1", "a2", "b2"],
   );
 
@@ -432,20 +414,16 @@ test("Board queue column interleaves projects round-robin with active counts, pr
     makeTask("c1", "queued", gammaRepo, 300),
   ];
   assert.deepEqual(
-    groupRustTasks(tiedBatch, projects).queue.map(
-      ({ identity }) => identity.id,
-    ),
+    groupRustTasks(tiedBatch, projects).queue.map(({ identity }) => identity.id),
     ["a1", "b1", "c1", "a2", "b2", "a3"],
   );
 
   // Per-project Queue tab preserves internal admission order even across sibling repositories.
   const alphaOnly = rows.filter(
-    (row) =>
-      row.identity.repository === alphaRepo ||
-      row.identity.repository === alphaSibling,
+    (row) => row.identity.repository === alphaRepo || row.identity.repository === alphaSibling,
   );
   assert.deepEqual(
-    groupRustTasks(alphaOnly, [projects[0]]).queue.map(
+    groupRustTasks(alphaOnly, [required(projects[0], "the alpha project")]).queue.map(
       ({ identity }) => identity.id,
     ),
     ["alpha-prom-1", "alpha-n1", "alpha-n2", "alpha-prereq"],
@@ -470,22 +448,14 @@ test("project activity counts distinct recent tasks and linked planning items", 
     at: new Date(now).toISOString(),
     taskIds: [],
   };
-  const active = (
-    tasks: RustTask[],
-    leads: Parameters<typeof rustProjectActivity>[2],
-  ) => projectActive(rustProjectActivity([project], tasks, leads)[0], now);
+  const active = (tasks: RustTask[], leads: Parameters<typeof rustProjectActivity>[2]) =>
+    projectActive(rustProjectActivity([project], tasks, leads)[0], now);
   assert.equal(active([running], []), false);
   assert.equal(active([running, done], []), true);
   assert.equal(active([running], [lead]), true);
   assert.equal(active([running], [{ ...lead, taskIds: ["one"] }]), false);
-  assert.equal(
-    active([running, done], [{ ...lead, taskIds: ["one", "two"] }]),
-    false,
-  );
-  assert.equal(
-    active([running, { ...done, latestEventAtMs: cutoff }], []),
-    false,
-  );
+  assert.equal(active([running, done], [{ ...lead, taskIds: ["one", "two"] }]), false);
+  assert.equal(active([running, { ...done, latestEventAtMs: cutoff }], []), false);
 });
 
 test("Rust task status names the check and only shows a time while it is scheduled", () => {
@@ -549,10 +519,7 @@ test("Rust task detail keeps Answer available alongside unknown command names", 
         run: null,
       },
     ],
-    [
-      path + "/next",
-      { ...current, commands: [unknownCommand, ...commands, unknownCommand] },
-    ],
+    [path + "/next", { ...current, commands: [unknownCommand, ...commands, unknownCommand] }],
     [path + "/history?limit=30", history],
   ]);
   const transport = createRustBoardTransport(async (url) => {
@@ -683,8 +650,7 @@ test("Rust task detail schema accepts full transcripts, per-step times, and pre-
               decision: "changes",
               summary: "Fix edge case",
               finding_titles: ["Missing null guard"],
-              change_url:
-                "https://github.com/example/repo/pull/1/commits/" + head,
+              change_url: "https://github.com/example/repo/pull/1/commits/" + head,
             },
             activity: null,
           },
@@ -787,10 +753,7 @@ test("Rust task detail schema accepts full transcripts, per-step times, and pre-
   assert.equal(parsedFull.lifecycle.steps[1]?.visits?.length, 2);
   assert.equal(parsedFull.lifecycle.transcript?.cards.length, 4);
   assert.equal(parsedFull.lifecycle.transcript?.cards[1]?.round, 1);
-  assert.equal(
-    parsedFull.lifecycle.transcript?.cards[2]?.outcome?.kind,
-    "provider_limit",
-  );
+  assert.equal(parsedFull.lifecycle.transcript?.cards[2]?.outcome?.kind, "provider_limit");
 
   const parsedLegacy = await transport.detail(legacyId, signal);
   assert.equal(parsedLegacy.lifecycle.steps[0]?.enteredAtMs, 1_000);
@@ -870,23 +833,13 @@ test("Rust list rows keep older PR-omitted rows, no-PR rows, and retained PRs re
   });
   const parsed = await transport.list(new AbortController().signal);
   assert.deepEqual(requested, ["/api/engine/tasks"]);
-  assert.equal(
-    parsed[0]?.pullRequest?.url,
-    "https://github.com/example/board-fixture/pull/11",
-  );
+  assert.equal(parsed[0]?.pullRequest?.url, "https://github.com/example/board-fixture/pull/11");
   assert.equal(parsed[1]?.pullRequest, null);
   assert.equal(parsed[2]?.pullRequest, undefined);
-  assert.equal(
-    parsed[3]?.pullRequest?.url,
-    "https://example.invalid/custom/change",
-  );
+  assert.equal(parsed[3]?.pullRequest?.url, "https://example.invalid/custom/change");
 });
 
-async function eventually(
-  check: () => boolean,
-  message: string,
-  timeout = 4000,
-) {
+async function eventually(check: () => boolean, message: string, timeout = 4000) {
   const deadline = Date.now() + timeout;
   while (!check() && Date.now() < deadline)
     await new Promise<void>((resolve) => setTimeout(resolve, 15));
@@ -936,9 +889,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
       };
     }),
     { ...task("history-newest", "done"), stateSinceMs: 1_796_000_000_000 },
-    ...Array.from({ length: 25 }, (_, index) =>
-      task(`queued-${index}`, "queued"),
-    ),
+    ...Array.from({ length: 25 }, (_, index) => task(`queued-${index}`, "queued")),
   ];
   const posts: { path: string; command: unknown }[] = [];
   const calls: {
@@ -960,10 +911,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
       authorization: req.headers.authorization,
       cookie: req.headers.cookie,
     });
-    if (
-      path === "/api/engine/pair" &&
-      req.headers.authorization === `Bearer ${key}`
-    ) {
+    if (path === "/api/engine/pair" && req.headers.authorization === `Bearer ${key}`) {
       res
         .writeHead(204, {
           "set-cookie": "board_session=fixture; HttpOnly; SameSite=Strict",
@@ -976,9 +924,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
       return;
     }
     const json = (value: unknown, status = 200) =>
-      res
-        .writeHead(status, { "content-type": "application/json" })
-        .end(JSON.stringify(value));
+      res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(value));
     if (path === "/api/engine/session") {
       json({
         id: "fixture-session",
@@ -1056,10 +1002,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
     }
     if (req.method === "POST" && route === "commands") {
       if (authorityCold) {
-        json(
-          { error: "planner authority is not yet known. Retry shortly." },
-          503,
-        );
+        json({ error: "planner authority is not yet known. Retry shortly." }, 503);
         return;
       }
       const parts: Uint8Array[] = [];
@@ -1076,8 +1019,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
         if (command.briefVersion !== briefVersion) {
           json(
             {
-              error:
-                "The brief changed. Reopen Amend to edit the latest version.",
+              error: "The brief changed. Reopen Amend to edit the latest version.",
             },
             409,
           );
@@ -1120,19 +1062,11 @@ test("the paired Board tracks Rust task changes and uses the next command contra
         row.phase = "reviewing";
         row.version++;
       }
-      if (
-        typeof command === "object" &&
-        command !== null &&
-        "promote" in command
-      ) {
+      if (typeof command === "object" && command !== null && "promote" in command) {
         row.queuePriority = "promoted";
         row.version++;
       }
-      if (
-        typeof command === "object" &&
-        command !== null &&
-        "demote" in command
-      ) {
+      if (typeof command === "object" && command !== null && "demote" in command) {
         row.queuePriority = "normal";
         row.version++;
       }
@@ -1153,9 +1087,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
         commands: [
           { name: "move", phase: "reviewing", preflight: moveReadiness },
           { name: "move", phase: "done", preflight: "unavailable" },
-          ...(row.wait === "workspace_blocked"
-            ? [{ name: "recheck", preflight: "ready" }]
-            : []),
+          ...(row.wait === "workspace_blocked" ? [{ name: "recheck", preflight: "ready" }] : []),
           { name: "cancel", preflight: "ready" },
           { name: "amend", preflight: "ready" },
           { name: "hold", preflight: "ready" },
@@ -1237,9 +1169,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
           ? "Worker shares fixture-model with the reviewer: required worker profile"
           : undefined,
       pullRequest:
-        id === "running"
-          ? { url: "https://github.com/example/board-fixture/pull/1", head }
-          : null,
+        id === "running" ? { url: "https://github.com/example/board-fixture/pull/1", head } : null,
       verdict: null,
       run:
         id === "running"
@@ -1292,24 +1222,19 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   };
   const text = () => dom.window.document.body.textContent ?? "";
   const click = async (label: string) => {
-    const control = () =>
-      dom.window.document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+    const control = () => dom.window.document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
     await eventually(() => Boolean(control()), `visible control: ${label}`);
     control()?.click();
   };
-  const reads = (path: string) =>
-    calls.filter((request) => request.path === path).length;
+  const reads = (path: string) => calls.filter((request) => request.path === path).length;
   const invalidate = () => {
     for (const stream of streams)
-      stream.write(
-        'event: invalidate\ndata: {"taskId":"running","version":7}\n\n',
-      );
+      stream.write('event: invalidate\ndata: {"taskId":"running","version":7}\n\n');
   };
 
   assert.equal(calls.length, 0);
   Object.assign(dom.window, {
-    matchMedia: () =>
-      Object.assign(new dom.window.EventTarget(), { matches: true }),
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
     fetch: fetcher,
     TextDecoder,
     TextEncoder,
@@ -1318,21 +1243,13 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   dom.window.eval(`(() => { ${bundle} })()`);
   await click("Queue, 26");
   await click("Show 1 more task");
-  await eventually(
-    () => !text().includes("1 more"),
-    "overflow expands in its view",
-  );
+  await eventually(() => !text().includes("1 more"), "overflow expands in its view");
   await click("Working, 1");
   // The card shows the task number alone; the project shows beside it.
-  assert.equal(
-    dom.window.document.querySelector('[aria-label^="Step Working:"]'),
-    null,
-  );
+  assert.equal(dom.window.document.querySelector('[aria-label^="Step Working:"]'), null);
   await click("#81");
   await eventually(() => text().includes(activity), "initial activity");
-  const detail = dom.window.document.querySelector(
-    '[aria-label="Task detail"]',
-  );
+  const detail = dom.window.document.querySelector('[aria-label="Task detail"]');
   assert.ok(detail);
   assert.ok(detail.querySelector('[aria-label="Step Working: current · 13m"]'));
   assert.match(text(), /fixture-worker-model/);
@@ -1349,15 +1266,9 @@ test("the paired Board tracks Rust task changes and uses the next command contra
 
   activity = "Testing the retry path";
   invalidate();
-  await eventually(
-    () => text().includes(activity),
-    "a same-version frame refreshed activity",
-  );
+  await eventually(() => text().includes(activity), "a same-version frame refreshed activity");
   await click("Move, Move");
-  assert.equal(
-    dom.window.document.querySelector('[aria-label="Move: Done"]'),
-    null,
-  );
+  assert.equal(dom.window.document.querySelector('[aria-label="Move: Done"]'), null);
   await click("Move: Reviewing, Check required");
   await eventually(
     () => text().includes("Try again when the command is ready"),
@@ -1379,15 +1290,9 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   assert.ok(reads("/api/engine/tasks/running/next") >= beforeNext + 2);
 
   // One scrolling view: activity loads beside the overview, with no tab to open.
-  await eventually(
-    () => text().includes("Reviewer started"),
-    "paged history is visible",
-  );
+  await eventually(() => text().includes("Reviewer started"), "paged history is visible");
   assert.doesNotMatch(text(), /run ticket material/);
-  await eventually(
-    () => text().includes("Changes requested"),
-    "the review outcome is visible",
-  );
+  await eventually(() => text().includes("Changes requested"), "the review outcome is visible");
   assert.match(text(), /Pull request opened/);
   assert.doesNotMatch(text(), /invalid response/);
   const beforeReconnect = {
@@ -1402,8 +1307,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
       reads("/api/engine/tasks") > beforeReconnect.list &&
       reads("/api/engine/tasks/running") > beforeReconnect.detail &&
       reads("/api/engine/tasks/running/next") > beforeReconnect.next &&
-      reads("/api/engine/tasks/running/history?limit=30") >
-        beforeReconnect.history,
+      reads("/api/engine/tasks/running/history?limit=30") > beforeReconnect.history,
     "reconnect refreshes the list and every visible read",
     7000,
   );
@@ -1411,44 +1315,33 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   await click("Move, Move");
   await click("Move: Reviewing");
   await eventually(
-    () =>
-      posts.filter(({ path }) => path === "/api/engine/tasks/running/commands")
-        .length === 2,
+    () => posts.filter(({ path }) => path === "/api/engine/tasks/running/commands").length === 2,
     "move posted",
   );
   assert.deepEqual(posts[1]?.command, { move: "reviewing" });
   const amendReady = () => {
     const button = dom.window.document.querySelector('[aria-label="Amend"]');
     return Boolean(
-      button &&
-        button.getAttribute("aria-disabled") !== "true" &&
-        !button.hasAttribute("disabled"),
+      button && button.getAttribute("aria-disabled") !== "true" && !button.hasAttribute("disabled"),
     );
   };
   await eventually(amendReady, "the move settled and Amend is available");
   await click("Amend");
   const briefField = () =>
-    dom.window.document.querySelector<HTMLTextAreaElement>(
-      'textarea[aria-label="Brief"]',
-    );
+    dom.window.document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Brief"]');
   await eventually(() => Boolean(briefField()), "brief editor opened");
   briefVersion++; // A second editor committed before this board received an invalidation.
   const draft = "My unsaved brief";
   briefText = draft + " "; // Even a trailing space is a different stored brief.
   const editBrief = (value: string) => {
-    Object.getOwnPropertyDescriptor(
-      dom.window.HTMLTextAreaElement.prototype,
-      "value",
-    )!.set!.call(briefField(), value);
-    briefField()!.dispatchEvent(
-      new dom.window.Event("input", { bubbles: true }),
+    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, "value")!.set!.call(
+      briefField(),
+      value,
     );
+    briefField()!.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   };
   editBrief(draft);
-  await eventually(
-    () => text().includes("Reopen Amend"),
-    "conflict reaches the editor",
-  );
+  await eventually(() => text().includes("Reopen Amend"), "conflict reaches the editor");
   assert.deepEqual(posts[2]?.command, { amend: draft, briefVersion: 3 });
   assert.equal(briefField()?.value, draft);
   await click("Amend");
@@ -1490,8 +1383,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   await click("Blocked task, The worker could not finish. Try again?");
   await click("Try again");
   await eventually(
-    () =>
-      posts.some(({ path }) => path === "/api/engine/tasks/blocked/commands"),
+    () => posts.some(({ path }) => path === "/api/engine/tasks/blocked/commands"),
     "answer posted",
   );
   assert.deepEqual(posts[6]?.command, { answer: "retry" });
@@ -1506,17 +1398,11 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   await click("History, 26");
   const historyCards = () =>
     Array.from(
-      dom.window.document.querySelectorAll(
-        '[aria-label^="history-"], [aria-label^="past-"]',
-      ),
+      dom.window.document.querySelectorAll('[aria-label^="history-"], [aria-label^="past-"]'),
       (card) => card.getAttribute("aria-label"),
     );
   await eventually(() => historyCards().length === 25, "History first page");
-  assert.deepEqual(historyCards().slice(0, 3), [
-    "history-newest",
-    "history-middle",
-    "past-22",
-  ]);
+  assert.deepEqual(historyCards().slice(0, 3), ["history-newest", "history-middle", "past-22"]);
   assert.ok(!historyCards().includes("history-oldest"));
   await click("Show 1 more task");
   await eventually(() => historyCards().length === 26, "History second page");
@@ -1530,13 +1416,9 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   await click("Queue, 26");
   await click("Promote queued-0");
   const demoteReady = () => {
-    const button = dom.window.document.querySelector(
-      '[aria-label="Demote queued-0"]',
-    );
+    const button = dom.window.document.querySelector('[aria-label="Demote queued-0"]');
     return Boolean(
-      button &&
-        button.getAttribute("aria-disabled") !== "true" &&
-        !button.hasAttribute("disabled"),
+      button && button.getAttribute("aria-disabled") !== "true" && !button.hasAttribute("disabled"),
     );
   };
   await eventually(
@@ -1551,9 +1433,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   await eventually(
     () =>
       !text().includes("Promoted") &&
-      Boolean(
-        dom.window.document.querySelector('[aria-label="Promote queued-0"]'),
-      ),
+      Boolean(dom.window.document.querySelector('[aria-label="Promote queued-0"]')),
     "demote returns the queued card to normal order",
   );
   assert.deepEqual(posts[9], {
@@ -1561,10 +1441,9 @@ test("the paired Board tracks Rust task changes and uses the next command contra
     command: { demote: null },
   });
   authorityCold = true;
-  await assert.rejects(
-    createRustBoardTransport(fetcher).command("running", { hold: "Fixture" }),
-    { message: "planner authority is not yet known. Retry shortly." },
-  );
+  await assert.rejects(createRustBoardTransport(fetcher).command("running", { hold: "Fixture" }), {
+    message: "planner authority is not yet known. Retry shortly.",
+  });
   assert.deepEqual(
     calls.filter((call) => call.authorization).map((call) => call.path),
     ["/api/engine/pair"],
@@ -1572,17 +1451,13 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   assert.ok(
     calls
       .filter(({ path }) => path !== "/api/engine/pair")
-      .every(
-        ({ authorization, cookie }) =>
-          !authorization && cookie === "board_session=fixture",
-      ),
+      .every(({ authorization, cookie }) => !authorization && cookie === "board_session=fixture"),
   );
 
   // Only a stream event should refresh a settled task.
   await eventually(
     () =>
-      streams.size === 1 &&
-      rows.find((row) => row.identity.id === "blocked")?.question === null,
+      streams.size === 1 && rows.find((row) => row.identity.id === "blocked")?.question === null,
     "answer applied",
   );
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -1804,13 +1679,10 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     login: "fixture-reviewer",
   };
   const reviewerId = "github.com:27";
-  const githubCalls: Array<{ method: string; route: string; body?: unknown }> =
-    [];
+  const githubCalls: Array<{ method: string; route: string; body?: unknown }> = [];
   let githubSettings = {
     revision: "github-1",
-    accounts: [] as Array<
-      typeof reviewer & { presence: "present" | "missing" | "unavailable" }
-    >,
+    accounts: [] as Array<typeof reviewer & { presence: "present" | "missing" | "unavailable" }>,
     reviewerAccountId: null as string | null,
     workerAccountId: null as string | null,
     canSignIn: false,
@@ -1882,18 +1754,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       ),
       effectiveGroups: { "fixture-worker": "fixture team" },
     }),
-    dispatch: () =>
-      snap(dispatch, `dispatch-${dispatchVersion}-${dispatch.heavySlots}`),
+    dispatch: () => snap(dispatch, `dispatch-${dispatchVersion}-${dispatch.heavySlots}`),
     projects: () => ({
       settings: snap(
         { projects: projectRemoved ? {} : { fixture: fixtureProject() } },
         projectRemoved ? "projects-removed" : "projects-1",
       ),
       resolvedPlanners: { fixture: "fixture-planner" },
-      archives:
-        projectArchived && projectArchiveAudit
-          ? { fixture: projectArchiveAudit }
-          : {},
+      archives: projectArchived && projectArchiveAudit ? { fixture: projectArchiveAudit } : {},
     }),
     hosts: () => ({
       settings: snap({ t3: null }, "hosts-1"),
@@ -1962,9 +1830,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
             controller.close();
           };
           init?.signal?.addEventListener("abort", closeStream, { once: true });
-          controller.enqueue(
-            new TextEncoder().encode("event: refresh\ndata: {}\n\n"),
-          );
+          controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
         },
       });
       return new Response(body);
@@ -2024,23 +1890,13 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         lanes: ["delivery"],
         lifecycle: {
           ...task("board-task", taskPhase).lifecycle,
-          admittedAtMs:
-            taskPhase === "queued" ? now - 4 * 60_000 : now - 12 * 60_000,
+          admittedAtMs: taskPhase === "queued" ? now - 4 * 60_000 : now - 12 * 60_000,
         },
         stateLabel:
-          taskPhase === "queued"
-            ? "Waiting for capacity"
-            : workerRunning
-              ? "Working"
-              : "Working*",
+          taskPhase === "queued" ? "Waiting for capacity" : workerRunning ? "Working" : "Working*",
         stateSinceMs: taskPhase === "queued" ? null : now - 12 * 60_000,
         latestEventAtMs: now - 4 * 60_000,
-        wait:
-          taskPhase === "queued"
-            ? "capacity"
-            : workerRunning
-              ? "running"
-              : "hold",
+        wait: taskPhase === "queued" ? "capacity" : workerRunning ? "running" : "hold",
         hold:
           taskPhase === "queued" || workerRunning
             ? null
@@ -2071,8 +1927,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       if (path === "/api/engine/tasks/board-task/next")
         return Response.json({ ...card, commands: [] });
       assert.equal(path, "/api/engine/tasks");
-      if (failTaskList)
-        return new Response("Fixture task read failed", { status: 503 });
+      if (failTaskList) return new Response("Fixture task read failed", { status: 503 });
       if (emptyTaskList) return Response.json([]);
       const completedPr = {
         ...task("finished-pr", "done", "board-fixture#79"),
@@ -2155,9 +2010,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       assert.ok(operator, "planner sessions make no GitHub settings requests");
       const route = path.slice(("/api/engine" + githubPath).length);
       const method = init?.method ?? "GET";
-      const body: unknown = init?.body
-        ? JSON.parse(String(init.body))
-        : undefined;
+      const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
       githubCalls.push({ method, route, body });
       if (method === "GET" && route === "")
         return Response.json(
@@ -2172,8 +2025,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         return Response.json(githubFlowView());
       }
       if (method === "PUT" && route === "/reviewer") {
-        const next =
-          githubSettings.reviewerAccountId === null ? reviewerId : null;
+        const next = githubSettings.reviewerAccountId === null ? reviewerId : null;
         assert.deepEqual(body, {
           revision: githubSettings.revision,
           accountId: next,
@@ -2197,22 +2049,13 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         };
         return Response.json(githubSettings);
       }
-      if (
-        method === "GET" &&
-        route === `/flows/fixture-flow-${githubFlowCount}`
-      )
+      if (method === "GET" && route === `/flows/fixture-flow-${githubFlowCount}`)
         return Response.json(githubFlowView());
-      if (
-        method === "DELETE" &&
-        route === `/flows/fixture-flow-${githubFlowCount}`
-      ) {
+      if (method === "DELETE" && route === `/flows/fixture-flow-${githubFlowCount}`) {
         assert.equal(body, undefined);
         return new Response(null, { status: 204 });
       }
-      if (
-        method === "POST" &&
-        route === `/flows/fixture-flow-${githubFlowCount}/confirm`
-      ) {
+      if (method === "POST" && route === `/flows/fixture-flow-${githubFlowCount}/confirm`) {
         assert.deepEqual(body, { revision: githubSettings.revision });
         githubSettings = {
           ...githubSettings,
@@ -2225,15 +2068,10 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       assert.fail("Unexpected GitHub settings request " + method + " " + route);
     }
     if (path.startsWith("/api/engine" + mcpPath)) {
-      assert.ok(
-        operator,
-        "planner sessions make no MCP token settings requests",
-      );
+      assert.ok(operator, "planner sessions make no MCP token settings requests");
       const route = path.slice(("/api/engine" + mcpPath).length);
       const method = init?.method ?? "GET";
-      const body: unknown = init?.body
-        ? JSON.parse(String(init.body))
-        : undefined;
+      const body: unknown = init?.body ? JSON.parse(String(init.body)) : undefined;
       if (method === "GET" && route === "") return Response.json(mcpTokens);
       if (method === "POST" && route === "") {
         const name = (body as { name: string }).name.trim();
@@ -2290,9 +2128,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
               }
             : null;
         }
-        stream?.enqueue(
-          new TextEncoder().encode("event: settings\ndata: {}\n\n"),
-        );
+        stream?.enqueue(new TextEncoder().encode("event: settings\ndata: {}\n\n"));
         if (domain === "dispatch" && dispatchSaveError) {
           const error = dispatchSaveError;
           dispatchSaveError = null;
@@ -2315,8 +2151,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       }
       return Response.json(view);
     }
-    if (path === "/api/engine/planning/fixture/milestones")
-      return Response.json([]);
+    if (path === "/api/engine/planning/fixture/milestones") return Response.json([]);
     if (path === "/api/engine/planning/fixture/plan")
       return Response.json({
         version: 1,
@@ -2333,10 +2168,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       });
     if (path === "/api/engine/planning/fixture/history/lane/delivery")
       return Response.json(laneHistory);
-    if (
-      path === "/api/engine/planning/fixture/lanes/delivery" &&
-      init?.method === "PUT"
-    ) {
+    if (path === "/api/engine/planning/fixture/lanes/delivery" && init?.method === "PUT") {
       const input = JSON.parse(String(init.body)) as {
         version: number;
         document: string;
@@ -2384,21 +2216,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         },
         editableCut,
       ]);
-    if (path.startsWith("/api/engine/planning/fixture/history/item/"))
-      return Response.json([]);
-    if (
-      init?.method === "PUT" &&
-      path.startsWith("/api/engine/planning/fixture/items/")
-    ) {
+    if (path.startsWith("/api/engine/planning/fixture/history/item/")) return Response.json([]);
+    if (init?.method === "PUT" && path.startsWith("/api/engine/planning/fixture/items/")) {
       const body = JSON.parse(String(init.body));
       papercutWrites.push({ path, body });
       assert.equal(path, "/api/engine/planning/fixture/items/second-cut");
       // The engine refuses an edit at any version but the current one.
       if (body.version !== editableCut.version)
-        return Response.json(
-          { error: "planning record conflict" },
-          { status: 409 },
-        );
+        return Response.json({ error: "planning record conflict" }, { status: 409 });
       editableCut = {
         ...editableCut,
         ...body,
@@ -2415,9 +2240,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
         ...(decisionOpen ? [decision()] : []),
         ...(damagedDecision ? [{ id: "damaged-decision" }] : []),
       ]);
-    if (
-      path === "/api/engine/planning/fixture/decisions/fixture-decision/answer"
-    ) {
+    if (path === "/api/engine/planning/fixture/decisions/fixture-decision/answer") {
       assert.equal(init?.method, "POST");
       const answer = JSON.parse(String(init.body)) as {
         optionId: string;
@@ -2448,43 +2271,27 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const selector = (label: string) =>
     dom.window.document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
   const click = async (label: string) => {
-    await eventually(
-      () => Boolean(selector(label)),
-      "visible control: " + label,
-    );
+    await eventually(() => Boolean(selector(label)), "visible control: " + label);
     selector(label)?.click();
   };
   const text = () => dom.window.document.body.textContent ?? "";
-  const count = (route: string) =>
-    requests.filter((path) => path === "/api/engine" + route).length;
+  const count = (route: string) => requests.filter((path) => path === "/api/engine" + route).length;
   const emit = (event: string, value: object = {}) =>
     stream!.enqueue(
-      new TextEncoder().encode(
-        `event: ${event}\ndata: ${JSON.stringify(value)}\n\n`,
-      ),
+      new TextEncoder().encode(`event: ${event}\ndata: ${JSON.stringify(value)}\n\n`),
     );
-  const wait = (ms: number) =>
-    new Promise<void>((resolve) => setTimeout(resolve, ms));
+  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
   dom.window.eval(`(() => { ${script} })()`);
-  const planningReads = () =>
-    requests.filter((path) => path.startsWith("/api/engine/planning/"));
-  const menuCounts = [
-    "Planning, 1 open lanes",
-    "Leads, 4",
-    "Papercuts, 3",
-    "Needs you, 1",
-  ];
+  const planningReads = () => requests.filter((path) => path.startsWith("/api/engine/planning/"));
+  const menuCounts = ["Planning, 1 open lanes", "Leads, 4", "Papercuts, 3", "Needs you, 1"];
   await eventually(
     () => menuCounts.every((label) => Boolean(selector(label))),
     "planning and decision counts settle before any navigation",
   );
   assert.ok(stream, "the board subscribed to engine changes");
-  const initialPlanningReads = [
-    "decisions?pending=true",
-    "items",
-    "milestones",
-    "plan",
-  ].map((key) => `/api/engine/planning/fixture/${key}`);
+  const initialPlanningReads = ["decisions?pending=true", "items", "milestones", "plan"].map(
+    (key) => `/api/engine/planning/fixture/${key}`,
+  );
   assert.deepEqual(
     planningReads().sort(),
     initialPlanningReads,
@@ -2504,12 +2311,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const taskReads = () => count("/tasks");
   // Let the startup resync settle before observing the steady-state window.
   await wait(150);
-  const routes = [
-    "/tasks",
-    "/profiles/usage",
-    "/settings/projects",
-    "/settings/storage",
-  ];
+  const routes = ["/tasks", "/profiles/usage", "/settings/projects", "/settings/storage"];
   const beforeIdle = routes.map(count);
   assert.deepEqual(
     beforeIdle,
@@ -2520,12 +2322,12 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     emit("invalidate", { taskId: "board-task", version: 8, detailOnly: true });
     await wait(1000);
   }
-  const idleReads = routes.map((route, i) => count(route) - beforeIdle[i]);
+  const idleReads = routes.map(
+    (route, i) => count(route) - required(beforeIdle[i], `the idle count for ${route}`),
+  );
   t.diagnostic(
     "5s idle with detail events: " +
-      JSON.stringify(
-        Object.fromEntries(routes.map((route, i) => [route, idleReads[i]])),
-      ),
+      JSON.stringify(Object.fromEntries(routes.map((route, i) => [route, idleReads[i]]))),
   );
   assert.deepEqual(idleReads, [0, 0, 0, 0]);
   assert.deepEqual(
@@ -2571,14 +2373,8 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => planningReads().length >= 8,
     "a planning change refreshes plans and items",
   );
-  assert.deepEqual(
-    planningReads().slice(5).sort(),
-    initialPlanningReads.slice(1),
-  );
-  await eventually(
-    () => text().includes("Standalone task"),
-    "task title renders",
-  );
+  assert.deepEqual(planningReads().slice(5).sort(), initialPlanningReads.slice(1));
+  await eventually(() => text().includes("Standalone task"), "task title renders");
   const header = (card: HTMLElement, state: string, age: string) => {
     const ageText = [...card.querySelectorAll("div")].find(
       (node) => node.childElementCount === 0 && node.textContent === age,
@@ -2595,26 +2391,16 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   assert.doesNotMatch(heldHeader.textContent ?? "", /Held task|schema review/);
   assert.match(heldCard.textContent ?? "", /Held taskHeld by planner$/);
   assert.equal(
-    heldCard.querySelector(
-      '[title="Wait for the schema review. Then continue with the API."]',
-    )?.textContent,
+    heldCard.querySelector('[title="Wait for the schema review. Then continue with the API."]')
+      ?.textContent,
     "Held by planner",
   );
-  assert.doesNotMatch(
-    heldCard.textContent ?? "",
-    /Then continue|Queued|On hold/,
-  );
+  assert.doesNotMatch(heldCard.textContent ?? "", /Then continue|Queued|On hold/);
   const capacityCard = selector("#80, Standalone task")!;
   header(capacityCard, "Waiting for capacity", "4m ago");
   assert.doesNotMatch(capacityCard.textContent ?? "", /Queued|work slot/);
-  assert.ok(
-    selector("Queue controls menu"),
-    "the shared pause split button renders",
-  );
-  assert.ok(
-    text().includes("All projects"),
-    "the shared project filter renders",
-  );
+  assert.ok(selector("Queue controls menu"), "the shared pause split button renders");
+  assert.ok(text().includes("All projects"), "the shared project filter renders");
   const mergeHoldReason = "Verify the release evidence";
   held = {
     ...held,
@@ -2631,20 +2417,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const beforeTransition = routes.map(count);
   emit("invalidate", { taskId: "board-task", version: 9 });
   await click("Merging, 1");
-  const mergeStatus = selector("#81, Held task")?.querySelector(
-    `[title="${mergeHoldReason}"]`,
-  );
+  const mergeStatus = selector("#81, Held task")?.querySelector(`[title="${mergeHoldReason}"]`);
   assert.equal(mergeStatus?.textContent, "Merge held by planner");
   await click("Working, 1");
-  await eventually(
-    () => Boolean(selector("#80, Standalone task")),
-    "working view renders",
-  );
+  await eventually(() => Boolean(selector("#80, Standalone task")), "working view renders");
   const workingCard = selector("#80, Standalone task")!;
   const workingHeader = header(workingCard, "Working*", "12m ago");
   const title = [...workingCard.querySelectorAll("div")].find(
-    (node) =>
-      node.childElementCount === 0 && node.textContent === "Standalone task",
+    (node) => node.childElementCount === 0 && node.textContent === "Standalone task",
   );
   assert.ok(title);
   const style = (element: Element) => dom.window.getComputedStyle(element);
@@ -2666,13 +2446,12 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     '[title="Wait before dispatching again."]',
   );
   assert.equal(statusLine?.textContent, "Working*");
-  assert.equal(
-    style(statusLine.lastElementChild!).color,
-    "rgb(129, 129, 129)",
-  );
+  assert.equal(style(statusLine.lastElementChild!).color, "rgb(129, 129, 129)");
   assert.doesNotMatch(workingCard.textContent ?? "", /On hold/);
   assert.deepEqual(
-    routes.map((route, i) => count(route) - beforeTransition[i]),
+    routes.map(
+      (route, i) => count(route) - required(beforeTransition[i], `the count for ${route}`),
+    ),
     [1, 0, 0, 0],
   );
   const cardStrip = workingCard.parentElement?.querySelector(
@@ -2680,8 +2459,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
   assert.ok(cardStrip, "the card has an accessible progress strip");
   assert.ok(
-    workingCard.compareDocumentPosition(cardStrip) &
-      dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
+    workingCard.compareDocumentPosition(cardStrip) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING,
     "the strip follows the compact card body",
   );
   assert.ok(
@@ -2697,8 +2475,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const footer = cardStrip.parentElement!;
   const body = workingCard.firstElementChild!;
   const tile = body.firstElementChild!;
-  const leftPadding = (element: Element) =>
-    Number.parseFloat(style(element).paddingLeft) || 0;
+  const leftPadding = (element: Element) => Number.parseFloat(style(element).paddingLeft) || 0;
   assert.equal(
     leftPadding(footer),
     leftPadding(workingCard) +
@@ -2718,21 +2495,11 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     [2, "Review · Round 2 · 7m"],
     [3, "Merge · not started"],
   ] as const) {
-    const segment = cardStrip.children[index];
-    segment.dispatchEvent(
-      new dom.window.PointerEvent("pointerenter", { pointerType: "mouse" }),
-    );
-    await eventually(
-      () => tooltip()?.textContent === text,
-      "hover shows " + text,
-    );
-    segment.dispatchEvent(
-      new dom.window.PointerEvent("pointerleave", { pointerType: "mouse" }),
-    );
-    await eventually(
-      () => !tooltip(),
-      "leaving the segment dismisses the tooltip",
-    );
+    const segment = required(cardStrip.children[index], `the segment at ${index}`);
+    segment.dispatchEvent(new dom.window.PointerEvent("pointerenter", { pointerType: "mouse" }));
+    await eventually(() => tooltip()?.textContent === text, "hover shows " + text);
+    segment.dispatchEvent(new dom.window.PointerEvent("pointerleave", { pointerType: "mouse" }));
+    await eventually(() => !tooltip(), "leaving the segment dismisses the tooltip");
   }
 
   await click("#80, Standalone task");
@@ -2744,29 +2511,23 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
   assert.equal(style(title).fontWeight, "400");
   assert.equal(style(title).color, "rgb(245, 245, 245)");
-  const taskHeading =
-    selector("Task detail")?.querySelector('[role="heading"]');
+  const taskHeading = selector("Task detail")?.querySelector('[role="heading"]');
   assert.equal(taskHeading?.textContent, "Standalone task");
   assert.notEqual(style(taskHeading).whiteSpace, "nowrap");
   assert.match(selector("Task detail")?.textContent ?? "", /board-fixture#80/);
-  assert.match(
-    selector("Task detail")?.textContent ?? "",
-    /Wait before dispatching again\./,
-  );
+  assert.match(selector("Task detail")?.textContent ?? "", /Wait before dispatching again\./);
   assert.match(detailStep("Review")?.textContent ?? "", /Review.*Round 2/);
   // The first bar of each detail step: step > bar row > segment > bar.
   const detailColours = ["Queued", "Working", "Review", "Merge", "Close"].map(
     (name) =>
       dom.window.getComputedStyle(
-        detailStep(name)!.firstElementChild!.firstElementChild!
-          .firstElementChild!,
+        detailStep(name)!.firstElementChild!.firstElementChild!.firstElementChild!,
       ).backgroundColor,
   );
   const colours = (strip: Element) =>
     Array.from(strip.children, (step) => {
       assert.ok(step.firstElementChild);
-      return dom.window.getComputedStyle(step.firstElementChild)
-        .backgroundColor;
+      return dom.window.getComputedStyle(step.firstElementChild).backgroundColor;
     });
   assert.equal(
     new Set(colours(cardStrip)).size,
@@ -2782,10 +2543,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     );
   const beforeClock = requests.length;
   clock += 2000;
-  await eventually(
-    () => text().includes("13m 53s"),
-    "run duration ticks locally",
-  );
+  await eventually(() => text().includes("13m 53s"), "run duration ticks locally");
   assert.equal(requests.length, beforeClock);
 
   const beforeDetail = routes.map(count);
@@ -2796,18 +2554,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "detail changes refresh the open task",
   );
   assert.deepEqual(
-    routes.map((route, i) => count(route) - beforeDetail[i]),
+    routes.map((route, i) => count(route) - required(beforeDetail[i], `the count for ${route}`)),
     [0, 0, 0, 0],
   );
   workerRunning = true;
   emit("invalidate", { taskId: "board-task", version: 10 });
   await eventually(
     () =>
-      Boolean(
-        selector("#80, Standalone task")?.textContent?.endsWith(
-          "Standalone taskWorking",
-        ),
-      ),
+      Boolean(selector("#80, Standalone task")?.textContent?.endsWith("Standalone taskWorking")),
     "the task list shows the running worker",
   );
   const beforePause = taskReads();
@@ -2828,38 +2582,26 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const beforeLeads = planningReads().length;
   await click("Leads, 4");
   await eventually(
-    () =>
-      Boolean(
-        selector(`Lead: ${longLead}, Status: Unchecked · awaiting a check`),
-      ),
+    () => Boolean(selector(`Lead: ${longLead}, Status: Unchecked · awaiting a check`)),
     "the Leads view uses the loaded items",
   );
-  assert.equal(
-    planningReads().length,
-    beforeLeads,
-    "opening Leads makes no collection reads",
-  );
+  assert.equal(planningReads().length, beforeLeads, "opening Leads makes no collection reads");
   const triageTitles = (view: string, kind: string) => {
     const list = selector(view + " list");
     assert.ok(list);
-    return [
-      ...list.querySelectorAll(`[role="button"][aria-label^="${kind}: "]`),
-    ].map((card) => card.querySelector("[title]")?.getAttribute("title"));
+    return [...list.querySelectorAll(`[role="button"][aria-label^="${kind}: "]`)].map((card) =>
+      card.querySelector("[title]")?.getAttribute("title"),
+    );
   };
   const expectParked = (kind: string, title: string, openLabel: string) => {
-    const parked = selector(
-      `${kind}: ${title}, Status: Parked · ${parkReason}`,
-    );
+    const parked = selector(`${kind}: ${title}, Status: Parked · ${parkReason}`);
     const open = selector(openLabel);
     assert.ok(parked && open);
     const body = parked.firstElementChild!;
     assert.equal(style(body).filter, "grayscale(1)");
     assert.equal(style(body).opacity, "0.75");
     assert.notEqual(style(open.firstElementChild!).filter, "grayscale(1)");
-    assert.equal(
-      parked.querySelector(`[title="${parkReason}"]`)?.textContent,
-      "Parked",
-    );
+    assert.equal(parked.querySelector(`[title="${parkReason}"]`)?.textContent, "Parked");
     assert.doesNotMatch(parked.textContent ?? "", /Paused until/);
   };
   const filterState = async (name: string, from: string, to: string) => {
@@ -2867,9 +2609,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     await click(`Filter ${name} by state: ${to}`);
   };
   const expectLeadBadge = (title: string, badgeTitle: string) => {
-    const card = selector(
-      `Lead: ${title}, Status: Unchecked · awaiting a check`,
-    );
+    const card = selector(`Lead: ${title}, Status: Unchecked · awaiting a check`);
     assert.ok(card, title);
     const badge = generatedProjectBadge(badgeTitle);
     const mark = [...card.querySelectorAll("div")].find(
@@ -2882,25 +2622,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     assert.equal(style(text).whiteSpace, "nowrap");
     assert.equal(style(text).textOverflow, "ellipsis");
     header(card, "Unchecked", "36m ago");
-    assert.equal(
-      card.querySelector('[title="awaiting a check"]')?.textContent,
-      "Unchecked",
-    );
+    assert.equal(card.querySelector('[title="awaiting a check"]')?.textContent, "Unchecked");
   };
   expectLeadBadge(longLead, "Fixture project");
   expectLeadBadge("Lead with a saved T3 title", boundTitle);
   expectLeadBadge("Lead spanning mixed bindings", "Fixture project");
   const leadOrder = triageTitles("Leads", "Lead");
-  assert.deepEqual(leadOrder.slice(0, 3), [
-    longLead,
-    parkedLead,
-    "Lead with a saved T3 title",
-  ]);
-  expectParked(
-    "Lead",
-    parkedLead,
-    `Lead: ${longLead}, Status: Unchecked · awaiting a check`,
-  );
+  assert.deepEqual(leadOrder.slice(0, 3), [longLead, parkedLead, "Lead with a saved T3 title"]);
+  expectParked("Lead", parkedLead, `Lead: ${longLead}, Status: Unchecked · awaiting a check`);
   const beforeFilters = planningReads().length;
   await filterState("leads", "All", "Open");
   await eventually(
@@ -2912,21 +2641,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     leadOrder.filter((name) => name !== parkedLead),
   );
   await filterState("leads", "Open", "Parked");
-  await eventually(
-    () => triageTitles("Leads", "Lead").length === 1,
-    "parked leads filter settles",
-  );
+  await eventually(() => triageTitles("Leads", "Lead").length === 1, "parked leads filter settles");
   assert.deepEqual(triageTitles("Leads", "Lead"), [parkedLead]);
   await filterState("leads", "Parked", "All");
   await eventually(
     () => triageTitles("Leads", "Lead").length === leadOrder.length,
     "all leads restored",
   );
-  assert.equal(
-    planningReads().length,
-    beforeFilters,
-    "state filters do not read the API",
-  );
+  assert.equal(planningReads().length, beforeFilters, "state filters do not read the API");
   await click(`Lead: ${parkedLead}, Status: Parked · ${parkReason}`);
   await eventually(
     () => selector("Parked")?.textContent?.includes(parkReason) ?? false,
@@ -2934,25 +2656,15 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
   await click(`Lead: ${longLead}, Status: Unchecked · awaiting a check`);
   await eventually(
-    () =>
-      selector("Lead detail")?.querySelector('[role="heading"]')
-        ?.textContent === longLead,
+    () => selector("Lead detail")?.querySelector('[role="heading"]')?.textContent === longLead,
     "the entire lead title is shown in detail",
   );
-  const leadHeading =
-    selector("Lead detail")!.querySelector('[role="heading"]')!;
+  const leadHeading = selector("Lead detail")!.querySelector('[role="heading"]')!;
   assert.notEqual(style(leadHeading).whiteSpace, "nowrap");
   assert.equal(style(leadHeading).getPropertyValue("-webkit-line-clamp"), "");
   await click("Papercuts, 3");
-  await eventually(
-    () => triageTitles("Papercuts", "Papercut").length === 3,
-    "all papercuts shown",
-  );
-  assert.deepEqual(triageTitles("Papercuts", "Papercut"), [
-    papercut,
-    parkedCut,
-    secondCut,
-  ]);
+  await eventually(() => triageTitles("Papercuts", "Papercut").length === 3, "all papercuts shown");
+  assert.deepEqual(triageTitles("Papercuts", "Papercut"), [papercut, parkedCut, secondCut]);
   expectParked("Papercut", parkedCut, `Papercut: ${papercut}, Status: Open`);
   await filterState("papercuts", "All", "Parked");
   await eventually(
@@ -2965,10 +2677,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => triageTitles("Papercuts", "Papercut").length === 2,
     "open papercuts filter settles",
   );
-  assert.deepEqual(triageTitles("Papercuts", "Papercut"), [
-    papercut,
-    secondCut,
-  ]);
+  assert.deepEqual(triageTitles("Papercuts", "Papercut"), [papercut, secondCut]);
   const cutCard = selector(`Papercut: ${papercut}, Status: Open`);
   assert.ok(cutCard);
   header(cutCard, "Open", "4h ago");
@@ -2983,19 +2692,13 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       field instanceof dom.window.HTMLTextAreaElement
         ? dom.window.HTMLTextAreaElement.prototype
         : dom.window.HTMLInputElement.prototype;
-    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(
-      field,
-      value,
-    );
+    Object.getOwnPropertyDescriptor(prototype, "value")!.set!.call(field, value);
     field.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     return field;
   };
   const editedTitle = "Revised papercut";
   const editedBody = "    first line is an indented code block\n";
-  assert.ok(
-    !selector("Impact"),
-    "the Rust editor has title and Markdown body fields",
-  );
+  assert.ok(!selector("Impact"), "the Rust editor has title and Markdown body fields");
   editField("Title", editedTitle);
   editField("Body", editedBody);
   await click("Save changes");
@@ -3028,10 +2731,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   };
   emit("planning");
   await eventually(
-    () =>
-      Boolean(
-        selector("Papercut detail")?.textContent?.includes(editableCut.title),
-      ),
+    () => Boolean(selector("Papercut detail")?.textContent?.includes(editableCut.title)),
     "detail refreshes during editing",
   );
   await click("Save changes");
@@ -3040,11 +2740,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "the engine refuses the version that opened the form",
   );
   assert.equal(draftField.value, draft);
-  assert.equal(
-    editableCut.title,
-    "Concurrent papercut title",
-    "the refused draft changed nothing",
-  );
+  assert.equal(editableCut.title, "Concurrent papercut title", "the refused draft changed nothing");
   assert.equal(
     papercutWrites.at(-1)?.body.version,
     12,
@@ -3056,12 +2752,10 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   dispatch = { ...dispatch, usage: "high", usageUntilMs: clock + 500 };
   await click("Queue controls menu");
   await click("Dispatch hold");
-  await eventually(
-    () => writes.length === 1,
-    "the hold is written to the Dispatch domain",
-  );
-  assert.equal(writes[0].path, "/api/engine/settings/dispatch");
-  assert.equal(writes[0].body.value.mode, "held");
+  await eventually(() => writes.length === 1, "the hold is written to the Dispatch domain");
+  const write = required(writes[0], "the dispatch hold write");
+  assert.equal(write.path, "/api/engine/settings/dispatch");
+  assert.equal(write.body.value.mode, "held");
 
   // A Stop that persists and notifies before returning 503 still refreshes
   // the board truthfully without touching Storage (#1753 isolation).
@@ -3078,10 +2772,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => Boolean(selector("Draining · 1 active · 0 unconfirmed")),
     "the settings wake updates the board to the persisted Stopped mode",
   );
-  assert.ok(
-    count("/settings/dispatch") > dispatchBeforeFailedStop,
-    "fresh Dispatch readback ran",
-  );
+  assert.ok(count("/settings/dispatch") > dispatchBeforeFailedStop, "fresh Dispatch readback ran");
   assert.equal(
     count("/settings/storage"),
     storageBeforeFailedStop,
@@ -3098,10 +2789,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const beforeSettings = planningReads().length;
   await click("Settings");
   assert.equal(dom.window.location.pathname, "/settings");
-  await eventually(
-    () => text().includes("Usage level"),
-    "the shared Limits section renders",
-  );
+  await eventually(() => text().includes("Usage level"), "the shared Limits section renders");
   assert.ok(selector("Usage level slider, High"));
   const dispatchReadsBeforeExpiry = count("/settings/dispatch");
   clock += 500;
@@ -3126,11 +2814,8 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
   await eventually(
     () =>
-      (
-        selector(
-          "Per project dispatch limit (slots, 1–32)",
-        ) as HTMLInputElement | null
-      )?.value === "3",
+      (selector("Per project dispatch limit (slots, 1–32)") as HTMLInputElement | null)?.value ===
+      "3",
     "Limits reads back the persisted Dispatch value",
   );
   assert.ok(
@@ -3175,17 +2860,11 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       `input[aria-label="${label}"]`,
     );
     assert.equal(inputs.length, 1, label + " has one path control");
-    return inputs[0];
+    return required(inputs[0], label + " has one path control");
   };
-  assert.match(
-    selector("Placement in force")!.textContent,
-    /^In force: Internal ·/,
-  );
+  assert.match(selector("Placement in force")!.textContent, /^In force: Internal ·/);
   assert.match(text(), /Database backups: 1 verified/);
-  assert.match(
-    text(),
-    /Configuration backups: 1 verified.*1 could not be verified/,
-  );
+  assert.match(text(), /Configuration backups: 1 verified.*1 could not be verified/);
   assert.equal(selector("Retired locations"), null);
   assert.equal(pathField("Worktrees").placeholder, "/e/work");
   assert.equal(pathField("Build output").placeholder, "/e/builds");
@@ -3193,29 +2872,17 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => pathField("Run scratch").value === scratchOverride,
     "the saved scratch override is restored",
   );
-  assert.ok(
-    !selector("Storage help text"),
-    "the explanation opens from the help control",
-  );
+  assert.ok(!selector("Storage help text"), "the explanation opens from the help control");
   await click("Storage help");
   const storageHelp = () => selector("Storage help text")?.textContent ?? "";
   await eventually(
-    () =>
-      storageHelp().includes(
-        "With Barge, each default comes from its storage class.",
-      ),
+    () => storageHelp().includes("With Barge, each default comes from its storage class."),
     "Storage help opens in the bundle",
   );
-  assert.match(
-    storageHelp(),
-    /defaults for worktrees, scratch and build output/,
-  );
+  assert.match(storageHelp(), /defaults for worktrees, scratch and build output/);
   assert.match(storageHelp(), /Internal uses the platform defaults/);
   assert.match(storageHelp(), /absolute path to override a default/);
-  assert.match(
-    storageHelp(),
-    /clears individual path overrides and keeps Worktrees/,
-  );
+  assert.match(storageHelp(), /clears individual path overrides and keeps Worktrees/);
   await click("Storage help");
   await click("Placement, Internal");
   await click("Placement: Barge");
@@ -3223,22 +2890,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => Boolean(selector("Placement, Barge")),
     "Storage shows the saved Barge placement",
   );
-  assert.match(
-    selector("Placement in force")!.textContent,
-    /^In force: Internal ·/,
-  );
-  const storageWrite = writes.find(({ path }) =>
-    path.endsWith("/settings/storage"),
-  );
+  assert.match(selector("Placement in force")!.textContent, /^In force: Internal ·/);
+  const storageWrite = writes.find(({ path }) => path.endsWith("/settings/storage"));
   assert.equal(storageWrite?.body.value.placement, "barge");
   assert.equal(storageWrite?.body.value.scratchRoot, scratchOverride);
   activePlacement = "barge";
   emit("storage");
   await eventually(
-    () =>
-      selector("Placement in force")?.textContent?.startsWith(
-        "In force: Barge ·",
-      ) === true,
+    () => selector("Placement in force")?.textContent?.startsWith("In force: Barge ·") === true,
     "the board refreshes the active placement",
   );
   assert.equal(pathField("Worktrees").placeholder, "/pool/worktrees/nucleus");
@@ -3249,11 +2908,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "Storage help covered Internal defaults, saved and active Barge placement, and the retained scratch override.",
   );
 
-  assert.equal(
-    githubCalls.length,
-    0,
-    "GitHub account status is read only when its settings open",
-  );
+  assert.equal(githubCalls.length, 0, "GitHub account status is read only when its settings open");
   await click("GitHub");
   await eventually(
     () => Boolean(selector("Reviewer, Installed gh")),
@@ -3290,10 +2945,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const verificationLink = dom.window.document.querySelector<HTMLAnchorElement>(
     'a[href="https://github.com/login/device"]',
   );
-  assert.equal(
-    verificationLink?.textContent,
-    "https://github.com/login/device",
-  );
+  assert.equal(verificationLink?.textContent, "https://github.com/login/device");
   assert.equal(verificationLink?.target, "_blank");
   assert.equal(verificationLink?.rel, "noreferrer");
   assert.match(
@@ -3306,10 +2958,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => !selector("GitHub device code") && Boolean(selector("Sign in")),
     "cancellation clears the code",
   );
-  assert.equal(
-    githubCalls.filter(({ method }) => method === "DELETE").length,
-    1,
-  );
+  assert.equal(githubCalls.filter(({ method }) => method === "DELETE").length, 1);
   assert.equal(githubSettings.reviewerAccountId, null);
 
   await click("Sign in");
@@ -3329,11 +2978,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => text().includes("Use @fixture-reviewer for reviews?"),
     "confirmation names the verified account",
   );
-  assert.equal(
-    githubSettings.reviewerAccountId,
-    null,
-    "sign-in does not select until confirmed",
-  );
+  assert.equal(githubSettings.reviewerAccountId, null, "sign-in does not select until confirmed");
   await click("Use account");
   await eventually(
     () => Boolean(selector("Reviewer, @fixture-reviewer, Saved sign-in")),
@@ -3346,11 +2991,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => Boolean(selector("Reviewer, Installed gh")),
     "Installed gh unlinks reviewer selection",
   );
-  assert.equal(
-    githubSettings.accounts.length,
-    1,
-    "unlink keeps the saved account",
-  );
+  assert.equal(githubSettings.accounts.length, 1, "unlink keeps the saved account");
 
   githubSettings = {
     ...githubSettings,
@@ -3364,15 +3005,9 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "missing credentials offer reconnect for the selected reviewer",
   );
   await click("Reconnect");
-  await eventually(
-    () => githubFlowCount === 4,
-    "reconnect starts a new sign-in",
-  );
+  await eventually(() => githubFlowCount === 4, "reconnect starts a new sign-in");
   await click("Cancel");
-  await eventually(
-    () => Boolean(selector("Reconnect")),
-    "cancel returns to accounts",
-  );
+  await eventually(() => Boolean(selector("Reconnect")), "cancel returns to accounts");
 
   githubSettings = {
     ...githubSettings,
@@ -3380,16 +3015,10 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   };
   emit("settings");
   await eventually(
-    () =>
-      Boolean(
-        selector("Reviewer, @fixture-reviewer, Account storage unavailable"),
-      ),
+    () => Boolean(selector("Reviewer, @fixture-reviewer, Account storage unavailable")),
     "a settings push refreshes credential status and preserves the selected reviewer",
   );
-  assert.ok(
-    selector("Reconnect"),
-    "unavailable credentials offer an explicit reconnect",
-  );
+  assert.ok(selector("Reconnect"), "unavailable credentials offer an explicit reconnect");
   assert.equal(
     selector("Reviewer, Installed gh"),
     null,
@@ -3397,10 +3026,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
 
   await click("Reconnect");
-  await eventually(
-    () => githubFlowCount === 5,
-    "reconnect starts another sign-in",
-  );
+  await eventually(() => githubFlowCount === 5, "reconnect starts another sign-in");
   githubFlow = "confirm";
   await eventually(
     () => text().includes("Use @fixture-reviewer for reviews?"),
@@ -3412,10 +3038,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "confirmed sign-in reconnects the reviewer",
   );
   assert.ok(
-    githubCalls.every(
-      ({ body }) =>
-        !JSON.stringify(body)?.includes("fixture-unexpected-secret"),
-    ),
+    githubCalls.every(({ body }) => !JSON.stringify(body)?.includes("fixture-unexpected-secret")),
   );
 
   invalidGitHubResponse = true;
@@ -3433,8 +3056,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "the public response restores Settings",
   );
   const githubReads = () =>
-    githubCalls.filter(({ method, route }) => method === "GET" && route === "")
-      .length;
+    githubCalls.filter(({ method, route }) => method === "GET" && route === "").length;
   const priorReads = githubReads();
   githubSettings = { ...githubSettings, workerAccountId: reviewerId };
   await refreshGitHub();
@@ -3449,10 +3071,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await refreshGitHub();
   await click("Sign out");
   await eventually(
-    () =>
-      text().includes(
-        "Sign out of @fixture-reviewer and use Installed gh for reviews?",
-      ),
+    () => text().includes("Sign out of @fixture-reviewer and use Installed gh for reviews?"),
     "sign-out confirms the named account",
   );
   assert.ok(!githubCalls.some(({ route }) => route.endsWith("/sign-out")));
@@ -3470,11 +3089,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     selector("Reviewer, @fixture-reviewer, Saved sign-in"),
     "a pending sign-out keeps the selected reviewer",
   );
-  assert.equal(
-    selector("Reviewer, Installed gh"),
-    null,
-    "the UI waits for confirmed sign-out",
-  );
+  assert.equal(selector("Reviewer, Installed gh"), null, "the UI waits for confirmed sign-out");
   finishSignOut();
   await eventually(
     () => Boolean(selector("Reviewer, Installed gh")),
@@ -3487,8 +3102,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
 
   await click("MCP Tokens");
   await eventually(
-    () =>
-      selector("MCP endpoint URL")?.textContent === "http://127.0.0.1:4319/mcp",
+    () => selector("MCP endpoint URL")?.textContent === "http://127.0.0.1:4319/mcp",
     "MCP Tokens shows the loopback Streamable HTTP URL",
   );
   const tokenNameInput = dom.window.document.querySelector<HTMLInputElement>(
@@ -3500,17 +3114,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "value",
   )?.set;
   inputSetter?.call(tokenNameInput, "gemini-desktop");
-  tokenNameInput.dispatchEvent(
-    new dom.window.Event("input", { bubbles: true }),
-  );
+  tokenNameInput.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   await eventually(
     () => selector("Create token")?.getAttribute("aria-disabled") !== "true",
     "Create token enables for non-empty name",
   );
   await click("Create token");
   await eventually(
-    () =>
-      selector("Plaintext MCP token")?.textContent === `nmcp_${"b".repeat(64)}`,
+    () => selector("Plaintext MCP token")?.textContent === `nmcp_${"b".repeat(64)}`,
     "MCP Tokens reveals the newly created plaintext token once",
   );
   await eventually(
@@ -3525,10 +3136,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
 
   await click("Profiles");
   await eventually(
-    () =>
-      Boolean(
-        selector("Fixture worker, all roles: 49 of 49 recent assignments"),
-      ),
+    () => Boolean(selector("Fixture worker, all roles: 49 of 49 recent assignments")),
     "profile usage renders",
   );
   const toggle = selector("Disable Fixture worker");
@@ -3545,14 +3153,8 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "the model selection saves through the Rust settings shape",
   );
   assert.ok(selector("Model, Sol, gpt-6.1-sol"));
-  assert.doesNotMatch(
-    editor.textContent ?? "",
-    /\b(?:Roles?|Scopes?|Coordinator)\b/i,
-  );
-  assert.equal(
-    editor.querySelector('[role="switch"], [role="checkbox"]'),
-    null,
-  );
+  assert.doesNotMatch(editor.textContent ?? "", /\b(?:Roles?|Scopes?|Coordinator)\b/i);
+  assert.equal(editor.querySelector('[role="switch"], [role="checkbox"]'), null);
   await click("Close Fixture worker");
   assert.ok(text().includes("Unavailable"), "the subscription pause renders");
   assert.doesNotMatch(text(), /Reading subscriptions/);
@@ -3571,7 +3173,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
   assert.ok(selector("Fixture worker, all roles: 50 of 50 recent assignments"));
   assert.deepEqual(
-    routes.map((route, i) => count(route) - beforeUsage[i]),
+    routes.map((route, i) => count(route) - required(beforeUsage[i], `the count for ${route}`)),
     [0, 1, 0, 0],
   );
 
@@ -3580,13 +3182,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   closeStream();
   await eventually(
     () =>
-      count("/events") === 2 && count("/profiles/usage") > beforeReconnect[1],
+      count("/events") === 2 &&
+      count("/profiles/usage") > required(beforeReconnect[1], "the profiles usage count"),
     "a reconnected stream refreshes visible Settings",
     5500,
   );
   // Storage is read once: by the open Settings screen's own query, not the shared settings read.
   assert.deepEqual(
-    routes.map((route, i) => count(route) - beforeReconnect[i]),
+    routes.map((route, i) => count(route) - required(beforeReconnect[i], `the count for ${route}`)),
     [0, 1, 1, 1],
   );
   assert.equal(
@@ -3603,16 +3206,12 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const recordTimers = new Map<number, { next: number; run: () => void }>();
   let intervalId = 0;
   let intervalClock = 0;
-  t.mock.method(
-    dom.window,
-    "setInterval",
-    (run: () => void, delay?: number) => {
-      if (delay !== 4000) return setInterval(run, delay);
-      const id = --intervalId;
-      recordTimers.set(id, { next: intervalClock + delay, run });
-      return id;
-    },
-  );
+  t.mock.method(dom.window, "setInterval", (run: () => void, delay?: number) => {
+    if (delay !== 4000) return setInterval(run, delay);
+    const id = --intervalId;
+    recordTimers.set(id, { next: intervalClock + delay, run });
+    return id;
+  });
   t.mock.method(dom.window, "clearInterval", (id: number) => {
     if (id < 0) recordTimers.delete(id);
     else clearInterval(id);
@@ -3624,17 +3223,12 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       timer.next += 4000;
       timer.run();
     }
-    await new Promise<void>((resolve) =>
-      dom.window.requestAnimationFrame(() => resolve()),
-    );
+    await new Promise<void>((resolve) => dom.window.requestAnimationFrame(() => resolve()));
   };
 
   decisionOpen = true;
   emit("decisions");
-  await eventually(
-    () => Boolean(selector("Needs you, 1")),
-    "the decision is back on the board",
-  );
+  await eventually(() => Boolean(selector("Needs you, 1")), "the decision is back on the board");
   const decisionCard = () =>
     dom.window.document.querySelector<HTMLElement>(
       '[aria-label^="Decision: Which route should we take?"]',
@@ -3647,8 +3241,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       view: "Leads, 4",
       event: "planning",
       route: itemRoute,
-      card: () =>
-        selector(`Lead: ${longLead}, Status: Unchecked · awaiting a check`),
+      card: () => selector(`Lead: ${longLead}, Status: Unchecked · awaiting a check`),
     },
     {
       detail: "Papercut detail",
@@ -3675,23 +3268,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       () => selector(detail)?.textContent?.includes(current) === true,
       detail + " initial read",
     );
-    assert.equal(
-      count(route) - beforeOpen,
-      1,
-      detail + " reads once on opening",
-    );
+    assert.equal(count(route) - beforeOpen, 1, detail + " reads once on opening");
     if (detail === "Lead detail") {
-      assert.doesNotMatch(
-        selector(detail)!.textContent,
-        /Check brief|Not checked|Not approved/,
-      );
+      assert.doesNotMatch(selector(detail)!.textContent, /Check brief|Not checked|Not approved/);
       assert.equal(selector("Approve the checked version"), null);
     }
-    if (detail === "Decision detail")
-      assert.equal(selector("Withdraw reason"), null);
+    if (detail === "Decision detail") assert.equal(selector("Withdraw reason"), null);
 
-    const collectionRoute =
-      event === "decisions" ? route + "?pending=true" : route;
+    const collectionRoute = event === "decisions" ? route + "?pending=true" : route;
     const beforeIdle = count(route);
     const beforeList = count(collectionRoute);
     await advanceRecordClock();
@@ -3714,8 +3298,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       route === collectionRoute ? 2 : 1,
       detail + " refreshes on the event",
     );
-    if (route !== collectionRoute)
-      assert.equal(count(collectionRoute) - beforeList, 1);
+    if (route !== collectionRoute) assert.equal(count(collectionRoute) - beforeList, 1);
   }
 
   let resumeEvents!: () => void;
@@ -3734,9 +3317,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   decisionQuestion = "Decision detail during disconnection";
   await advanceRecordClock();
   await eventually(
-    () =>
-      selector("Decision detail")?.textContent?.includes(decisionQuestion) ===
-      true,
+    () => selector("Decision detail")?.textContent?.includes(decisionQuestion) === true,
     "the open decision refreshes during disconnection",
   );
   assert.equal(count(decisionRoute) - beforeFallback, 1);
@@ -3750,8 +3331,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () =>
       Boolean(channel("connected")) &&
       recordTimers.size === 0 &&
-      selector("Decision detail")?.textContent?.includes(decisionQuestion) ===
-        true,
+      selector("Decision detail")?.textContent?.includes(decisionQuestion) === true,
     "stream reconnection refreshes the open decision and stops its fallback timer",
   );
   assert.equal(count(decisionRoute) - beforeRecovery, 1);
@@ -3759,24 +3339,13 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
 
   const afterRecovery = count(decisionRoute);
   await advanceRecordClock();
-  assert.equal(
-    count(decisionRoute) - afterRecovery,
-    0,
-    "reconnection stops the fallback interval",
-  );
+  assert.equal(count(decisionRoute) - afterRecovery, 0, "reconnection stops the fallback interval");
   await click("Use option: Same label (first)");
-  assert.equal(
-    answeredOption,
-    null,
-    "selecting a choice waits for confirmation",
-  );
+  assert.equal(answeredOption, null, "selecting a choice waits for confirmation");
   await click("Use option: Same label (second)");
   assert.ok(selector("Use option: Third") && selector("Use option: Fourth"));
   await click("Answer");
-  await eventually(
-    () => answeredOption === "second",
-    "the board posts the second duplicate's ID",
-  );
+  await eventually(() => answeredOption === "second", "the board posts the second duplicate's ID");
   await click("Working, 1");
   decisionOpen = false;
   emit("decisions");
@@ -3787,16 +3356,12 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     selector("Project selector")?.querySelector<HTMLElement>(
       '[role="checkbox"][aria-label^="Project Fixture project,"]',
     );
-  await eventually(
-    () => Boolean(projectRow()),
-    "the picker shows the active project",
-  );
+  await eventually(() => Boolean(projectRow()), "the picker shows the active project");
   const picker = selector("Project selector")!.parentElement!;
   const project = projectRow()!;
   const frame = project.parentElement!.parentElement!;
   const name = [...project.querySelectorAll("*")].find(
-    (node) =>
-      node.childElementCount === 0 && node.textContent === "Fixture project",
+    (node) => node.childElementCount === 0 && node.textContent === "Fixture project",
   );
   assert.ok(name);
   const activeName = "rgb(245, 245, 245)";
@@ -3806,27 +3371,17 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   assert.equal(popoverFill, "rgb(17, 17, 17)");
   assert.equal(style(picker).borderTopColor, "rgba(245, 245, 245, 0.08)");
   const pointer = (element: Element, kind: "pointerenter" | "pointerleave") =>
-    element.dispatchEvent(
-      new dom.window.PointerEvent(kind, { pointerType: "mouse" }),
-    );
+    element.dispatchEvent(new dom.window.PointerEvent(kind, { pointerType: "mouse" }));
   pointer(project, "pointerenter");
   const hover = "rgba(245, 245, 245, 0.06)";
-  await eventually(
-    () => style(frame).backgroundColor === hover,
-    "hover uses the popover tint",
-  );
+  await eventually(() => style(frame).backgroundColor === hover, "hover uses the popover tint");
   assert.equal(style(name).color, activeName);
   pointer(project, "pointerleave");
   project.focus();
-  await eventually(
-    () => style(frame).backgroundColor === hover,
-    "focus uses the popover tint",
-  );
+  await eventually(() => style(frame).backgroundColor === hover, "focus uses the popover tint");
   assert.equal(style(name).color, activeName);
   project.blur();
-  project.dispatchEvent(
-    new dom.window.MouseEvent("click", { bubbles: true, shiftKey: true }),
-  );
+  project.dispatchEvent(new dom.window.MouseEvent("click", { bubbles: true, shiftKey: true }));
   const selected = "rgba(245, 245, 245, 0.1)";
   await eventually(
     () => style(frame).backgroundColor === selected,
@@ -3837,10 +3392,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     selector("Working, 1"),
     "the selected project owns its mixed-case repository's working task",
   );
-  assert.ok(
-    selector("#80, Standalone task"),
-    "filtering keeps the task visible",
-  );
+  assert.ok(selector("#80, Standalone task"), "filtering keeps the task visible");
   await click("Clear project selection");
   await click("Project actions for Fixture project");
   const actions = selector("Actions for Fixture project")!;
@@ -3854,10 +3406,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   assert.equal(style(name).color, activeName);
   assert.equal(style(actions).backgroundColor, "rgba(0, 0, 0, 0)");
   assert.equal(style(archive).backgroundColor, "rgba(0, 0, 0, 0)");
-  assert.ok(
-    selector("Remove Fixture project from Nucleus"),
-    "Remove is separate from Archive",
-  );
+  assert.ok(selector("Remove Fixture project from Nucleus"), "Remove is separate from Archive");
   pointer(archive, "pointerenter");
   await eventually(
     () => style(archive).backgroundColor === hover,
@@ -3866,25 +3415,24 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const grey = (color: string) => Number(color.match(/[\d.]+/)?.[0]);
   const blend = (color: string, background: number) => {
     const channels = color.match(/[\d.]+/g)!.map(Number);
-    return channels[0] * channels[3] + background * (1 - channels[3]);
+    return (
+      required(channels[0], "the red channel") * required(channels[3], "the alpha channel") +
+      background * (1 - required(channels[3], "the alpha channel"))
+    );
   };
   const base = grey(popoverFill);
   const hoverGrey = blend(style(frame).backgroundColor, base);
   const selectedGrey = blend(selected, base);
   const actionGrey = blend(style(archive).backgroundColor, hoverGrey);
-  assert.ok(
-    base < hoverGrey && hoverGrey < selectedGrey && selectedGrey < actionGrey,
-  );
-  const luminance = (channel: number) =>
-    ((channel / 255 + 0.055) / 1.055) ** 2.4;
+  assert.ok(base < hoverGrey && hoverGrey < selectedGrey && selectedGrey < actionGrey);
+  const luminance = (channel: number) => ((channel / 255 + 0.055) / 1.055) ** 2.4;
   const actionText = grey(style(archive.lastElementChild!).color);
   assert.ok(
     (luminance(actionText) + 0.05) / (luminance(actionGrey) + 0.05) >= 4.5,
     "action text stays readable over the strongest tint",
   );
 
-  const archiveWrites = () =>
-    writes.filter(({ path }) => path === "/api/engine/settings/projects");
+  const archiveWrites = () => writes.filter(({ path }) => path === "/api/engine/settings/projects");
   await click("Archive Fixture project");
   await eventually(
     () => projectArchived && !projectRow() && Boolean(selector("Leads, 0")),
@@ -3895,9 +3443,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await click("Project settings");
   assert.equal(dom.window.location.pathname, "/settings");
   const { formatLocalDateTime } = await import("../shared/date-time");
-  const expectedArchiveTime = formatLocalDateTime(
-    new Date(fixtureArchiveAtMs).toISOString(),
-  );
+  const expectedArchiveTime = formatLocalDateTime(new Date(fixtureArchiveAtMs).toISOString());
   await eventually(
     () =>
       text().includes(`Archived ${expectedArchiveTime} by Operator`) &&
@@ -3927,15 +3473,9 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
   assert.equal(archiveWrites().length, 2);
   await click("Back to board");
-  await eventually(
-    () => Boolean(selector("Leads, 4")),
-    "restored project is counted on the board",
-  );
+  await eventually(() => Boolean(selector("Leads, 4")), "restored project is counted on the board");
   await click("Projects, All projects");
-  await eventually(
-    () => Boolean(projectRow()),
-    "the restored project is in the picker",
-  );
+  await eventually(() => Boolean(projectRow()), "the restored project is in the picker");
   await click("Project settings");
   await click("Profiles");
   await eventually(
@@ -3955,25 +3495,15 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => Boolean(selector("Fixture worker: On")),
     "the scoped planner sees the stored profile",
   );
-  assert.equal(
-    selector("Fixture worker: On")?.getAttribute("aria-disabled"),
-    "true",
-  );
-  assert.equal(
-    selector("GitHub"),
-    null,
-    "a planner session never has the GitHub Settings tab",
-  );
+  assert.equal(selector("Fixture worker: On")?.getAttribute("aria-disabled"), "true");
+  assert.equal(selector("GitHub"), null, "a planner session never has the GitHub Settings tab");
   assert.equal(
     selector("MCP Tokens"),
     null,
     "a planner session never has the MCP Tokens Settings tab",
   );
   await eventually(
-    () =>
-      Boolean(
-        selector("Fixture worker, all roles: 50 of 50 recent assignments"),
-      ),
+    () => Boolean(selector("Fixture worker, all roles: 50 of 50 recent assignments")),
     "the planner also sees recorded usage",
   );
   assert.equal(planningReads().length, afterProjectSettings);
@@ -3981,10 +3511,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const plannerStream = stream;
   operator = true;
   emit("refresh");
-  await eventually(
-    () => stream !== plannerStream,
-    "the operator session resubscribed",
-  );
+  await eventually(() => stream !== plannerStream, "the operator session resubscribed");
   await click("Profiles");
   await eventually(
     () => Boolean(selector("Disable Fixture worker")),
@@ -4013,10 +3540,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
   const beforeOpenLane = requests.length;
   await click("Open lane Delivery");
-  await eventually(
-    () => text().includes("Version 1 · edited 2m ago"),
-    "current lane revision age",
-  );
+  await eventually(() => text().includes("Version 1 · edited 2m ago"), "current lane revision age");
   await click("Edit the Delivery document");
   const laneText = selector("Lane document text") as HTMLTextAreaElement;
   const setter = Object.getOwnPropertyDescriptor(
@@ -4026,10 +3550,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   setter.call(laneText, "# Revised fixture");
   laneText.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   await click("Save the Delivery document");
-  await eventually(
-    () => text().includes("Version 2 · edited just now"),
-    "saved lane revision age",
-  );
+  await eventually(() => text().includes("Version 2 · edited just now"), "saved lane revision age");
   await click("Read full document for Delivery");
   await click("Show the earlier version of Delivery");
   await eventually(
@@ -4041,8 +3562,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const historyBeforeRefresh = count("/planning/fixture/history/lane/delivery");
   emit("refresh");
   await eventually(
-    () =>
-      count("/planning/fixture/history/lane/delivery") > historyBeforeRefresh,
+    () => count("/planning/fixture/history/lane/delivery") > historyBeforeRefresh,
     "reload reads revision metadata",
   );
   await eventually(
@@ -4073,42 +3593,29 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   );
   assert.doesNotMatch(text(), /NaNd|Invalid Date/);
   await eventually(
-    () =>
-      selector("Recently finished")?.textContent?.includes(
-        "Completed fixture",
-      ) === true,
+    () => selector("Recently finished")?.textContent?.includes("Completed fixture") === true,
     "the terminal cards appear in their lane",
   );
   const flight = selector("In flight")!.textContent;
   assert.match(flight, /1 task/);
   assert.match(flight, /Standalone task/);
-  assert.doesNotMatch(
-    flight,
-    /Held task/,
-    "tasks outside this lane stay out of its list",
-  );
+  assert.doesNotMatch(flight, /Held task/, "tasks outside this lane stay out of its list");
   const finishedText = () => selector("Recently finished")!.textContent;
   assert.match(finishedText(), /4 in total/);
   assert.match(finishedText(), /Completed PR fixture[^]*PR #79/);
   assert.match(finishedText(), /Completed report fixture[^]*No pull request/);
   assert.match(finishedText(), /Completed fixture[^]*No pull request/);
-  assert.match(
-    finishedText(),
-    /Custom PR fixture[^]*https:\/\/example\.invalid\/custom\/change/,
-  );
+  assert.match(finishedText(), /Custom PR fixture[^]*https:\/\/example\.invalid\/custom\/change/);
   assert.ok(
     finishedText().indexOf("Completed PR fixture") <
       finishedText().indexOf("Completed report fixture") &&
       finishedText().indexOf("Completed report fixture") <
         finishedText().indexOf("Completed fixture") &&
-      finishedText().indexOf("Completed fixture") <
-        finishedText().indexOf("Custom PR fixture"),
+      finishedText().indexOf("Completed fixture") < finishedText().indexOf("Custom PR fixture"),
     "recently finished outcomes keep descending finishedAt order",
   );
   assert.deepEqual(
-    requests
-      .slice(beforeOpenLane)
-      .filter((path) => path.startsWith("/api/engine/tasks/")),
+    requests.slice(beforeOpenLane).filter((path) => path.startsWith("/api/engine/tasks/")),
     [],
     "lane outcomes do not trigger per-task detail fetches",
   );
@@ -4118,16 +3625,11 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => Boolean(selector("Retry loading engine tasks")),
     "a failed refresh is visible in the lane work section",
   );
-  assert.ok(
-    selector("In flight")!.contains(selector("Retry loading engine tasks")),
-  );
+  assert.ok(selector("In flight")!.contains(selector("Retry loading engine tasks")));
   assert.match(selector("In flight")!.textContent, /Standalone task/);
   failTaskList = false;
   await click("Retry loading engine tasks");
-  await eventually(
-    () => !selector("Retry loading engine tasks"),
-    "retry clears the failed read",
-  );
+  await eventually(() => !selector("Retry loading engine tasks"), "retry clears the failed read");
   includeCancelledPr = true;
   emit("invalidate", { taskId: "cancelled-pr", version: 8 });
   await eventually(
@@ -4137,13 +3639,10 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   assert.match(finishedText(), /5 in total/);
   assert.match(finishedText(), /Cancelled PR fixture[^]*Cancelled · PR #82/);
   assert.ok(
-    finishedText().indexOf("Cancelled PR fixture") <
-      finishedText().indexOf("Completed PR fixture"),
+    finishedText().indexOf("Cancelled PR fixture") < finishedText().indexOf("Completed PR fixture"),
   );
   assert.deepEqual(
-    requests
-      .slice(beforeOpenLane)
-      .filter((path) => path.startsWith("/api/engine/tasks/")),
+    requests.slice(beforeOpenLane).filter((path) => path.startsWith("/api/engine/tasks/")),
     [],
     "invalidated lane outcomes still make no per-task detail fetches",
   );
@@ -4152,23 +3651,17 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   await click("Project actions for Fixture project");
   await click("Remove Fixture project from Nucleus");
   await eventually(
-    () =>
-      Boolean(selector("Remove Fixture project dialog")) &&
-      text().includes("No open work"),
+    () => Boolean(selector("Remove Fixture project dialog")) && text().includes("No open work"),
     "the shared dialog parsed the native preview",
   );
   const reason = selector("Reason") as HTMLInputElement;
-  Object.getOwnPropertyDescriptor(
-    dom.window.HTMLInputElement.prototype,
-    "value",
-  )!.set!.call(reason, "Fixture retired");
+  Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")!.set!.call(
+    reason,
+    "Fixture retired",
+  );
   reason.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
   await click("Delete project");
-  assert.equal(
-    projectRemoved,
-    false,
-    "a preview and the first click do not delete",
-  );
+  assert.equal(projectRemoved, false, "a preview and the first click do not delete");
   await click("Delete project Fixture project");
   await eventually(
     () => projectRemoved && !selector("Remove Fixture project dialog"),

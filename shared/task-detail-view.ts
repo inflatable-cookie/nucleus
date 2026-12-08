@@ -17,22 +17,11 @@ import {
   taskElapsed,
   waitOwnerLabel,
 } from "./task-detail-summary";
-import {
-  eventDetailSummary,
-  eventKindLabel,
-  lowValueActivityKinds,
-} from "./task-events";
-import {
-  isWaitingTaskStop,
-  type TaskDecisionFact,
-  type TaskStopReason,
-} from "./task-stop";
+import { eventDetailSummary, eventKindLabel, lowValueActivityKinds } from "./task-events";
+import { isWaitingTaskStop, type TaskDecisionFact, type TaskStopReason } from "./task-stop";
 import type { TaskTelemetry } from "./telemetry";
 import { formatTelemetryDuration } from "./telemetry";
-import {
-  capacityWaitCause,
-  type CapacityWaitCause,
-} from "./wait-state";
+import { capacityWaitCause, type CapacityWaitCause } from "./wait-state";
 
 /**
  * Pure derivations for the redesigned task detail (nucleus#1537):
@@ -46,8 +35,7 @@ import {
 
 export type DetailTone = "danger" | "warning" | "accent" | "success" | "muted";
 
-const UUID_RE =
-  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const LONG_HASH_RE = /\b(?:[0-9a-f]{40}|[0-9a-f]{64})\b/gi;
 const RUN_OR_DELIVERY_ID_RE =
   /\b(?:ns-review-[0-9a-f]+|run_[A-Za-z0-9_-]+|wks_[0-9a-f]+|thr_[A-Za-z0-9_-]+|agent_profile_[A-Za-z0-9_-]+)\b/gi;
@@ -131,8 +119,7 @@ function factCopyForOperatorNeeded(
         headline: "The task’s workspace was never created",
         explanation:
           "Nucleus released and retried the workspace creation several times and found nothing to bind each time.",
-        nextLine:
-          "Check the host, then release the workspace intent below to requeue the task.",
+        nextLine: "Check the host, then release the workspace intent below to requeue the task.",
       };
     case "workspace_absent":
     case "workspace_orphan":
@@ -142,8 +129,7 @@ function factCopyForOperatorNeeded(
         headline: "The task’s workspace could not be verified",
         explanation:
           "Nucleus did not find the expected worktree in the host’s workspace inventory.",
-        nextLine:
-          "Choose an action below to retry workspace setup or start a fresh run.",
+        nextLine: "Choose an action below to retry workspace setup or start a fresh run.",
       };
     case "host_read_exhausted":
       return {
@@ -152,8 +138,7 @@ function factCopyForOperatorNeeded(
         headline: "Nucleus couldn’t read the host’s state",
         explanation:
           "Repeated attempts to inspect the task’s host failed, so Nucleus paused to avoid acting on stale state.",
-        nextLine:
-          "Check that the host is healthy, then retry or restart the task below.",
+        nextLine: "Check that the host is healthy, then retry or restart the task below.",
       };
     case "coordinator_unavailable":
       return {
@@ -162,18 +147,15 @@ function factCopyForOperatorNeeded(
         headline: "No coordinator profile is available for recovery",
         explanation:
           "Nucleus tried to start automatic recovery, but no eligible coordinator profile is enabled and available.",
-        nextLine:
-          "Enable a coordinator profile in Settings, or choose a direct action below.",
+        nextLine: "Enable a coordinator profile in Settings, or choose a direct action below.",
       };
     case "ssh_auth":
       return {
         label: "Needs you",
         tone: "danger",
         headline: "Git authentication failed",
-        explanation:
-          "The host could not authenticate with the remote repository using SSH.",
-        nextLine:
-          "Restore SSH credentials on the host, then retry or restart the task below.",
+        explanation: "The host could not authenticate with the remote repository using SSH.",
+        nextLine: "Restore SSH credentials on the host, then retry or restart the task below.",
       };
     case "provider_refusal":
       return {
@@ -182,8 +164,7 @@ function factCopyForOperatorNeeded(
         headline: "The reviewer hit an unverified provider refusal",
         explanation:
           "The model provider refused the review turn without a verified recoverable cause.",
-        nextLine:
-          "Route the reviewer to another profile or start a fresh reviewer below.",
+        nextLine: "Route the reviewer to another profile or start a fresh reviewer below.",
       };
     case "check_deadline":
       return {
@@ -192,16 +173,14 @@ function factCopyForOperatorNeeded(
         headline: "A required check stayed pending past its deadline",
         explanation:
           "One or more required repository checks did not finish within the expected window.",
-        nextLine:
-          "Inspect the check on the pull request, then retry or move the task below.",
+        nextLine: "Inspect the check on the pull request, then retry or move the task below.",
       };
     case "hook_hold":
       return {
         label: "Needs you",
         tone: "danger",
         headline: "A repository hook is holding this transition",
-        explanation:
-          "A configured repository hook blocked the task from advancing.",
+        explanation: "A configured repository hook blocked the task from advancing.",
         nextLine:
           "Review the hook details in the Details tab, then retry or return the task to work.",
       };
@@ -212,18 +191,15 @@ function factCopyForOperatorNeeded(
         headline: "The pull request moved after the worker reported",
         explanation:
           "New commits appeared on the pull request after the completion report, so the reported head no longer matches.",
-        nextLine:
-          "Choose an action below to review the new head or return the task to the worker.",
+        nextLine: "Choose an action below to review the new head or return the task to the worker.",
       };
     case "pr_identity":
       return {
         label: "Needs you",
         tone: "danger",
         headline: "The pull request is not open or doesn’t match the branch",
-        explanation:
-          "Nucleus could not verify an open pull request for this task’s branch.",
-        nextLine:
-          "Check the pull request on GitHub, then choose an action below.",
+        explanation: "Nucleus could not verify an open pull request for this task’s branch.",
+        nextLine: "Check the pull request on GitHub, then choose an action below.",
       };
     case "bb_connect":
     case "pre_send_refused":
@@ -253,8 +229,7 @@ function factCopyForOperatorNeeded(
         headline: "Waiting for your approval under the current usage level",
         explanation:
           "The current usage level requires operator sign-off before dispatching a task of this complexity.",
-        nextLine:
-          "Approve the linked decision or raise the usage level in Settings.",
+        nextLine: "Approve the linked decision or raise the usage level in Settings.",
       };
     default:
       return null;
@@ -270,23 +245,17 @@ const QA_CAPACITY_COPY: StopCopy = {
   headline: "Waiting for a QA validation slot",
   explanation:
     "The machine-wide validation scheduler is full, so this task is queued for its turn.",
-  nextLine:
-    "Nucleus runs validation automatically as soon as a QA slot frees up.",
+  nextLine: "Nucleus runs validation automatically as soon as a QA slot frees up.",
 };
 
 const counted = (occupied: number | null, limit: number | null) =>
-  occupied !== null && limit !== null
-    ? ` (${occupied} of ${limit} in use)`
-    : "";
+  occupied !== null && limit !== null ? ` (${occupied} of ${limit} in use)` : "";
 
 /**
  * Plain copy for a capacity wait, from the cause the admission check recorded:
  * it names the limit that actually holds the task and never another one.
  */
-export function capacityWaitCopy(
-  cause: CapacityWaitCause | null,
-  projectName: string,
-): StopCopy {
+export function capacityWaitCopy(cause: CapacityWaitCause | null, projectName: string): StopCopy {
   const waiting = { label: "Waiting · nothing to do", tone: "muted" } as const;
   switch (cause?.kind) {
     case "qa":
@@ -417,8 +386,7 @@ export function stopReasonCopy(
         headline: "Waiting for required proof",
         explanation:
           "The reviewer approved the source subject to required proof evidence that has not yet arrived.",
-        nextLine:
-          "Once the required proof is recorded, Nucleus advances the task automatically.",
+        nextLine: "Once the required proof is recorded, Nucleus advances the task automatically.",
       };
     case "operator_needed": {
       const fromFact = factCopyForOperatorNeeded(context.fact, actor);
@@ -427,8 +395,7 @@ export function stopReasonCopy(
         label: "Needs you",
         tone: "danger",
         headline: "This task needs your decision",
-        explanation:
-          "Nucleus reached a stop that automatic recovery cannot clear on its own.",
+        explanation: "Nucleus reached a stop that automatic recovery cannot clear on its own.",
         nextLine: context.coordinatorActive
           ? "A coordinator is checking the task. If you’d rather not wait, choose an action below."
           : "Choose an action below, or inspect the raw stop detail in the Details tab.",
@@ -440,8 +407,7 @@ export function stopReasonCopy(
         tone: "danger",
         headline: `The ${actor}’s active turn appears stalled`,
         explanation: `The ${actor} thread has been quiet past its activity timeout while still holding the run lease.`,
-        nextLine:
-          "Choose an action below to stop and restart the turn, or release the stuck run.",
+        nextLine: "Choose an action below to stop and restart the turn, or release the stuck run.",
       };
     case "origin_busy":
       return {
@@ -450,8 +416,7 @@ export function stopReasonCopy(
         headline: "Waiting for the submitting thread to finish its turn",
         explanation:
           "The origin thread is currently active, so Nucleus is waiting before delivering its follow-up.",
-        nextLine:
-          "Nucleus continues automatically once the submitting thread goes idle.",
+        nextLine: "Nucleus continues automatically once the submitting thread goes idle.",
       };
     case "capacity":
       if (context.fact?.code === "qa_capacity") return QA_CAPACITY_COPY;
@@ -461,8 +426,7 @@ export function stopReasonCopy(
         label: "Waiting · nothing to do",
         tone: "muted",
         headline: "Waiting for the model provider to recover",
-        explanation:
-          "The assigned provider group is temporarily unavailable or out of quota.",
+        explanation: "The assigned provider group is temporarily unavailable or out of quota.",
         nextLine:
           "Nucleus resumes automatically when the provider returns, or you can route the task to another profile.",
       };
@@ -494,18 +458,15 @@ export function stopReasonCopy(
           headline: "A prerequisite can no longer finish",
           explanation:
             "One of this task’s prerequisites was cancelled, removed, is missing, or finished with its goal unmet.",
-          nextLine:
-            "Update the task’s dependencies from the ⋯ menu so it can proceed.",
+          nextLine: "Update the task’s dependencies from the ⋯ menu so it can proceed.",
         };
       }
       return {
         label: "Waiting · nothing to do",
         tone: "muted",
         headline: "Waiting for prerequisite tasks to finish",
-        explanation:
-          "This task depends on earlier tasks that have not completed yet.",
-        nextLine:
-          "Nucleus starts it automatically as soon as every prerequisite completes.",
+        explanation: "This task depends on earlier tasks that have not completed yet.",
+        nextLine: "Nucleus starts it automatically as soon as every prerequisite completes.",
       };
     case "workspace_unavailable":
       return {
@@ -514,8 +475,7 @@ export function stopReasonCopy(
         headline: "Waiting for the task workspace",
         explanation:
           "The task’s git worktree is not ready yet or is still being verified on the host.",
-        nextLine:
-          "Nucleus continues automatically once the workspace is ready.",
+        nextLine: "Nucleus continues automatically once the workspace is ready.",
       };
     case "validation":
       return {
@@ -524,8 +484,7 @@ export function stopReasonCopy(
         headline: "Project validation is running",
         explanation:
           "Nucleus is waiting for the worktree’s validation checks to finish before advancing.",
-        nextLine:
-          "Nucleus moves to the next step automatically once validation settles.",
+        nextLine: "Nucleus moves to the next step automatically once validation settles.",
       };
     case "held": {
       const kindLabel = context.holdKind === "merge" ? "Merge" : "Dispatch";
@@ -535,8 +494,7 @@ export function stopReasonCopy(
         tone: "warning",
         headline: `${kindLabel} is held by ${holder}`,
         explanation: `A ${kindLabel.toLowerCase()} hold is preventing this task from moving forward automatically.`,
-        nextLine:
-          "Release or keep the hold from the ⋯ menu once its condition is met.",
+        nextLine: "Release or keep the hold from the ⋯ menu once its condition is met.",
       };
     }
     case "lifecycle": {
@@ -568,18 +526,15 @@ export function stopReasonCopy(
           headline: "Waiting for a pending review effect to settle",
           explanation:
             "An earlier review publication or delivery is still settling before the next review step can run.",
-          nextLine:
-            "Nucleus resumes review automatically once the pending effect clears.",
+          nextLine: "Nucleus resumes review automatically once the pending effect clears.",
         };
       }
       return {
         label: "In progress · nothing to do",
         tone: "accent",
         headline: "Nucleus is completing its next lifecycle step",
-        explanation:
-          "Checks, merge verification, or a recent launch are still settling.",
-        nextLine:
-          "Nothing to do — Nucleus advances automatically when this step finishes.",
+        explanation: "Checks, merge verification, or a recent launch are still settling.",
+        nextLine: "Nothing to do — Nucleus advances automatically when this step finishes.",
       };
     }
     case "external_unavailable":
@@ -587,8 +542,7 @@ export function stopReasonCopy(
         label: "Waiting · nothing to do",
         tone: "muted",
         headline: "Waiting for GitHub or git to recover",
-        explanation:
-          "A read-only GitHub or git check hit a transient network or service error.",
+        explanation: "A read-only GitHub or git check hit a transient network or service error.",
         nextLine: "Nucleus retries automatically on the next tick.",
       };
     case "host_unavailable":
@@ -597,8 +551,7 @@ export function stopReasonCopy(
         tone: "muted",
         headline: `Waiting for ${host} to reconnect`,
         explanation: `This task is pinned to ${host}, which is currently offline or unreachable.`,
-        nextLine:
-          "Nucleus resumes the task automatically as soon as the host reconnects.",
+        nextLine: "Nucleus resumes the task automatically as soon as the host reconnects.",
       };
     case "interactive":
       return {
@@ -607,8 +560,7 @@ export function stopReasonCopy(
         headline: "Waiting for you in the worker thread",
         explanation:
           "This interactive task’s worker finished its turn and is waiting for your next reply.",
-        nextLine:
-          "Open the worker thread to reply, or mark the task ready when done.",
+        nextLine: "Open the worker thread to reply, or mark the task ready when done.",
       };
     case "responsible_question":
       return {
@@ -617,8 +569,7 @@ export function stopReasonCopy(
         headline: "Waiting for your answer",
         explanation:
           "The worker and reviewer asked a question that needs an operator decision before continuing.",
-        nextLine:
-          "Answer the question above or in the linked decision to unblock the task.",
+        nextLine: "Answer the question above or in the linked decision to unblock the task.",
       };
     case "escalated":
       if (context.fact?.code === "consult") {
@@ -626,20 +577,16 @@ export function stopReasonCopy(
           label: "Waiting · nothing to do",
           tone: "muted",
           headline: "Waiting on advice from the retained reviewer",
-          explanation:
-            "The worker consulted the retained reviewer on a blocker.",
-          nextLine:
-            "Nucleus returns the reviewer’s advice to the worker automatically.",
+          explanation: "The worker consulted the retained reviewer on a blocker.",
+          nextLine: "Nucleus returns the reviewer’s advice to the worker automatically.",
         };
       }
       return {
         label: "Waiting · nothing to do",
         tone: "muted",
         headline: "Waiting on a ruling from the planner",
-        explanation:
-          "This task escalated a blocker up the ladder for a planning decision.",
-        nextLine:
-          "Nucleus resumes the task automatically once the planner answers.",
+        explanation: "This task escalated a blocker up the ladder for a planning decision.",
+        nextLine: "Nucleus resumes the task automatically once the planner answers.",
       };
     case "budget":
       return {
@@ -648,18 +595,15 @@ export function stopReasonCopy(
         headline: "This task reached its budget limit",
         explanation:
           "It hit its effective-token or wall-time allowance, so Nucleus paused further runs.",
-        nextLine:
-          "Extend the budget from the ⋯ menu, change its approach, or cancel the task.",
+        nextLine: "Extend the budget from the ⋯ menu, change its approach, or cancel the task.",
       };
     case "paused_stop":
       return {
         label: "Waiting · nothing to do",
         tone: "muted",
         headline: "Paused while Nucleus is stopped",
-        explanation:
-          "This task’s live thread was stopped while the queue was paused.",
-        nextLine:
-          "Nucleus resumes it automatically when you unpause the queue.",
+        explanation: "This task’s live thread was stopped while the queue was paused.",
+        nextLine: "Nucleus resumes it automatically when you unpause the queue.",
       };
   }
 }
@@ -682,17 +626,14 @@ export function taskHappeningView(input: {
     : task.hostId
       ? hostDisplayLabel(task.hostId)
       : "the host";
-  const activeRun =
-    next?.activeRun ?? runs.find((run) => !run.released) ?? null;
+  const activeRun = next?.activeRun ?? runs.find((run) => !run.released) ?? null;
   const actorName =
     activeRun?.role === "reviewer"
       ? "reviewer"
       : activeRun?.role === "recovery"
         ? "coordinator"
         : "worker";
-  const coordinatorActive = runs.some(
-    (run) => run.role === "recovery" && !run.released,
-  );
+  const coordinatorActive = runs.some((run) => run.role === "recovery" && !run.released);
   const fences = holdsOf(task);
   // A queued task waits on its dispatch hold first; after dispatch only the merge hold can block.
   const blockingHold =
@@ -720,8 +661,7 @@ export function taskHappeningView(input: {
     };
   }
   if (task.phase === "cancelled") {
-    const kind =
-      task.disposition?.kind === "supersede" ? "superseded" : "cancelled";
+    const kind = task.disposition?.kind === "supersede" ? "superseded" : "cancelled";
     return {
       label: kind === "superseded" ? "Superseded" : "Cancelled",
       tone: "muted",
@@ -729,8 +669,7 @@ export function taskHappeningView(input: {
       explanation: task.disposition?.reason
         ? sanitizeOverviewText(clipText(task.disposition.reason, 220))
         : `Work stopped because the task was ${kind}.`,
-      nextLine:
-        "Nothing to do. You can remove it from the queue in the ⋯ menu.",
+      nextLine: "Nothing to do. You can remove it from the queue in the ⋯ menu.",
     };
   }
   if (task.disposition && task.disposition.status !== "complete") {
@@ -738,9 +677,7 @@ export function taskHappeningView(input: {
       label: "In progress · nothing to do",
       tone: "warning",
       headline:
-        task.disposition.kind === "supersede"
-          ? "Superseding this task"
-          : "Cancelling this task",
+        task.disposition.kind === "supersede" ? "Superseding this task" : "Cancelling this task",
       explanation:
         task.disposition.status === "draining"
           ? "The active thread was interrupted and Nucleus is waiting for it to settle."
@@ -754,20 +691,14 @@ export function taskHappeningView(input: {
   if (task.waitState) {
     const ws = task.waitState;
     if (ws.state === "needs_operator_input") {
-      const dec = ws.decisionId
-        ? (decisions ?? []).find((d) => d.id === ws.decisionId)
-        : undefined;
+      const dec = ws.decisionId ? (decisions ?? []).find((d) => d.id === ws.decisionId) : undefined;
       const title = dec?.headline ?? dec?.question;
       return {
         label: "Needs you",
         tone: "danger",
-        headline: title
-          ? sanitizeOverviewText(clipText(title, 140))
-          : "Waiting on your decision",
-        explanation:
-          "This task is paused until its linked operator decision is answered.",
-        nextLine:
-          "Answer the linked decision to unblock the task; Nucleus resumes automatically.",
+        headline: title ? sanitizeOverviewText(clipText(title, 140)) : "Waiting on your decision",
+        explanation: "This task is paused until its linked operator decision is answered.",
+        nextLine: "Answer the linked decision to unblock the task; Nucleus resumes automatically.",
       };
     }
     if (ws.state === "needs_source_rights") {
@@ -787,8 +718,7 @@ export function taskHappeningView(input: {
         headline: `Merge is held by ${waitOwnerLabel(ws.owner)}`,
         explanation:
           "This task is ready to merge, but a merge hold is keeping it from merging automatically.",
-        nextLine:
-          "Release the merge hold from the ⋯ menu when you are ready for Nucleus to merge.",
+        nextLine: "Release the merge hold from the ⋯ menu when you are ready for Nucleus to merge.",
       };
     }
     if (ws.state === "waiting_prerequisite") {
@@ -814,10 +744,8 @@ export function taskHappeningView(input: {
   // 3. Recorded typed stop (from `next.stop` or `task.resolution.stop`)
   const stop = next?.stop ?? null;
   const storedStop = task.resolution.stop ?? null;
-  const stopReason: TaskStopReason | null =
-    stop?.reason ?? storedStop?.reason ?? null;
-  const stopFact: TaskDecisionFact | null =
-    storedStop?.fact ?? task.reasonFact ?? null;
+  const stopReason: TaskStopReason | null = stop?.reason ?? storedStop?.reason ?? null;
+  const stopFact: TaskDecisionFact | null = storedStop?.fact ?? task.reasonFact ?? null;
 
   if (stopReason) {
     const copy = stopReasonCopy(stopReason, {
@@ -888,10 +816,8 @@ export function taskHappeningView(input: {
         label: "In progress · nothing to do",
         tone: "accent",
         headline: "Starting the worker",
-        explanation:
-          "Nucleus is preparing the workspace and launching the worker thread.",
-        nextLine:
-          "The worker begins implementing the brief automatically once launched.",
+        explanation: "Nucleus is preparing the workspace and launching the worker thread.",
+        nextLine: "The worker begins implementing the brief automatically once launched.",
       };
     case "working":
       return {
@@ -911,10 +837,8 @@ export function taskHappeningView(input: {
         label: "In progress · nothing to do",
         tone: "accent",
         headline: "Waiting for the reviewer to start",
-        explanation:
-          "The worker reported ready and Nucleus is dispatching the review run.",
-        nextLine:
-          "An independent reviewer will check the pull request automatically.",
+        explanation: "The worker reported ready and Nucleus is dispatching the review run.",
+        nextLine: "An independent reviewer will check the pull request automatically.",
       };
     case "reviewing":
       return {
@@ -924,16 +848,14 @@ export function taskHappeningView(input: {
         explanation: profileLabel
           ? `${profileLabel} is reviewing the current pull request head.`
           : "An independent reviewer is checking the current pull request head.",
-        nextLine:
-          "On a pass, Nucleus merges and closes out. On changes, the worker revises.",
+        nextLine: "On a pass, Nucleus merges and closes out. On changes, the worker revises.",
       };
     case "changes_requested":
       return {
         label: "In progress · nothing to do",
         tone: "accent",
         headline: "The worker is addressing review feedback",
-        explanation:
-          "The reviewer requested changes and the worker is revising the pull request.",
+        explanation: "The reviewer requested changes and the worker is revising the pull request.",
         nextLine:
           "Once the worker pushes fixes and reports ready, the retained reviewer checks the new head.",
       };
@@ -942,10 +864,8 @@ export function taskHappeningView(input: {
         label: "In progress · nothing to do",
         tone: "accent",
         headline: "Verifying before merge",
-        explanation:
-          "The review passed; Nucleus is running pre-merge checks and hooks.",
-        nextLine:
-          "Once verification passes, Nucleus merges the pull request automatically.",
+        explanation: "The review passed; Nucleus is running pre-merge checks and hooks.",
+        nextLine: "Once verification passes, Nucleus merges the pull request automatically.",
       };
     case "merging":
       return {
@@ -954,8 +874,7 @@ export function taskHappeningView(input: {
         headline: "Merging the pull request",
         explanation:
           "All gates passed and Nucleus is merging the approved head into the base branch.",
-        nextLine:
-          "After merge, Nucleus syncs main and closes out the workspace automatically.",
+        nextLine: "After merge, Nucleus syncs main and closes out the workspace automatically.",
       };
     case "syncing":
     case "closing":
@@ -974,10 +893,8 @@ export function taskHappeningView(input: {
         label: "Needs you",
         tone: "danger",
         headline: "This task needs your attention",
-        explanation:
-          "The task stopped and requires an owner decision or recovery action.",
-        nextLine:
-          "Choose an action below, or inspect the Details tab for the full record.",
+        explanation: "The task stopped and requires an owner decision or recovery action.",
+        nextLine: "Choose an action below, or inspect the Details tab for the full record.",
       };
   }
 }
@@ -992,14 +909,10 @@ export function explicitCommandLabel(cmd: TaskNextExplicitCommand): string {
       const role = typeof args.role === "string" ? args.role : "worker";
       const agent = typeof args.agent === "string" ? args.agent : "retained";
       if (role === "worker") {
-        return agent === "fresh"
-          ? "Start a fresh worker"
-          : "Start the worker again";
+        return agent === "fresh" ? "Start a fresh worker" : "Start the worker again";
       }
       if (role === "reviewer") {
-        return agent === "fresh"
-          ? "Start a fresh reviewer"
-          : "Continue the reviewer";
+        return agent === "fresh" ? "Start a fresh reviewer" : "Continue the reviewer";
       }
       return "Start the coordinator";
     }
@@ -1057,10 +970,10 @@ export function taskProgressSteps(input: {
 
   const hasReview = Boolean(
     next?.outcome.accepted ||
-      next?.outcome.reported ||
-      next?.outcome.reader ||
-      (next?.outcome.revision.runs ?? 0) > 0 ||
-      runs.some((r) => r.role === "reviewer"),
+    next?.outcome.reported ||
+    next?.outcome.reader ||
+    (next?.outcome.revision.runs ?? 0) > 0 ||
+    runs.some((r) => r.role === "reviewer"),
   );
   const roundBudget = next?.outcome.revision.budget ?? 6;
   const roundNum = next
@@ -1186,14 +1099,13 @@ export function taskProgressSteps(input: {
           ? "Closing"
           : "";
 
-  const defs: Array<{ key: ProgressStep["key"]; label: string; sub: string }> =
-    [
-      { key: "queued", label: "Queued", sub: queuedSub },
-      { key: "working", label: "Working", sub: workingSub },
-      { key: "review", label: "Review", sub: reviewSub },
-      { key: "merge", label: "Merge", sub: mergeSub },
-      { key: "close", label: "Close", sub: closeSub },
-    ];
+  const defs: Array<{ key: ProgressStep["key"]; label: string; sub: string }> = [
+    { key: "queued", label: "Queued", sub: queuedSub },
+    { key: "working", label: "Working", sub: workingSub },
+    { key: "review", label: "Review", sub: reviewSub },
+    { key: "merge", label: "Merge", sub: mergeSub },
+    { key: "close", label: "Close", sub: closeSub },
+  ];
 
   return defs.map((def, idx) => {
     if (task.phase === "done") {
@@ -1277,8 +1189,7 @@ export function taskReviewFindings(
     .filter((r) => r.role === "reviewer" && r.completion)
     .sort(
       (a, b) =>
-        Date.parse(a.lastObservedAt ?? a.createdAt) -
-        Date.parse(b.lastObservedAt ?? b.createdAt),
+        Date.parse(a.lastObservedAt ?? a.createdAt) - Date.parse(b.lastObservedAt ?? b.createdAt),
     );
   const reported = next?.outcome.reported ?? null;
   const accepted = next?.outcome.accepted ?? null;
@@ -1329,23 +1240,20 @@ export function taskReviewFindings(
   ) =>
     Boolean(
       completion &&
-        evidence.runId &&
-        evidence.eventId &&
-        completion.runId === evidence.runId &&
-        completion.eventId === evidence.eventId &&
-        (!completion.taskId || completion.taskId === task.id),
+      evidence.runId &&
+      evidence.eventId &&
+      completion.runId === evidence.runId &&
+      completion.eventId === evidence.eventId &&
+      (!completion.taskId || completion.taskId === task.id),
     );
-  const run = reviewerRuns.find(
-    (item) => item.taskId === task.id && sameReport(item.completion),
-  );
+  const run = reviewerRuns.find((item) => item.taskId === task.id && sameReport(item.completion));
   const completion = run?.completion ?? (sameReport(stored) ? stored : null);
 
   // The PR head comes from the newer of the two reads: `queue.detail` and
   // `task.next` poll separately, and either can lag behind the other.
   // The newer snapshot wins outright, including a null head: a worker result can
   // clear the recorded PR, and the current head is then unknown, not the older one.
-  const currentHead =
-    next && next.version > task.version ? next.prHead : task.prHead;
+  const currentHead = next && next.version > task.version ? next.prHead : task.prHead;
   const short = (head: string | null) => (head ? head.slice(0, 7) : "");
   // "Current head" is decided only by comparing this report's own head with the
   // PR head: never by poll order, verdict kind or supersession.
@@ -1379,8 +1287,7 @@ export function taskReviewFindings(
   const rawText = completion
     ? completion.reviewText?.trim() || completion.summary?.trim() || ""
     : "";
-  const sevPattern =
-    /^(?:[-*•]\s*)?(?:\*\*)?\[?(P[123])\]?(?:\*\*)?[:\s-]+(.+)$/i;
+  const sevPattern = /^(?:[-*•]\s*)?(?:\*\*)?\[?(P[123])\]?(?:\*\*)?[:\s-]+(.+)$/i;
   rawText
     .split(/\r?\n/)
     .map((line) => line.trim())
@@ -1388,12 +1295,14 @@ export function taskReviewFindings(
     .forEach((line, index) => {
       const match = sevPattern.exec(line);
       if (!match) return;
-      const severity = match[1].toUpperCase();
+      const severity = match[1]?.toUpperCase();
+      const text = match[2];
       if (severity !== "P1" && severity !== "P2" && severity !== "P3") return;
+      if (text === undefined) return;
       items.push({
         id: `finding-${index}`,
         severity,
-        text: clipText(match[2].trim(), 240),
+        text: clipText(text.trim(), 240),
         status: reportNote,
       });
     });
@@ -1410,10 +1319,7 @@ export function taskReviewFindings(
   // The selected report's own summary: the joined completion's when the reads
   // agree, the outcome's own while they catch up.
   const summary = clipText(
-    (completion?.summary?.trim() || evidence.summary?.trim() || "").replaceAll(
-      /\s+/g,
-      " ",
-    ),
+    (completion?.summary?.trim() || evidence.summary?.trim() || "").replaceAll(/\s+/g, " "),
     320,
   );
   if (items.length === 0) {
@@ -1464,25 +1370,20 @@ export function taskParticipants(
   const latestByRole = (rolesList: readonly Run["role"][]) =>
     runs
       .filter((r) => rolesList.includes(r.role))
-      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ??
-    null;
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))[0] ?? null;
 
   // Worker
   const revisionRun = latestByRole(["revision"]);
   const workerProfile = revisionRun?.profile ?? task.profile;
   const workerLive =
     (revisionRun && !revisionRun.released) ||
-    (Boolean(task.agentId) &&
-      ["dispatching", "working", "changes_requested"].includes(task.phase));
+    (Boolean(task.agentId) && ["dispatching", "working", "changes_requested"].includes(task.phase));
   const workerStatus = (() => {
     if (task.phase === "queued" && !task.agentId)
       return { text: "Not started", tone: "muted" as DetailTone };
     if (task.resolution.stalledTurnStop && workerLive)
       return { text: "Turn stalled", tone: "danger" as DetailTone };
-    if (
-      revisionRun?.status === "uncertain" ||
-      (task.agentIntent && !task.agentId)
-    )
+    if (revisionRun?.status === "uncertain" || (task.agentIntent && !task.agentId))
       return { text: "Delivery unconfirmed", tone: "danger" as DetailTone };
     if (workerLive) return { text: "Working", tone: "accent" as DetailTone };
     const completion = revisionRun?.completion ?? task.completion;
@@ -1517,14 +1418,11 @@ export function taskParticipants(
   const reviewerProfile = reviewerRun?.profile ?? null;
   const reviewerLive = Boolean(reviewerRun && !reviewerRun.released);
   const reviewerStatus = (() => {
-    if (task.skipPRReview)
-      return { text: "Skipped", tone: "muted" as DetailTone };
-    if (!reviewerRun)
-      return { text: "Not started", tone: "muted" as DetailTone };
+    if (task.skipPRReview) return { text: "Skipped", tone: "muted" as DetailTone };
+    if (!reviewerRun) return { text: "Not started", tone: "muted" as DetailTone };
     if (reviewerRun.status === "uncertain")
       return { text: "Delivery unconfirmed", tone: "danger" as DetailTone };
-    if (reviewerLive)
-      return { text: "Reviewing", tone: "accent" as DetailTone };
+    if (reviewerLive) return { text: "Reviewing", tone: "accent" as DetailTone };
     if (reviewerRun.completion?.status === "ready_to_merge")
       return { text: "Approved", tone: "success" as DetailTone };
     if (reviewerRun.completion?.status === "changes_required")
@@ -1541,8 +1439,7 @@ export function taskParticipants(
     role: "Reviewer",
     name: reviewerProfile?.name ?? (task.skipPRReview ? "None" : "Automatic"),
     model:
-      reviewerProfile?.model ??
-      (task.skipPRReview ? "PR review skipped" : "Independent model"),
+      reviewerProfile?.model ?? (task.skipPRReview ? "PR review skipped" : "Independent model"),
     status: reviewerStatus.text,
     tone: reviewerStatus.tone,
   };
@@ -1553,8 +1450,7 @@ export function taskParticipants(
   const coordLive = Boolean(coordRun && !coordRun.released);
   const coordStatus = (() => {
     if (!coordRun) return { text: "—", tone: "muted" as DetailTone };
-    if (coordLive)
-      return { text: "Checking the task", tone: "accent" as DetailTone };
+    if (coordLive) return { text: "Checking the task", tone: "accent" as DetailTone };
     if (coordRun.completion?.status === "recovered")
       return { text: "Recovered", tone: "success" as DetailTone };
     if (coordRun.completion)
@@ -1568,9 +1464,7 @@ export function taskParticipants(
   const coordCard: ParticipantCard = {
     role: "Coordinator",
     name: coordProfile?.name ?? "None",
-    model:
-      coordProfile?.model ??
-      (next?.attention ? "On standby" : "Only if it stalls"),
+    model: coordProfile?.model ?? (next?.attention ? "On standby" : "Only if it stalls"),
     status: coordStatus.text,
     tone: coordStatus.tone,
   };
@@ -1599,9 +1493,7 @@ export function taskStatTiles(input: {
 }): StatTile[] {
   const { task, next, runs, telemetry, now = Date.now() } = input;
   const createdMs = Date.parse(task.createdAt);
-  const queuedMs = Number.isFinite(createdMs)
-    ? Math.max(0, now - createdMs)
-    : 0;
+  const queuedMs = Number.isFinite(createdMs) ? Math.max(0, now - createdMs) : 0;
   const elapsedMs = taskElapsed(runs, now);
 
   // Budget tile
@@ -1609,9 +1501,7 @@ export function taskStatTiles(input: {
   const timeBar = bars.find((b) => b.key === "time");
   const tokenBar = bars.find((b) => b.key === "tokens");
   const primaryBar =
-    task.budget?.exhausted === "effective_tokens"
-      ? tokenBar
-      : (timeBar ?? tokenBar);
+    task.budget?.exhausted === "effective_tokens" ? tokenBar : (timeBar ?? tokenBar);
   const budgetTile: StatTile = primaryBar
     ? {
         label: "Budget",
@@ -1658,20 +1548,18 @@ export function taskStatTiles(input: {
       .reduce((sum, s) => sum + s.elapsedMs, 0) ?? 0;
 
   const hasReview = Boolean(
-    next &&
-      (next.outcome.revision.runs > 0 ||
-        next.outcome.accepted ||
-        next.outcome.reader),
+    next && (next.outcome.revision.runs > 0 || next.outcome.accepted || next.outcome.reader),
   );
-  const thirdTile: StatTile = hasReview && next
-    ? {
-        label: "Review rounds",
-        value: `${Math.min(next.outcome.revision.runs + 1, next.outcome.revision.budget)} of ${next.outcome.revision.budget}`,
-      }
-    : {
-        label: "Waiting",
-        value: waitingMs > 0 ? formatTelemetryDuration(waitingMs) : "0s",
-      };
+  const thirdTile: StatTile =
+    hasReview && next
+      ? {
+          label: "Review rounds",
+          value: `${Math.min(next.outcome.revision.runs + 1, next.outcome.revision.budget)} of ${next.outcome.revision.budget}`,
+        }
+      : {
+          label: "Waiting",
+          value: waitingMs > 0 ? formatTelemetryDuration(waitingMs) : "0s",
+        };
 
   return [
     {
@@ -1750,17 +1638,13 @@ function readableActor(caller: unknown): string {
   // Only a plain role word ("planner", "operator") is shown; a qualified agent
   // identity (`nucleus-agent:v1:[host,native]`), a host thread or any other
   // identifier reads as "an agent". Show raw events keeps the original.
-  return /^[a-z][a-z ()-]{0,40}$/i.test(caller.trim())
-    ? ` by ${caller.trim()}`
-    : " by an agent";
+  return /^[a-z][a-z ()-]{0,40}$/i.test(caller.trim()) ? ` by ${caller.trim()}` : " by an agent";
 }
 
 /** Host thread and agent identities: `thread:delegated-task:…`, `mcp:…`, `t3code:…`, `ns-agent-…`, `ns-run-…`. */
-const HOST_IDENTITY_PATTERN =
-  /\b(?:thread|mcp|t3code)(?::[\w.@/-]+)+|\bns-(?:agent|run)-[\w-]+/gi;
+const HOST_IDENTITY_PATTERN = /\b(?:thread|mcp|t3code)(?::[\w.@/-]+)+|\bns-(?:agent|run)-[\w-]+/gi;
 
-const UUID_PATTERN =
-  /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const UUID_PATTERN = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const SHA_PATTERN = /\b([0-9a-f]{7})[0-9a-f]{33}\b/gi;
 const phaseWords = (phase: unknown) =>
   typeof phase === "string" ? phase.replaceAll("_", " ") : "";
@@ -1774,16 +1658,14 @@ const phaseWords = (phase: unknown) =>
 export function readableEventDetail(detail: string, kind = ""): string {
   const text = detail.trim();
   // Kinds whose payload is only identities read as their plain line.
-  if (kind in IDENTITY_EVENT_SUMMARY) return IDENTITY_EVENT_SUMMARY[kind];
+  const identitySummary = IDENTITY_EVENT_SUMMARY[kind];
+  if (kind in IDENTITY_EVENT_SUMMARY && identitySummary !== undefined) return identitySummary;
   // A detail that is only an identifier (an agent or thread ID, a run ID, a host
   // thread path) says nothing to a reader: summarize the event by its kind.
   const identityOnly =
     Boolean(text) &&
     (stripHostIdentities(text) === "" ||
-      (!/\s/.test(text) &&
-        /\d/.test(text) &&
-        /[:-]/.test(text) &&
-        text.length >= 8));
+      (!/\s/.test(text) && /\d/.test(text) && /[:-]/.test(text) && text.length >= 8));
   if (identityOnly) return IDENTITY_EVENT_SUMMARY[kind] ?? "";
   if (text.startsWith("{") || text.startsWith("[")) {
     let parsed: unknown;
@@ -1797,21 +1679,17 @@ export function readableEventDetail(detail: string, kind = ""): string {
     if (!isRecord(parsed)) return "";
     const record = parsed;
     if (typeof record.verb === "string") {
-      const parts = [
-        `${record.verb.replaceAll("_", " ")}${readableActor(record.caller)}`,
-      ];
+      const parts = [`${record.verb.replaceAll("_", " ")}${readableActor(record.caller)}`];
       const before = phaseWords(record.phaseBefore);
       const after = phaseWords(record.phaseAfter);
-      if (before && after && before !== after)
-        parts.push(`${before} → ${after}`);
+      if (before && after && before !== after) parts.push(`${before} → ${after}`);
       if (typeof record.reason === "string" && record.reason.trim())
         parts.push(stripIdentifiers(record.reason));
       return parts.filter(Boolean).join(" · ");
     }
     for (const field of ["summary", "reason", "detail", "message"]) {
       const value = record[field];
-      if (typeof value === "string" && value.trim())
-        return stripIdentifiers(value);
+      if (typeof value === "string" && value.trim()) return stripIdentifiers(value);
     }
     return "";
   }
@@ -1945,26 +1823,17 @@ export function buildActivityTimeline(input: {
             ? "Delivery unknown"
             : "Queued · waiting for the recipient’s next turn";
     const delivery =
-      msg.status !== "delivered" && msg.error
-        ? `${status} · last note: ${msg.error}`
-        : status;
+      msg.status !== "delivered" && msg.error ? `${status} · last note: ${msg.error}` : status;
     const ts = Date.parse(msg.createdAt);
     entries.push({
       id: `msg:${msg.id}`,
       kind: sent ? "message_sent" : "message_received",
       source: "message",
-      title: sent
-        ? `Message sent to ${counterpart}`
-        : `Message from ${counterpart}`,
+      title: sent ? `Message sent to ${counterpart}` : `Message from ${counterpart}`,
       // A message is bounded by the send limit; the timeline shows all of it.
       detail: `${delivery} · ${msg.text.trim()}`,
       at: msg.createdAt,
-      tone:
-        msg.status === "expired"
-          ? "danger"
-          : msg.status === "delivered"
-            ? "accent"
-            : "warning",
+      tone: msg.status === "expired" ? "danger" : msg.status === "delivered" ? "accent" : "warning",
       count: 1,
       ts: Number.isFinite(ts) ? ts : 0,
     });
@@ -1977,12 +1846,7 @@ export function buildActivityTimeline(input: {
   const grouped: ActivityTimelineItem[] = [];
   for (const entry of entries) {
     const prev = grouped.at(-1);
-    if (
-      prev &&
-      entry.source === "event" &&
-      prev.source === "event" &&
-      prev.kind === entry.kind
-    ) {
+    if (prev && entry.source === "event" && prev.source === "event" && prev.kind === entry.kind) {
       prev.count += 1;
     } else {
       const { ts: _ts, ...item } = entry;

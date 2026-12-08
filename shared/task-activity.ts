@@ -2,11 +2,7 @@ import { isRecord } from "./record";
 import type { Run } from "./schema/runs";
 import type { Task } from "./schema/tasks";
 import { z } from "zod";
-import type {
-  ParticipantActivity,
-  ParticipantProcess,
-  TaskActivity,
-} from "./schema/task-activity";
+import type { ParticipantActivity, ParticipantProcess, TaskActivity } from "./schema/task-activity";
 import {
   automaticBudgetExtensionDue,
   budgetGatesPhase,
@@ -17,11 +13,7 @@ import { REVISION_BUDGET } from "./incident";
 import { holdsOf, isOperatorOwner } from "./holds";
 import { isDispositionActive } from "./disposition";
 import { blockingHold, isTerminalPhase, taskStateLabel } from "./task-state";
-import {
-  isUncertainCreationStop,
-  type TaskStopReason,
-  type TaskStopRecord,
-} from "./task-stop";
+import { isUncertainCreationStop, type TaskStopReason, type TaskStopRecord } from "./task-stop";
 import { waitStateLabels, type WaitStateView } from "./wait-state";
 
 export type ProcessLiveness = "alive" | "gone" | "unknown";
@@ -92,15 +84,7 @@ export const PLANNER_DELIVERY_EVENT = "planner_message_delivery_update";
 const plannerDeliveryUpdate = z.object({
   occurrence: z.string(),
   messageId: z.string(),
-  state: z.enum([
-    "routed",
-    "intent",
-    "accepted",
-    "queued",
-    "started",
-    "unknown",
-    "refused",
-  ]),
+  state: z.enum(["routed", "intent", "accepted", "queued", "started", "unknown", "refused"]),
   attempt: z.number().int().nonnegative(),
   retryAt: z.number().optional(),
   acceptedAt: z.string().optional(),
@@ -143,16 +127,12 @@ export function revisionAllowanceExhausted(
   events: readonly BudgetEvent[],
 ): boolean {
   if (task.resolution.revisionRuns < REVISION_BUDGET) return false;
-  const capAt = events.findLast(
-    (event) => event.kind === "revision_budget_exhausted",
-  )?.at;
+  const capAt = events.findLast((event) => event.kind === "revision_budget_exhausted")?.at;
   return (
-    Boolean(capAt) && capAt !== undefined &&
+    Boolean(capAt) &&
+    capAt !== undefined &&
     !runs.some((run) => run.role === "revision" && run.createdAt >= capAt) &&
-    !events.some(
-      (event) =>
-        event.kind === REVISION_CAP_ACCEPTED_EVENT && event.at >= capAt,
-    )
+    !events.some((event) => event.kind === REVISION_CAP_ACCEPTED_EVENT && event.at >= capAt)
   );
 }
 
@@ -169,8 +149,7 @@ export function revisionCapHoldDetail(task: Pick<Task, "resolution">): string {
  * read failed on a host fault or transport failure and the observation waits
  * for the next pass, inside a bound, instead of escalating.
  */
-export const COORDINATOR_OBSERVATION_DEFERRED_EVENT =
-  "coordinator_observation_deferred";
+export const COORDINATOR_OBSERVATION_DEFERRED_EVENT = "coordinator_observation_deferred";
 
 export type CoordinatorObservationDeferral = {
   runId: string;
@@ -191,12 +170,14 @@ export function coordinatorObservationDeferral(
   const since = run.lastObservedAt ?? run.createdAt;
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index];
+    if (event === undefined) continue;
     if (event.kind !== COORDINATOR_OBSERVATION_DEFERRED_EVENT) continue;
     try {
       const detail: unknown = JSON.parse(event.detail);
       if (!isRecord(detail) || detail.runId !== run.id) continue;
       return detail.since === since &&
-        typeof detail.until === "string" && Boolean(detail.until) &&
+        typeof detail.until === "string" &&
+        Boolean(detail.until) &&
         typeof detail.cause === "string"
         ? { runId: run.id, since, until: detail.until, cause: detail.cause }
         : null;
@@ -212,16 +193,10 @@ function boundActivity(
   agentId: string | null,
   observation?: ParticipantActivity | null,
 ) {
-  return observation?.runId === runId && observation.agentId === agentId
-    ? observation
-    : null;
+  return observation?.runId === runId && observation.agentId === agentId ? observation : null;
 }
 
-function fresh(
-  at: string | null | undefined,
-  now: number,
-  limit: number,
-): at is string {
+function fresh(at: string | null | undefined, now: number, limit: number): at is string {
   if (!at) return false;
   const age = now - Date.parse(at);
   return age >= 0 && age < limit;
@@ -242,14 +217,10 @@ function latest(...times: Array<string | null | undefined>): string | null {
 function slotDetail(task: Task, stop: TaskStopRecord | null): string {
   const text = stop?.detail ?? task.reason;
   const ahead = /waiting behind (\d+) in-flight/.exec(text)?.[1];
-  const position = /^Waiting for QA capacity \(position (\d+)\)/.exec(
-    text,
-  )?.[1];
+  const position = /^Waiting for QA capacity \(position (\d+)\)/.exec(text)?.[1];
   if (position) return `Waiting for QA capacity · position ${position}`;
   const slot =
-    task.phase === "awaiting_review" ||
-    task.phase === "reviewing" ||
-    task.entrypoint === "review"
+    task.phase === "awaiting_review" || task.phase === "reviewing" || task.entrypoint === "review"
       ? "review"
       : task.phase === "changes_requested"
         ? "revision"
@@ -264,10 +235,7 @@ function toolName(name: string): string {
   return (
     name
       .replaceAll(/[\u0000-\u001f\u007f`]/g, " ")
-      .replaceAll(
-        /\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\b[\da-f]{12,}\b/gi,
-        "…",
-      )
+      .replaceAll(/\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\b[\da-f]{12,}\b/gi, "…")
       .replaceAll(/(?:^|\s)(?:\/|~\/|\.{1,2}\/)[^\s]+/g, " …")
       .replaceAll(/\b(?:[\w.-]+#\d+|(?:thread|agent|run):[\w.:-]+)\b/g, "…")
       .trim() || "tool"
@@ -286,21 +254,17 @@ export function taskActivity({
   now,
 }: TaskActivityFacts): TaskActivity {
   const { resolution } = task;
-  const current = runs.find(
-    (run) => run.id === resolution.currentRunId && !run.released,
-  );
+  const current = runs.find((run) => run.id === resolution.currentRunId && !run.released);
   const live =
     current && !current.completion
       ? current
       : runs.findLast((run) => !run.released && !run.completion);
   const workerBound = Boolean(
     task.runId &&
-      task.agentId &&
-      !task.completion &&
-      !runs.some(
-        (run) => run.role === "revision" && run.agentId === task.agentId,
-      ) &&
-      ["dispatching", "working"].includes(task.phase),
+    task.agentId &&
+    !task.completion &&
+    !runs.some((run) => run.role === "revision" && run.agentId === task.agentId) &&
+    ["dispatching", "working"].includes(task.phase),
   );
   const observation = live
     ? boundActivity(live.id, live.agentId, live.participantActivity)
@@ -313,11 +277,7 @@ export function taskActivity({
     (observation
       ? Boolean(observation.turnStartedAt)
       : (live ? live.active : task.agentActive) === true);
-  const activityAt = live
-    ? live.lastActivityAt
-    : workerBound
-      ? task.lastActivityAt
-      : null;
+  const activityAt = live ? live.lastActivityAt : workerBound ? task.lastActivityAt : null;
   const lastActivityAt = latest(
     task.lastActivityAt,
     ...runs.map((run) => run.lastActivityAt),
@@ -342,8 +302,7 @@ export function taskActivity({
   if (hold) {
     const fences = holdsOf(task);
     const fence = hold === "merge" ? fences.merge : fences.dispatch;
-    const waitsForRelease =
-      fence?.until && (hold !== "both" || fences.merge?.until);
+    const waitsForRelease = fence?.until && (hold !== "both" || fences.merge?.until);
     return answer(
       waitsForRelease ? "nucleus" : "needs_person",
       label,
@@ -377,16 +336,10 @@ export function taskActivity({
           : delivery.state === "refused"
             ? "Planner message refused before send"
             : "Waiting on the host to deliver the planner message";
-      const exhausted =
-        delivery.state === "refused" && delivery.retryAt === undefined;
-      return answer(
-        exhausted ? "needs_person" : "nucleus",
-        detail,
-        stop.since,
-        {
-          occurrence: `planner-delivery:${delivery.occurrence}`,
-        },
-      );
+      const exhausted = delivery.state === "refused" && delivery.retryAt === undefined;
+      return answer(exhausted ? "needs_person" : "nucleus", detail, stop.since, {
+        occurrence: `planner-delivery:${delivery.occurrence}`,
+      });
     }
   }
   if (stop && personStops.has(stop.reason))
@@ -408,9 +361,7 @@ export function taskActivity({
     const permission = observation.permission;
     return answer(
       "needs_person",
-      permission.kind === "question"
-        ? "Waiting for an answer"
-        : "Waiting for permission",
+      permission.kind === "question" ? "Waiting for an answer" : "Waiting for permission",
       permission.since,
       { permission, occurrence: `permission:${permission.since}` },
     );
@@ -422,23 +373,13 @@ export function taskActivity({
     recovery?.runId && ["running", "nudged"].includes(recovery.status)
       ? runs.find((run) => run.id === recovery.runId && !run.released)
       : undefined;
-  const deferral = coordinatorRun
-    ? coordinatorObservationDeferral(events, coordinatorRun)
-    : null;
+  const deferral = coordinatorRun ? coordinatorObservationDeferral(events, coordinatorRun) : null;
   if (deferral)
-    return answer(
-      "nucleus",
-      "Waiting for the coordinator's host to answer",
-      deferral.since,
-      {
-        role: "coordinator",
-        occurrence: `coordinator-host:${deferral.runId}:${deferral.since}`,
-      },
-    );
-  if (
-    recovery &&
-    ["pending", "running", "nudged", "uncertain"].includes(recovery.status)
-  )
+    return answer("nucleus", "Waiting for the coordinator's host to answer", deferral.since, {
+      role: "coordinator",
+      occurrence: `coordinator-host:${deferral.runId}:${deferral.since}`,
+    });
+  if (recovery && ["pending", "running", "nudged", "uncertain"].includes(recovery.status))
     return answer(
       "recovering",
       recovery.status === "uncertain"
@@ -457,29 +398,17 @@ export function taskActivity({
   // run row, so its subject is the task's own run id.
   if (stop?.fact?.code === "creation_in_flight") {
     const subject = runs.find((run) => run.id === stop.fact?.subject);
-    return answer(
-      "nucleus",
-      "Waiting for the host to answer a launch",
-      stop.since,
-      {
-        role: subject
-          ? runRoles[subject.role]
-          : stop.fact.subject === task.runId
-            ? "worker"
-            : role,
-        occurrence: `launch:${stop.fact.subject ?? ""}:${stop.since}`,
-      },
-    );
+    return answer("nucleus", "Waiting for the host to answer a launch", stop.since, {
+      role: subject ? runRoles[subject.role] : stop.fact.subject === task.runId ? "worker" : role,
+      occurrence: `launch:${stop.fact.subject ?? ""}:${stop.since}`,
+    });
   }
   // Spec 068 batch A: Nucleus is looking up an uncertain first workspace
   // creation; it binds, releases for dispatch or waits on a named read.
   if (stop?.fact?.code === "workspace_lookup" && stop.reason === "lifecycle")
-    return answer(
-      "recovering",
-      "Checking uncertain workspace creation",
-      stop.since,
-      { occurrence: `workspace:${stop.fact.subject ?? ""}:${stop.since}` },
-    );
+    return answer("recovering", "Checking uncertain workspace creation", stop.since, {
+      occurrence: `workspace:${stop.fact.subject ?? ""}:${stop.since}`,
+    });
   if (live?.status === "uncertain" || isUncertainCreationStop(stop))
     return answer(
       "recovering",
@@ -516,18 +445,13 @@ export function taskActivity({
               run.completion?.status === "changes_required") &&
             !events.some(
               (event) =>
-                (event.kind === "review_result_applied" ||
-                  event.kind === "review_reapplied") &&
+                (event.kind === "review_result_applied" || event.kind === "review_reapplied") &&
                 event.detail === run.id,
             ),
         )
       : undefined;
   if (reported) {
-    const observed = boundActivity(
-      reported.id,
-      reported.agentId,
-      reported.participantActivity,
-    );
+    const observed = boundActivity(reported.id, reported.agentId, reported.participantActivity);
     if (observed?.threadGone || readProcess(reported.id, observed) === "gone")
       return answer(
         "unclassified",
@@ -571,24 +495,16 @@ export function taskActivity({
     process !== "gone" &&
     fresh(latest(runningTool.lastOutputAt, runningTool.startedAt), now, quietMs)
   ) {
-    const minutes = Math.max(
-      0,
-      Math.floor((now - Date.parse(runningTool.startedAt)) / 60_000),
-    );
+    const minutes = Math.max(0, Math.floor((now - Date.parse(runningTool.startedAt)) / 60_000));
     const tool = {
       name: toolName(runningTool.name),
       startedAt: runningTool.startedAt,
       lastOutputAt: runningTool.lastOutputAt,
     };
-    return answer(
-      "active",
-      `Running \`${tool.name}\` · ${minutes} min`,
-      tool.startedAt,
-      {
-        tool,
-        occurrence: `tool:${observation?.runId ?? ""}:${runningTool.startedAt}`,
-      },
-    );
+    return answer("active", `Running \`${tool.name}\` · ${minutes} min`, tool.startedAt, {
+      tool,
+      occurrence: `tool:${observation?.runId ?? ""}:${runningTool.startedAt}`,
+    });
   }
   if (active && fresh(activityAt, now, quietMs))
     return answer(
@@ -602,21 +518,14 @@ export function taskActivity({
       occurrence: `dispatch-hold:${task.holdAt ?? ""}`,
     });
   if (resolution.hostWait)
-    return answer(
-      "nucleus",
-      stopWords.host_unavailable,
-      resolution.hostWait.since,
-      {
-        occurrence: `host-wait:${resolution.hostWait.hostId}:${resolution.hostWait.since}`,
-      },
-    );
+    return answer("nucleus", stopWords.host_unavailable, resolution.hostWait.since, {
+      occurrence: `host-wait:${resolution.hostWait.hostId}:${resolution.hostWait.since}`,
+    });
   if (wait?.state === "waiting_capacity" || stop?.reason === "capacity")
     return answer("nucleus", slotDetail(task, stop), stop?.since, {
       role:
         role ??
-        (task.phase === "awaiting_review" || task.entrypoint === "review"
-          ? "reviewer"
-          : "worker"),
+        (task.phase === "awaiting_review" || task.entrypoint === "review" ? "reviewer" : "worker"),
       occurrence: `capacity:${stop?.since ?? ""}`,
     });
   if (wait?.state === "waiting_prerequisite" || wait?.state === "merge_hold")
@@ -627,12 +536,9 @@ export function taskActivity({
     const fact = stop.fact?.code ?? task.reasonFact?.code;
     const occurrence = `stop:${stop.reason}:${stop.since}`;
     if (fact === "integration_turn")
-      return answer(
-        "nucleus",
-        "Waiting for the repository integration turn",
-        stop.since,
-        { occurrence },
-      );
+      return answer("nucleus", "Waiting for the repository integration turn", stop.since, {
+        occurrence,
+      });
     if (fact === "check_deadline" || stop.detail === "PR checks are pending")
       return answer("nucleus", "Waiting for required checks", stop.since, {
         occurrence,
@@ -646,12 +552,10 @@ export function taskActivity({
     });
   }
   if (reported)
-    return answer(
-      "nucleus",
-      "Applying the review verdict",
-      reported.createdAt,
-      { role: "reviewer", occurrence: `applying:${reported.id}` },
-    );
+    return answer("nucleus", "Applying the review verdict", reported.createdAt, {
+      role: "reviewer",
+      occurrence: `applying:${reported.id}`,
+    });
   if (isDispositionActive(task))
     return answer("nucleus", label, undefined, {
       occurrence: "disposition",
@@ -660,12 +564,9 @@ export function taskActivity({
     live?.status === "intent" ||
     (task.phase === "dispatching" && (task.agentIntent || task.workspaceIntent))
   )
-    return answer(
-      "nucleus",
-      "Starting a participant",
-      live?.createdAt ?? task.updatedAt,
-      { occurrence: `starting:${live?.id ?? ""}:${live?.createdAt ?? ""}` },
-    );
+    return answer("nucleus", "Starting a participant", live?.createdAt ?? task.updatedAt, {
+      occurrence: `starting:${live?.id ?? ""}:${live?.createdAt ?? ""}`,
+    });
   if (task.phase === "queued")
     return answer(
       "nucleus",

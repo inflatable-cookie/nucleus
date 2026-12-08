@@ -21,40 +21,46 @@ import { operationAcceptedSchema, operationBackpressuredSchema } from "./operati
  */
 
 /** The identity shape every Queue record uses for a repository. */
-export const repositoryRekeyIdentitySchema = z.object({ origin: z.string().nullable(), path: z.string() }).strict();
+export const repositoryRekeyIdentitySchema = z
+  .object({ origin: z.string().nullable(), path: z.string() })
+  .strict();
 export type RepositoryRekeyIdentity = z.infer<typeof repositoryRekeyIdentitySchema>;
 
 /** A target origin is required: a re-key always names the new `owner/name`. */
-export const repositoryRekeyTargetSchema = z.object({
-  origin: z.string().trim().min(1).max(1024),
-  /** An optional new local path hint. Absent keeps every record's current path. */
-  path: z.string().trim().max(1024).optional(),
-}).strict();
+export const repositoryRekeyTargetSchema = z
+  .object({
+    origin: z.string().trim().min(1).max(1024),
+    /** An optional new local path hint. Absent keeps every record's current path. */
+    path: z.string().trim().max(1024).optional(),
+  })
+  .strict();
 export type RepositoryRekeyTarget = z.infer<typeof repositoryRekeyTargetSchema>;
 
-export const repositoryRekeyInputSchema = z.object({
-  /** The exact current identity: a normalised `owner/name` origin or an absolute checkout path. */
-  source: z.string().trim().min(1).max(1024),
-  target: repositoryRekeyTargetSchema,
-  /**
-   * The current checkout path when the settings row has none and the source's
-   * own records disagree. Omit it when settings carry the path, or when every
-   * matched record names the same one — the step derives it then. Guessing
-   * among several paths is refused.
-   */
-  sourcePath: z.string().trim().max(1024).optional(),
-  /**
-   * The repository settings revision the caller observed (null when the source has
-   * no settings row). A change since then refuses rather than applying drift.
-   */
-  expectedSourceRevision: z.number().int().nonnegative().nullable(),
-  reason: z.string().trim().min(1).max(4000),
-  /** The operator (or the owner thread speaking for the operator). */
-  author: z.string().trim().min(1).max(240),
-  /** The agent that relayed the operator's authorization, when one did. */
-  relayedBy: z.string().trim().min(1).max(240).nullable().optional(),
-  idempotencyKey: z.string().trim().min(1).max(200),
-}).strict();
+export const repositoryRekeyInputSchema = z
+  .object({
+    /** The exact current identity: a normalised `owner/name` origin or an absolute checkout path. */
+    source: z.string().trim().min(1).max(1024),
+    target: repositoryRekeyTargetSchema,
+    /**
+     * The current checkout path when the settings row has none and the source's
+     * own records disagree. Omit it when settings carry the path, or when every
+     * matched record names the same one — the step derives it then. Guessing
+     * among several paths is refused.
+     */
+    sourcePath: z.string().trim().max(1024).optional(),
+    /**
+     * The repository settings revision the caller observed (null when the source has
+     * no settings row). A change since then refuses rather than applying drift.
+     */
+    expectedSourceRevision: z.number().int().nonnegative().nullable(),
+    reason: z.string().trim().min(1).max(4000),
+    /** The operator (or the owner thread speaking for the operator). */
+    author: z.string().trim().min(1).max(240),
+    /** The agent that relayed the operator's authorization, when one did. */
+    relayedBy: z.string().trim().min(1).max(240).nullable().optional(),
+    idempotencyKey: z.string().trim().min(1).max(200),
+  })
+  .strict();
 export type RepositoryRekeyInput = z.infer<typeof repositoryRekeyInputSchema>;
 
 /** Preview takes the same input minus the actor: a read names no author and changes nothing. */
@@ -82,7 +88,9 @@ export const REPOSITORY_REKEY_REFUSAL_CODES = [
 export const repositoryRekeyRefusalCodeSchema = z.enum(REPOSITORY_REKEY_REFUSAL_CODES);
 export type RepositoryRekeyRefusalCode = z.infer<typeof repositoryRekeyRefusalCodeSchema>;
 
-export const repositoryRekeyRefusalSchema = z.object({ code: repositoryRekeyRefusalCodeSchema, explanation: z.string().min(1).max(2000) }).strict();
+export const repositoryRekeyRefusalSchema = z
+  .object({ code: repositoryRekeyRefusalCodeSchema, explanation: z.string().min(1).max(2000) })
+  .strict();
 export type RepositoryRekeyRefusal = z.infer<typeof repositoryRekeyRefusalSchema>;
 
 /** Every family the re-key rewrites: current routing and lookup identity only. */
@@ -100,8 +108,11 @@ export const REPOSITORY_REKEY_FAMILIES = [
   "projectQaRuns",
   "qaScheduleMerges",
 ] as const;
-export type RepositoryRekeyFamily = typeof REPOSITORY_REKEY_FAMILIES[number];
-export const repositoryRekeyCountsSchema = z.record(z.string().max(80), z.number().int().nonnegative());
+export type RepositoryRekeyFamily = (typeof REPOSITORY_REKEY_FAMILIES)[number];
+export const repositoryRekeyCountsSchema = z.record(
+  z.string().max(80),
+  z.number().int().nonnegative(),
+);
 export type RepositoryRekeyCounts = z.infer<typeof repositoryRekeyCountsSchema>;
 
 /** Facts the re-key never rewrites: they keep the identity they were written under. */
@@ -117,33 +128,37 @@ export const REPOSITORY_REKEY_HISTORICAL = [
   "outcomeProof",
 ] as const;
 
-export const repositoryRekeyNumberingSchema = z.object({
-  /** Numbered tasks (live and purged) that moved with the repository. */
-  tasks: z.number().int().nonnegative(),
-  /** The source's next number before the step, null when the source never numbered a task. */
-  sourceNext: z.number().int().positive().nullable(),
-  /** The target's next number after the step: numbering continues, it never restarts at 1. */
-  targetNext: z.number().int().positive().nullable(),
-}).strict();
+export const repositoryRekeyNumberingSchema = z
+  .object({
+    /** Numbered tasks (live and purged) that moved with the repository. */
+    tasks: z.number().int().nonnegative(),
+    /** The source's next number before the step, null when the source never numbered a task. */
+    sourceNext: z.number().int().positive().nullable(),
+    /** The target's next number after the step: numbering continues, it never restarts at 1. */
+    targetNext: z.number().int().positive().nullable(),
+  })
+  .strict();
 export type RepositoryRekeyNumbering = z.infer<typeof repositoryRekeyNumberingSchema>;
 
 /** One read-only projection of what a fresh apply would do. */
-export const repositoryRekeyPreviewSchema = z.object({
-  source: repositoryRekeyIdentitySchema,
-  target: repositoryRekeyIdentitySchema,
-  /** True when an explicit target path moves the path hints too. */
-  pathChanged: z.boolean(),
-  ready: z.boolean(),
-  refusals: z.array(repositoryRekeyRefusalSchema).max(32),
-  expectedSourceRevision: z.number().int().nonnegative().nullable(),
-  counts: repositoryRekeyCountsSchema,
-  numbering: repositoryRekeyNumberingSchema,
-  projectKeys: z.array(z.string()).max(500),
-  laneKeys: z.array(z.string()).max(500),
-  historical: z.array(z.string()).max(64),
-  inputHash: z.string().regex(/^[a-f0-9]{64}$/),
-  computedAt: z.string(),
-}).strict();
+export const repositoryRekeyPreviewSchema = z
+  .object({
+    source: repositoryRekeyIdentitySchema,
+    target: repositoryRekeyIdentitySchema,
+    /** True when an explicit target path moves the path hints too. */
+    pathChanged: z.boolean(),
+    ready: z.boolean(),
+    refusals: z.array(repositoryRekeyRefusalSchema).max(32),
+    expectedSourceRevision: z.number().int().nonnegative().nullable(),
+    counts: repositoryRekeyCountsSchema,
+    numbering: repositoryRekeyNumberingSchema,
+    projectKeys: z.array(z.string()).max(500),
+    laneKeys: z.array(z.string()).max(500),
+    historical: z.array(z.string()).max(64),
+    inputHash: z.string().regex(/^[a-f0-9]{64}$/),
+    computedAt: z.string(),
+  })
+  .strict();
 export type RepositoryRekeyPreview = z.infer<typeof repositoryRekeyPreviewSchema>;
 
 /**
@@ -153,26 +168,28 @@ export type RepositoryRekeyPreview = z.infer<typeof repositoryRekeyPreviewSchema
  * this receipt; repeating the same key with the same payload returns it, and a
  * changed payload under the same key refuses.
  */
-export const repositoryRekeyReceiptSchema = z.object({
-  id: z.string().regex(/^[a-f0-9]{64}$/),
-  key: z.string().min(1).max(200),
-  kind: z.literal("repository_rekey"),
-  source: repositoryRekeyIdentitySchema,
-  target: repositoryRekeyIdentitySchema,
-  pathChanged: z.boolean(),
-  reason: z.string().min(1).max(4000),
-  author: z.string().min(1).max(240),
-  relayedBy: z.string().min(1).max(240).nullable().default(null),
-  at: z.string(),
-  inputHash: z.string().regex(/^[a-f0-9]{64}$/),
-  expectedSourceRevision: z.number().int().nonnegative().nullable(),
-  counts: repositoryRekeyCountsSchema,
-  numbering: repositoryRekeyNumberingSchema,
-  projectKeys: z.array(z.string()).max(500),
-  laneKeys: z.array(z.string()).max(500),
-  /** The families deliberately left under their historical identity. */
-  historical: z.array(z.string()).max(64),
-}).strict();
+export const repositoryRekeyReceiptSchema = z
+  .object({
+    id: z.string().regex(/^[a-f0-9]{64}$/),
+    key: z.string().min(1).max(200),
+    kind: z.literal("repository_rekey"),
+    source: repositoryRekeyIdentitySchema,
+    target: repositoryRekeyIdentitySchema,
+    pathChanged: z.boolean(),
+    reason: z.string().min(1).max(4000),
+    author: z.string().min(1).max(240),
+    relayedBy: z.string().min(1).max(240).nullable().default(null),
+    at: z.string(),
+    inputHash: z.string().regex(/^[a-f0-9]{64}$/),
+    expectedSourceRevision: z.number().int().nonnegative().nullable(),
+    counts: repositoryRekeyCountsSchema,
+    numbering: repositoryRekeyNumberingSchema,
+    projectKeys: z.array(z.string()).max(500),
+    laneKeys: z.array(z.string()).max(500),
+    /** The families deliberately left under their historical identity. */
+    historical: z.array(z.string()).max(64),
+  })
+  .strict();
 export type RepositoryRekeyReceipt = z.infer<typeof repositoryRekeyReceiptSchema>;
 
 export const repositoryRekeyReceiptQuerySchema = z.union([
@@ -181,11 +198,13 @@ export const repositoryRekeyReceiptQuerySchema = z.union([
 ]);
 export type RepositoryRekeyReceiptQuery = z.infer<typeof repositoryRekeyReceiptQuerySchema>;
 
-export const repositoryRekeyResultSchema = z.object({
-  receipt: repositoryRekeyReceiptSchema,
-  /** True when this reply replayed a receipt the step already wrote, rather than applying again. */
-  replayed: z.boolean(),
-}).strict();
+export const repositoryRekeyResultSchema = z
+  .object({
+    receipt: repositoryRekeyReceiptSchema,
+    /** True when this reply replayed a receipt the step already wrote, rather than applying again. */
+    replayed: z.boolean(),
+  })
+  .strict();
 export type RepositoryRekeyResult = z.infer<typeof repositoryRekeyResultSchema>;
 
 /**
@@ -193,7 +212,11 @@ export type RepositoryRekeyResult = z.infer<typeof repositoryRekeyResultSchema>;
  * accepted durable operation when the step outlives it. It never claims an apply
  * that did not commit.
  */
-export const repositoryRekeyOutputSchema = z.union([repositoryRekeyResultSchema, operationAcceptedSchema, operationBackpressuredSchema]);
+export const repositoryRekeyOutputSchema = z.union([
+  repositoryRekeyResultSchema,
+  operationAcceptedSchema,
+  operationBackpressuredSchema,
+]);
 export type RepositoryRekeyOutput = z.infer<typeof repositoryRekeyOutputSchema>;
 
 /**
@@ -201,12 +224,16 @@ export type RepositoryRekeyOutput = z.infer<typeof repositoryRekeyOutputSchema>;
  * reconciles the same operation and receipt. The caller still supplies it, so a
  * deliberate supersession can name a new step.
  */
-export function suggestedRepositoryRekeyKey(input: { source: string; target: { origin: string; path?: string } }): string {
+export function suggestedRepositoryRekeyKey(input: {
+  source: string;
+  target: { origin: string; path?: string };
+}): string {
   const source = normalizeRepositoryOrigin(input.source) ?? input.source.trim();
   const target = normalizeRepositoryOrigin(input.target.origin) ?? input.target.origin.trim();
   const path = input.target.path?.trim() ?? "";
-  const key = path && source === target
-    ? `repository-rekey:${source}:path:${path}`
-    : `repository-rekey:${source}:${target}`;
+  const key =
+    path && source === target
+      ? `repository-rekey:${source}:path:${path}`
+      : `repository-rekey:${source}:${target}`;
   return key.slice(0, 200);
 }

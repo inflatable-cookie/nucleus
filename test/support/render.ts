@@ -24,9 +24,7 @@ export function useNativeStubs() {
   };
   registerHooks({
     resolve: (specifier, context, next) =>
-      specifier === "react-native"
-        ? { url: stub, shortCircuit: true }
-        : next(specifier, context),
+      specifier === "react-native" ? { url: stub, shortCircuit: true } : next(specifier, context),
   });
   const shell = nodeModule.createRequire(import.meta.url)("./board-shell");
   bindBoardShell(shell);
@@ -45,6 +43,8 @@ export const boardShellPlugin: Plugin = {
   },
 };
 
+export { required } from "./required";
+
 export type HostNode = {
   type: string;
   props: Record<string, any>;
@@ -54,7 +54,10 @@ class HostElement implements HostNode {
   children: Array<HostNode | string> = [];
   // Callback refs represent elements from the host's document.
   ownerDocument = { defaultView: { HTMLElement: HostElement }, body: null };
-  constructor(public type: string, public props: HostNode["props"]) {}
+  constructor(
+    public type: string,
+    public props: HostNode["props"],
+  ) {}
 }
 type Slot = {
   value?: unknown;
@@ -62,8 +65,12 @@ type Slot = {
   deps?: unknown[];
   cleanup?: () => void;
 };
-const internals = (React as unknown as Record<string, { H: unknown }>)
-  .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+const internals = (() => {
+  const value = (React as unknown as Record<string, { H: unknown }>)
+    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  if (value === undefined) throw new Error("React internals are not available");
+  return value;
+})();
 const changed = (prev: unknown[] | undefined, next: unknown[] | undefined) =>
   !prev ||
   !next ||
@@ -79,11 +86,7 @@ export function mount(initial: React.ReactElement) {
   let effects: Array<() => void> = [],
     seen = new Set<string>();
 
-  function call(
-    type: (props: unknown) => React.ReactNode,
-    props: unknown,
-    path: string,
-  ) {
+  function call(type: (props: unknown) => React.ReactNode, props: unknown, path: string) {
     seen.add(path);
     const slots = states.get(path) ?? [];
     states.set(path, slots);
@@ -92,11 +95,12 @@ export function mount(initial: React.ReactElement) {
       const at = index++,
         prev = slots[at];
       if (prev && !changed(prev.deps, deps)) return;
-      slots[at] = { deps, cleanup: prev?.cleanup };
+      const slot: Slot = { deps, cleanup: prev?.cleanup };
+      slots[at] = slot;
       effects.push(() => {
-        slots[at].cleanup?.();
+        slot.cleanup?.();
         const cleanup = fn();
-        slots[at].cleanup = typeof cleanup === "function" ? cleanup : undefined;
+        slot.cleanup = typeof cleanup === "function" ? cleanup : undefined;
       });
     };
     const memo = (fn: () => unknown, deps?: unknown[]) => {
@@ -111,17 +115,14 @@ export function mount(initial: React.ReactElement) {
         const at = index++;
         if (!slots[at])
           slots[at] = {
-            value:
-              typeof init === "function" ? (init as () => unknown)() : init,
+            value: typeof init === "function" ? (init as () => unknown)() : init,
           };
         const slot = slots[at];
         return [
           slot.value,
           (next: unknown) => {
             const value =
-              typeof next === "function"
-                ? (next as (value: unknown) => unknown)(slot.value)
-                : next;
+              typeof next === "function" ? (next as (value: unknown) => unknown)(slot.value) : next;
             if (Object.is(value, slot.value)) return;
             slot.value = value;
             schedule();
@@ -138,8 +139,7 @@ export function mount(initial: React.ReactElement) {
       useInsertionEffect: effect,
       useMemo: memo,
       useCallback: (fn: unknown, deps?: unknown[]) => memo(() => fn, deps),
-      useContext: (context: { _currentValue: unknown }) =>
-        context._currentValue,
+      useContext: (context: { _currentValue: unknown }) => context._currentValue,
       // External-store hooks (plugin state selectors, react-query subscriptions).
       // Like React, only a changed `subscribe` identity resubscribes; the newest
       // `getSnapshot` is read through the slot. React-query builds a fresh
@@ -187,10 +187,8 @@ export function mount(initial: React.ReactElement) {
   }
 
   function walk(node: React.ReactNode, path: string): Array<HostNode | string> {
-    if (node === null || node === undefined || typeof node === "boolean")
-      return [];
-    if (typeof node === "string" || typeof node === "number")
-      return [String(node)];
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (typeof node === "string" || typeof node === "number") return [String(node)];
     if (Array.isArray(node))
       return node.flatMap((child, index) =>
         walk(child, `${path}[${(child as React.ReactElement)?.key ?? index}]`),
@@ -212,18 +210,12 @@ export function mount(initial: React.ReactElement) {
       (type as { $$typeof?: unknown }).$$typeof === Symbol.for("react.memo")
     )
       return walk(
-        React.createElement(
-          (type as unknown as { type: React.ElementType }).type,
-          props,
-        ),
+        React.createElement((type as unknown as { type: React.ElementType }).type, props),
         path,
       );
     if (typeof type === "function") {
       const next = `${path}/${type.name}`;
-      return walk(
-        call(type as (props: unknown) => React.ReactNode, props, next),
-        next,
-      );
+      return walk(call(type as (props: unknown) => React.ReactNode, props, next), next);
     }
     // React 19 context providers: the provider is the context object itself, and
     // useContext reads `_currentValue`, so scope it around the children walk.
@@ -251,9 +243,7 @@ export function mount(initial: React.ReactElement) {
       // Always-on QueryClient reads (host runs plus the accounting list) add
       // passes per mount; 300 fired on the bundled board after that join.
       if (++renderCount > 5000)
-        throw new Error(
-          `render loop: ${renderCount} passes; states=${states.size}`,
-        );
+        throw new Error(`render loop: ${renderCount} passes; states=${states.size}`);
       dirty = false;
       seen = new Set();
       effects = [];
@@ -294,13 +284,13 @@ export function mount(initial: React.ReactElement) {
           ? node.props.accessibilityLabel === label
           : label.test(node.props.accessibilityLabel)),
     );
-  const get = (label: string | RegExp) => {
-    const found = byLabel(label);
-    if (found.length !== 1)
+  const get = (label: string | RegExp): HostNode => {
+    const [found, ...rest] = byLabel(label);
+    if (found === undefined || rest.length !== 0)
       throw new Error(
-        `Expected one node labelled ${label}, found ${found.length}`,
+        `Expected one node labelled ${label}, found ${found === undefined ? 0 : rest.length + 1}`,
       );
-    return found[0];
+    return found;
   };
 
   render();

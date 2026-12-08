@@ -52,9 +52,7 @@ const statusOrder: Record<LaneView["status"], number> = {
 /** A project's repository may have no known origin; a lane's always does (Spec 019). */
 type RepositoryHint = { origin: string | null; path: string };
 const sameRepository = (a: RepositoryHint, b: RepositoryHint) =>
-  a.origin && b.origin
-    ? a.origin === b.origin
-    : Boolean(a.path && b.path && a.path === b.path);
+  a.origin && b.origin ? a.origin === b.origin : Boolean(a.path && b.path && a.path === b.path);
 
 /** Every project that lists one of the lane's repositories. */
 export function laneProjects(
@@ -70,10 +68,7 @@ export function laneProjects(
 }
 
 /** One project's plan position for the lane: its horizon, its 1-based place in that group, and the group's size. */
-export function planPosition(
-  plan: Pick<ProjectPlan, "entries"> | undefined,
-  lane: string,
-) {
+export function planPosition(plan: Pick<ProjectPlan, "entries"> | undefined, lane: string) {
   const entries = plan?.entries ?? [];
   const entry = entries.find((item) => item.lane === lane);
   if (!entry) return null;
@@ -117,9 +112,7 @@ export function laneFinderScopeLabel(
   const chosen = effectiveSelection([...projects], selection);
   if (!chosen.length) return "All projects";
   if (chosen.length === 1)
-    return (
-      projects.find((project) => project.key === chosen[0])?.name ?? "1 project"
-    );
+    return projects.find((project) => project.key === chosen[0])?.name ?? "1 project";
   return `${chosen.length} projects`;
 }
 
@@ -136,13 +129,9 @@ export function laneFinderRows(input: {
   selection?: readonly string[];
   query?: string;
 }): LaneFinderRow[] {
-  const selection = effectiveSelection(
-    [...input.projects],
-    input.selection ?? [],
-  );
+  const selection = effectiveSelection([...input.projects], input.selection ?? []);
   const needle = (input.query ?? "").trim().toLowerCase();
-  const inScope = (place: LanePlace) =>
-    !selection.length || selection.includes(place.key);
+  const inScope = (place: LanePlace) => !selection.length || selection.includes(place.key);
   return input.lanes
     .map((lane) => {
       const places = lanePlaces(lane, input.projects, input.plans);
@@ -184,7 +173,7 @@ export function laneFinderCount(shown: number, scope: number): string {
 export function lanePlaceLabel(place: LanePlace): string {
   if (!place.horizon) return "Not in the plan";
   // The horizon alone (nucleus#1531): a step counter reads as noise; the plan's order shows in its columns.
-  return place.horizon[0].toUpperCase() + place.horizon.slice(1);
+  return place.horizon.charAt(0).toUpperCase() + place.horizon.slice(1);
 }
 
 /** Projects in the order a chooser shows them: by name. */

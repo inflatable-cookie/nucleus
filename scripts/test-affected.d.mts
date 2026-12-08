@@ -16,7 +16,11 @@ export function selectAffected(input: {
   serial: string[];
 };
 export function readBlobs(ref: string, paths: string[]): Map<string, string>;
-export function readRepository(base: string, head: string, paths?: string[] | null): {
+export function readRepository(
+  base: string,
+  head: string,
+  paths?: string[] | null,
+): {
   changed: string[];
   files: Set<string>;
   sources: Map<string, string>;

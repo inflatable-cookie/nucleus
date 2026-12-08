@@ -7,8 +7,6 @@ import { t3codeVocabulary } from "./t3code/vocabulary";
  * list for readers that need the current host vocabulary: profile migration and
  * the board's task routing snapshot display.
  */
-export const HOST_VOCABULARIES: Readonly<
-  Partial<Record<HostKind, HostVocabulary>>
-> = {
+export const HOST_VOCABULARIES: Readonly<Partial<Record<HostKind, HostVocabulary>>> = {
   t3code: t3codeVocabulary,
 };

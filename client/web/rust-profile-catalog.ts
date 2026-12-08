@@ -1,19 +1,9 @@
 import { z } from "zod";
 import { t3HostCatalog } from "../../hosts/t3code/catalog";
 import { optionDescriptor, runtimeMode } from "../../hosts/t3code/config";
-import {
-  t3codeProviderOf,
-  t3codeVocabulary,
-} from "../../hosts/t3code/vocabulary";
-import type {
-  HostCatalog,
-  HostProvider,
-  StoredHostCatalog,
-} from "../../shared/host";
-import {
-  canonicalCatalog,
-  isCanonicalOption,
-} from "../../shared/profile-vocabulary";
+import { t3codeProviderOf, t3codeVocabulary } from "../../hosts/t3code/vocabulary";
+import type { HostCatalog, HostProvider, StoredHostCatalog } from "../../shared/host";
+import { canonicalCatalog, isCanonicalOption } from "../../shared/profile-vocabulary";
 import type { NucleusProfile } from "../../shared/profiles";
 import type { RustCachedCatalog } from "./rust-api";
 
@@ -54,10 +44,7 @@ const cachedProvider = z.object({
   models: z.array(z.unknown()),
 });
 
-function parseEntries<T>(
-  entries: readonly unknown[],
-  schema: z.ZodType<T>,
-): T[] {
+function parseEntries<T>(entries: readonly unknown[], schema: z.ZodType<T>): T[] {
   return entries.flatMap((entry) => {
     const parsed = schema.safeParse(entry);
     return parsed.success ? [parsed.data] : [];
@@ -72,38 +59,30 @@ export function cachedInstances(cached: RustCachedCatalog): Instance[] {
       const driver = provider.driver ?? provider.instanceId;
       if (!t3codeProviderOf(driver)) return [];
       const rawModes = provider.supportedRuntimeModes;
-      const supportedRuntimeModes = parseEntries(
-        entries.parse(rawModes),
-        runtimeMode,
-      );
+      const supportedRuntimeModes = parseEntries(entries.parse(rawModes), runtimeMode);
       const invalidModes =
         rawModes !== undefined &&
-        (!Array.isArray(rawModes) ||
-          (rawModes.length > 0 && !supportedRuntimeModes.length));
-      const models = parseEntries(provider.models, cachedModel).map(
-        (model) => ({
-          name: model.name ?? model.slug,
-          slug: model.slug,
-          capabilities: {
-            optionDescriptors: parseEntries(
-              parseEntries(
-                model.capabilities?.optionDescriptors ?? [],
-                cachedDescriptor,
-              ).map((option) => ({
+        (!Array.isArray(rawModes) || (rawModes.length > 0 && !supportedRuntimeModes.length));
+      const models = parseEntries(provider.models, cachedModel).map((model) => ({
+        name: model.name ?? model.slug,
+        slug: model.slug,
+        capabilities: {
+          optionDescriptors: parseEntries(
+            parseEntries(model.capabilities?.optionDescriptors ?? [], cachedDescriptor).map(
+              (option) => ({
                 ...option,
                 label: option.label ?? option.id,
                 currentValue:
-                  typeof option.currentValue ===
-                  (option.type === "select" ? "string" : "boolean")
+                  typeof option.currentValue === (option.type === "select" ? "string" : "boolean")
                     ? option.currentValue
                     : undefined,
                 options: parseEntries(option.options, cachedChoice),
-              })),
-              optionDescriptor,
+              }),
             ),
-          },
-        }),
-      );
+            optionDescriptor,
+          ),
+        },
+      }));
       // The actual instance is kept separately. T3's vocabulary is keyed by driver.
       return t3HostCatalog([
         {
@@ -134,9 +113,7 @@ export function cachedInstances(cached: RustCachedCatalog): Instance[] {
     );
 }
 
-export function vocabularyCatalog(
-  cached: RustCachedCatalog,
-): StoredHostCatalog {
+export function vocabularyCatalog(cached: RustCachedCatalog): StoredHostCatalog {
   const byDriver = new Map<string, HostProvider>();
   for (const { driver, provider } of cachedInstances(cached)) {
     const current = byDriver.get(driver);
@@ -146,9 +123,7 @@ export function vocabularyCatalog(
     }
     // Default ready instance first; other instances can supply additional IDs.
     const ids = new Set(current.models.map((model) => model.id));
-    current.models.push(
-      ...provider.models.filter((model) => !ids.has(model.id)),
-    );
+    current.models.push(...provider.models.filter((model) => !ids.has(model.id)));
   }
   const canonical = canonicalCatalog(t3codeVocabulary, {
     providers: [...byDriver.values()],
@@ -158,9 +133,7 @@ export function vocabularyCatalog(
       ...provider,
       models: provider.models.map((model) => ({
         ...model,
-        features: model.features.filter((feature) =>
-          isCanonicalOption(feature.id),
-        ),
+        features: model.features.filter((feature) => isCanonicalOption(feature.id)),
       })),
     })),
     readAt: catalogReadAt(cached) ?? "",
@@ -169,9 +142,7 @@ export function vocabularyCatalog(
 }
 
 export function catalogReadAt(cached: RustCachedCatalog) {
-  return cached.readAtMs === null
-    ? null
-    : new Date(cached.readAtMs).toISOString();
+  return cached.readAtMs === null ? null : new Date(cached.readAtMs).toISOString();
 }
 
 export function profileInstanceCatalog(

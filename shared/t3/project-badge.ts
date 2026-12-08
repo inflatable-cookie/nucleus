@@ -45,10 +45,7 @@ export type ProjectBadgeColor = (typeof T3_PROJECT_BADGE_COLORS)[number];
  * The renderer's text colours: `text-<name>-600` for light surfaces and
  * `text-<name>-400` for dark ones (Tailwind v4 oklch values, as the nightly ships them).
  */
-export const T3_PROJECT_BADGE_TEXT: Record<
-  ProjectBadgeColor,
-  { light: string; dark: string }
-> = {
+export const T3_PROJECT_BADGE_TEXT: Record<ProjectBadgeColor, { light: string; dark: string }> = {
   gray: {
     light: "oklch(44.6% .03 256.802)",
     dark: "oklch(70.7% .022 261.325)",
@@ -103,8 +100,7 @@ export const T3_PROJECT_BADGE_TEXT: Record<
 };
 
 /** The renderer's subdued background: the text colour at 14% over transparent. */
-export const T3_PROJECT_BADGE_TINT =
-  "color-mix(in srgb, currentColor 14%, transparent)";
+export const T3_PROJECT_BADGE_TINT = "color-mix(in srgb, currentColor 14%, transparent)";
 
 /** A badge as the board draws it: two code points at most, and one palette colour. */
 export interface ProjectBadge {
@@ -112,9 +108,7 @@ export interface ProjectBadge {
   readonly color: ProjectBadgeColor;
 }
 
-const PROJECT_ICON_COLORS: ReadonlySet<string> = new Set(
-  T3_PROJECT_BADGE_COLORS,
-);
+const PROJECT_ICON_COLORS: ReadonlySet<string> = new Set(T3_PROJECT_BADGE_COLORS);
 const isProjectBadgeColor = (value: string): value is ProjectBadgeColor =>
   PROJECT_ICON_COLORS.has(value);
 /** T3's stored monogram text rule: letters and numbers, with marks and joiners, at most 32. */
@@ -138,9 +132,7 @@ export function projectBadgeMonogram(title: string): string {
   const head = characters[0] ?? "P";
   const second =
     characters.slice(1).find((character) => /\p{N}/u.test(character)) ??
-    (runs.length > 1
-      ? Array.from(runs.at(-1) ?? "")[0]
-      : characters.at(-1)) ??
+    (runs.length > 1 ? Array.from(runs.at(-1) ?? "")[0] : characters.at(-1)) ??
     head;
   return Array.from(`${head}${second}`.toUpperCase()).slice(0, 2).join("");
 }
@@ -153,9 +145,7 @@ export function projectBadgeColor(title: string): ProjectBadgeColor {
   const text = normalised(title).toLocaleLowerCase("en-US") || "project";
   let index = 0;
   for (const character of text)
-    index =
-      (index * 31 + (character.codePointAt(0) ?? 0)) %
-      T3_PROJECT_BADGE_COLORS.length;
+    index = (index * 31 + (character.codePointAt(0) ?? 0)) % T3_PROJECT_BADGE_COLORS.length;
   return T3_PROJECT_BADGE_COLORS[index] ?? "blue";
 }
 
@@ -190,16 +180,10 @@ export interface ObservedT3Project {
  * The badge a T3 project shows, or null when T3's own metadata means the card must
  * keep its normal label.
  */
-export function projectBadgeFor(
-  project: ObservedT3Project,
-): ProjectBadge | null {
+export function projectBadgeFor(project: ObservedT3Project): ProjectBadge | null {
   const icon = project.projectIcon;
   if (icon !== undefined && icon !== null) {
-    if (
-      typeof icon !== "object" ||
-      (icon as { kind?: unknown }).kind !== "monogram"
-    )
-      return null;
+    if (typeof icon !== "object" || (icon as { kind?: unknown }).kind !== "monogram") return null;
     const { text, color } = icon as { text?: unknown; color?: unknown };
     if (
       typeof text !== "string" ||
@@ -211,8 +195,7 @@ export function projectBadgeFor(
       return null;
     return { monogram: text, color };
   }
-  if (project.faviconPath !== undefined && project.faviconPath !== null)
-    return null;
+  if (project.faviconPath !== undefined && project.faviconPath !== null) return null;
   return generatedProjectBadge(project.title);
 }
 
@@ -241,14 +224,8 @@ export const projectBadgeSchema = z
     color: z.enum(T3_PROJECT_BADGE_COLORS),
   })
   .strict();
-export const projectBadgeMapSchema = z.record(
-  z.string(),
-  z.record(z.string(), projectBadgeSchema),
-);
-export const repositoryBadgeMapSchema = z.record(
-  z.string(),
-  projectBadgeSchema,
-);
+export const projectBadgeMapSchema = z.record(z.string(), z.record(z.string(), projectBadgeSchema));
+export const repositoryBadgeMapSchema = z.record(z.string(), projectBadgeSchema);
 
 interface ActiveObservedProject {
   readonly project: ObservedT3Project;
@@ -260,9 +237,7 @@ function activeObservedProjects(
   canonical: (path: string) => string,
 ): ActiveObservedProject[] {
   return projects
-    .filter(
-      (project) => project.archivedAt == null && project.deletedAt == null,
-    )
+    .filter((project) => project.archivedAt == null && project.deletedAt == null)
     .map((project) => ({ project, root: canonical(project.workspaceRoot) }));
 }
 
@@ -272,7 +247,9 @@ function unambiguousBadgeForRoot(
 ): ProjectBadge | null {
   const matches = active.filter((candidate) => candidate.root === root);
   if (matches.length !== 1) return null;
-  return projectBadgeFor(matches[0].project);
+  const [match] = matches;
+  if (match === undefined) return null;
+  return projectBadgeFor(match.project);
 }
 
 /**
@@ -339,13 +316,13 @@ export function matchRepositoryBadges(input: {
 export function isDarkSurface(hex: string): boolean {
   const match = /^#([0-9a-f]{6})$/i.exec(hex.trim());
   if (!match) return true;
-  const value = Number.parseInt(match[1], 16);
+  const value = Number.parseInt(match[1] ?? "", 16);
+  if (!Number.isFinite(value)) return true;
   const channel = (shift: number) => {
     const c = ((value >> shift) & 0xff) / 255;
     return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
   };
-  const luminance =
-    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
+  const luminance = 0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0);
   return luminance < 0.4;
 }
 
@@ -371,9 +348,14 @@ export function oklchToRgbChannels(oklch: string): {
 } {
   const match = OKLCH_PATTERN.exec(oklch.trim());
   if (!match) throw new Error(`Unsupported OKLCH colour: ${oklch}`);
-  const light = Number.parseFloat(match[1]) / 100;
-  const chroma = Number.parseFloat(match[2]);
-  const hue = (Number.parseFloat(match[3]) * Math.PI) / 180;
+  const lightText = match[1];
+  const chromaText = match[2];
+  const hueText = match[3];
+  if (lightText === undefined || chromaText === undefined || hueText === undefined)
+    throw new Error(`Unsupported OKLCH colour: ${oklch}`);
+  const light = Number.parseFloat(lightText) / 100;
+  const chroma = Number.parseFloat(chromaText);
+  const hue = (Number.parseFloat(hueText) * Math.PI) / 180;
   const a = chroma * Math.cos(hue);
   const b = chroma * Math.sin(hue);
   const l = Math.pow(light + 0.3963377774 * a + 0.2158037573 * b, 3);
@@ -387,9 +369,7 @@ export function oklchToRgbChannels(oklch: string): {
   const encode = (value: number): number => {
     const clamped = Math.min(1, Math.max(0, value));
     const gamma =
-      clamped <= 0.0031308
-        ? 12.92 * clamped
-        : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
+      clamped <= 0.0031308 ? 12.92 * clamped : 1.055 * Math.pow(clamped, 1 / 2.4) - 0.055;
     return Math.round(Math.min(1, Math.max(0, gamma)) * 255);
   };
   return { r: encode(linear.r), g: encode(linear.g), b: encode(linear.b) };
@@ -399,19 +379,13 @@ export function oklchToRgbChannels(oklch: string): {
 export const PROJECT_BADGE_TINT_ALPHA = 0.14;
 
 /** The browser-safe foreground for a badge: the pinned entry converted to sRGB. */
-export function projectBadgeWebForeground(
-  badge: ProjectBadge,
-  dark: boolean,
-): string {
+export function projectBadgeWebForeground(badge: ProjectBadge, dark: boolean): string {
   const { r, g, b } = oklchToRgbChannels(projectBadgeText(badge, dark));
   return `rgb(${r}, ${g}, ${b})`;
 }
 
 /** The browser-safe tint for a badge: the same converted entry at 14% alpha. */
-export function projectBadgeWebTint(
-  badge: ProjectBadge,
-  dark: boolean,
-): string {
+export function projectBadgeWebTint(badge: ProjectBadge, dark: boolean): string {
   const { r, g, b } = oklchToRgbChannels(projectBadgeText(badge, dark));
   return `rgba(${r}, ${g}, ${b}, ${PROJECT_BADGE_TINT_ALPHA})`;
 }

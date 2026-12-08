@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { rustTaskCard } from "./support/rust-task-card";
 import { observeIntersections } from "./support/intersection";
 import { groupRustTasks, type RustBoardView, type RustTask } from "../client/web/rust-board";
@@ -15,7 +15,10 @@ let RustListRows: ListModule["RustListRows"];
 const load = async () => {
   RustListRows ??= (await import("../client/board/inbox-list")).RustListRows;
 };
-const c = new Proxy({ surface0: "#000000" }, { get: (target, key) => (key in target ? target[key as keyof typeof target] : "#000000") }) as never;
+const c = new Proxy(
+  { surface0: "#000000" },
+  { get: (target, key) => (key in target ? target[key as keyof typeof target] : "#000000") },
+) as never;
 
 const tasks = (count: number, phase: RustTask["phase"] = "queued"): RustTask[] =>
   Array.from({ length: count }, (_, index) =>
@@ -33,8 +36,15 @@ const rustProps = (list: RustTask[]) => ({
 });
 
 /** The list keyed by its view, as the board mounts it, so a view change starts from page one. */
-const list = (view: string, list: RustTask[], column?: RustBoardView) =>
-  [React.createElement(RustListRows, { key: view, c, view: view as never, column, rust: rustProps(list) })];
+const list = (view: string, list: RustTask[], column?: RustBoardView) => [
+  React.createElement(RustListRows, {
+    key: view,
+    c,
+    view: view as never,
+    column,
+    rust: rustProps(list),
+  }),
+];
 
 /** Mounts the list and unmounts it when the test ends, so its age tick stops. */
 function mountList(t: { after(fn: () => void): void }, element: React.ReactElement[]) {
@@ -43,11 +53,9 @@ function mountList(t: { after(fn: () => void): void }, element: React.ReactEleme
   return tree;
 }
 
-const cards = (tree: ReturnType<typeof mount>) =>
-  tree.all(/^task-\d{3}$/).length;
+const cards = (tree: ReturnType<typeof mount>) => tree.all(/^task-\d{3}$/).length;
 
-const sentinel = (tree: ReturnType<typeof mount>) =>
-  tree.query(/^Show \d+ more tasks?$/);
+const sentinel = (tree: ReturnType<typeof mount>) => tree.query(/^Show \d+ more tasks?$/);
 
 test("scrolling the Queue list with 60 tasks loads pages 2 and 3 without a click", async (t) => {
   await load();
@@ -67,7 +75,7 @@ test("keyboard focus moving past the last loaded card loads the next page", asyn
   await load();
   observeIntersections(t);
   const tree = mountList(t, list("queue", tasks(60)));
-  const first = sentinel(tree);
+  const first = required(sentinel(tree), "the page sentinel");
   (first.props.onFocus as () => void)();
   assert.equal(cards(tree), 50);
 });
@@ -100,13 +108,32 @@ test("Inbox rows keep the grouped column's order and age", async (t) => {
     ...row,
     lifecycle: {
       ...row.lifecycle,
-      steps: row.lifecycle.steps.map((step) => step.key === key ? { ...step, enteredAtMs: at } : step),
+      steps: row.lifecycle.steps.map((step) =>
+        step.key === key ? { ...step, enteredAtMs: at } : step,
+      ),
     },
   });
   const working = groupRustTasks([
-    entered({ ...rustTaskCard("working-new", "working"), title: "working-new", number: 3 }, "working", now - 60 * 60_000),
-    entered({ ...rustTaskCard("blocked-waiting", "blocked"), title: "blocked-waiting", number: 2, stateSinceMs: now - 50 * 60_000 }, "working", now - 2 * 60 * 60_000),
-    entered({ ...rustTaskCard("working-old", "working"), title: "working-old", number: 1 }, "working", now - 3 * 60 * 60_000),
+    entered(
+      { ...rustTaskCard("working-new", "working"), title: "working-new", number: 3 },
+      "working",
+      now - 60 * 60_000,
+    ),
+    entered(
+      {
+        ...rustTaskCard("blocked-waiting", "blocked"),
+        title: "blocked-waiting",
+        number: 2,
+        stateSinceMs: now - 50 * 60_000,
+      },
+      "working",
+      now - 2 * 60 * 60_000,
+    ),
+    entered(
+      { ...rustTaskCard("working-old", "working"), title: "working-old", number: 1 },
+      "working",
+      now - 3 * 60 * 60_000,
+    ),
   ]).working;
   const workingTree = mountList(t, list("working", working, "working"));
   const workingText = workingTree.text();
@@ -115,10 +142,46 @@ test("Inbox rows keep the grouped column's order and age", async (t) => {
   assert.match(workingText, /Orbit2h agoblocked-waiting/);
 
   const queue = groupRustTasks([
-    { ...rustTaskCard("queue-held", "queued"), title: "queue-held", attention: "attention", hold: { reason: "Held" }, wait: "hold", queuePriority: "promoted", stateSinceMs: now - 60_000, lifecycle: { ...rustTaskCard("queue-held", "queued").lifecycle, admittedAtMs: now - 4 * 60 * 60_000 } },
-    { ...rustTaskCard("alpha-1", "queued", "alpha-1", "https://github.com/example/alpha"), title: "alpha-1", queuePriority: "normal", lifecycle: { ...rustTaskCard("alpha-1", "queued").lifecycle, admittedAtMs: now - 6 * 60 * 60_000 } },
-    { ...rustTaskCard("alpha-2", "queued", "alpha-2", "https://github.com/example/alpha"), title: "alpha-2", queuePriority: "normal", lifecycle: { ...rustTaskCard("alpha-2", "queued").lifecycle, admittedAtMs: now - 5 * 60 * 60_000 } },
-    { ...rustTaskCard("beta-1", "queued", "beta-1", "https://github.com/example/beta"), title: "beta-1", queuePriority: "normal", lifecycle: { ...rustTaskCard("beta-1", "queued").lifecycle, admittedAtMs: now - 3 * 60 * 60_000 } },
+    {
+      ...rustTaskCard("queue-held", "queued"),
+      title: "queue-held",
+      attention: "attention",
+      hold: { reason: "Held" },
+      wait: "hold",
+      queuePriority: "promoted",
+      stateSinceMs: now - 60_000,
+      lifecycle: {
+        ...rustTaskCard("queue-held", "queued").lifecycle,
+        admittedAtMs: now - 4 * 60 * 60_000,
+      },
+    },
+    {
+      ...rustTaskCard("alpha-1", "queued", "alpha-1", "https://github.com/example/alpha"),
+      title: "alpha-1",
+      queuePriority: "normal",
+      lifecycle: {
+        ...rustTaskCard("alpha-1", "queued").lifecycle,
+        admittedAtMs: now - 6 * 60 * 60_000,
+      },
+    },
+    {
+      ...rustTaskCard("alpha-2", "queued", "alpha-2", "https://github.com/example/alpha"),
+      title: "alpha-2",
+      queuePriority: "normal",
+      lifecycle: {
+        ...rustTaskCard("alpha-2", "queued").lifecycle,
+        admittedAtMs: now - 5 * 60 * 60_000,
+      },
+    },
+    {
+      ...rustTaskCard("beta-1", "queued", "beta-1", "https://github.com/example/beta"),
+      title: "beta-1",
+      queuePriority: "normal",
+      lifecycle: {
+        ...rustTaskCard("beta-1", "queued").lifecycle,
+        admittedAtMs: now - 3 * 60 * 60_000,
+      },
+    },
   ]).queue;
   const queueTree = mountList(t, list("queue", queue, "queue"));
   const queueText = queueTree.text();

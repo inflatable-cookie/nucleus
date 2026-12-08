@@ -259,11 +259,7 @@ export const liveConfigModels = [
     displayName: "Pi",
     enabled: true,
     driver: "pi",
-    supportedRuntimeModes: [
-      "approval-required",
-      "auto-accept-edits",
-      "full-access",
-    ],
+    supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
     status: "ready",
     models: [
       {
@@ -338,60 +334,3 @@ export const liveConfigModels = [
     ],
   },
 ];
-
-/**
- * The pilot's launch-time shape (nucleus#1375): every provider is listed with
- * its models, and no model reports an option descriptor because the server is
- * still probing them. T3's own initial snapshots look like this (`status:
- * "warning"`, a "Checking … availability." message). Nothing may be refused from
- * it: selection keeps the profile and the launch waits for the next read.
- */
-export const reProbingConfigModels = liveConfigModels.map((provider) => ({
-  ...provider,
-  status: provider.instanceId === "codex" ? "warning" : provider.status,
-  models: provider.models.map((model) => ({
-    slug: model.slug,
-    name: model.name,
-    capabilities: { optionDescriptors: [] },
-  })),
-}));
-
-/**
- * The same absence with the provider still reporting `ready`: T3's cached
- * snapshot can say ready while its models carry no descriptors yet. A provider
- * that reports no option on any model is mid-probe, so this is a host wait too.
- */
-export const unprobedConfigModels = liveConfigModels.map((provider) =>
-  provider.instanceId !== "codex"
-    ? provider
-    : {
-        ...provider,
-        models: provider.models.map((model) => ({
-          slug: model.slug,
-          name: model.name,
-          capabilities: { optionDescriptors: [] },
-        })),
-      },
-);
-
-/**
- * A settled codex snapshot that truly carries no reasoning option: the model
- * reports its other options (`serviceTier`, `cyberAccessProgram`) and none of
- * them is a thought-level control. A launch is refused before send, and the
- * refusal lists these real descriptors.
- */
-export const settledNoCarrierConfigModels = liveConfigModels.map((provider) =>
-  provider.instanceId !== "codex"
-    ? provider
-    : {
-        ...provider,
-        models: provider.models.map((model) => ({
-          ...model,
-          capabilities: {
-            optionDescriptors: (
-              model.capabilities?.optionDescriptors ?? []
-            ).filter((descriptor) => descriptor.id !== "reasoningEffort"),
-          },
-        })),
-      },
-);

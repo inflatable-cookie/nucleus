@@ -8,8 +8,7 @@ import { createRequire } from "node:module";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
 import { PluginRpcProvider } from "./support/board-shell";
-import { boardShellPlugin, mount, useNativeStubs } from "./support/render";
-
+import { boardShellPlugin, mount, required, useNativeStubs } from "./support/render";
 
 useNativeStubs();
 
@@ -20,20 +19,19 @@ const load = async () => {
   return settings;
 };
 const loadBundle = async () => {
-  const bytes = (
-    await build({
-      stdin: {
-        contents: `export * from "../client/settings-screen.tsx";`,
-        resolveDir: import.meta.dirname,
-      },
-      bundle: true,
-      plugins: [boardShellPlugin],
-      platform: "node",
-      format: "cjs",
-      packages: "external",
-      write: false,
-    })
-  ).outputFiles[0].text;
+  const built = await build({
+    stdin: {
+      contents: `export * from "../client/settings-screen.tsx";`,
+      resolveDir: import.meta.dirname,
+    },
+    bundle: true,
+    plugins: [boardShellPlugin],
+    platform: "node",
+    format: "cjs",
+    packages: "external",
+    write: false,
+  });
+  const bytes = required(built.outputFiles[0], "the built settings bundle").text;
   const compiled = { exports: {} as SettingsModule };
   new Function("require", "module", "exports", bytes)(
     createRequire(import.meta.url),
@@ -49,7 +47,7 @@ const c = new Proxy({}, { get: () => "#000" }) as never;
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 /** Real time for debounced autosaves: poll every 20 ms for up to 3 s. */
 async function waitFor(probe: () => boolean, label = "condition") {
-  for (const deadline = Date.now() + 3_000; Date.now() < deadline; ) {
+  for (const deadline = Date.now() + 3_000; Date.now() < deadline;) {
     if (probe()) return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -95,9 +93,7 @@ interface CapacityView {
     after: typeof CAPACITY_VALUES;
   }[];
 }
-const capacityAuthorityState = (
-  overrides: Record<string, unknown> = {},
-): CapacityView =>
+const capacityAuthorityState = (overrides: Record<string, unknown> = {}): CapacityView =>
   ({
     effective: { ...CAPACITY_VALUES, heavySlots: 5, totalSlots: 32 },
     revision: "limits-0",
@@ -138,10 +134,7 @@ const board = (overrides: Record<string, unknown> = {}) => ({
 });
 
 /** Remove a project row's override the way an operator does: its trash icon, then the confirmation (Tom, 2026-11-08). */
-function pressRemove(
-  ui: { press(label: string | RegExp): void },
-  name: string,
-) {
+function pressRemove(ui: { press(label: string | RegExp): void }, name: string) {
   ui.press(`Remove the ${name} override`);
   ui.press(`Remove ${name} dispatch limit override`);
 }
@@ -165,10 +158,11 @@ function setSettingsWidth(ui: ReturnType<typeof mount>, width: number) {
 }
 
 function selectSettingsTab(ui: ReturnType<typeof mount>, label: string) {
-  const tab = (ui.get("Settings sections")).children.find(
-    (node): node is Node =>
-      typeof node !== "string" && node.props.accessibilityLabel === label,
-  );
+  const tab = ui
+    .get("Settings sections")
+    .children.find(
+      (node): node is Node => typeof node !== "string" && node.props.accessibilityLabel === label,
+    );
   assert.ok(tab, `the ${label} tab`);
   tab.props.onPress();
 }
@@ -274,11 +268,7 @@ test("a live profile row is one line at narrow and wide sizes, with no By reques
       ],
       "usage, On/Off and Edit share one line with the name",
     );
-    assert.equal(
-      ui.query(`Remove ${longName}`),
-      undefined,
-      "Remove stays off the list row",
-    );
+    assert.equal(ui.query(`Remove ${longName}`), undefined, "Remove stays off the list row");
     assert.doesNotMatch(
       ui.text(),
       /Cost:|Usage policy:|· relative share|checked against the usage level|2 recent · 7 total|Profile notes|Changes save automatically/,
@@ -289,18 +279,11 @@ test("a live profile row is one line at narrow and wide sizes, with no By reques
 
 test("an empty or disconnected catalog marks nothing stale", async () => {
   await load();
-  const pool = [
-    entry("live"),
-    { ...entry("opencode-go", "opencode-go"), enabled: false },
-  ];
-  const empty = mount(
-    screenTree(board({ connected: true, profiles: [], pool })),
-  );
+  const pool = [entry("live"), { ...entry("opencode-go", "opencode-go"), enabled: false }];
+  const empty = mount(screenTree(board({ connected: true, profiles: [], pool })));
   selectSettingsTab(empty, "Profiles");
   await settle(() =>
-    empty
-      .text()
-      .includes("No profiles yet. Add one from what your hosts can run."),
+    empty.text().includes("No profiles yet. Add one from what your hosts can run."),
   );
   assert.equal(empty.text().includes("This profile is gone"), false);
   assert.equal(empty.query("Remove opencode-go"), undefined);
@@ -332,7 +315,7 @@ test("the bundled dark Settings screen adds a project override from the picker a
     key: "project-a",
     name: "Project-A",
     version: 1,
-    
+
     repositories: [{ origin: "owner/project-a", path: "/project-a" }],
     primary: { origin: "owner/project-a", path: "/project-a" },
   };
@@ -340,7 +323,7 @@ test("the bundled dark Settings screen adds a project override from the picker a
     key: "project-d",
     name: "Project-D",
     version: 1,
-    
+
     repositories: [{ origin: "owner/project-d", path: "/project-d" }],
     primary: { origin: "owner/project-d", path: "/project-d" },
   };
@@ -360,8 +343,7 @@ test("the bundled dark Settings screen adds a project override from the picker a
     if (method === "queue.project-dispatch-limit") {
       const change = input as { projectKey: string; limit: number | null };
       if (hold) await hold;
-      if (change.limit === null && failRemove)
-        throw new Error("override store unavailable");
+      if (change.limit === null && failRemove) throw new Error("override store unavailable");
       writes.push(change);
       const overrides = {
         ...(state.projectLimitOverrides as Record<string, number>),
@@ -425,11 +407,7 @@ test("the bundled dark Settings screen adds a project override from the picker a
       dark.surface0,
       "the rendered bundle uses the dark host theme",
     );
-    assert.equal(
-      ui.ofType("Modal").length,
-      0,
-      "the override picker opens no dialog",
-    );
+    assert.equal(ui.ofType("Modal").length, 0, "the override picker opens no dialog");
     assert.equal(
       ui.query("Add project limit override: Project-A"),
       undefined,
@@ -465,8 +443,8 @@ test("the bundled dark Settings screen adds a project override from the picker a
     releaseCreate();
     await waitFor(
       () =>
-        (state.projectLimitOverrides as Record<string, number>)["project-a"] ===
-          5 && Boolean(ui.query("Remove the Project-A override")),
+        (state.projectLimitOverrides as Record<string, number>)["project-a"] === 5 &&
+        Boolean(ui.query("Remove the Project-A override")),
       "the override to be created on pick",
     );
     // One line per override: no fixed-width field, no in-flight control (review #599; Tom, 2026-11-08).
@@ -483,9 +461,7 @@ test("the bundled dark Settings screen adds a project override from the picker a
     const slots = "Task slots for Project-A (0–64; 0 admits nothing)";
     ui.type(slots, "0");
     await waitFor(
-      () =>
-        (state.projectLimitOverrides as Record<string, number>)["project-a"] ===
-        0,
+      () => (state.projectLimitOverrides as Record<string, number>)["project-a"] === 0,
       "the edit to autosave",
     );
     assert.deepEqual(writes[1], { projectKey: "project-a", limit: 0 });
@@ -498,26 +474,17 @@ test("the bundled dark Settings screen adds a project override from the picker a
     ui.type(slots, "4");
     ui.get(slots).props.onBlur();
     // Saving… is quiet now (Tom, 2026-11-08): the held save shows only as the draft that waits for it.
-    await waitFor(
-      () => ui.get(slots).props.value === "4",
-      "the draft to be entered",
-    );
+    await waitFor(() => ui.get(slots).props.value === "4", "the draft to be entered");
     await new Promise((resolve) => setTimeout(resolve, 700));
     ui.type(slots, "");
     hold = null;
     release();
     await waitFor(
-      () =>
-        (state.projectLimitOverrides as Record<string, number>)["project-a"] ===
-        4,
+      () => (state.projectLimitOverrides as Record<string, number>)["project-a"] === 4,
       "the in-flight save to land",
     );
     await new Promise((resolve) => setTimeout(resolve, 100));
-    assert.equal(
-      ui.get(slots).props.value,
-      "",
-      "the cleared draft stays while typing",
-    );
+    assert.equal(ui.get(slots).props.value, "", "the cleared draft stays while typing");
     const settled = writes.length;
     ui.get(slots).props.onBlur();
     assert.equal(
@@ -540,25 +507,18 @@ test("the bundled dark Settings screen adds a project override from the picker a
       "the row to lock while Remove runs",
     );
     ui.type(slots, "4");
-    assert.equal(
-      ui.get(slots).props.value,
-      "6",
-      "typing during Remove is ignored",
-    );
+    assert.equal(ui.get(slots).props.value, "6", "typing during Remove is ignored");
     hold = null;
     releaseRemove();
     await waitFor(
       () =>
-        !Object.keys(
-          state.projectLimitOverrides,
-        ).includes("project-a") && !ui.query("Remove the Project-A override"),
+        !Object.keys(state.projectLimitOverrides).includes("project-a") &&
+        !ui.query("Remove the Project-A override"),
       "the locked removal",
     );
     await new Promise((resolve) => setTimeout(resolve, 800));
     assert.ok(
-      !Object.keys(
-        state.projectLimitOverrides,
-      ).includes("project-a"),
+      !Object.keys(state.projectLimitOverrides).includes("project-a"),
       "no edit typed during Remove recreates the override",
     );
     assert.deepEqual(
@@ -578,22 +538,18 @@ test("the bundled dark Settings screen adds a project override from the picker a
     pressRemove(ui, "Project-A");
     await waitFor(
       () =>
-        !Object.keys(
-          state.projectLimitOverrides,
-        ).includes("project-a") && !ui.query("Remove the Project-A override"),
+        !Object.keys(state.projectLimitOverrides).includes("project-a") &&
+        !ui.query("Remove the Project-A override"),
       "the removal",
     );
     await new Promise((resolve) => setTimeout(resolve, 800));
     assert.ok(
-      !Object.keys(
-        state.projectLimitOverrides,
-      ).includes("project-a"),
+      !Object.keys(state.projectLimitOverrides).includes("project-a"),
       "no pending edit recreates the override after Remove",
     );
     assert.deepEqual(writes.at(-1), { projectKey: "project-a", limit: null });
     assert.equal(
-      writes.filter((write) => (write as { limit: number | null }).limit === 7)
-        .length,
+      writes.filter((write) => (write as { limit: number | null }).limit === 7).length,
       0,
     );
 
@@ -607,13 +563,9 @@ test("the bundled dark Settings screen adds a project override from the picker a
         ),
       "the removal failure to show",
     );
+    assert.equal((state.projectLimitOverrides as Record<string, number>)["project-d"], 3);
     assert.equal(
-      (state.projectLimitOverrides as Record<string, number>)["project-d"],
-      3,
-    );
-    assert.equal(
-      ui.get("Task slots for Project-D (0–64; 0 admits nothing)").props
-        .editable,
+      ui.get("Task slots for Project-D (0–64; 0 admits nothing)").props.editable,
       true,
       "a failed Remove gives editing back",
     );
@@ -651,9 +603,8 @@ test("Settings has no Repositories section: per-repository overrides live in the
 });
 
 /** The task slots' save has settled: its status reads Saved. */
-const saved = (ui: {
-  query: (label: string) => { children: unknown[] } | undefined;
-}) => ui.query("Task slots save status")?.children.join("") === "Saved";
+const saved = (ui: { query: (label: string) => { children: unknown[] } | undefined }) =>
+  ui.query("Task slots save status")?.children.join("") === "Saved";
 
 async function mountRevisionedLimits() {
   const bundle = await loadBundle();
@@ -664,8 +615,7 @@ async function mountRevisionedLimits() {
   const invoke = async (method: string, input: unknown) => {
     if (method === "rust.profile-usage") return usageOf(board());
     if (method === "queue.ui-snapshot") return board();
-    if (method === "queue.capacity-state")
-      return { revision: revision(), effective, changes: [] };
+    if (method === "queue.capacity-state") return { revision: revision(), effective, changes: [] };
     if (method === "queue.capacity") {
       const patch = capacitySchema.parse(input);
       assert.ok("revision" in patch);
@@ -709,9 +659,7 @@ async function mountRevisionedLimits() {
   );
   await settle(() => ui.text().includes("Profiles"));
   ui.press("Dispatch limits");
-  await settle(
-    () => ui.query("Heavy dispatch limit (slots, 0–96)") !== undefined,
-  );
+  await settle(() => ui.query("Heavy dispatch limit (slots, 0–96)") !== undefined);
   return {
     ui,
     writes,
@@ -765,17 +713,11 @@ test("bundled Limits steppers enforce the Rust slot bounds for typing and button
     ui.get(project).props.onBlur();
     await waitFor(() => writes.length === 2 && saved(ui));
     assert.deepEqual(writes[1], { revision: "limits-1", projectLimit: 32 });
-    assert.equal(
-      ui.get(`Increase ${project}`).props.accessibilityState.disabled,
-      true,
-    );
+    assert.equal(ui.get(`Increase ${project}`).props.accessibilityState.disabled, true);
     ui.type(project, "1");
     await waitFor(() => writes.length === 3 && saved(ui));
     assert.deepEqual(writes[2], { revision: "limits-2", projectLimit: 1 });
-    assert.equal(
-      ui.get(`Decrease ${project}`).props.accessibilityState.disabled,
-      true,
-    );
+    assert.equal(ui.get(`Decrease ${project}`).props.accessibilityState.disabled, true);
   } finally {
     close();
   }
@@ -797,11 +739,7 @@ test("Spec 052: the usage slider lives under Dispatch limits, and saves a level 
   );
   selectSettingsTab(ui, "Profiles");
   await settle(() => ui.text().includes("Live model"));
-  assert.equal(
-    ui.query("Usage level"),
-    undefined,
-    "Profiles no longer carries the slider",
-  );
+  assert.equal(ui.query("Usage level"), undefined, "Profiles no longer carries the slider");
   ui.press("Dispatch limits");
   await settle(() => ui.text().includes("Usage level"));
   // Normal in force shows only when it differs from the level set, and the end time shows only above Normal.
@@ -816,23 +754,13 @@ test("Spec 052: the usage slider lives under Dispatch limits, and saves a level 
     const header = ui
       .ofType("Text")
       .find(
-        (node) =>
-          node.props.accessibilityRole === "header" &&
-          node.children.join("") === title,
+        (node) => node.props.accessibilityRole === "header" && node.children.join("") === title,
       );
     assert.ok(header, `${title} section header`);
     // A long note or "Not saved" reason wraps below; it never squeezes the title (review #599).
     // A long title wraps inside its group rather than overflowing the section on a narrow layout (857 review evidence).
-    assert.equal(
-      header.props.style.flexShrink,
-      1,
-      `${title} wraps instead of overflowing`,
-    );
-    assert.equal(
-      header.props.numberOfLines,
-      undefined,
-      `${title} is never truncated`,
-    );
+    assert.equal(header.props.style.flexShrink, 1, `${title} wraps instead of overflowing`);
+    assert.equal(header.props.numberOfLines, undefined, `${title} is never truncated`);
     assert.ok(header.props.style.minWidth >= 120);
     const views = ui.ofType("View");
     const titleGroup = views.find((node) => node.children.includes(header));
@@ -874,10 +802,7 @@ test("Spec 052: the usage slider lives under Dispatch limits, and saves a level 
   const until = new Date(saved.until);
   assert.equal(until.getMinutes(), 30);
   const days = (until.getTime() - Date.now()) / 86_400_000;
-  assert.ok(
-    days > 2.9 && days < 3.1,
-    `about three days ahead, got ${days.toFixed(2)}`,
-  );
+  assert.ok(days > 2.9 && days < 3.1, `about three days ahead, got ${days.toFixed(2)}`);
   unmount(ui);
 });
 
@@ -926,11 +851,7 @@ test("Dispatch limits keeps explanations behind (?): hidden until hovered or pre
       help.props.accessibilityHint.length > 20,
       `${title} has its explanation as the (?) hint`,
     );
-    assert.equal(
-      ui.query(`${title} help text`),
-      undefined,
-      `${title} help is closed by default`,
-    );
+    assert.equal(ui.query(`${title} help text`), undefined, `${title} help is closed by default`);
   }
   // Pressing pins it open; pressing again closes it. Hover opens it too.
   ui.press("Task slots help");
@@ -997,9 +918,7 @@ test("Spec 052: a usage expiry projected while the end-time picker is open keeps
     expired: false,
   };
   const ui = mount(screenTree(state));
-  await settle(
-    () => Boolean(ui.query("Usage High")) && ui.text().includes("until"),
-  );
+  await settle(() => Boolean(ui.query("Usage High")) && ui.text().includes("until"));
   ui.press("Usage High");
   ui.press(/^Return to Normal: until /);
   await settle(() => ui.text().includes("In 1 week"));
@@ -1035,12 +954,11 @@ test("settings tabs show the short labels and keep full accessible names", async
   for (const [full, short] of [
     ["Profiles", "Profiles"],
     ["Dispatch limits", "Limits"],
-  ]) {
+  ] as const) {
     const tab = ui.get(full);
     assert.ok(
       sections.children.some(
-        (node) =>
-          typeof node !== "string" && node.props.accessibilityLabel === full,
+        (node) => typeof node !== "string" && node.props.accessibilityLabel === full,
       ),
       `${full} is a tab`,
     );
@@ -1129,9 +1047,7 @@ test("Spec 052: a profile row shows a status only for a problem; a frontier prof
   const status = (ui: ReturnType<typeof mount>, name: string) =>
     ui
       .ofType("Pressable")
-      .find((node) =>
-        String(node.props.accessibilityLabel ?? "").startsWith(`${name}: `),
-      )
+      .find((node) => String(node.props.accessibilityLabel ?? "").startsWith(`${name}: `))
       ?.props.accessibilityLabel?.toString()
       .slice(name.length + 2) ?? "";
   for (const compact of [false, true]) {
@@ -1158,20 +1074,13 @@ test("Spec 052: a profile row shows a status only for a problem; a frontier prof
     try {
       selectSettingsTab(ui, "Profiles");
       await settle(() => ui.text().includes("Frontier Opus"));
-      assert.equal(
-        ui.get("Nucleus settings").props.style.backgroundColor,
-        dark.surface0,
-      );
+      assert.equal(ui.get("Nucleus settings").props.style.backgroundColor, dark.surface0);
       assert.equal(
         status(ui, "Frontier Opus with a long profile name"),
         "",
         "a frontier profile has no status",
       );
-      assert.equal(
-        status(ui, "Cheap"),
-        "",
-        "needing a request is not a row status",
-      );
+      assert.equal(status(ui, "Cheap"), "", "needing a request is not a row status");
       assert.equal(status(ui, "Off"), "", "an off profile has no status");
       assert.equal(status(ui, "Gone"), "Unavailable");
       assert.doesNotMatch(
@@ -1188,20 +1097,13 @@ test("Spec 052: a profile row shows a status only for a problem; a frontier prof
         exact: true,
       });
       // A refetch is async: wait on the clock, not on a fixed count of immediate ticks, so the probe cannot race it.
-      await waitFor(
-        () => status(ui, "Gone") === "Unavailable",
-        "the refetch to settle",
-      );
+      await waitFor(() => status(ui, "Gone") === "Unavailable", "the refetch to settle");
       assert.equal(
         status(ui, "Frontier Opus with a long profile name"),
         "",
         "still no status at Normal",
       );
-      assert.equal(
-        status(ui, "Gone"),
-        "Unavailable",
-        "unavailable still shows at Normal",
-      );
+      assert.equal(status(ui, "Gone"), "Unavailable", "unavailable still shows at Normal");
       ui.press("Edit Frontier Opus with a long profile name");
       await settle(() => Boolean(ui.query("Capability help")));
       assert.equal(
@@ -1221,19 +1123,14 @@ test("Spec 052: a profile row shows a status only for a problem; a frontier prof
         ui.text(),
         /Each cost step down|Cost help|Each run needs the task's complexity|Weight 2 receives|By request/,
       );
-      assert.equal(
-        ui.query("Save Frontier Opus with a long profile name"),
-        undefined,
-      );
+      assert.equal(ui.query("Save Frontier Opus with a long profile name"), undefined);
       assert.equal(ui.query("Cancel"), undefined);
       assert.ok(
         ui.get("Remove Frontier Opus with a long profile name"),
         "Remove is an icon action in the editor header",
       );
       assert.deepEqual(
-        writes.filter(
-          (method) => method === "queue.profile" || method === "queue.pool",
-        ),
+        writes.filter((method) => method === "queue.profile" || method === "queue.pool"),
         [],
         "reading the policy writes nothing",
       );
@@ -1343,12 +1240,12 @@ test("a problem shows an unboxed warning glyph; needing a request shows no glyph
           method === "rust.profile-usage"
             ? usageOf(state)
             : method === "queue.ui-snapshot"
-            ? state
-            : method === "backup.list"
-              ? { snapshots: [], localError: null }
-              : method === "queue.capacity-state"
-                ? capacityAuthorityState()
-                : {}) as never,
+              ? state
+              : method === "backup.list"
+                ? { snapshots: [], localError: null }
+                : method === "queue.capacity-state"
+                  ? capacityAuthorityState()
+                  : {}) as never,
         children: h(settings.QueueSettingsScreen as never, {
           theme: { colors: dark },
           host: { id: "host", label: "Host" },
@@ -1362,8 +1259,7 @@ test("a problem shows an unboxed warning glyph; needing a request shows no glyph
     await settle(() => ui.text().includes("Paused oracle"));
     const node = ui.get("GLM 5.3 Flash: Subscription paused");
     const icon = node.children.find(
-      (child): child is Node =>
-        typeof child !== "string" && child.props.name !== undefined,
+      (child): child is Node => typeof child !== "string" && child.props.name !== undefined,
     )!;
     assert.deepEqual(
       [icon.props.name, icon.props.color],
@@ -1378,15 +1274,11 @@ test("a problem shows an unboxed warning glyph; needing a request shows no glyph
       "a frontier profile shows no status",
     );
     assert.equal(ui.query("Opus Oracle: Subscription paused"), undefined);
-    const name = ui
-      .ofType("Text")
-      .find((item) => item.children.join("") === "Paused oracle")!;
+    const name = ui.ofType("Text").find((item) => item.children.join("") === "Paused oracle")!;
     const rowLabels = ui
       .ofType("View")
       .find((view) => view.children.includes(name))!
-      .children.filter(
-        (child): child is Node => typeof child !== "string" && child !== name,
-      )
+      .children.filter((child): child is Node => typeof child !== "string" && child !== name)
       .map((child) => child.props.accessibilityLabel);
     assert.deepEqual(
       rowLabels,
@@ -1400,11 +1292,7 @@ test("a problem shows an unboxed warning glyph; needing a request shows no glyph
     );
     node.props.onHoverIn();
     await settle(() => ui.text().includes("Subscription paused"));
-    assert.match(
-      ui.text(),
-      /Subscription paused/,
-      "the tooltip names the status",
-    );
+    assert.match(ui.text(), /Subscription paused/, "the tooltip names the status");
   } finally {
     unmount(ui);
   }
@@ -1427,17 +1315,10 @@ test("the opened editor autosaves pool fields and keeps Remove at the bottom wit
     await settle(() => ui.text().includes("Live model"));
     assert.equal(ui.query("Remove Live model"), undefined);
     ui.press("Edit Live model");
-    await settle(
-      () =>
-        Boolean(ui.query("Weight help")) &&
-        Boolean(ui.query("Remove Live model")),
-    );
+    await settle(() => Boolean(ui.query("Weight help")) && Boolean(ui.query("Remove Live model")));
     assert.equal(ui.query("Save Live model"), undefined);
     assert.equal(ui.query("Cancel"), undefined);
-    assert.doesNotMatch(
-      ui.text(),
-      /Changes save automatically|Profile notes|Usage policy:/,
-    );
+    assert.doesNotMatch(ui.text(), /Changes save automatically|Profile notes|Usage policy:/);
     ui.press("Weight: more assignments");
     await waitFor(
       () =>
@@ -1449,18 +1330,16 @@ test("the opened editor autosaves pool fields and keeps Remove at the bottom wit
     );
     const weightWrite = saved.find(
       (value) =>
-        value &&
-        typeof value === "object" &&
-        (value as { weight?: string }).weight === "more",
+        value && typeof value === "object" && (value as { weight?: string }).weight === "more",
     ) as { profileId: string; weight: string };
     assert.equal(weightWrite.profileId, "live");
     assert.equal("cost" in weightWrite, false, "a profile write carries no Cost");
+    assert.equal(ui.query("Advanced"), undefined, "subscription and weight are directly visible");
     assert.equal(
-      ui.query("Advanced"),
+      ui.query("Increase weight for Live model"),
       undefined,
-      "subscription and weight are directly visible",
+      "the numeric stepper is gone",
     );
-    assert.equal(ui.query("Increase weight for Live model"), undefined, "the numeric stepper is gone");
     assert.doesNotMatch(ui.text(), /Weight 2|Weight 1/);
     assert.match(
       ui.get("Weight help").props.accessibilityHint,
@@ -1522,14 +1401,8 @@ async function openEditor(name = "Live model") {
   await settle(() => Boolean(ui.query("Weight help")));
   return { ui, saved };
 }
-const layoutEditor = (
-  ui: ReturnType<typeof mount>,
-  width: number,
-  name = "Live model",
-) =>
-  ui
-    .get(`${name} editor`)
-    .props.onLayout({ nativeEvent: { layout: { width } } });
+const layoutEditor = (ui: ReturnType<typeof mount>, width: number, name = "Live model") =>
+  ui.get(`${name} editor`).props.onLayout({ nativeEvent: { layout: { width } } });
 
 test("the editor pairs Provider | Model and Weight | Capability from its own width, stacking only on a phone", async () => {
   const { ui } = await openEditor();
@@ -1538,28 +1411,16 @@ test("the editor pairs Provider | Model and Weight | Capability from its own wid
       [/^Provider, /, /^Model, /],
       ["Weight value", "Capability value"],
     ] as const;
-    const minWidths = () =>
-      pairs.flat().map((label) => columnOf(ui, label).props.style.minWidth);
+    const minWidths = () => pairs.flat().map((label) => columnOf(ui, label).props.style.minWidth);
     // Paseo's settings column measures about 640: the screen is compact, the editor still pairs.
     setSettingsWidth(ui, 640);
-    assert.ok(
-      ui.query("Settings sections"),
-      "the tab row shows at the Paseo settings width",
-    );
+    assert.ok(ui.query("Settings sections"), "the tab row shows at the Paseo settings width");
     for (const width of [0, 610, 1280]) {
       layoutEditor(ui, width);
-      assert.deepEqual(
-        minWidths(),
-        [0, 0, 0, 0],
-        `paired at an editor width of ${width}`,
-      );
+      assert.deepEqual(minWidths(), [0, 0, 0, 0], `paired at an editor width of ${width}`);
     }
     layoutEditor(ui, 358);
-    assert.deepEqual(
-      minWidths(),
-      Array(4).fill("100%"),
-      "stacked at a phone width",
-    );
+    assert.deepEqual(minWidths(), Array(4).fill("100%"), "stacked at a phone width");
   } finally {
     unmount(ui);
   }
@@ -1568,8 +1429,7 @@ test("the editor pairs Provider | Model and Weight | Capability from its own wid
 /** The direct View children of a row, each a column. */
 const columns = (node: Node) =>
   node.children.filter(
-    (child): child is Node =>
-      typeof child !== "string" && child.type === "View",
+    (child): child is Node => typeof child !== "string" && child.type === "View",
   );
 
 test("Name shares the first row with Duplicate and Remove, with no caption above it", async () => {
@@ -1578,11 +1438,7 @@ test("Name shares the first row with Duplicate and Remove, with no caption above
     for (const width of [688, 390]) {
       layoutEditor(ui, width);
       const nameRow = ui.get("Profile name row");
-      assert.equal(
-        nameRow.props.style.flexWrap,
-        "nowrap",
-        `one row at ${width}`,
-      );
+      assert.equal(nameRow.props.style.flexWrap, "nowrap", `one row at ${width}`);
       assert.ok(
         contains(nameRow, "Name") &&
           contains(nameRow, "Duplicate Live model") &&
@@ -1590,22 +1446,14 @@ test("Name shares the first row with Duplicate and Remove, with no caption above
         `Name, Duplicate and Remove share the row at ${width}`,
       );
       const name = ui.get("Name");
-      assert.equal(
-        name.props.placeholder,
-        "Name",
-        "the placeholder carries the name",
-      );
+      assert.equal(name.props.placeholder, "Name", "the placeholder carries the name");
       assert.equal(
         ui.ofType("Text").some((node) => node.children.join("") === "Name"),
         false,
         "no separate Name caption",
       );
       const editor = ui.get("Live model editor");
-      assert.equal(
-        columns(editor)[0],
-        nameRow,
-        "the Name row is the editor's first row",
-      );
+      assert.equal(columns(editor)[0], nameRow, "the Name row is the editor's first row");
     }
   } finally {
     unmount(ui);
@@ -1633,7 +1481,10 @@ test("Subscription takes its own row, Weight shares the Capability row, and the 
       "Weight is the shared slider with its ?",
     );
     assert.deepEqual(
-      [columnOf(ui, "Weight value").props.style.minWidth, columnOf(ui, "Capability value").props.style.minWidth],
+      [
+        columnOf(ui, "Weight value").props.style.minWidth,
+        columnOf(ui, "Capability value").props.style.minWidth,
+      ],
       [0, 0],
       "Weight and Capability pair on one row in the former Cost position",
     );
@@ -1650,10 +1501,7 @@ test("Subscription takes its own row, Weight shares the Capability row, and the 
     );
     assert.equal(
       saved.some(
-        (value) =>
-          value &&
-          typeof value === "object" &&
-          ("byRequest" in (value) || "cost" in (value)),
+        (value) => value && typeof value === "object" && ("byRequest" in value || "cost" in value),
       ),
       false,
       "no write carries a retired field",
@@ -1673,24 +1521,18 @@ test("Weight and Capability are sliders with the chosen value beside the label, 
     assert.equal(weight.props.accessibilityValue.max, 4, "five stops");
     assert.equal(ui.query(/^Cost/), undefined, "Cost is retired");
     assert.deepEqual(
-      ["fewest", "fewer", "default", "more", "most"].map((stop) =>
-        ui.get(new RegExp(`^Weight: ${stop === "default" ? "default" : `${stop} assignments`}$`)).props.accessibilityState.selected,
+      ["fewest", "fewer", "default", "more", "most"].map(
+        (stop) =>
+          ui.get(new RegExp(`^Weight: ${stop === "default" ? "default" : `${stop} assignments`}$`))
+            .props.accessibilityState.selected,
       ),
       [false, false, false, true, false],
       "each stop has a plain-words accessible name",
     );
+    assert.equal(capability.props.accessibilityLabel, "Capability slider, not set");
+    assert.equal(capability.props.accessibilityValue.now, undefined, "unset marks no stop");
     assert.equal(
-      capability.props.accessibilityLabel,
-      "Capability slider, not set",
-    );
-    assert.equal(
-      capability.props.accessibilityValue.now,
-      undefined,
-      "unset marks no stop",
-    );
-    assert.equal(
-      ui.query("Weight help") !== undefined &&
-        ui.query("Capability help") !== undefined,
+      ui.query("Weight help") !== undefined && ui.query("Capability help") !== undefined,
       true,
       "a ? beside each name",
     );
@@ -1700,7 +1542,11 @@ test("Weight and Capability are sliders with the chosen value beside the label, 
       "the chosen weight sits at the right of its label row",
     );
     assert.equal(ui.get("Capability value").children.join(""), "Unset");
-    assert.doesNotMatch(ui.text(), /\b(80|90|100|110|120)%|\bx\d/, "no numbers in the primary control");
+    assert.doesNotMatch(
+      ui.text(),
+      /\b(80|90|100|110|120)%|\bx\d/,
+      "no numbers in the primary control",
+    );
     assert.ok(
       ui.ofType("Text").some((node) => node.children.join("") === "Default"),
       "the centre stop's Default label is visible",
@@ -1719,11 +1565,7 @@ test("Weight and Capability are sliders with the chosen value beside the label, 
       nativeEvent: { actionName: "increment" },
     });
     await waitFor(
-      () =>
-        saved.some(
-          (value) =>
-            (value as { capability?: string })?.capability === "worker",
-        ),
+      () => saved.some((value) => (value as { capability?: string })?.capability === "worker"),
       "an adjust from unset to start at Worker, as unset counts",
     );
     // Tom, 2026-11-19: four capability brackets, Mechanical to Frontier.
@@ -1734,24 +1576,14 @@ test("Weight and Capability are sliders with the chosen value beside the label, 
       [true, true, true, true],
     );
     for (const retired of ["low", "medium", "high", "very high", "very low"])
-      assert.equal(
-        ui.query(`Capability ${retired}`),
-        undefined,
-        `no ${retired} stop`,
-      );
+      assert.equal(ui.query(`Capability ${retired}`), undefined, `no ${retired} stop`);
     assert.equal(capability.props.accessibilityValue.max, 3, "four stops");
     ui.press("Capability Frontier");
     await waitFor(
-      () =>
-        saved.some(
-          (value) =>
-            (value as { capability?: string })?.capability === "frontier",
-        ),
+      () => saved.some((value) => (value as { capability?: string })?.capability === "frontier"),
       "the frontier stop to autosave",
     );
-    await settle(
-      () => ui.get("Capability value").children.join("") === "Frontier",
-    );
+    await settle(() => ui.get("Capability value").children.join("") === "Frontier");
     assert.equal(
       ui.get("Capability value").children.join(""),
       "Frontier",
@@ -1763,10 +1595,7 @@ test("Weight and Capability are sliders with the chosen value beside the label, 
     );
     ui.press("Weight: fewest assignments");
     await waitFor(
-      () =>
-        saved.some(
-          (value) => (value as { weight?: string })?.weight === "fewest",
-        ),
+      () => saved.some((value) => (value as { weight?: string })?.weight === "fewest"),
       "a stop press to autosave",
     );
   } finally {
@@ -1797,28 +1626,23 @@ test("a stop slider is one continuous track with stops and labels placed at thei
   const { ui } = await openEditor();
   try {
     const slider = ui.get(/^Weight slider, /);
-    const nodes = slider.children.filter(
-      (child): child is Node => typeof child !== "string",
-    );
+    const nodes = slider.children.filter((child): child is Node => typeof child !== "string");
     const tracks = nodes.filter((node) => node.type === "View");
-    assert.equal(
-      tracks.length,
-      2,
-      "one base track and one fill, nothing between the stops",
-    );
+    assert.equal(tracks.length, 2, "one base track and one fill, nothing between the stops");
     assert.deepEqual(
-      [tracks[0].props.style.left, tracks[0].props.style.right],
+      [
+        required(tracks[0], "the base track").props.style.left,
+        required(tracks[0], "the base track").props.style.right,
+      ],
       [0, 0],
       "the base track spans first to last stop",
     );
     assert.equal(
-      tracks[1].props.style.width,
+      required(tracks[1], "the fill track").props.style.width,
       "75%",
       "the fill reaches the chosen stop (High, 3 of 4)",
     );
-    const stops = nodes.filter(
-      (node) => node.props.accessibilityRole === "button",
-    );
+    const stops = nodes.filter((node) => node.props.accessibilityRole === "button");
     assert.deepEqual(
       stops.map((stop) => stop.props.style.left),
       ["0%", "25%", "50%", "75%", "100%"],
@@ -1830,14 +1654,9 @@ test("a stop slider is one continuous track with stops and labels placed at thei
         "targets overlay the track instead of splitting it",
       );
       assert.equal(stop.props.style.width, 44);
-      assert.equal(
-        stop.props.style.marginLeft,
-        -22,
-        "each target is centred on its stop",
-      );
+      assert.equal(stop.props.style.marginLeft, -22, "each target is centred on its stop");
     }
-    const ring = (label: string) =>
-      (ui.get(label).children[0] as Node).props.style;
+    const ring = (label: string) => (ui.get(label).children[0] as Node).props.style;
     assert.equal(
       ring("Weight: most assignments").borderWidth,
       1,
@@ -1863,29 +1682,16 @@ test("every Settings section aligns with the tab row: no inner side padding at a
   try {
     for (const width of [390, 640, 1280]) {
       setSettingsWidth(ui, width);
-      for (const section of [
-        "Dispatch limits",
-        "Profiles",
-        "Projects",
-        "Hosts",
-        "Storage",
-      ]) {
+      for (const section of ["Dispatch limits", "Profiles", "Projects", "Hosts", "Storage"]) {
         selectSettingsTab(ui, section);
         await tick();
         let checked = 0;
-        for (const node of [
-          ...ui.ofType("ScrollView"),
-          ...ui.ofType("View"),
-        ] as Node[]) {
+        for (const node of [...ui.ofType("ScrollView"), ...ui.ofType("View")] as Node[]) {
           const style = node.props.style ?? {};
           if (node.props.accessibilityLabel === "Settings sections") continue;
           if (style.flex === 1 && style.minHeight === 0) {
             checked++;
-            assert.equal(
-              style.marginHorizontal ?? 0,
-              0,
-              `${section} at ${width}: no side margin`,
-            );
+            assert.equal(style.marginHorizontal ?? 0, 0, `${section} at ${width}: no side margin`);
             assert.equal(
               style.paddingHorizontal ?? 0,
               0,
@@ -1893,18 +1699,9 @@ test("every Settings section aligns with the tab row: no inner side padding at a
             );
           }
         }
-        assert.ok(
-          checked > 0,
-          `${section} at ${width}: its content column was checked`,
-        );
-        assert.equal(
-          ui.get("Nucleus settings").props.style.paddingHorizontal ?? 0,
-          0,
-        );
-        assert.equal(
-          ui.query("Store backups")?.props.style.paddingHorizontal ?? 0,
-          0,
-        );
+        assert.ok(checked > 0, `${section} at ${width}: its content column was checked`);
+        assert.equal(ui.get("Nucleus settings").props.style.paddingHorizontal ?? 0, 0);
+        assert.equal(ui.query("Store backups")?.props.style.paddingHorizontal ?? 0, 0);
       }
     }
   } finally {

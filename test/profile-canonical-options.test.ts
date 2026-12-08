@@ -39,35 +39,23 @@ const withSpeed = (profile: NucleusProfile, speed: string): NucleusProfile => ({
 });
 
 test("a speed T3 can't express excludes the profile from T3 selection with a per-host note, never a send refusal", () => {
-  const catalog = t3HostCatalog(
-    liveConfigModels.map((p) => configProvider.parse(p)),
-  );
+  const catalog = t3HostCatalog(liveConfigModels.map((p) => configProvider.parse(p)));
   const profile = withSpeed(astra, "ultrafast");
-  const answer = profileCompatibility(
-    onT3Terra(profile),
-    catalog,
-    t3codeVocabulary,
-  );
+  const answer = profileCompatibility(onT3Terra(profile), catalog, t3codeVocabulary);
   assert.equal(answer.status, "unavailable");
   assert.equal(answer.reason, "T3Code can't express speed Ultrafast for codex");
   const [t3] = routingProfiles([onT3Terra(profile)], catalog, t3codeVocabulary);
+  assert.ok(t3);
   assert.equal(t3.available, false, "selection excludes it on T3");
   assert.equal(t3.problem, "T3Code can't express speed Ultrafast for codex");
-
 });
 
 test("the editor shows one Speed control from the T3 catalog and choosing it clears host spellings", () => {
-  const catalog = t3HostCatalog(
-    liveConfigModels.map((p) => configProvider.parse(p)),
-  );
-  const merged = mergeCanonicalCatalogs([
-    canonicalCatalog(t3codeVocabulary, catalog),
-  ]);
+  const catalog = t3HostCatalog(liveConfigModels.map((p) => configProvider.parse(p)));
+  const merged = mergeCanonicalCatalogs([canonicalCatalog(t3codeVocabulary, catalog)]);
   const codex = merged.providers.find((provider) => provider.key === "codex")!;
   // The canonical speed option is exposed once despite T3's native spelling.
-  const terraModel = codex.models.find(
-    (model) => model.id === "gpt-6.1-terra",
-  )!;
+  const terraModel = codex.models.find((model) => model.id === "gpt-6.1-terra")!;
   assert.deepEqual(
     terraModel.features.map((feature) => [feature.id, feature.label]),
     [
@@ -76,19 +64,16 @@ test("the editor shows one Speed control from the T3 catalog and choosing it cle
     ],
     "no host-specific speed or cyber-access option names",
   );
-  const lunaModel = codex.models.find(
-    (model) => model.id === "gpt-6-luna",
-  )!;
+  const lunaModel = codex.models.find((model) => model.id === "gpt-6-luna")!;
   assert.deepEqual(
     lunaModel.features.map((feature) => feature.id),
     ["speed", "cyber-access"],
   );
   const speed = lunaModel.features[0];
+  assert.ok(speed);
   assert.equal(speed.type, "select");
   assert.deepEqual(
-    speed.type === "select"
-      ? speed.options.map((option) => [option.id, option.label])
-      : [],
+    speed.type === "select" ? speed.options.map((option) => [option.id, option.label]) : [],
     [
       ["default", "Normal"],
       ["priority", "Fast"],
@@ -98,17 +83,10 @@ test("the editor shows one Speed control from the T3 catalog and choosing it cle
     .find((provider) => provider.key === "claude")!
     .models.find((model) => model.id === "claude-opus-5-5")!;
   assert.ok(opus.features.some((feature) => feature.id === "speed"));
-  assert.ok(
-    !opus.features.some((feature) =>
-      ["fast_mode", "fastMode"].includes(feature.id),
-    ),
-  );
+  assert.ok(!opus.features.some((feature) => ["fast_mode", "fastMode"].includes(feature.id)));
 
   // The editor judges the canonical profile against the canonical catalog.
-  assert.equal(
-    profileAvailability(withSpeed(astra, "priority"), merged).available,
-    true,
-  );
+  assert.equal(profileAvailability(withSpeed(astra, "priority"), merged).available, true);
   assert.deepEqual(
     withCanonicalOption(
       "codex",
@@ -119,12 +97,7 @@ test("the editor shows one Speed control from the T3 catalog and choosing it cle
     { plan_mode: false, speed: "priority" },
   );
   assert.deepEqual(
-    withCanonicalOption(
-      "codex",
-      { plan_mode: false, speed: "priority" },
-      "plan-mode",
-      true,
-    ),
+    withCanonicalOption("codex", { plan_mode: false, speed: "priority" }, "plan-mode", true),
     { speed: "priority", "plan-mode": true },
   );
 });

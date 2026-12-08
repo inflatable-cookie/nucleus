@@ -4,10 +4,7 @@ import { briefDigestSchema, laneDocumentRefSchema } from "./briefs";
 import { hostSelectionSchema } from "../host-selection";
 import { taskPhaseSchema } from "../schema/task-primitives";
 import { pausedStopSchema, siblingPinSchema } from "./workspace";
-import {
-  completionSchema,
-  mechanicalReviewProofSchema,
-} from "./review";
+import { completionSchema, mechanicalReviewProofSchema } from "./review";
 import { profileSchema } from "./settings";
 
 /** Durable bounded retry state for provider errors that can recover in the same thread. */
@@ -25,9 +22,7 @@ export const transientProviderRetrySchema = z
   })
   .strict();
 
-export type TransientProviderRetry = z.infer<
-  typeof transientProviderRetrySchema
->;
+export type TransientProviderRetry = z.infer<typeof transientProviderRetrySchema>;
 
 /**
  * History only: no run gets a new view. Stored rows still parse, and a done task's
@@ -51,9 +46,7 @@ export const reviewSourceViewSchema = z
      * views bind to the immutable accepted intake record instead. Old rows default
      * to the receipt kind, and `intakeOperationId` stays null for them.
      */
-    provenance: z
-      .enum(["external_owner_receipt", "review_entry_intake"])
-      .optional(),
+    provenance: z.enum(["external_owner_receipt", "review_entry_intake"]).optional(),
     intakeOperationId: z
       .string()
       .regex(/^[a-f0-9]{64}$/)
@@ -145,21 +138,12 @@ export const runSchema = z.object({
   // `verification` is retired (nucleus#765): stored rows parse, and nothing launches one.
   id: z.string(),
   taskId: z.string(),
-  role: z.enum([
-    "reviewer",
-    "revision",
-    "verification",
-    "closeout",
-    "recovery",
-    "executor",
-  ]),
+  role: z.enum(["reviewer", "revision", "verification", "closeout", "recovery", "executor"]),
   /** Task 405: the immutable subject bound to this proof-only run. */
   proofExecution: z
     .object({
       selector: z.string().trim().min(1).max(2000),
-      inputs: z
-        .array(z.string().regex(/^(?:sha256:)?[a-f0-9]{64}$/))
-        .default([]),
+      inputs: z.array(z.string().regex(/^(?:sha256:)?[a-f0-9]{64}$/)).default([]),
       prNumber: z.number().int().positive().nullable().default(null),
       tree: z.string().regex(/^[a-f0-9]{40}$/),
       operationId: z.string().min(1).max(160).nullable().default(null),
@@ -268,14 +252,7 @@ export const runSchema = z.object({
   /** Queue #650: this run's active turn was stopped while Queue was paused (unresolved until it resumes). */
   pausedStop: pausedStopSchema.optional(),
   profile: profileSchema.nullable(),
-  status: z.enum([
-    "intent",
-    "running",
-    "stopped",
-    "finished",
-    "superseded",
-    "uncertain",
-  ]),
+  status: z.enum(["intent", "running", "stopped", "finished", "superseded", "uncertain"]),
   createdAt: z.string(),
   lastObservedAt: z.string().nullable(),
   lastActivityAt: z.string().nullable().optional(),

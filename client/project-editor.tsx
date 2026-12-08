@@ -2,21 +2,9 @@ import { projectNameProblem } from "../shared/project-scope";
 import { errorText } from "./error-text";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
-import {
-  Button,
-  DropdownSelect,
-  Field,
-  FieldCaption,
-  muted,
-  row,
-  type Colors,
-} from "./controls";
+import { Button, DropdownSelect, Field, FieldCaption, muted, row, type Colors } from "./controls";
 import { roles, space, type } from "./design";
-import {
-  identityOf,
-  withoutHostPaths,
-  type ProjectRepository,
-} from "./project-helpers";
+import { identityOf, withoutHostPaths, type ProjectRepository } from "./project-helpers";
 import {
   type Project,
   type ProjectSettings,
@@ -73,20 +61,13 @@ export function ProjectEditor({
   refetch: () => unknown;
   actions: ProjectEditActions;
   onBack: () => void;
-  /** Opens another project: where Move into lands. */ onOpenProject?: (
-    key: string,
-  ) => void;
+  /** Opens another project: where Move into lands. */ onOpenProject?: (key: string) => void;
 }) {
   const r = roles(c);
-  const saved = data?.projects.find(
-    (candidate) => candidate.project.key === projectKey,
-  );
+  const saved = data?.projects.find((candidate) => candidate.project.key === projectKey);
   // Live planner and agent state comes from the focused read; the saved row
   // keeps the project, its version and every count, so a live read never changes what is saved.
-  const focused =
-    actions.focus?.row?.project.key === projectKey
-      ? actions.focus.row
-      : undefined;
+  const focused = actions.focus?.row?.project.key === projectKey ? actions.focus.row : undefined;
   const entry =
     saved && focused
       ? {
@@ -112,12 +93,7 @@ export function ProjectEditor({
         {data ? (
           <Text style={muted(c)}>This project no longer exists.</Text>
         ) : error ? (
-          <LoadFailure
-            c={c}
-            name="the project"
-            error={error}
-            refetch={refetch}
-          />
+          <LoadFailure c={c} name="the project" error={error} refetch={refetch} />
         ) : (
           <Text style={muted(c)}>Loading…</Text>
         )}
@@ -167,13 +143,7 @@ function LoadFailure({
       <Text style={{ ...muted(c), fontSize: type.metadata.fontSize }}>
         {withoutHostPaths(errorText(error))}
       </Text>
-      <Button
-        small
-        c={c}
-        text="Retry"
-        label={`Retry ${name}`}
-        onPress={() => void refetch()}
-      />
+      <Button small c={c} text="Retry" label={`Retry ${name}`} onPress={() => void refetch()} />
     </View>
   );
 }
@@ -208,21 +178,13 @@ function OpenedProject({
   // Fields stay, never blank, but take no edits while the project could not be re-read.
   const disabled = Boolean(error);
   const [name, setName] = useState(project.name);
-  const [members, setMembers] = useState<ProjectRepository[]>(
-    project.repositories,
-  );
+  const [members, setMembers] = useState<ProjectRepository[]>(project.repositories);
   const [requireUpToDateBase, setRequireUpToDateBase] = useState(
     Boolean(project.requireUpToDateBase),
   );
-  const [preMergeCheck, setPreMergeCheck] = useState(
-    project.preMergeCheck ?? "",
-  );
-  const [testTemp, setTestTemp] = useState<ProjectTestTemp>(
-    project.testTemp ?? "ram",
-  );
-  const [planner, setPlanner] = useState<string | null>(
-    project.planner?.agentId ?? null,
-  );
+  const [preMergeCheck, setPreMergeCheck] = useState(project.preMergeCheck ?? "");
+  const [testTemp, setTestTemp] = useState<ProjectTestTemp>(project.testTemp ?? "ram");
+  const [planner, setPlanner] = useState<string | null>(project.planner?.agentId ?? null);
   const [adding, setAdding] = useState<{
     repo: ProjectRepository;
     source: Project;
@@ -296,9 +258,7 @@ function OpenedProject({
       name: projectNameProblem(trimmed) ? storedName.current : trimmed,
       repositories: list,
       ...(list.length > 1 ? { primary: list[0] } : {}),
-      ...(nextUpToDate || storedUpToDate.current
-        ? { requireUpToDateBase: nextUpToDate }
-        : {}),
+      ...(nextUpToDate || storedUpToDate.current ? { requireUpToDateBase: nextUpToDate } : {}),
       ...(validCheck !== null || storedPreMergeCheck.current !== null
         ? { preMergeCheck: validCheck }
         : {}),
@@ -309,11 +269,7 @@ function OpenedProject({
     };
   };
   const saveProject = (delay = 0) =>
-    saves.queue(
-      "project",
-      { run: () => actions.saveProject(projectInput()).then(took) },
-      delay,
-    );
+    saves.queue("project", { run: () => actions.saveProject(projectInput()).then(took) }, delay);
   const rename = (text: string) => {
     setName(text);
     // Held under "name", not "project": a repository change queues "project" and must not clear the name's reason.
@@ -370,9 +326,7 @@ function OpenedProject({
             took(result.project);
             const moved = result.project.repositories.filter(
               (repo) =>
-                !draft.current.members.some(
-                  (member) => identityOf(member) === identityOf(repo),
-                ),
+                !draft.current.members.some((member) => identityOf(member) === identityOf(repo)),
             );
             const next = [...draft.current.members, ...moved];
             draft.current = { ...draft.current, members: next };
@@ -389,15 +343,11 @@ function OpenedProject({
   };
   const single = members.length === 1;
   const settingsFor = (repo: ProjectRepository) =>
-    entry.repositories.find(
-      (item) => identityOf(item.repository) === identityOf(repo),
-    )?.settings ?? null;
+    entry.repositories.find((item) => identityOf(item.repository) === identityOf(repo))?.settings ??
+    null;
 
   return (
-    <View
-      accessibilityLabel={`${project.name} project`}
-      style={{ gap: space.sm }}
-    >
+    <View accessibilityLabel={`${project.name} project`} style={{ gap: space.sm }}>
       <View style={{ ...row, flexWrap: "nowrap" }}>
         {back}
         <View style={{ flex: 1 }} />
@@ -419,14 +369,7 @@ function OpenedProject({
         </Text>
         <SaveWord c={c} status={saves.status} name={project.name} />
       </View>
-      {disabled && (
-        <LoadFailure
-          c={c}
-          name={project.name}
-          error={error}
-          refetch={refetch}
-        />
-      )}
+      {disabled && <LoadFailure c={c} name={project.name} error={error} refetch={refetch} />}
       <Pair>
         <Field
           c={c}
@@ -517,9 +460,8 @@ function OpenedProject({
             lineHeight: type.metadata.lineHeight,
           }}
         >
-          Live status is unavailable:{" "}
-          {withoutHostPaths(errorText(actions.focus?.error))}. Saved settings
-          still apply.
+          Live status is unavailable: {withoutHostPaths(errorText(actions.focus?.error))}. Saved
+          settings still apply.
         </Text>
       )}
       <View
@@ -558,9 +500,7 @@ function OpenedProject({
             repo={adding.repo}
             source={adding.source}
             target={project.name}
-            onMoveRepository={() =>
-              moveHere(adding.source, identityOf(adding.repo))
-            }
+            onMoveRepository={() => moveHere(adding.source, identityOf(adding.repo))}
             onCancel={() => setAdding(null)}
           />
         )}

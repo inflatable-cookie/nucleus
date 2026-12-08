@@ -14,19 +14,14 @@ import {
   listenForRustChanges,
   isRustHttpError,
 } from "./rust-board";
-import {
-  listenForPlanningIssues,
-  listenForPlanningProgress,
-} from "./rust-planning";
+import { listenForPlanningIssues, listenForPlanningProgress } from "./rust-planning";
 import { createRustAdapter } from "./rust-adapter";
 import { DevicePairPrompt } from "./device-pairing";
 import { boardThemeFromT3 } from "../../hosts/t3code/board-theme";
 import type * as api from "../../shared/board-contracts";
 
 export function WebApp() {
-  const [planningIssues, setPlanningIssues] = useState<Record<string, string>>(
-    {},
-  );
+  const [planningIssues, setPlanningIssues] = useState<Record<string, string>>({});
   const [failedPlans, setFailedPlans] = useState<Record<string, string>>({});
   const adapter = useMemo(() => createRustAdapter(), []);
   useEffect(
@@ -57,9 +52,7 @@ export function WebApp() {
   // The live channel's last failure. A stream that drops reconnects below, and
   // the reader says why in the meantime instead of failing silently.
   const [liveError, setLiveError] = useState<string | null>(null);
-  const [settings, setSettings] = useState(
-    window.location.pathname === "/settings",
-  );
+  const [settings, setSettings] = useState(window.location.pathname === "/settings");
   const [sessionEpoch, setSessionEpoch] = useState(0);
   const query = useMemo(
     () =>
@@ -70,9 +63,7 @@ export function WebApp() {
             refetchOnWindowFocus: false,
             refetchOnReconnect: false,
             retry: (attempt, error) =>
-              !isRustHttpError(error, 401) &&
-              !isRustHttpError(error, 403) &&
-              attempt < 2,
+              !isRustHttpError(error, 401) && !isRustHttpError(error, 403) && attempt < 2,
           },
         },
       }),
@@ -104,17 +95,13 @@ export function WebApp() {
     [adapter, query],
   );
   const invalidateRust = useMemo(() => createRustInvalidator(query), [query]);
-  const context = useMemo(
-    () => ({ transport: adapter, settings }),
-    [adapter, settings],
-  );
+  const context = useMemo(() => ({ transport: adapter, settings }), [adapter, settings]);
   const openSettings = useCallback((open: boolean) => {
     window.history.pushState(null, "", open ? "/settings" : "/");
     setSettings(open);
   }, []);
   useEffect(() => {
-    const readLocation = () =>
-      setSettings(window.location.pathname === "/settings");
+    const readLocation = () => setSettings(window.location.pathname === "/settings");
     window.addEventListener("popstate", readLocation);
     return () => window.removeEventListener("popstate", readLocation);
   }, []);
@@ -137,8 +124,7 @@ export function WebApp() {
       return true;
     };
     const refreshBoard = () => {
-      if (!controller.signal.aborted)
-        invalidateBoard({ queryKey: ["nucleus"] });
+      if (!controller.signal.aborted) invalidateBoard({ queryKey: ["nucleus"] });
     };
     void listenForRustChanges(invalidateRust, controller.signal, {
       resync: () => {
@@ -179,26 +165,21 @@ export function WebApp() {
             (area === "github-accounts" && detail === "settings"),
         });
       },
-      storageChanged: () =>
-        invalidateBoard({ queryKey: ["nucleus", "work-storage"] }),
+      storageChanged: () => invalidateBoard({ queryKey: ["nucleus", "work-storage"] }),
       planningChanged: () => {
         // A source item can change its task’s lane without changing the task row.
         invalidateBoard({ queryKey: rustTaskListKey, exact: true });
         invalidateBoard({
           queryKey: ["nucleus"],
           predicate: ({ queryKey: [, area] }) =>
-            ["plans", "leads", "lane-document", "item"].some(
-              (key) => key === area,
-            ),
+            ["plans", "leads", "lane-document", "item"].some((key) => key === area),
         });
       },
-      profileUsageChanged: () =>
-        invalidateBoard({ queryKey: RUST_PROFILE_USAGE_KEY }),
+      profileUsageChanged: () => invalidateBoard({ queryKey: RUST_PROFILE_USAGE_KEY }),
       decisionsChanged: () =>
         invalidateBoard({
           queryKey: ["nucleus"],
-          predicate: ({ queryKey: [, area] }) =>
-            area === "decisions" || area === "decision",
+          predicate: ({ queryKey: [, area] }) => area === "decisions" || area === "decision",
         }),
       themeChanged: () => setThemeRevision((value) => value + 1),
       catalogChanged: () => {
@@ -281,9 +262,7 @@ export function WebApp() {
                     layout={{ compact: false }}
                     rustBoard={invalidateRust}
                     failedPlans={failedPlans}
-                    planningIssues={Object.values(planningIssues)
-                      .filter(Boolean)
-                      .join("\n")}
+                    planningIssues={Object.values(planningIssues).filter(Boolean).join("\n")}
                   />
                 )}
               </div>

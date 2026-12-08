@@ -30,7 +30,9 @@ export function PageSentinel({
   const target = useRef<HTMLElement | null>(null);
   // The observer keeps the newest callback without being recreated for each render.
   const latest = useRef(onMore);
-  useLayoutEffect(() => { latest.current = onMore; }, [onMore]);
+  useLayoutEffect(() => {
+    latest.current = onMore;
+  }, [onMore]);
   const observable = typeof IntersectionObserver !== "undefined";
   // Where a keyboard reader's focus stood when it loaded the page, to resume from there.
   const pending = useRef<KeyboardPosition | null>(null);
@@ -46,9 +48,7 @@ export function PageSentinel({
     if (!more || !observable || !node) return;
     const root = scrollingAncestor(node);
     const screen =
-      root?.clientHeight ||
-      (typeof window !== "undefined" ? window.innerHeight : 0) ||
-      800;
+      root?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 0) || 800;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((entry) => entry.isIntersecting)) latest.current();

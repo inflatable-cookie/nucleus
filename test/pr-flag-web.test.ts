@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build, type Plugin } from "esbuild";
+import { required } from "./support/render";
 
 /**
  * nucleus#1515 review: the row's PR flag must open the pull request from the keyboard
@@ -46,11 +47,12 @@ async function webBadges() {
     alias: { "react-native": "react-native-web" },
   });
   const compiled = { exports: {} as Record<string, unknown> };
-  new Function("require", "module", "exports", result.outputFiles[0].text)(
-    createRequire(import.meta.url),
-    compiled,
-    compiled.exports,
-  );
+  new Function(
+    "require",
+    "module",
+    "exports",
+    required(result.outputFiles[0], "the built badge bundle").text,
+  )(createRequire(import.meta.url), compiled, compiled.exports);
   return compiled.exports as {
     PullRequestBadge: (props: unknown) => React.ReactElement | null;
   };
@@ -91,15 +93,8 @@ test("the web board renders the PR flag as a keyboard-activatable anchor to the 
     ),
   );
   const anchor = html.match(/<a\b[^>]*>/)?.[0];
-  assert.ok(
-    anchor,
-    `the flag is an anchor, so Enter activates it natively: ${html}`,
-  );
-  assert.match(
-    anchor,
-    new RegExp(`href="${url}"`),
-    "it links to the pull request",
-  );
+  assert.ok(anchor, `the flag is an anchor, so Enter activates it natively: ${html}`);
+  assert.match(anchor, new RegExp(`href="${url}"`), "it links to the pull request");
   assert.match(anchor, /target="_blank"/, "it opens beside the board");
   assert.match(anchor, /rel="noopener noreferrer"/);
   assert.match(anchor, /aria-label="Pull request #41, [^"]*, open on GitHub"/);
@@ -110,8 +105,7 @@ test("the web board renders the PR flag as a keyboard-activatable anchor to the 
 async function webRow() {
   const result = await build({
     stdin: {
-      contents:
-        'export { TaskCard, BoardCardVariantContext } from "./client/board/cards";',
+      contents: 'export { TaskCard, BoardCardVariantContext } from "./client/board/cards";',
       resolveDir: root,
       loader: "ts",
     },
@@ -132,11 +126,12 @@ async function webRow() {
     alias: { "react-native": "react-native-web" },
   });
   const compiled = { exports: {} as Record<string, unknown> };
-  new Function("require", "module", "exports", result.outputFiles[0].text)(
-    createRequire(import.meta.url),
-    compiled,
-    compiled.exports,
-  );
+  new Function(
+    "require",
+    "module",
+    "exports",
+    required(result.outputFiles[0], "the built badge bundle").text,
+  )(createRequire(import.meta.url), compiled, compiled.exports);
   return compiled.exports as {
     TaskCard: (props: unknown) => React.ReactElement | null;
     BoardCardVariantContext: React.Context<string>;
@@ -188,19 +183,7 @@ test("in a complete web row, the PR link and the task button are separate contro
     '[role="button"][aria-label^="app, Row with a pull request"]',
   );
   assert.ok(button, "the row renders its task button");
-  assert.equal(
-    button.contains(link),
-    false,
-    "the link is not inside the task button",
-  );
-  assert.equal(
-    link.closest('[role="button"]'),
-    null,
-    "no button wraps the link",
-  );
-  assert.equal(
-    button.querySelector("a, [href]"),
-    null,
-    "the task button holds no link",
-  );
+  assert.equal(button.contains(link), false, "the link is not inside the task button");
+  assert.equal(link.closest('[role="button"]'), null, "no button wraps the link");
+  assert.equal(button.querySelector("a, [href]"), null, "the task button holds no link");
 });

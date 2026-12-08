@@ -8,10 +8,7 @@ import { readMigratedValue, type KeyValueStorage } from "./storage-migration";
 
 import { projectPlanningCounts } from "./planning-tab";
 import { hiddenQueuedByProject } from "./queued-more";
-import {
-  projectDormantByActivity,
-  type ProjectActivity,
-} from "./project-activity";
+import { projectDormantByActivity, type ProjectActivity } from "./project-activity";
 
 /**
  * Spec 026 Board "Scope": one project selector scopes Pipeline, Lanes,
@@ -25,21 +22,13 @@ export type ProjectScope = { projects: string[] };
 export const defaultProjectScope: ProjectScope = { projects: [] };
 
 /** Selected keys that still name a project; unknown keys are ignored once projects load. */
-export function effectiveSelection(
-  projects: Project[],
-  selection: readonly string[],
-): string[] {
+export function effectiveSelection(projects: Project[], selection: readonly string[]): string[] {
   if (!projects.length) return [...selection];
-  return selection.filter((key) =>
-    projects.some((project) => project.key === key),
-  );
+  return selection.filter((key) => projects.some((project) => project.key === key));
 }
 
 /** The projects a scoped view shows, by name. Empty selection means all. */
-export function scopedProjects(
-  projects: Project[],
-  selection: readonly string[],
-): Project[] {
+export function scopedProjects(projects: Project[], selection: readonly string[]): Project[] {
   const keys = effectiveSelection(projects, selection);
   return projects
     .filter((project) => !keys.length || keys.includes(project.key))
@@ -52,7 +41,7 @@ export function projectHasRepository(
   repoPath: string,
   origin?: string | null,
 ): boolean {
-  return project.repositories.some(repo => matchesRepository(repo, repoPath, origin));
+  return project.repositories.some((repo) => matchesRepository(repo, repoPath, origin));
 }
 
 export function matchesRepository(
@@ -78,23 +67,15 @@ export function scopeContains(
     selected.some((project) => projectHasRepository(project, repoPath, origin));
 }
 
-export function toggleProject(
-  selection: readonly string[],
-  key: string,
-): string[] {
-  return selection.includes(key)
-    ? selection.filter((item) => item !== key)
-    : [...selection, key];
+export function toggleProject(selection: readonly string[], key: string): string[] {
+  return selection.includes(key) ? selection.filter((item) => item !== key) : [...selection, key];
 }
 
 /** Spec 026 Board "Scope" (nucleus#1421): the selector is single-select by
  * default. A plain press replaces the selection with that project; pressing
  * the sole selected project keeps it selected. Shift-press toggles through
  * {@link toggleProject} and leaves every other selection intact. */
-export function selectProject(
-  selection: readonly string[],
-  key: string,
-): string[] {
+export function selectProject(selection: readonly string[], key: string): string[] {
   if (selection.length === 1 && selection[0] === key) return [...selection];
   return [key];
 }
@@ -124,20 +105,18 @@ export function isAdditivePress(event: ProjectPressEvent): boolean {
   if ((event as { shiftKey?: unknown }).shiftKey === true) return true;
   const native = (event as { nativeEvent?: unknown }).nativeEvent;
   return Boolean(
-    native &&
-      typeof native === "object" &&
-      (native as { shiftKey?: unknown }).shiftKey === true,
+    native && typeof native === "object" && (native as { shiftKey?: unknown }).shiftKey === true,
   );
 }
 
-export function selectionLabel(
-  projects: Project[],
-  selection: readonly string[],
-): string {
+export function selectionLabel(projects: Project[], selection: readonly string[]): string {
   const keys = effectiveSelection(projects, selection);
   if (!keys.length) return "All projects";
-  if (keys.length === 1)
-    return projects.find((project) => project.key === keys[0])?.name ?? keys[0];
+  if (keys.length === 1) {
+    const [key] = keys;
+    if (key === undefined) return "All projects";
+    return projects.find((project) => project.key === key)?.name ?? key;
+  }
   return keys.length === projects.length
     ? `All ${keys.length} projects`
     : `${keys.length} projects`;
@@ -157,9 +136,7 @@ export type ProjectSelectorRow = {
   dormant: boolean;
 };
 /** The selector's two row groups: active rows first, then Dormant (nucleus#1529; parking is retired). */
-export function projectSelectorRowGroup(
-  row: Pick<ProjectSelectorRow, "dormant">,
-): number {
+export function projectSelectorRowGroup(row: Pick<ProjectSelectorRow, "dormant">): number {
   return row.dormant ? 1 : 0;
 }
 /** Selector popover rows: every project matching the filter box, with its primary repository and counts.
@@ -209,18 +186,12 @@ export function projectSelectorRows(
   const lastActivityByKey = new Map(
     projects.map((project) => [project.key, lastActivityOf(project)] as const),
   );
-  const tasksByKey = new Map(
-    projects.map((project) => [project.key, tasksOf(project)] as const),
-  );
+  const tasksByKey = new Map(projects.map((project) => [project.key, tasksOf(project)] as const));
   const missingActivity = Number.NEGATIVE_INFINITY;
   return projects
     .flatMap((project) => {
       const primary = project.primary?.origin ?? project.primary?.path ?? "";
-      if (
-        needle &&
-        !`${project.name} ${primary}`.toLowerCase().includes(needle)
-      )
-        return [];
+      if (needle && !`${project.name} ${primary}`.toLowerCase().includes(needle)) return [];
       const counts = projectPlanningCounts(project, tasks, leads);
       const active = tasksByKey.get(project.key) ?? counts.tasks;
       return [
@@ -254,27 +225,18 @@ const legacyStorageKey = "northstar-queue:project-scope";
 let sessionScope: ProjectScope = defaultProjectScope;
 
 /** Persisted across plugin reloads when the surface has local storage; otherwise kept for the session. Never written to Queue's store. */
-export function readProjectScope(
-  storage: ScopeStorage | undefined,
-): ProjectScope {
+export function readProjectScope(storage: ScopeStorage | undefined): ProjectScope {
   try {
-    const scope = readMigratedValue(
-      storage,
-      storageKey,
-      legacyStorageKey,
-      (raw) => {
-        const value: unknown = JSON.parse(raw);
-        if (!isRecord(value)) throw new Error("Invalid stored project scope");
-        if (value.statusFilter === false) return { projects: [] };
-        return {
-          projects: Array.isArray(value.projects)
-            ? value.projects.filter(
-                (key): key is string => typeof key === "string",
-              )
-            : [],
-        };
-      },
-    );
+    const scope = readMigratedValue(storage, storageKey, legacyStorageKey, (raw) => {
+      const value: unknown = JSON.parse(raw);
+      if (!isRecord(value)) throw new Error("Invalid stored project scope");
+      if (value.statusFilter === false) return { projects: [] };
+      return {
+        projects: Array.isArray(value.projects)
+          ? value.projects.filter((key): key is string => typeof key === "string")
+          : [],
+      };
+    });
     if (!scope) return sessionScope;
     return scope;
   } catch {
@@ -282,10 +244,7 @@ export function readProjectScope(
   }
 }
 
-export function writeProjectScope(
-  storage: ScopeStorage | undefined,
-  scope: ProjectScope,
-): void {
+export function writeProjectScope(storage: ScopeStorage | undefined, scope: ProjectScope): void {
   sessionScope = scope;
   try {
     storage?.setItem(storageKey, JSON.stringify(scope));
@@ -312,8 +271,13 @@ export function openScopeLanes(
   for (const project of scopedProjects(projects, selection))
     for (const lane of lanes) {
       if (lane.status !== "active" || seen.has(lane.key)) continue;
-      if (lane.project ? lane.project === project.key :
-          lane.repositories.some(member => projectHasRepository(project, member.path, member.origin)))
+      if (
+        lane.project
+          ? lane.project === project.key
+          : lane.repositories.some((member) =>
+              projectHasRepository(project, member.path, member.origin),
+            )
+      )
         seen.add(lane.key);
     }
   return [...seen];

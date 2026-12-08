@@ -17,18 +17,34 @@ export function useProjectSaves(refresh: () => Promise<unknown>) {
     let refreshFailure: string | null = null;
     try {
       for (const op of batch) {
-        try { await op.run(); } catch (error) { op.revert?.(); failures.push(withoutHostPaths(errorText(error))); }
+        try {
+          await op.run();
+        } catch (error) {
+          op.revert?.();
+          failures.push(withoutHostPaths(errorText(error)));
+        }
       }
-      try { await refresh(); }
-      catch (error) { refreshFailure = `Saved, but refresh failed: ${withoutHostPaths(errorText(error))}`; }
-    } finally { inFlight.current = false; }
+      try {
+        await refresh();
+      } catch (error) {
+        refreshFailure = `Saved, but refresh failed: ${withoutHostPaths(errorText(error))}`;
+      }
+    } finally {
+      inFlight.current = false;
+    }
     if (failures.length) throw new Error(failures.join("; "));
     if (refreshFailure) throw new Error(refreshFailure);
-    if (!pending.current.size) setLanded(count => count + 1);
+    if (!pending.current.size) setLanded((count) => count + 1);
   });
   const [held, setHeld] = useState<Record<string, string>>({});
   const sequence = useRef(0);
-  const clearHeld = (key: string) => setHeld(was => { if (!(key in was)) return was; const next = { ...was }; delete next[key]; return next; });
+  const clearHeld = (key: string) =>
+    setHeld((was) => {
+      if (!(key in was)) return was;
+      const next = { ...was };
+      delete next[key];
+      return next;
+    });
   const heldReason = Object.values(held)[0];
   return {
     status: heldReason ? `Not saved: ${heldReason}` : auto.status,
@@ -43,7 +59,10 @@ export function useProjectSaves(refresh: () => Promise<unknown>) {
       clearHeld(key);
     },
     /** Hold back a draft that cannot be sent, under its own key: other writes, even to the same record, never clear it. */
-    hold(key: string, reason: string) { pending.current.delete(key); setHeld(was => ({ ...was, [key]: reason })); },
+    hold(key: string, reason: string) {
+      pending.current.delete(key);
+      setHeld((was) => ({ ...was, [key]: reason }));
+    },
     /** A held draft became valid again. */
     release: clearHeld,
     flush: () => void auto.saver.flush(),

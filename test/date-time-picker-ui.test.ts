@@ -48,17 +48,9 @@ test("the minute segments are soft pills at rest, hover and selection", async ()
     pill(0.145),
     "the draft's minute takes the selected pill",
   );
-  assert.equal(
-    minute("15").props.style.backgroundColor,
-    pill(0.045),
-    "the other minutes rest",
-  );
+  assert.equal(minute("15").props.style.backgroundColor, pill(0.045), "the other minutes rest");
   minute("15").props.onHoverIn();
-  assert.equal(
-    minute("15").props.style.backgroundColor,
-    pill(0.08),
-    "hover steps the pill up",
-  );
+  assert.equal(minute("15").props.style.backgroundColor, pill(0.08), "hover steps the pill up");
   minute("15").props.onHoverOut();
   assert.equal(minute("15").props.style.backgroundColor, pill(0.045));
   ui.press("Minute 15");

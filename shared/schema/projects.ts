@@ -22,10 +22,7 @@ export const projectReviewerSchema = z
       .trim()
       .min(1)
       .max(200)
-      .regex(
-        /^[A-Za-z0-9][A-Za-z0-9-]*$/,
-        "Reviewer login must be a GitHub login",
-      ),
+      .regex(/^[A-Za-z0-9][A-Za-z0-9-]*$/, "Reviewer login must be a GitHub login"),
   })
   .strict();
 
@@ -44,9 +41,7 @@ export const repositoryAffectedTestsSchema = z
   .object({ command: z.string().trim().min(1).max(1000) })
   .strict();
 
-export type RepositoryChecksPolicy = z.infer<
-  typeof repositoryChecksPolicySchema
->;
+export type RepositoryChecksPolicy = z.infer<typeof repositoryChecksPolicySchema>;
 
 export const DEFAULT_REPOSITORY_CHECKS_POLICY: RepositoryChecksPolicy = "all";
 
@@ -85,8 +80,7 @@ export function repositoryMatchSpecificity(
   repoPath: string,
   origin?: string | null,
 ): 0 | 1 | 2 {
-  if (origin && row.repository.origin)
-    return row.repository.origin === origin ? 2 : 0;
+  if (origin && row.repository.origin) return row.repository.origin === origin ? 2 : 0;
   if (row.repository.path && row.repository.path === repoPath) return 1;
   return 0;
 }
@@ -147,10 +141,7 @@ export const projectAgentNameSchema = z
   .trim()
   .min(1)
   .max(64)
-  .regex(
-    /^[a-z0-9][a-z0-9-]*$/,
-    "Agent name uses lowercase letters, digits and dashes",
-  );
+  .regex(/^[a-z0-9][a-z0-9-]*$/, "Agent name uses lowercase letters, digits and dashes");
 
 /**
  * Task 1110: one named, non-task thread a project registers (a planner, lead or
@@ -177,10 +168,7 @@ export const projectNameSchema = z
   .trim()
   .min(1, "Name is empty")
   .refine((name) => !/\p{Cc}/u.test(name), "Name contains a control character")
-  .refine(
-    (name) => new TextEncoder().encode(name).length <= 240,
-    "Name is over 240 UTF-8 bytes",
-  );
+  .refine((name) => new TextEncoder().encode(name).length <= 240, "Name is over 240 UTF-8 bytes");
 
 /** Where a project's run test temp is allocated (nucleus#1910). RAM is the default; `scratch` keeps it on the scratch drive. */
 export const projectTestTempSchema = z.enum(["ram", "scratch"]);
@@ -245,9 +233,7 @@ export type Project = z.infer<typeof projectSchema>;
 /** Spec 042, re-derived for the planner (Spec 058 cutover 5): a project is silent when no planner thread and no live owner record stands behind it. */
 export const projectDormant = (
   project: Pick<Project, "owner" | "ownerMissingAt" | "planner">,
-): boolean =>
-  !project.planner?.agentId &&
-  (!project.owner || Boolean(project.ownerMissingAt));
+): boolean => !project.planner?.agentId && (!project.owner || Boolean(project.ownerMissingAt));
 
 /**
  * A Spec 042 seed id was a thread id prefix until its first liveness check resolved it. The
@@ -309,9 +295,7 @@ export const projectRemovalBlockerSchema = z
 
 export type ProjectRemovalBlocker = z.infer<typeof projectRemovalBlockerSchema>;
 
-export type ProjectRemovalBlockerKind = z.infer<
-  typeof projectRemovalBlockerKindSchema
->;
+export type ProjectRemovalBlockerKind = z.infer<typeof projectRemovalBlockerKindSchema>;
 
 export const projectUpsertInputSchema = z
   .object({
@@ -358,9 +342,7 @@ export const projectSetPlannerInputSchema = z
   })
   .strict();
 
-export const projectOwnerCandidateKindSchema = z.enum(
-  PROJECT_OWNER_CANDIDATE_KINDS,
-);
+export const projectOwnerCandidateKindSchema = z.enum(PROJECT_OWNER_CANDIDATE_KINDS);
 
 export const projectOwnerCandidateSchema = z
   .object({

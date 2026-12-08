@@ -1,10 +1,7 @@
 import { defineRpc } from "../rpc";
 import { z } from "zod";
 import { laneKeyListSchema } from "../schema/task-primitives";
-import {
-  aliasRepositoryField,
-  repositoryIdentityInputSchema,
-} from "../schema/repository-identity";
+import { aliasRepositoryField, repositoryIdentityInputSchema } from "../schema/repository-identity";
 import {
   LEAD_BODY_MAX,
   boardLeadLinkSchema,
@@ -38,10 +35,7 @@ export const leadSubmit = defineRpc({
         .string()
         .trim()
         .min(1)
-        .refine(
-          (value) => value !== "operator (board)",
-          "Identify the relaying agent",
-        ),
+        .refine((value) => value !== "operator (board)", "Identify the relaying agent"),
       note: z.string().trim().min(1),
       hostId: z.string().trim().min(1).max(240).optional(),
       /** The promoting caller's own identity source, filled by the CLI from its environment. */
@@ -49,10 +43,7 @@ export const leadSubmit = defineRpc({
       hold: sourcePromotionInputSchema.shape.hold,
     })
     .strict(),
-  output: z.union([
-    sourcePromotionOutputSchema,
-    z.object({ lead: leadSchema }).strict(),
-  ]),
+  output: z.union([sourcePromotionOutputSchema, z.object({ lead: leadSchema }).strict()]),
 });
 
 export const leadAdd = defineRpc({
@@ -91,17 +82,13 @@ export const leadEdit = defineRpc({
 
 export const leadGet = defineRpc({
   name: "lead.get",
-  input: z
-    .object({ id: z.string().min(1), project: z.string().min(1).optional() })
-    .strict(),
+  input: z.object({ id: z.string().min(1), project: z.string().min(1).optional() }).strict(),
   output: leadDetailSchema,
 });
 
 export const leadVersion = defineRpc({
   name: "lead.version",
-  input: z
-    .object({ id: z.string().min(1), version: z.number().int().positive() })
-    .strict(),
+  input: z.object({ id: z.string().min(1), version: z.number().int().positive() }).strict(),
   output: leadVersionSchema,
 });
 
@@ -173,9 +160,7 @@ export const leadPark = defineRpc({
             (value) => value == null || Number.isFinite(Date.parse(value)),
             "revisitAt must be an ISO date",
           )
-          .transform((value) =>
-            value == null ? null : new Date(value).toISOString(),
-          ),
+          .transform((value) => (value == null ? null : new Date(value).toISOString())),
       ),
       author: z.string().min(1).default("operator"),
     })

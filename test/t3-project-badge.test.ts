@@ -42,10 +42,7 @@ const PARITY: Array<[title: string, monogram: string, color: string]> = [
 ];
 
 test("the renderer rules reproduce the installed nightly's monograms and colours", () => {
-  assert.equal(
-    T3_PROJECT_BADGE_RENDERER,
-    "t3code-0.1.12-nightly.20261120.4994",
-  );
+  assert.equal(T3_PROJECT_BADGE_RENDERER, "t3code-0.1.12-nightly.20261120.4994");
   for (const [title, monogram, color] of PARITY) {
     assert.deepEqual(
       generatedProjectBadge(title),
@@ -94,9 +91,7 @@ const project = (patch: Partial<ObservedT3Project>): ObservedT3Project => ({
 
 test("a T3 project's own monogram icon is reused, and other icons keep the normal label", () => {
   assert.deepEqual(
-    projectBadgeFor(
-      project({ projectIcon: { kind: "monogram", text: "BX", color: "teal" } }),
-    ),
+    projectBadgeFor(project({ projectIcon: { kind: "monogram", text: "BX", color: "teal" } })),
     { monogram: "BX", color: "teal" },
   );
   assert.equal(
@@ -107,14 +102,8 @@ test("a T3 project's own monogram icon is reused, and other icons keep the norma
     ),
     null,
   );
-  assert.equal(
-    projectBadgeFor(project({ projectIcon: { kind: "emoji", emoji: "🚀" } })),
-    null,
-  );
-  assert.equal(
-    projectBadgeFor(project({ faviconPath: "assets/favicon.svg" })),
-    null,
-  );
+  assert.equal(projectBadgeFor(project({ projectIcon: { kind: "emoji", emoji: "🚀" } })), null);
+  assert.equal(projectBadgeFor(project({ faviconPath: "assets/favicon.svg" })), null);
   assert.equal(
     projectBadgeFor(
       project({
@@ -154,10 +143,10 @@ test("a T3 project's own monogram icon is reused, and other icons keep the norma
   );
 });
 
-const observation = (
-  projects: ObservedT3Project[],
-  hostId = "t3code:env-a",
-) => ({ hostId, projects });
+const observation = (projects: ObservedT3Project[], hostId = "t3code:env-a") => ({
+  hostId,
+  projects,
+});
 const task = (repoPath: string, hostId = "t3code:env-a") => ({
   hostId,
   repoPath,
@@ -185,11 +174,7 @@ test("a badge matches the repository by its recorded root and uses the T3 title"
 test("a title-only match is never used, and an absent or ambiguous root keeps the normal label", () => {
   const titled = matchProjectBadges({
     tasks: [task("/repos/other")],
-    observations: [
-      observation([
-        project({ title: "biock-aase", workspaceRoot: "/repos/else" }),
-      ]),
-    ],
+    observations: [observation([project({ title: "biock-aase", workspaceRoot: "/repos/else" })])],
   });
   assert.deepEqual(titled, {});
   const ambiguous = matchProjectBadges({
@@ -237,11 +222,7 @@ test("paths compare canonically, so a symlinked repository still matches its pro
     path.startsWith("/link/") ? path.replace("/link/", "/real/") : path;
   const map = matchProjectBadges({
     tasks: [task("/link/app")],
-    observations: [
-      observation([
-        project({ title: "ncock-iase", workspaceRoot: "/real/app" }),
-      ]),
-    ],
+    observations: [observation([project({ title: "ncock-iase", workspaceRoot: "/real/app" })])],
     canonical,
   });
   assert.deepEqual(map["t3code:env-a"]?.["/link/app"], {

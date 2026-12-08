@@ -45,8 +45,16 @@ test("the dark badge converts to a foreground and tint the web runtime keeps", (
   assert.ok(normalizeColor(style.color), "the dark foreground survives normalizeColor");
   assert.ok(normalizeColor(style.backgroundColor), "the tint survives normalizeColor");
   const html = markupFor(style);
-  assert.match(html, /color:rgba\(237,106,255,1\.00\)/, "the dark foreground is in the emitted markup");
-  assert.match(html, /background-color:rgba\(237,106,255,0\.14\)/, "the 14% tint is in the emitted markup");
+  assert.match(
+    html,
+    /color:rgba\(237,106,255,1\.00\)/,
+    "the dark foreground is in the emitted markup",
+  );
+  assert.match(
+    html,
+    /background-color:rgba\(237,106,255,0\.14\)/,
+    "the 14% tint is in the emitted markup",
+  );
   assert.match(html, /BA/, "the monogram stays the text");
 });
 
@@ -59,7 +67,11 @@ test("the light badge converts to its own foreground and tint in the same markup
   const html = markupFor(style);
   assert.match(html, /color:rgba\(200,0,222,1\.00\)/);
   assert.match(html, /background-color:rgba\(200,0,222,0\.14\)/);
-  assert.notEqual(style.color, projectBadgeWebStyle(badge, true).color, "dark and light variants stay distinct");
+  assert.notEqual(
+    style.color,
+    projectBadgeWebStyle(badge, true).color,
+    "dark and light variants stay distinct",
+  );
 });
 
 test("every palette entry converts to sRGB the web runtime keeps, at 14% alpha", () => {
@@ -68,17 +80,33 @@ test("every palette entry converts to sRGB the web runtime keeps, at 14% alpha",
     for (const dark of [true, false]) {
       const entry: ProjectBadge = { monogram: "BA", color };
       const style = projectBadgeWebStyle(entry, dark);
-      assert.ok(normalizeColor(style.color), `${color} ${dark ? "dark" : "light"} foreground survives`);
-      assert.ok(normalizeColor(style.backgroundColor), `${color} ${dark ? "dark" : "light"} tint survives`);
+      assert.ok(
+        normalizeColor(style.color),
+        `${color} ${dark ? "dark" : "light"} foreground survives`,
+      );
+      assert.ok(
+        normalizeColor(style.backgroundColor),
+        `${color} ${dark ? "dark" : "light"} tint survives`,
+      );
       const pinned = T3_PROJECT_BADGE_TEXT[color][dark ? "dark" : "light"];
       const { r, g, b } = oklchToRgbChannels(pinned);
-      assert.equal(style.color, `rgb(${r}, ${g}, ${b})`, `${color} converts from its own pinned entry`);
-      assert.equal(style.backgroundColor, `rgba(${r}, ${g}, ${b}, 0.14)`, `${color} tints its own entry`);
+      assert.equal(
+        style.color,
+        `rgb(${r}, ${g}, ${b})`,
+        `${color} converts from its own pinned entry`,
+      );
+      assert.equal(
+        style.backgroundColor,
+        `rgba(${r}, ${g}, ${b}, 0.14)`,
+        `${color} tints its own entry`,
+      );
     }
   }
 });
 
 test("no badge means no badge style: the card keeps the folder icon instead", () => {
-  const html = renderToStaticMarkup(React.createElement(Text as never, { style: { color: "#a5acb8" } } as never, "biock-aase"));
+  const html = renderToStaticMarkup(
+    React.createElement(Text as never, { style: { color: "#a5acb8" } } as never, "biock-aase"),
+  );
   assert.doesNotMatch(html, /, 0\.14\)/, "a label without a badge emits no 14% tint");
 });

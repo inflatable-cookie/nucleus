@@ -20,12 +20,7 @@ import { leadParkSchema, leadRecheckSchema } from "./parking";
 /** Spec 026: a triage lead body is long-form Markdown, up to 1 MB. */
 export const LEAD_BODY_MAX = 1_000_000;
 
-export const leadStateSchema = z.enum([
-  "open",
-  "promoted",
-  "dropped",
-  "closed",
-]);
+export const leadStateSchema = z.enum(["open", "promoted", "dropped", "closed"]);
 
 export const leadTagSchema = z.string().regex(/^[a-z][a-z0-9-]{0,31}$/);
 
@@ -71,9 +66,7 @@ export const leadReopenSchema = z
     reason: z.string().min(1),
     by: z.string().min(1),
     at: z.string(),
-    drop: z
-      .object({ reason: z.string().nullable(), at: z.string().nullable() })
-      .strict(),
+    drop: z.object({ reason: z.string().nullable(), at: z.string().nullable() }).strict(),
   })
   .strict();
 
@@ -92,8 +85,7 @@ export const leadSchema = z
       .min(1)
       .max(32)
       .refine(
-        (repos) =>
-          new Set(repos.map((repo) => repo.origin)).size === repos.length,
+        (repos) => new Set(repos.map((repo) => repo.origin)).size === repos.length,
         "Duplicate repository origin",
       ),
     lanes: laneKeyListSchema.default([]),
@@ -120,10 +112,7 @@ export const leadSchema = z
     parked: leadParkSchema.nullable().optional(),
     recheck: leadRecheckSchema.nullable().optional(),
     targets: z.array(leadTargetSchema),
-    source: z
-      .object({ file: z.string(), contentKey: z.string() })
-      .strict()
-      .nullable(),
+    source: z.object({ file: z.string(), contentKey: z.string() }).strict().nullable(),
     createdAt: z.string(),
     updatedAt: z.string(),
     closedAt: z.string().nullable(),
@@ -149,10 +138,7 @@ export type LeadVersion = z.infer<typeof leadVersionSchema>;
 
 export const leadVersionMetadataSchema = leadVersionSchema.omit({ body: true });
 
-export const leadHistoryVersionSchema = z.union([
-  leadVersionSchema,
-  leadVersionMetadataSchema,
-]);
+export const leadHistoryVersionSchema = z.union([leadVersionSchema, leadVersionMetadataSchema]);
 
 export const leadActionsSchema = z
   .object({
@@ -162,9 +148,7 @@ export const leadActionsSchema = z
     reopen: z.string().nullable(),
     park: z.string().nullable(),
     promoteTo: z.string().nullable(),
-    promote: z.array(
-      z.object({ origin: z.string(), reason: z.string().nullable() }).strict(),
-    ),
+    promote: z.array(z.object({ origin: z.string(), reason: z.string().nullable() }).strict()),
   })
   .strict();
 
@@ -251,17 +235,12 @@ export const leadImportReportSchema = z
   .object({
     imported: z.array(leadImportLocationSchema),
     duplicate: z.array(leadImportLocationSchema),
-    unparsed: z.array(
-      leadImportLocationSchema.extend({ text: z.string() }).strict(),
-    ),
+    unparsed: z.array(leadImportLocationSchema.extend({ text: z.string() }).strict()),
   })
   .strict();
 
 /** The lead facts list surfaces read without bodies: board cards, selector counts, roadmap counts and lane leads. Full Lead and the narrow board read both satisfy it. */
-export type LeadListFacts = Pick<
-  Lead,
-  "id" | "title" | "state" | "lanes" | "repositories"
-> & {
+export type LeadListFacts = Pick<Lead, "id" | "title" | "state" | "lanes" | "repositories"> & {
   projectKey?: string;
   /** Nucleus#1543: a parked lead is off the to-do list and excluded from planning counts. */
   parked?: { revisitAt: string | null } | null;

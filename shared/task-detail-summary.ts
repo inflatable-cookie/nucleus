@@ -40,7 +40,9 @@ export function firstSentence(text: string | null | undefined, max = REPORT_HEAD
  * The headline a report shows. A report written before the field existed falls
  * back to the first sentence of its summary, so old runs stay readable.
  */
-export function reportHeadline(completion: { headline?: string | null; summary?: string | null } | null | undefined): string {
+export function reportHeadline(
+  completion: { headline?: string | null; summary?: string | null } | null | undefined,
+): string {
   const own = (completion?.headline ?? "").replaceAll(/\s+/g, " ").trim();
   return own ? clipText(own, REPORT_HEADLINE_MAX) : firstSentence(completion?.summary);
 }
@@ -51,7 +53,15 @@ export function reportHeadline(completion: { headline?: string | null; summary?:
  * resumptions, then the parked-task controls. Registry order breaks ties.
  */
 const ACTION_RANK: Record<string, number> = {
-  release: 0, keep_hold: 1, move: 2, complete: 2, proof: 3, restart: 4, route: 5, retry_effect: 6, stop: 7,
+  release: 0,
+  keep_hold: 1,
+  move: 2,
+  complete: 2,
+  proof: 3,
+  restart: 4,
+  route: 5,
+  retry_effect: 6,
+  stop: 7,
 };
 
 export type TaskActionPlan = { primary: TaskNextVerb[]; more: TaskNextVerb[] };
@@ -61,26 +71,40 @@ export type TaskActionPlan = { primary: TaskNextVerb[]; more: TaskNextVerb[] };
  * available behind "More". A refused verb is not an action: it never leads and
  * never sits in More; its refusal stays readable in the technical reference.
  */
-export function taskActionPlan(verbs: readonly TaskNextVerb[] | null | undefined, limit = PRIMARY_ACTION_LIMIT): TaskActionPlan {
+export function taskActionPlan(
+  verbs: readonly TaskNextVerb[] | null | undefined,
+  limit = PRIMARY_ACTION_LIMIT,
+): TaskActionPlan {
   const capped = Math.max(1, limit);
   const ranked = (verbs ?? [])
     .map((verb, index) => ({ verb, index }))
-    .filter(entry => entry.verb.available)
-    .sort((a, b) => (ACTION_RANK[a.verb.verb] ?? 8) - (ACTION_RANK[b.verb.verb] ?? 8) || a.index - b.index)
-    .map(entry => entry.verb);
+    .filter((entry) => entry.verb.available)
+    .sort(
+      (a, b) =>
+        (ACTION_RANK[a.verb.verb] ?? 8) - (ACTION_RANK[b.verb.verb] ?? 8) || a.index - b.index,
+    )
+    .map((entry) => entry.verb);
   return { primary: ranked.slice(0, capped), more: ranked.slice(capped) };
 }
 
 const STOP_STATE: Record<NonNullable<TaskNext["stop"]>["kind"], string> = {
-  hold: "Held", incident: "Stopped by an incident", recovery: "In coordinator recovery",
-  attention: "Waiting on the operator", run: "Run stopped", wait: "Waiting",
+  hold: "Held",
+  incident: "Stopped by an incident",
+  recovery: "In coordinator recovery",
+  attention: "Waiting on the operator",
+  run: "Run stopped",
+  wait: "Waiting",
 };
 
 /** Queue owns the waits it records; the board names that owner Nucleus. */
-export const waitOwnerLabel = (owner: string) => owner === "Queue" ? "Nucleus" : owner === "Queue QA scheduler" ? "Nucleus QA scheduler" : owner;
+export const waitOwnerLabel = (owner: string) =>
+  owner === "Queue" ? "Nucleus" : owner === "Queue QA scheduler" ? "Nucleus QA scheduler" : owner;
 
 /** Board wording for a linked operator wait; raw decision IDs stay in task detail. */
-export function taskWaitCardLabel(waitState: WaitStateView | null | undefined, decisionTitle?: string | null): string | null {
+export function taskWaitCardLabel(
+  waitState: WaitStateView | null | undefined,
+  decisionTitle?: string | null,
+): string | null {
   if (waitState?.state !== "needs_operator_input") return null;
   return `Waiting on you · ${decisionTitle?.trim() || "operator decision"}`;
 }
@@ -94,10 +118,12 @@ export type VerbRefusal = { verb: string; reason: string };
  */
 export function suggestedVerbRefusals(next: TaskNext | null | undefined): VerbRefusal[] {
   if (!next?.stop) return [];
-  return next.stop.suggestedVerbs.flatMap(name => {
-    const forms = next.verbs.filter(verb => verb.verb === name);
-    if (!forms.length || forms.some(verb => verb.available)) return [];
-    return [{ verb: name, reason: forms.find(verb => verb.refusal)?.refusal ?? "no reason recorded" }];
+  return next.stop.suggestedVerbs.flatMap((name) => {
+    const forms = next.verbs.filter((verb) => verb.verb === name);
+    if (!forms.length || forms.some((verb) => verb.available)) return [];
+    return [
+      { verb: name, reason: forms.find((verb) => verb.refusal)?.refusal ?? "no reason recorded" },
+    ];
   });
 }
 
@@ -113,7 +139,12 @@ export type OverviewWait = {
   /** Who is working on the task now, when a run holds it: the role and profile, read from the run. */
   actor: string;
   /** The live stop, when there is one, with its raw detail for the accessible line. */
-  stop: { kind: NonNullable<TaskNext["stop"]>["kind"]; reason: string; detail: string; since: string } | null;
+  stop: {
+    kind: NonNullable<TaskNext["stop"]>["kind"];
+    reason: string;
+    detail: string;
+    since: string;
+  } | null;
 };
 
 /**
@@ -123,24 +154,34 @@ export type OverviewWait = {
  * Read from the task's own records, so a superseded reason cannot linger. With
  * no `task.next` yet, the wait state and the caller's own reason stand in.
  */
-export function taskOverviewWait(waitState: WaitStateView | null | undefined, next: TaskNext | null | undefined, fallbackReason = ""): OverviewWait {
+export function taskOverviewWait(
+  waitState: WaitStateView | null | undefined,
+  next: TaskNext | null | undefined,
+  fallbackReason = "",
+): OverviewWait {
   const stop = next?.stop ?? null;
   const actor = next?.activeRun
     ? `${next.activeRun.role === "worker" ? "Worker" : `${next.activeRun.role.charAt(0).toUpperCase()}${next.activeRun.role.slice(1)}`} ${next.activeRun.profileName ?? next.activeRun.agentId ?? "agent"} is working.`
     : "";
-  const stopRow = stop ? { kind: stop.kind, reason: stop.reason, detail: stop.detail, since: stop.since } : null;
-  const stopDetail = stop ? clipText((stop.detail || stop.reason).replaceAll(/\s+/g, " ").trim(), 400) : "";
-  if (waitState) return {
-    state: waitStateLabels[waitState.state],
-    owner: waitOwnerLabel(waitState.owner),
-    nextAction: waitState.nextAction,
-    detail: stopDetail || clipText((waitState.reason ?? "").replaceAll(/\s+/g, " ").trim(), 400),
-    actor,
-    stop: stopRow,
-  };
+  const stopRow = stop
+    ? { kind: stop.kind, reason: stop.reason, detail: stop.detail, since: stop.since }
+    : null;
+  const stopDetail = stop
+    ? clipText((stop.detail || stop.reason).replaceAll(/\s+/g, " ").trim(), 400)
+    : "";
+  if (waitState)
+    return {
+      state: waitStateLabels[waitState.state],
+      owner: waitOwnerLabel(waitState.owner),
+      nextAction: waitState.nextAction,
+      detail: stopDetail || clipText((waitState.reason ?? "").replaceAll(/\s+/g, " ").trim(), 400),
+      actor,
+      stop: stopRow,
+    };
   if (stop) {
     const suggested: readonly string[] = stop.suggestedVerbs;
-    const suggestsAction = next?.verbs.some(verb => verb.available && suggested.includes(verb.verb)) ?? false;
+    const suggestsAction =
+      next?.verbs.some((verb) => verb.available && suggested.includes(verb.verb)) ?? false;
     return {
       state: STOP_STATE[stop.kind],
       owner: stop.owner ? waitOwnerLabel(stop.owner) : "",
@@ -150,8 +191,23 @@ export function taskOverviewWait(waitState: WaitStateView | null | undefined, ne
       stop: stopRow,
     };
   }
-  if (next) return { state: TASK_PROGRESSING_REASON, owner: "", nextAction: "", detail: "", actor, stop: null };
-  return { state: firstSentence(fallbackReason, 400) || "Reading the task's current state…", owner: "", nextAction: "", detail: "", actor, stop: null };
+  if (next)
+    return {
+      state: TASK_PROGRESSING_REASON,
+      owner: "",
+      nextAction: "",
+      detail: "",
+      actor,
+      stop: null,
+    };
+  return {
+    state: firstSentence(fallbackReason, 400) || "Reading the task's current state…",
+    owner: "",
+    nextAction: "",
+    detail: "",
+    actor,
+    stop: null,
+  };
 }
 
 /**
@@ -161,17 +217,27 @@ export function taskOverviewWait(waitState: WaitStateView | null | undefined, ne
 export const BUDGET_ATTENTION_RATIO = 0.8;
 export function budgetNeedsAttention(budget: TaskBudgetView | null | undefined): boolean {
   if (!budget) return false;
-  return Boolean(budget.exhausted) || budgetBars(budget).some(bar => bar.ratio >= BUDGET_ATTENTION_RATIO);
+  return (
+    Boolean(budget.exhausted) ||
+    budgetBars(budget).some((bar) => bar.ratio >= BUDGET_ATTENTION_RATIO)
+  );
 }
 
-export type HoldRow = { kind: "dispatch" | "merge"; holder: string; reason: string; since: string | null };
+export type HoldRow = {
+  kind: "dispatch" | "merge";
+  holder: string;
+  reason: string;
+  since: string | null;
+};
 
 /** One row per hold that is in force now: holder, reason and age source. */
 export function taskHoldRows(next: TaskNext | null | undefined): HoldRow[] {
   const holds = next?.holds;
-  return (["dispatch", "merge"] as const).flatMap(kind => {
+  return (["dispatch", "merge"] as const).flatMap((kind) => {
     const hold = holds?.[kind];
-    return hold ? [{ kind, holder: hold.owner, reason: hold.reason, since: hold.since || null }] : [];
+    return hold
+      ? [{ kind, holder: hold.owner, reason: hold.reason, since: hold.since || null }]
+      : [];
   });
 }
 
@@ -182,9 +248,21 @@ export function taskReviewProgress(outcome: TaskNext["outcome"] | null | undefin
   if (!outcome) return { round: "", verdict: "" };
   const { runs, budget, exhausted } = outcome.revision;
   // A task that has not reached review yet shows no round: progress starts with the first review.
-  const started = runs > 0 || Boolean(outcome.accepted || outcome.reported || outcome.reader || outcome.impediment || outcome.authorResult);
-  const round = !started ? "" : exhausted ? `Review rounds spent (${budget} of ${budget})` : `Review round ${Math.min(runs + 1, budget)} of ${budget}`;
-  const head = (value: string | null) => value ? value.slice(0, 7) : "an unknown head";
+  const started =
+    runs > 0 ||
+    Boolean(
+      outcome.accepted ||
+      outcome.reported ||
+      outcome.reader ||
+      outcome.impediment ||
+      outcome.authorResult,
+    );
+  const round = !started
+    ? ""
+    : exhausted
+      ? `Review rounds spent (${budget} of ${budget})`
+      : `Review round ${Math.min(runs + 1, budget)} of ${budget}`;
+  const head = (value: string | null) => (value ? value.slice(0, 7) : "an unknown head");
   const verdict = outcome.accepted
     ? `${outcome.accepted.status === "ready_to_merge" ? "Approved" : "Changes requested"} at ${head(outcome.accepted.head)}${outcome.accepted.currentHead ? "" : " (an older head)"}${outcome.accepted.superseded ? " · superseded" : ""}`
     : outcome.reader
@@ -198,9 +276,13 @@ export function taskReviewProgress(outcome: TaskNext["outcome"] | null | undefin
 }
 
 export type BudgetBar = {
-  key: "tokens" | "time"; label: string; used: number; limit: number;
+  key: "tokens" | "time";
+  label: string;
+  used: number;
+  limit: number;
   /** 0..1, clamped; a bar never overflows its track. */
-  ratio: number; text: string;
+  ratio: number;
+  text: string;
 };
 
 /** 950, 12.4k, 1.2M — a figure a reader can compare at a glance. */
@@ -229,7 +311,11 @@ export function wallTimeBudgetBar({
   used,
   limit,
   pausedMs = 0,
-}: { used: number; limit: number; pausedMs?: number }): BudgetBar {
+}: {
+  used: number;
+  limit: number;
+  pausedMs?: number;
+}): BudgetBar {
   return {
     key: "time",
     label: "Time",
@@ -246,7 +332,11 @@ export function budgetBars(budget: TaskBudgetView | null | undefined): BudgetBar
   const tokens = budget.effectiveTokens;
   return [
     {
-      key: "tokens", label: "Tokens", used: tokens.used, limit: tokens.limit, ratio: budgetRatio(tokens.used, tokens.limit),
+      key: "tokens",
+      label: "Tokens",
+      used: tokens.used,
+      limit: tokens.limit,
+      ratio: budgetRatio(tokens.used, tokens.limit),
       text: `${formatTokenCount(tokens.used)} / ${formatTokenCount(tokens.limit)}${tokens.evidence === "none" ? " · usage not reported" : tokens.evidence === "partial" ? " · at least" : ""}`,
     },
     wallTimeBudgetBar(budget.wallMs),
@@ -254,8 +344,11 @@ export function budgetBars(budget: TaskBudgetView | null | undefined): BudgetBar
 }
 
 /** How long the task has been running: from its first dispatch, so it matches the budget clock. */
-export function taskElapsed(runs: readonly Pick<Run, "createdAt">[], now = Date.now()): number | null {
-  const starts = runs.map(run => Date.parse(run.createdAt)).filter(Number.isFinite);
+export function taskElapsed(
+  runs: readonly Pick<Run, "createdAt">[],
+  now = Date.now(),
+): number | null {
+  const starts = runs.map((run) => Date.parse(run.createdAt)).filter(Number.isFinite);
   return starts.length ? Math.max(0, now - Math.min(...starts)) : null;
 }
 
@@ -267,19 +360,30 @@ export type CheckTick = { label: string; state: "pass" | "fail" | "pending" | "i
  * review verdict. Nothing here is a new check or a merge permission.
  */
 export function checkTicks(input: {
-  validation?: { state: string; exitCode: number | null; capacityUnavailable?: boolean; capacityWait?: unknown } | null;
+  validation?: {
+    state: string;
+    exitCode: number | null;
+    capacityUnavailable?: boolean;
+    capacityWait?: unknown;
+  } | null;
   verdict?: "ready_to_merge" | "changes_required" | null;
 }): CheckTick[] {
   const ticks: CheckTick[] = [];
   const validation = input.validation;
-  if (validation) ticks.push({
-    label: "Validation",
-    state: validation.capacityUnavailable || validation.capacityWait ? "pending"
-      : validation.state === "passed" || validation.exitCode === 0 ? "pass"
-      : validation.state === "running" || validation.exitCode === null ? "pending"
-      : "fail",
-  });
-  if (input.verdict) ticks.push({ label: "Review", state: input.verdict === "ready_to_merge" ? "pass" : "fail" });
+  if (validation)
+    ticks.push({
+      label: "Validation",
+      state:
+        validation.capacityUnavailable || validation.capacityWait
+          ? "pending"
+          : validation.state === "passed" || validation.exitCode === 0
+            ? "pass"
+            : validation.state === "running" || validation.exitCode === null
+              ? "pending"
+              : "fail",
+    });
+  if (input.verdict)
+    ticks.push({ label: "Review", state: input.verdict === "ready_to_merge" ? "pass" : "fail" });
   return ticks;
 }
 
@@ -300,18 +404,22 @@ export type LatestReport = {
  * else the task row's own worker result. Older runs carry no headline, so the
  * summary's first sentence stands in.
  */
-export function latestTaskReport(task: Pick<Task, "completion" | "profile" | "agentId">, runs: readonly Run[] = []): LatestReport | null {
+export function latestTaskReport(
+  task: Pick<Task, "completion" | "profile" | "agentId">,
+  runs: readonly Run[] = [],
+): LatestReport | null {
   // The brief names the worker's and the reviewer's reports: a revision run is the
   // author's next turn, and the coordinator roles are episode machinery, not the
   // work's own latest line.
   const completed = runs
-    .filter(run => run.completion && (run.role === "revision" || run.role === "reviewer"))
-    .map(run => ({ run, at: Date.parse(run.lastObservedAt ?? run.createdAt) }))
-    .filter(entry => Number.isFinite(entry.at))
+    .filter((run) => run.completion && (run.role === "revision" || run.role === "reviewer"))
+    .map((run) => ({ run, at: Date.parse(run.lastObservedAt ?? run.createdAt) }))
+    .filter((entry) => Number.isFinite(entry.at))
     .sort((a, b) => b.at - a.at);
   const newest = completed[0];
   if (newest?.run.completion) {
-    const run = newest.run, completion = newest.run.completion;
+    const run = newest.run,
+      completion = newest.run.completion;
     return {
       role: run.role,
       author: [run.agentId, run.profile?.model, run.profile?.name].filter(Boolean).join(" · "),
@@ -329,5 +437,3 @@ export function latestTaskReport(task: Pick<Task, "completion" | "profile" | "ag
     fullText: task.completion.reviewText?.trim() || task.completion.summary,
   };
 }
-
-

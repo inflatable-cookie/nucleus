@@ -4,9 +4,8 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { hostList } from "../shared/rpc/hosts";
-
 
 useNativeStubs();
 const h = React.createElement;
@@ -66,8 +65,7 @@ const LIST = hostList.output.parse({
       label: "BB",
       endpoint: "bb-data-dir:/synthetic/bb",
       state: "offline",
-      reason:
-        "sdkVersion: the plugin build does not match; run nucleus bb install",
+      reason: "sdkVersion: the plugin build does not match; run nucleus bb install",
       isDefault: false,
       lastSeenAt: "2026-11-17T08:00:00.000Z",
       versions: [
@@ -75,9 +73,7 @@ const LIST = hostList.output.parse({
         { label: "SDK", value: "0.6.132" },
       ],
       heartbeat: { at: "2026-11-18T11:59:30.000Z", stale: false },
-      dependents: [
-        { kind: "repository", label: "repository", names: ["acme/widgets"] },
-      ],
+      dependents: [{ kind: "repository", label: "repository", names: ["acme/widgets"] }],
       removalBlockers: [],
     },
     {
@@ -101,15 +97,11 @@ const LIST = hostList.output.parse({
   ],
 });
 
-async function mountHosts(
-  overrides: Record<string, unknown> = {},
-  rust = false,
-) {
+async function mountHosts(overrides: Record<string, unknown> = {}, rust = false) {
   const { HostsPanel } = await hosts();
   const removed: string[] = [];
   const invoke = async () => ({});
-  const renderPanel = (props: Record<string, unknown>) =>
-    h(HostsPanel as never, props as never);
+  const renderPanel = (props: Record<string, unknown>) => h(HostsPanel as never, props as never);
   const props: Record<string, unknown> = {
     c,
     list: LIST,
@@ -170,24 +162,14 @@ test("every catalogue host is one row with its status, the default mark and an o
       1,
       "one Default mark, on the host the default resolves to",
     );
-    assert.match(
-      ui.get(`${BB} offline reason`).children.join(""),
-      /run nucleus bb install/,
-    );
-    assert.match(
-      ui.get("t3code:env-retired offline reason").children.join(""),
-      /Host is offline/,
-    );
+    assert.match(ui.get(`${BB} offline reason`).children.join(""), /run nucleus bb install/);
+    assert.match(ui.get("t3code:env-retired offline reason").children.join(""), /Host is offline/);
     assert.equal(
       ui.query("paseo-primary offline reason"),
       undefined,
       "an online host shows no reason",
     );
-    assert.doesNotMatch(
-      ui.text(),
-      /bb-data-dir/,
-      "details stay closed until asked for",
-    );
+    assert.doesNotMatch(ui.text(), /bb-data-dir/, "details stay closed until asked for");
   } finally {
     done();
   }
@@ -206,11 +188,7 @@ test("details show only what the host reports: ID, endpoint, times, versions, he
     assert.match(text, /1 repository/);
     assert.match(text, /acme\/widgets/);
     ui.press("Show details for t3code:env-retired");
-    assert.doesNotMatch(
-      ui.text(),
-      /T3Code\s*\d/,
-      "a host that reported no version shows none",
-    );
+    assert.doesNotMatch(ui.text(), /T3Code\s*\d/, "a host that reported no version shows none");
     ui.press("Show details for paseo-primary");
     assert.match(ui.text(), /Connected/);
   } finally {
@@ -224,10 +202,7 @@ test("Remove names every reason it refuses, and confirms before forgetting an un
     ui.press("Show details for t3code:env-retired");
     ui.press("Remove t3code:env-retired");
     assert.ok(ui.get("t3code:env-retired cannot be removed"));
-    assert.match(
-      ui.text(),
-      /1 unsettled effect \(process cleanup for acme#9\)/,
-    );
+    assert.match(ui.text(), /1 unsettled effect \(process cleanup for acme#9\)/);
     assert.equal(
       ui.query("Remove host t3code:env-retired"),
       undefined,
@@ -255,9 +230,7 @@ test("Remove names every reason it refuses, and confirms before forgetting an un
 test("a refused write shows the service's reason beside the confirm", async () => {
   const { ui, done } = await mountHosts({
     remove: async () => {
-      throw new Error(
-        "Host bb:0123456789abcdef cannot be removed: Host is online",
-      );
+      throw new Error("Host bb:0123456789abcdef cannot be removed: Host is online");
     },
   });
   try {
@@ -273,9 +246,7 @@ test("a refused write shows the service's reason beside the confirm", async () =
 test("the default host picker lives here and saves through the Settings capacity write", async () => {
   let saved: CapacityAuthorityValues["operatorDefaultHostKind"] | undefined;
   const { ui, done } = await mountHosts({
-    saveDefaultHost: async (
-      host: CapacityAuthorityValues["operatorDefaultHostKind"],
-    ) => {
+    saveDefaultHost: async (host: CapacityAuthorityValues["operatorDefaultHostKind"]) => {
       saved = host;
     },
   });
@@ -393,10 +364,7 @@ test("an empty catalogue and a failed read each say so", async () => {
     },
   });
   try {
-    assert.match(
-      failed.ui.text(),
-      /Couldn't read the hosts: service unavailable/,
-    );
+    assert.match(failed.ui.text(), /Couldn't read the hosts: service unavailable/);
     failed.ui.press("Retry reading the hosts");
     assert.equal(retried, 1);
   } finally {
@@ -405,10 +373,7 @@ test("an empty catalogue and a failed read each say so", async () => {
 });
 
 /** The names a dependents row renders, in order, from its selectable value text. */
-function renderedNames(
-  ui: { ofType(type: string): HostNode[] },
-  marker: string,
-): string[] {
+function renderedNames(ui: { ofType(type: string): HostNode[] }, marker: string): string[] {
   const text = (node: HostNode | string): string =>
     typeof node === "string" ? node : node.children.map(text).join("");
   const values = ui
@@ -417,21 +382,15 @@ function renderedNames(
     .map(text)
     .filter((value) => value.includes(marker));
   assert.equal(values.length, 1, `one dependents row names ${marker}`);
-  const names = values[0].split("\n").at(-1)!;
+  const names = required(values[0], "the host names field").split("\n").at(-1)!;
   return names.replace(/, …$/, "").split(", ");
 }
 
 test("a long dependents row shows its count, eight names and Show all; a short row lists every name", async () => {
   // 465 unsettled effects, worded as `hostDependents` words them (synthetic task references).
   const effects = [
-    ...Array.from(
-      { length: 417 },
-      (_, i) => `thread cleanup for acme#${i + 1}`,
-    ),
-    ...Array.from(
-      { length: 40 },
-      (_, i) => `process cleanup for acme#${i + 500}`,
-    ),
+    ...Array.from({ length: 417 }, (_, i) => `thread cleanup for acme#${i + 1}`),
+    ...Array.from({ length: 40 }, (_, i) => `process cleanup for acme#${i + 500}`),
     ...Array.from({ length: 8 }, (_, i) => `dispatch for acme#${i + 600}`),
   ];
   // Repository paths can contain " for "; they are never grouped as effect kinds.
@@ -450,19 +409,14 @@ test("a long dependents row shows its count, eight names and Show all; a short r
     versions: [],
     dependents: [
       { kind: "effect", label: "unsettled effect", names },
-      ...(repos.length
-        ? [{ kind: "repository", label: "repository", names: repos }]
-        : []),
+      ...(repos.length ? [{ kind: "repository", label: "repository", names: repos }] : []),
     ],
     removalBlockers: [],
   });
   const list = hostList.output.parse({
     defaultHostKind: "paseo",
     removals: [],
-    hosts: [
-      host("t3code:long", effects, repositories),
-      host("t3code:short", effects.slice(0, 3)),
-    ],
+    hosts: [host("t3code:long", effects, repositories), host("t3code:short", effects.slice(0, 3))],
   });
   const { ui, done } = await mountHosts({ list });
   try {
@@ -489,10 +443,7 @@ test("a long dependents row shows its count, eight names and Show all; a short r
       "the expanded row shows every name in order",
     );
     ui.press("Show fewer 465 unsettled effects on t3code:long");
-    assert.deepEqual(
-      renderedNames(ui, "cleanup for acme#"),
-      effects.slice(0, 8),
-    );
+    assert.deepEqual(renderedNames(ui, "cleanup for acme#"), effects.slice(0, 8));
     ui.press("Hide details for t3code:long");
 
     ui.press("Show details for t3code:short");
@@ -598,11 +549,7 @@ test("online hosts render first with one divider; Offline, Unknown and Identity 
         conflict < unknown,
       "online hosts first in catalogue order, then the rest in catalogue order",
     );
-    assert.equal(
-      ui.all("Offline hosts").length,
-      1,
-      "one divider between the groups",
-    );
+    assert.equal(ui.all("Offline hosts").length, 1, "one divider between the groups");
     assert.match(text, /Offline/);
     assert.match(text, /Identity conflict/);
     assert.match(text, /Unknown/);
@@ -663,8 +610,7 @@ test("an updated status moves the host across the divider without losing its exp
     ui.press("Show details for t3code:retired");
     assert.match(ui.text(), /ws:\/\/127\.0\.0\.1:6767\/ws/);
     assert.ok(
-      ui.text().indexOf("paseo-primary") <
-        ui.text().indexOf("t3code:retired"),
+      ui.text().indexOf("paseo-primary") < ui.text().indexOf("t3code:retired"),
       "the offline host starts below the online host",
     );
     update({
@@ -672,9 +618,7 @@ test("an updated status moves the host across the divider without losing its exp
         defaultHostKind: "paseo",
         removals: [],
         hosts: MIXED.map((host) =>
-          host.id === "t3code:retired"
-            ? { ...host, state: "online" as const, reason: "" }
-            : host,
+          host.id === "t3code:retired" ? { ...host, state: "online" as const, reason: "" } : host,
         ),
       }),
     });

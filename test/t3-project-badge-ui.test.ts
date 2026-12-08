@@ -5,7 +5,6 @@ import React from "react";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { generatedProjectBadge, projectBadgeWebForeground } from "../shared/t3/project-badge";
 
-
 /**
  * nucleus#1450: a board task card shows the generated T3 project badge in the colours of
  * the surface's mode, and keeps the folder icon when no badge applies. The card is mounted
@@ -65,10 +64,7 @@ function seededSummary(repoPath: string) {
 }
 
 /** The monogram's text node, and the colour its style resolves to. */
-function monogramNode(
-  ui: ReturnType<typeof mount>,
-  monogram: string,
-): HostNode | undefined {
+function monogramNode(ui: ReturnType<typeof mount>, monogram: string): HostNode | undefined {
   return ui.ofType("Text").find((node) => node.children.join("") === monogram);
 }
 
@@ -125,10 +121,7 @@ test("a light surface uses the 600 text value for the same badge", async () => {
       "rgb(200, 0, 222)",
       "light surfaces use the converted 600 text value",
     );
-    assert.equal(
-      node?.props.style.backgroundColor,
-      "rgba(200, 0, 222, 0.14)",
-    );
+    assert.equal(node?.props.style.backgroundColor, "rgba(200, 0, 222, 0.14)");
   } finally {
     ui.update(h("View", null));
   }
@@ -213,12 +206,7 @@ test("lead and papercut cards share TaskCard's badge rendering in dark and light
     const opened: string[] = [];
     const leadUi = mount(
       h(queue.TriageLeadCard as never, {
-        lead: leadCard(
-          "lead-1",
-          "Lead card",
-          [],
-          [{ origin: "owner/biock-aase", path: repoPath }],
-        ),
+        lead: leadCard("lead-1", "Lead card", [], [{ origin: "owner/biock-aase", path: repoPath }]),
         projectForRepository,
         repositoryBadges,
         selected: false,
@@ -254,11 +242,7 @@ test("lead and papercut cards share TaskCard's badge rendering in dark and light
         );
         assert.equal(node.props.style.color, expectedColor);
         assert.equal(node.props.style.backgroundColor, expectedBg);
-        assert.match(
-          cardUi.text(),
-          /Biock Aase/,
-          "the project name stays visible",
-        );
+        assert.match(cardUi.text(), /Biock Aase/, "the project name stays visible");
       }
       assert.match(leadUi.text(), /Lead/);
       assert.match(cutUi.text(), /Papercut/);
@@ -325,14 +309,12 @@ test("multi-project cards badge only unambiguous projects and never choose a bad
     assert.ok(monogramNode(forward, "AL"));
     assert.ok(monogramNode(reverse, "AL"));
     assert.equal(
-      forward.ofType("Icon").filter((node) => node.props.name === "Folder")
-        .length,
+      forward.ofType("Icon").filter((node) => node.props.name === "Folder").length,
       1,
       "unmatched project keeps folder",
     );
     assert.equal(
-      reverse.ofType("Icon").filter((node) => node.props.name === "Folder")
-        .length,
+      reverse.ofType("Icon").filter((node) => node.props.name === "Folder").length,
       1,
       "repository order never changes badge assignment",
     );
@@ -344,9 +326,7 @@ test("multi-project cards badge only unambiguous projects and never choose a bad
       "same project with unmatched sibling repo keeps folder instead of picking by order",
     );
     assert.equal(
-      conflictedSameProject
-        .ofType("Icon")
-        .filter((node) => node.props.name === "Folder").length,
+      conflictedSameProject.ofType("Icon").filter((node) => node.props.name === "Folder").length,
       1,
     );
   } finally {
@@ -365,25 +345,37 @@ test("Rust rows use the known project badge when its repository refinements disa
   const expected = generatedProjectBadge(project.name);
   const refined = { monogram: "RT", color: "amber" } as const;
   for (const repositories of [[repoA, repoB], [repoB, repoA], [repoA]]) {
-    const ui = mount(h((props) => props.children, {
-      children: h(LeadProjectEyebrow, {
-        repositories, c: dark, projectForRepository: () => project,
-        repositoryBadges: { [repoA.path]: refined, [repoB.path]: expected },
+    const ui = mount(
+      h((props) => props.children, {
+        children: h(LeadProjectEyebrow, {
+          repositories,
+          c: dark,
+          projectForRepository: () => project,
+          repositoryBadges: { [repoA.path]: refined, [repoB.path]: expected },
+        }),
       }),
-    }));
+    );
     try {
       const badge = repositories.length === 1 ? refined : expected;
-      assert.equal(monogramNode(ui, badge.monogram)?.props.style.color, projectBadgeWebForeground(badge, true));
+      assert.equal(
+        monogramNode(ui, badge.monogram)?.props.style.color,
+        projectBadgeWebForeground(badge, true),
+      );
       assert.ok(!ui.ofType("Icon").some((node) => node.props.name === "Folder"));
     } finally {
       ui.update(h("View", null));
     }
   }
-  const ui = mount(h((props) => props.children, {
-    children: h(CardProject, { name: project.name, projectKey: project.key, c: dark }),
-  }));
+  const ui = mount(
+    h((props) => props.children, {
+      children: h(CardProject, { name: project.name, projectKey: project.key, c: dark }),
+    }),
+  );
   try {
-    assert.equal(monogramNode(ui, expected.monogram)?.props.style.color, projectBadgeWebForeground(expected, true));
+    assert.equal(
+      monogramNode(ui, expected.monogram)?.props.style.color,
+      projectBadgeWebForeground(expected, true),
+    );
   } finally {
     ui.update(h("View", null));
   }

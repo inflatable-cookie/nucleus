@@ -25,7 +25,16 @@ import {
   type RustTranscriptCard,
 } from "../web/rust-board";
 import { RustTimeline, timelineContext } from "./rust-progress";
-import { Dot, Hint, LabelRow, Meter, Pill, QuietButton, metaText, toneColor } from "./rust-detail-parts";
+import {
+  Dot,
+  Hint,
+  LabelRow,
+  Meter,
+  Pill,
+  QuietButton,
+  metaText,
+  toneColor,
+} from "./rust-detail-parts";
 import { clockTime, roundsFor, type TimelineTone } from "./rust-timeline";
 
 type CommandOutcome = { status: "pending"; version: number } | object;
@@ -35,15 +44,22 @@ export function Card({ c, children, label }: { c: Colors; children: ReactNode; l
   return (
     <View
       accessibilityLabel={label}
-      style={{ gap: space.sm, padding: space.sm, borderRadius: radius.panel, backgroundColor: fill }}
+      style={{
+        gap: space.sm,
+        padding: space.sm,
+        borderRadius: radius.panel,
+        backgroundColor: fill,
+      }}
     >
       {children}
     </View>
   );
 }
 
-export function Divider({ c }: { c: Colors }) {
-  return <View style={{ height: 1, marginHorizontal: -space.sm, backgroundColor: roles(c).hairline }} />;
+function Divider({ c }: { c: Colors }) {
+  return (
+    <View style={{ height: 1, marginHorizontal: -space.sm, backgroundColor: roles(c).hairline }} />
+  );
 }
 
 /** A card whose body opens on demand; `action` sits at the right of its header. */
@@ -64,7 +80,9 @@ export function Collapsible({
 }) {
   const fill = useCardFill(c);
   return (
-    <View style={{ paddingHorizontal: space.sm, borderRadius: radius.panel, backgroundColor: fill }}>
+    <View
+      style={{ paddingHorizontal: space.sm, borderRadius: radius.panel, backgroundColor: fill }}
+    >
       <View style={{ ...row, flexWrap: "nowrap" }}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Disclosure
@@ -89,18 +107,30 @@ type BatchSummary = NonNullable<RustTaskDetail["batch"]>;
 
 function batchShardPhase(phase: BatchShard["phase"]): { label: string; tone: TimelineTone } {
   switch (phase) {
-    case "queued": return { label: "Queued", tone: "muted" };
-    case "working": return { label: "Working", tone: "accent" };
-    case "wave_reviewing": return { label: "Wave review", tone: "accent" };
-    case "wave_changes": return { label: "Wave changes", tone: "warning" };
-    case "pr_publishing": return { label: "Publishing PR", tone: "accent" };
-    case "pr_reviewing": return { label: "PR review", tone: "accent" };
-    case "merging": return { label: "Merging", tone: "accent" };
-    case "closing": return { label: "Closing", tone: "accent" };
-    case "done": return { label: "Done", tone: "success" };
-    case "cancelled": return { label: "Cancelled", tone: "muted" };
-    case "blocked": return { label: "Blocked", tone: "danger" };
-    case "error": return { label: "Error", tone: "danger" };
+    case "queued":
+      return { label: "Queued", tone: "muted" };
+    case "working":
+      return { label: "Working", tone: "accent" };
+    case "wave_reviewing":
+      return { label: "Wave review", tone: "accent" };
+    case "wave_changes":
+      return { label: "Wave changes", tone: "warning" };
+    case "pr_publishing":
+      return { label: "Publishing PR", tone: "accent" };
+    case "pr_reviewing":
+      return { label: "PR review", tone: "accent" };
+    case "merging":
+      return { label: "Merging", tone: "accent" };
+    case "closing":
+      return { label: "Closing", tone: "accent" };
+    case "done":
+      return { label: "Done", tone: "success" };
+    case "cancelled":
+      return { label: "Cancelled", tone: "muted" };
+    case "blocked":
+      return { label: "Blocked", tone: "danger" };
+    case "error":
+      return { label: "Error", tone: "danger" };
     default: {
       const _exhaustive: never = phase;
       return _exhaustive;
@@ -111,18 +141,24 @@ function batchShardPhase(phase: BatchShard["phase"]): { label: string; tone: Tim
 function batchShardActivity(shard: BatchShard): { label: string; tone: TimelineTone } {
   if (shard.question) return { label: "Open question", tone: "warning" };
   if (shard.activeRole) return { label: `${roleNames[shard.activeRole]} active`, tone: "accent" };
-  if (shard.waitReason) return { label: `Waiting · ${shard.waitReason.replaceAll("_", " ")}`, tone: "muted" };
+  if (shard.waitReason)
+    return { label: `Waiting · ${shard.waitReason.replaceAll("_", " ")}`, tone: "muted" };
   return { label: "—", tone: "muted" };
 }
 
 function batchShardItems(shard: BatchShard): string {
   const states = [
-    [shard.itemCounts.pending, "pending"], [shard.itemCounts.leased, "leased"],
-    [shard.itemCounts.done, "done"], [shard.itemCounts.approved, "approved"],
-    [shard.itemCounts.failed, "failed"], [shard.itemCounts.skipped, "skipped"],
+    [shard.itemCounts.pending, "pending"],
+    [shard.itemCounts.leased, "leased"],
+    [shard.itemCounts.done, "done"],
+    [shard.itemCounts.approved, "approved"],
+    [shard.itemCounts.failed, "failed"],
+    [shard.itemCounts.skipped, "skipped"],
   ] as const;
   const present = states.filter(([count]) => count > 0);
-  return present.length ? present.map(([count, state]) => `${count} ${state}`).join(" · ") : "No items";
+  return present.length
+    ? present.map(([count, state]) => `${count} ${state}`).join(" · ")
+    : "No items";
 }
 
 function BatchShardTable({ shards, c }: { shards: readonly BatchShard[]; c: Colors }) {
@@ -130,7 +166,9 @@ function BatchShardTable({ shards, c }: { shards: readonly BatchShard[]; c: Colo
   const r = roles(c);
   return (
     <View accessibilityLabel={`Shard status, ${shards.length} shards`} style={{ gap: space.xs }}>
-      <Text style={{ ...typeScale.metadata, color: r.foreground, fontWeight: "600" }}>Shard status</Text>
+      <Text style={{ ...typeScale.metadata, color: r.foreground, fontWeight: "600" }}>
+        Shard status
+      </Text>
       {shards.map((shard) => {
         const phase = batchShardPhase(shard.phase);
         const activity = batchShardActivity(shard);
@@ -139,14 +177,32 @@ function BatchShardTable({ shards, c }: { shards: readonly BatchShard[]; c: Colo
           <View
             key={shard.shardIndex}
             accessibilityLabel={`Shard ${shard.shardIndex}: ${phase.label}, wave ${shard.currentWave}, reviewed wave ${shard.reviewedWave}, ${activity.label}, items ${batchShardItems(shard)}${pr ? ", pull request open" : ""}`}
-            style={{ gap: space.xxs, paddingVertical: space.xs, borderTopWidth: 1, borderTopColor: r.hairline }}
+            style={{
+              gap: space.xxs,
+              paddingVertical: space.xs,
+              borderTopWidth: 1,
+              borderTopColor: r.hairline,
+            }}
           >
             <View style={{ ...row, flexWrap: "wrap", gap: space.xs }}>
-              <Text style={{ ...typeScale.metadata, color: r.foreground, fontWeight: "600" }}>{`Shard ${shard.shardIndex}`}</Text>
+              <Text
+                style={{ ...typeScale.metadata, color: r.foreground, fontWeight: "600" }}
+              >{`Shard ${shard.shardIndex}`}</Text>
               <Pill c={c} tone={phase.tone} text={phase.label} />
               <Text style={metaText(c)}>{`Wave ${shard.currentWave} / ${shard.reviewedWave}`}</Text>
-              <Text style={{ ...typeScale.metadata, color: toneColor(activity.tone, c) }}>{activity.label}</Text>
-              {pr && <Button c={c} small text="PR" icon="ExternalLink" label={`Open pull request for shard ${shard.shardIndex}`} onPress={() => void Linking.openURL(pr.url)} />}
+              <Text style={{ ...typeScale.metadata, color: toneColor(activity.tone, c) }}>
+                {activity.label}
+              </Text>
+              {pr && (
+                <Button
+                  c={c}
+                  small
+                  text="PR"
+                  icon="ExternalLink"
+                  label={`Open pull request for shard ${shard.shardIndex}`}
+                  onPress={() => void Linking.openURL(pr.url)}
+                />
+              )}
             </View>
             <Text style={metaText(c)}>{`Items · ${batchShardItems(shard)}`}</Text>
           </View>
@@ -156,7 +212,15 @@ function BatchShardTable({ shards, c }: { shards: readonly BatchShard[]; c: Colo
   );
 }
 
-function BatchProgress({ batch, shards, c }: { batch: BatchSummary; shards: readonly BatchShard[]; c: Colors }) {
+function BatchProgress({
+  batch,
+  shards,
+  c,
+}: {
+  batch: BatchSummary;
+  shards: readonly BatchShard[];
+  c: Colors;
+}) {
   const categories: Array<{ label: string; count: number; tone: TimelineTone }> = [
     { label: "Done / approved", count: batch.done + batch.approved, tone: "success" },
     { label: "Skipped", count: batch.skipped, tone: "muted" },
@@ -168,13 +232,33 @@ function BatchProgress({ batch, shards, c }: { batch: BatchSummary; shards: read
   return (
     <View accessibilityLabel="Batch progress" style={{ gap: space.sm }}>
       <View style={{ ...row, flexWrap: "wrap", gap: space.xs }}>
-        <Text style={{ ...metaText(c), flex: 1, minWidth: 0 }}>{`${batch.shardCount} shards · ${batch.reviewMode === "wave" ? "Wave" : "Final"} review`}</Text>
-        <Text style={{ ...metaText(c), fontWeight: "600" }}>{`${batch.doneItems}/${batch.totalItems} items`}</Text>
+        <Text
+          style={{ ...metaText(c), flex: 1, minWidth: 0 }}
+        >{`${batch.shardCount} shards · ${batch.reviewMode === "wave" ? "Wave" : "Final"} review`}</Text>
+        <Text
+          style={{ ...metaText(c), fontWeight: "600" }}
+        >{`${batch.doneItems}/${batch.totalItems} items`}</Text>
       </View>
-      <View accessible accessibilityRole="image" accessibilityLabel={`Batch items: ${label}`} style={{ flexDirection: "row", height: taskDetail.budgetBarHeight, borderRadius: radius.full, overflow: "hidden", backgroundColor: r.raised }}>
-        {categories.filter(({ count }) => count > 0).map((category) => (
-          <View key={category.label} style={{ flex: category.count, backgroundColor: toneColor(category.tone, c) }} />
-        ))}
+      <View
+        accessible
+        accessibilityRole="image"
+        accessibilityLabel={`Batch items: ${label}`}
+        style={{
+          flexDirection: "row",
+          height: taskDetail.budgetBarHeight,
+          borderRadius: radius.full,
+          overflow: "hidden",
+          backgroundColor: r.raised,
+        }}
+      >
+        {categories
+          .filter(({ count }) => count > 0)
+          .map((category) => (
+            <View
+              key={category.label}
+              style={{ flex: category.count, backgroundColor: toneColor(category.tone, c) }}
+            />
+          ))}
       </View>
       <View style={{ ...row, flexWrap: "wrap", gap: space.xs }}>
         {categories.map((category) => (
@@ -189,7 +273,10 @@ function BatchProgress({ batch, shards, c }: { batch: BatchSummary; shards: read
   );
 }
 
-function latestCard(detail: RustTaskDetail, role: "worker" | "reviewer"): RustTranscriptCard | undefined {
+function latestCard(
+  detail: RustTaskDetail,
+  role: "worker" | "reviewer",
+): RustTranscriptCard | undefined {
   return detail.lifecycle.transcript?.cards.filter((card) => card.role === role).at(-1);
 }
 
@@ -216,11 +303,7 @@ export function ProgressCard({
   );
   return (
     <Card c={c} label="Progress">
-      <RustTimeline
-        c={c}
-        lifecycle={detail.lifecycle}
-        context={timelineContext(detail)}
-      />
+      <RustTimeline c={c} lifecycle={detail.lifecycle} context={timelineContext(detail)} />
       {detail.batch && (
         <>
           <Divider c={c} />
@@ -260,7 +343,10 @@ export function ProgressCard({
               {activity && (
                 <>
                   <Dot c={c} tone="accent" />
-                  <Text numberOfLines={1} style={{ ...typeScale.body, color: metaText(c).color, flexShrink: 1 }}>
+                  <Text
+                    numberOfLines={1}
+                    style={{ ...typeScale.body, color: metaText(c).color, flexShrink: 1 }}
+                  >
                     {activity}
                   </Text>
                 </>
@@ -289,7 +375,9 @@ export function ProgressCard({
           >
             <Meter c={c} ratio={allowance.usedMs / allowance.limitMs} finished={finished} />
           </Hint>
-          <Text style={metaText(c)}>{`${formatSpan(allowance.usedMs)} / ${formatSpan(allowance.limitMs)}`}</Text>
+          <Text
+            style={metaText(c)}
+          >{`${formatSpan(allowance.usedMs)} / ${formatSpan(allowance.limitMs)}`}</Text>
         </LabelRow>
       )}
     </Card>
@@ -350,16 +438,33 @@ export function Prerequisites({
             text={editing ? "Done" : "Edit"}
             label={editing ? "Close prerequisites" : "Edit prerequisites"}
             onPress={() =>
-              onDraft(editing ? null : { text: dependencies.map((dependency) => dependency.reference).join("\n"), openedAt: version })
+              onDraft(
+                editing
+                  ? null
+                  : {
+                      text: dependencies.map((dependency) => dependency.reference).join("\n"),
+                      openedAt: version,
+                    },
+              )
             }
           />
         )}
       </View>
       {editing ? (
         <View style={{ gap: space.xs }}>
-          <Field c={c} label="Prerequisites" hideLabel multiline value={draft} onChange={setDraft} disabled={busy || saving} />
+          <Field
+            c={c}
+            label="Prerequisites"
+            hideLabel
+            multiline
+            value={draft}
+            onChange={setDraft}
+            disabled={busy || saving}
+          />
           {version !== openedAt && (
-            <Text style={metaText(c)}>Changed since you opened this. Reopen to edit the latest.</Text>
+            <Text style={metaText(c)}>
+              Changed since you opened this. Reopen to edit the latest.
+            </Text>
           )}
           <Button
             c={c}
@@ -378,21 +483,33 @@ export function Prerequisites({
         </View>
       ) : (
         dependencies.map((dependency) => (
-          <View key={dependency.taskId} style={{ ...row, flexWrap: "nowrap", gap: space.sm, minHeight: 28 }}>
+          <View
+            key={dependency.taskId}
+            style={{ ...row, flexWrap: "nowrap", gap: space.sm, minHeight: 28 }}
+          >
             {onOpenTask && dependency.status !== "missing" ? (
               <Pressable
                 accessibilityRole="link"
                 accessibilityLabel={`Open ${dependency.reference}`}
                 onPress={() => onOpenTask(dependency.taskId)}
               >
-                <Text style={{ ...typeScale.body, color: r.foreground, textDecorationLine: "underline" }}>
+                <Text
+                  style={{
+                    ...typeScale.body,
+                    color: r.foreground,
+                    textDecorationLine: "underline",
+                  }}
+                >
                   {dependency.reference}
                 </Text>
               </Pressable>
             ) : (
               <Text style={{ ...typeScale.body, color: r.foreground }}>{dependency.reference}</Text>
             )}
-            <Text numberOfLines={1} style={{ ...typeScale.body, color: metaText(c).color, flex: 1, minWidth: 0 }}>
+            <Text
+              numberOfLines={1}
+              style={{ ...typeScale.body, color: metaText(c).color, flex: 1, minWidth: 0 }}
+            >
               {dependency.title ?? ""}
             </Text>
             <View style={{ ...row, gap: space.xxs + 2 }}>
@@ -412,7 +529,12 @@ export function Prerequisites({
   );
 }
 
-type ReviewRound = { round: number; decision: "approve" | "changes"; summary: string; findings: string[] };
+type ReviewRound = {
+  round: number;
+  decision: "approve" | "changes";
+  summary: string;
+  findings: string[];
+};
 
 function reviewRounds(detail: RustTaskDetail): ReviewRound[] {
   const rounds: ReviewRound[] = [];
@@ -442,15 +564,15 @@ const decisionWords = { approve: "approved", changes: "changes requested" } as c
 function ReviewBody({ c, review }: { c: Colors; review: ReviewRound }) {
   return (
     <>
-      {Boolean(review.summary) && (
-        <Markdown text={review.summary} c={c} />
-      )}
+      {Boolean(review.summary) && <Markdown text={review.summary} c={c} />}
       {review.findings.map((finding, index) => (
         <View key={index} style={{ flexDirection: "row", gap: space.xs }}>
           <View style={{ marginTop: space.xs - 1 }}>
             <Dot c={c} tone="warning" />
           </View>
-          <View style={{ flex: 1 }}><Markdown text={finding} c={c} /></View>
+          <View style={{ flex: 1 }}>
+            <Markdown text={finding} c={c} />
+          </View>
         </View>
       ))}
     </>
@@ -459,7 +581,14 @@ function ReviewBody({ c, review }: { c: Colors; review: ReviewRound }) {
 
 function SubCard({ c, children }: { c: Colors; children: ReactNode }) {
   return (
-    <View style={{ gap: space.xs, padding: space.sm, borderRadius: radius.card, backgroundColor: roles(c).raised }}>
+    <View
+      style={{
+        gap: space.xs,
+        padding: space.sm,
+        borderRadius: radius.card,
+        backgroundColor: roles(c).raised,
+      }}
+    >
       {children}
     </View>
   );
@@ -483,7 +612,9 @@ export function PullRequestCard({
   const verdict = detail.verdict;
   const reviews = reviewRounds(detail);
   const latest = reviews.at(-1);
-  const merged = detail.phase === "done" && (Boolean(mergedCommit) || detail.lifecycle.transcript?.merged !== false);
+  const merged =
+    detail.phase === "done" &&
+    (Boolean(mergedCommit) || detail.lifecycle.transcript?.merged !== false);
   // Current status comes from the committed verdict; reported rounds stay evidence.
   // The engine clears the verdict when GitHub refuses its head, so none means no approval.
   const committed = verdict && "reviewed" in verdict ? verdict.reviewed : null;
@@ -498,10 +629,17 @@ export function PullRequestCard({
           : null;
   const shown = merged && mergedCommit ? mergedCommit : pr.head;
   const reviewedHead =
-    verdict && "reviewed" in verdict ? verdict.reviewed.head : verdict && "accepted" in verdict ? verdict.accepted.head : null;
+    verdict && "reviewed" in verdict
+      ? verdict.reviewed.head
+      : verdict && "accepted" in verdict
+        ? verdict.accepted.head
+        : null;
   const latestLabel = latest
     ? merged
-      ? [latest.decision === "approve" ? "Approved" : "Changes requested", latest.round >= 2 ? `round ${latest.round}` : null]
+      ? [
+          latest.decision === "approve" ? "Approved" : "Changes requested",
+          latest.round >= 2 ? `round ${latest.round}` : null,
+        ]
           .filter(Boolean)
           .join(" · ")
       : !committed || committed.decision !== latest.decision
@@ -521,7 +659,11 @@ export function PullRequestCard({
           label="Open pull request"
           onPress={() => void Linking.openURL(pr.url)}
         />
-        <Hint c={c} text={merged && mergedCommit ? `Merge commit ${mergedCommit}` : pr.head} focusable>
+        <Hint
+          c={c}
+          text={merged && mergedCommit ? `Merge commit ${mergedCommit}` : pr.head}
+          focusable
+        >
           <Text style={{ ...metaText(c), fontFamily: "monospace" }}>{shown.slice(0, 7)}</Text>
         </Hint>
         {reviewedHead && reviewedHead !== pr.head && !merged && (
@@ -567,12 +709,22 @@ export function PullRequestCard({
   );
 }
 
-type ActivityEntry = { key: string; at: number; text: string; detail: string | null; detailHint?: string; tone: TimelineTone };
+type ActivityEntry = {
+  key: string;
+  at: number;
+  text: string;
+  detail: string | null;
+  detailHint?: string;
+  tone: TimelineTone;
+};
 
 const recoveryEvents = new Map<string, { text: string; tone: TimelineTone }>([
   ["parent_delivery_superseded", { text: "Replaced an obsolete task turn", tone: "muted" }],
   ["parent_delivery_blocked", { text: "Task turn needs attention", tone: "warning" }],
-  ["closeout_quiet_blocked", { text: "Closeout needs the task threads to be idle", tone: "warning" }],
+  [
+    "closeout_quiet_blocked",
+    { text: "Closeout needs the task threads to be idle", tone: "warning" },
+  ],
 ]);
 
 /** History as milestones, newest first. Records the board cannot present are skipped. */
@@ -600,7 +752,10 @@ export function activityEntries(pages: readonly RustHistoryPage[]): ActivityEntr
         case "run_reported":
           switch (record.outcome?.kind) {
             case "work":
-              add(record.outcome.revision ? "Worker pushed a revision" : "Worker submitted work", "success");
+              add(
+                record.outcome.revision ? "Worker pushed a revision" : "Worker submitted work",
+                "success",
+              );
               break;
             case "review":
               add(
@@ -660,9 +815,14 @@ export function ActivityList({
   return (
     <View>
       {entries.slice(0, limit ?? undefined).map((entry) => (
-        <View key={entry.key} style={{ flexDirection: "row", gap: space.xs + 2, paddingVertical: space.xxs }}>
+        <View
+          key={entry.key}
+          style={{ flexDirection: "row", gap: space.xs + 2, paddingVertical: space.xxs }}
+        >
           <Hint c={c} text={new Date(entry.at).toLocaleString()} style={{ width: 64 }}>
-            <Text style={{ ...metaText(c), lineHeight: typeScale.body.lineHeight }}>{relativeAge(entry.at)}</Text>
+            <Text style={{ ...metaText(c), lineHeight: typeScale.body.lineHeight }}>
+              {relativeAge(entry.at)}
+            </Text>
           </Hint>
           <View style={{ marginTop: space.xs - 1 }}>
             <Dot c={c} tone={entry.tone} />
@@ -671,8 +831,16 @@ export function ActivityList({
             <Text style={{ ...typeScale.body, color: r.foreground }}>{entry.text}</Text>
             {entry.detail ? (
               entry.detailHint ? (
-                <Hint c={c} text={entry.detailHint} focusable><Text style={{ ...typeScale.body, color: metaText(c).color }}>{`  ${entry.detail}`}</Text></Hint>
-              ) : <Text style={{ ...typeScale.body, color: metaText(c).color }}>{`  ${entry.detail}`}</Text>
+                <Hint c={c} text={entry.detailHint} focusable>
+                  <Text
+                    style={{ ...typeScale.body, color: metaText(c).color }}
+                  >{`  ${entry.detail}`}</Text>
+                </Hint>
+              ) : (
+                <Text
+                  style={{ ...typeScale.body, color: metaText(c).color }}
+                >{`  ${entry.detail}`}</Text>
+              )
             ) : null}
           </View>
         </View>
@@ -699,13 +867,15 @@ export function BriefEditor({
     try {
       outcome = await submit({ amend: text, briefVersion: baseline.current });
     } catch (error) {
-      if (typeof error !== "object" || !error || !("status" in error) || error.status !== 409) throw error;
+      if (typeof error !== "object" || !error || !("status" in error) || error.status !== 409)
+        throw error;
       const saved = await readBrief();
       if (!saved || saved.text !== text) throw error;
       baseline.current = saved.version;
       return;
     }
-    if ("status" in outcome) throw new Error("The engine is checking the task. Try again when ready.");
+    if ("status" in outcome)
+      throw new Error("The engine is checking the task. Try again when ready.");
     baseline.current++;
   });
   const change = (text: string, delay: number) => {
@@ -716,9 +886,18 @@ export function BriefEditor({
   return (
     <View style={{ gap: space.xs }}>
       <LabelHelp c={c} label="Brief" text="Edits save automatically." />
-      <Field c={c} label="Brief" hideLabel value={draft} multiline onChange={(text) => change(text, 650)} />
+      <Field
+        c={c}
+        label="Brief"
+        hideLabel
+        value={draft}
+        multiline
+        onChange={(text) => change(text, 650)}
+      />
       <SaveStatus c={c} label="Brief" status={status} />
-      {failed && draft.trim() && <Button c={c} small text="Retry" onPress={() => change(draft, 0)} />}
+      {failed && draft.trim() && (
+        <Button c={c} small text="Retry" onPress={() => change(draft, 0)} />
+      )}
     </View>
   );
 }

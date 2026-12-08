@@ -34,10 +34,7 @@ export type PipelineCard =
 
 /** Spec 032: a decision card's age, coarse on purpose — the board never
  * re-renders on the minute, so the label avoids minutes-level precision. */
-export function decisionAge(
-  createdAt: string,
-  now: number = Date.now(),
-): string {
+export function decisionAge(createdAt: string, now: number = Date.now()): string {
   return relativeAge(Date.parse(createdAt), now);
 }
 
@@ -58,10 +55,7 @@ export type PipelineBoard = {
 
 /** Triage pages (Tom, 2026-11-07; 25 since 2026-11-22): a column shows one page of cards, then an "…and N more" card loads the next. */
 export const triagePageSize = 25;
-export function triagePage<T>(
-  cards: T[],
-  shown: number,
-): { visible: T[]; hidden: number } {
+export function triagePage<T>(cards: T[], shown: number): { visible: T[]; hidden: number } {
   return {
     visible: cards.slice(0, shown),
     hidden: Math.max(0, cards.length - shown),
@@ -85,8 +79,7 @@ export type TriageStatus = {
   detail: string | null;
 };
 export function triageStatus(lead: BoardLead): TriageStatus {
-  if (lead.state === "promoted")
-    return { tone: "success", state: "Promoted", detail: null };
+  if (lead.state === "promoted") return { tone: "success", state: "Promoted", detail: null };
   // A parked card keeps its reason in the status hint and detail.
   if (lead.parked)
     return {
@@ -102,8 +95,7 @@ export function triageStatus(lead: BoardLead): TriageStatus {
     };
   if (triageKind(lead) === "papercut")
     return { tone: "muted", state: "Open", detail: lead.papercutArea };
-  if (!lead.check)
-    return { tone: "muted", state: "Unchecked", detail: "awaiting a check" };
+  if (!lead.check) return { tone: "muted", state: "Unchecked", detail: "awaiting a check" };
   if (!lead.check.ok)
     return {
       tone: "warning",
@@ -126,8 +118,7 @@ export function triageRank(lead: BoardLead): number {
   return lead.check?.ok ? 0 : 1;
 }
 const byTriageRank = (a: PipelineCard, b: PipelineCard) =>
-  (a.kind === "lead" ? triageRank(a.value) : 0) -
-  (b.kind === "lead" ? triageRank(b.value) : 0);
+  (a.kind === "lead" ? triageRank(a.value) : 0) - (b.kind === "lead" ? triageRank(b.value) : 0);
 
 /**
  * Spec 026 Board phase mapping as of 87555f7. Queued is `queued`; Working is
@@ -138,9 +129,7 @@ const byTriageRank = (a: PipelineCard, b: PipelineCard) =>
  * phase cannot fall through silently; `done` and `cancelled` leave the board
  * through the row filter below and never reach a bucket.
  */
-export function pipelinePhaseColumn(
-  phase: TaskSummary["phase"],
-): PipelineColumn {
+export function pipelinePhaseColumn(phase: TaskSummary["phase"]): PipelineColumn {
   switch (phase) {
     case "queued":
       return "Queued";
@@ -190,11 +179,9 @@ function taskCardColumn(task: TaskSummary): PipelineColumn {
     attention: task.resolution?.attention,
     originFault: Boolean(task.originError || task.originLookupError),
     prerequisiteWait:
-      task.waitState?.state === "waiting_prerequisite" &&
-      task.waitState.owner !== "operator",
+      task.waitState?.state === "waiting_prerequisite" && task.waitState.owner !== "operator",
     prerequisiteOperator:
-      task.waitState?.state === "waiting_prerequisite" &&
-      task.waitState.owner === "operator",
+      task.waitState?.state === "waiting_prerequisite" && task.waitState.owner === "operator",
     waitingOn: task.waitingOn,
     reason: task.reason,
   });
@@ -204,19 +191,14 @@ function taskCardColumn(task: TaskSummary): PipelineColumn {
 export function pipelineColumn(card: PipelineCard): PipelineColumn {
   if (card.kind === "lead") return "Triage";
   // Spec 032: the Decisions column holds agent decisions and Queue-raised work.
-  if (
-    card.kind === "decision" ||
-    card.kind === "raised"
-  )
-    return "Decisions";
+  if (card.kind === "decision" || card.kind === "raised") return "Decisions";
   // Spec 026: an accepted submission shows queued until its task exists.
   if (card.kind === "submission") return "Queued";
   // A plain task card sits where the one attention projection says it does.
   if (card.kind === "task") return taskCardColumn(card.value);
   // Untyped fixtures may omit the phase; live summaries always carry one.
   return pipelinePhaseColumn(
-    (card as { value: { phase?: TaskSummary["phase"] } }).value.phase ??
-      "working",
+    (card as { value: { phase?: TaskSummary["phase"] } }).value.phase ?? "working",
   );
 }
 
@@ -241,9 +223,7 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
     all ||
     selected.some((item) =>
       item.repositories.some((repo) =>
-        origin && repo.origin
-          ? repo.origin === origin
-          : Boolean(repo.path && repo.path === path),
+        origin && repo.origin ? repo.origin === origin : Boolean(repo.path && repo.path === path),
       ),
     );
   const cards: PipelineCard[] = [
@@ -251,9 +231,7 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
       .filter(
         (lead) =>
           (lead.state === "open" ||
-            lead.targets.some(
-              (target) => target.kind === "draft" || target.kind === "task",
-            )) &&
+            lead.targets.some((target) => target.kind === "draft" || target.kind === "task")) &&
           lead.repositories.some(
             (repo) =>
               inScope(repo.origin, repo.path) &&
@@ -289,10 +267,7 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
   if (input.decisions?.length) {
     const taskById = new Map(input.tasks.map((task) => [task.id, task]));
     const leadById = new Map(
-      [...input.leads, ...(input.linkedLeads ?? [])].map((lead) => [
-        lead.id,
-        lead,
-      ]),
+      [...input.leads, ...(input.linkedLeads ?? [])].map((lead) => [lead.id, lead]),
     );
     for (const decision of input.decisions) {
       if (decision.status !== "open") continue;
@@ -311,18 +286,14 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
         if (!lead) continue;
         linked = true;
         for (const lane of lead.lanes) lanes.add(lane);
-        if (lead.repositories.some((repo) => inScope(repo.origin, repo.path)))
-          linkedInScope = true;
+        if (lead.repositories.some((repo) => inScope(repo.origin, repo.path))) linkedInScope = true;
       }
       if (
         decision.askedBy.project === null ||
         (linked
           ? linkedInScope
           : decision.askedBy.project
-            ? inScope(
-                decision.askedBy.project.origin,
-                decision.askedBy.project.path,
-              )
+            ? inScope(decision.askedBy.project.origin, decision.askedBy.project.path)
             : true)
       )
         cards.push({
@@ -363,10 +334,25 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
  * card in scope, each card once, whatever its lane count. Lane membership stays on the card.
  */
 export function pipelineBoard(input: PipelineScope): PipelineBoard {
-  const buckets: Record<PipelineColumn, PipelineCard[]> = { Triage: [], Decisions: [], Attention: [], Queued: [], Working: [], Review: [], Closing: [] };
-  for (const card of collectPipelineCards(input))
-    buckets[pipelineColumn(card)].push(card);
+  const buckets: Record<PipelineColumn, PipelineCard[]> = {
+    Triage: [],
+    Decisions: [],
+    Attention: [],
+    Queued: [],
+    Working: [],
+    Review: [],
+    Closing: [],
+  };
+  for (const card of collectPipelineCards(input)) buckets[pipelineColumn(card)].push(card);
   buckets.Triage.sort(byTriageRank);
-  const counts: Record<PipelineColumn, number> = { Triage: buckets.Triage.length, Decisions: buckets.Decisions.length, Attention: buckets.Attention.length, Queued: buckets.Queued.length, Working: buckets.Working.length, Review: buckets.Review.length, Closing: buckets.Closing.length };
+  const counts: Record<PipelineColumn, number> = {
+    Triage: buckets.Triage.length,
+    Decisions: buckets.Decisions.length,
+    Attention: buckets.Attention.length,
+    Queued: buckets.Queued.length,
+    Working: buckets.Working.length,
+    Review: buckets.Review.length,
+    Closing: buckets.Closing.length,
+  };
   return { counts, cards: buckets };
 }

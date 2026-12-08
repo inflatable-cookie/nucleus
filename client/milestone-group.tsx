@@ -14,12 +14,8 @@ export function MilestoneGroup({
   children: ReactNode;
 }) {
   const r = roles(c);
-  const members = milestone.members.filter(
-    (member) => member.state === "active",
-  );
-  const complete = members.filter(
-    (member) => member.laneStatus === "done",
-  ).length;
+  const members = milestone.members.filter((member) => member.state === "active");
+  const complete = members.filter((member) => member.laneStatus === "done").length;
   const barrier = milestone.currentBarrier;
   const waits = {
     open_members: "Waiting for lanes",
@@ -77,9 +73,7 @@ export function MilestoneGroup({
           {fault}
         </Text>
       ))}
-      {barrier?.qaResult?.nextAction && (
-        <Text style={meta}>{barrier.qaResult.nextAction}</Text>
-      )}
+      {barrier?.qaResult?.nextAction && <Text style={meta}>{barrier.qaResult.nextAction}</Text>}
       {children}
     </View>
   );

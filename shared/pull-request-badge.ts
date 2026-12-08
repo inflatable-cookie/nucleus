@@ -38,8 +38,20 @@ export function pullRequestBadge(facts: PullRequestBadgeFacts): PullRequestBadge
   const blocked = facts.blocked === true && facts.state === "OPEN";
   return {
     icon: merged ? "GitMerge" : closed ? "GitPullRequestClosed" : "GitPullRequest",
-    tone: merged ? "accent" : closed ? "danger" : blocked ? "warning" : facts.state === "OPEN" ? "success" : "muted",
-    stateLabel: blocked ? "open, task needs attention" : facts.state ? facts.state.toLowerCase() : "status unavailable",
+    tone: merged
+      ? "accent"
+      : closed
+        ? "danger"
+        : blocked
+          ? "warning"
+          : facts.state === "OPEN"
+            ? "success"
+            : "muted",
+    stateLabel: blocked
+      ? "open, task needs attention"
+      : facts.state
+        ? facts.state.toLowerCase()
+        : "status unavailable",
   };
 }
 
@@ -49,7 +61,10 @@ export function pullRequestNumberLabel(number: number | string | null | undefine
 }
 
 /** `Pull request #39, open, task needs attention` — the one accessible label both surfaces carry. */
-export function pullRequestBadgeLabel(number: number | string | null | undefined, badge: PullRequestBadge): string {
+export function pullRequestBadgeLabel(
+  number: number | string | null | undefined,
+  badge: PullRequestBadge,
+): string {
   const label = pullRequestNumberLabel(number);
   return `Pull request${label === "#" ? "" : ` ${label}`}, ${badge.stateLabel}`;
 }

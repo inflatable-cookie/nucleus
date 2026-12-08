@@ -17,10 +17,7 @@ import { taskPhaseSchema } from "../schema/task-primitives";
 import { incidentSchema } from "../incident";
 import { sharedWorkspaceStateSchema, stalledTurnStopSchema } from "./workspace";
 import { resolutionWorkspaceFields } from "./resolution-workspace";
-import {
-  resolutionMergeGateFields,
-  resolutionMergeRecordFields,
-} from "./resolution-merge";
+import { resolutionMergeGateFields, resolutionMergeRecordFields } from "./resolution-merge";
 import { projectValidationResultSchema } from "./validation";
 import { profileSchema } from "./settings";
 
@@ -103,9 +100,7 @@ export const resolutionSchema = z.object({
           head: z.string(),
           runId: z.string(),
           reason: z.string(),
-          checks: z.array(
-            z.object({ name: z.string(), jobUrl: z.string() }).strict(),
-          ),
+          checks: z.array(z.object({ name: z.string(), jobUrl: z.string() }).strict()),
         })
         .strict(),
     )
@@ -205,15 +200,16 @@ export const resolutionSchema = z.object({
       prNumber: z.number().int().positive(),
       head: z.string().regex(/^[a-f0-9]{40}$/),
       commit: z.string().regex(/^[a-f0-9]{40}$/),
-      descendsFrom: z.string().regex(/^[a-f0-9]{40}$/).optional(),
+      descendsFrom: z
+        .string()
+        .regex(/^[a-f0-9]{40}$/)
+        .optional(),
     })
     .strict()
     .nullable()
     .default(null),
   recoveryActive: z.boolean().default(false),
-  recoveryPhase: z
-    .enum(["implementation", "closeout"])
-    .default("implementation"),
+  recoveryPhase: z.enum(["implementation", "closeout"]).default("implementation"),
   // (the retired author-escalation and mechanical-carry records went with schema 54,
   // task 989; the store strips retired copies from stored rows on every open.)
   recoveryAttempts: z.number().default(0),
@@ -224,14 +220,7 @@ export const resolutionSchema = z.object({
       generation: z.number(),
       runId: z.string().nullable(),
       agentId: z.string().nullable(),
-      status: z.enum([
-        "pending",
-        "running",
-        "nudged",
-        "resolved",
-        "escalated",
-        "uncertain",
-      ]),
+      status: z.enum(["pending", "running", "nudged", "resolved", "escalated", "uncertain"]),
       summary: z.string(),
       idleSince: z.string().nullable(),
       incidentId: z.string().nullable().default(null),
@@ -283,14 +272,7 @@ export const resolutionSchema = z.object({
   // a reviewed-head repository refusal consumes the semantic budget like a
   // reviewer finding without overwriting the accepted review evidence.
   pendingRevisionCause: z
-    .enum([
-      "review",
-      "pre_merge",
-      "continuation",
-      "non_delivery",
-      "unfinished",
-      "consult",
-    ])
+    .enum(["review", "pre_merge", "continuation", "non_delivery", "unfinished", "consult"])
     .nullable()
     .default(null),
   roleReplacements: z.number().default(0),
@@ -329,16 +311,8 @@ export const resolutionSchema = z.object({
   // Spec 039: accepted reviews and their downstream checks remain immutable history after re-review.
   reviewSupersessions: z.array(reviewSupersessionSchema).default([]),
   // Legacy Spec 039 receipts remain parseable; current controls do not create them.
-  externalOwnerRevisions: z
-    .array(externalOwnerRevisionReceiptSchema)
-    .optional(),
-  pendingReviewReason: z
-    .string()
-    .trim()
-    .min(1)
-    .max(4000)
-    .nullable()
-    .default(null),
+  externalOwnerRevisions: z.array(externalOwnerRevisionReceiptSchema).optional(),
+  pendingReviewReason: z.string().trim().min(1).max(4000).nullable().default(null),
   /**
    * Spec 058 (task 533): the reviewer's one clean-environment retry of checks
    * that faulted before any assertion. The intent names the reporting run, its
@@ -382,13 +356,7 @@ export const resolutionSchema = z.object({
   // The next worker action is independent of `Task.reason`, which also carries
   // transient status and capacity waits. Resolution dispatch copies it onto
   // the immutable run before clearing this pending value.
-  pendingWorkerInstruction: z
-    .string()
-    .trim()
-    .min(1)
-    .max(12000)
-    .nullable()
-    .default(null),
+  pendingWorkerInstruction: z.string().trim().min(1).max(12000).nullable().default(null),
   /**
    * Round 4 (Tom, 2026-10-19): an owner verb whose effect is an immediate
    * delivery, recorded while Queue is paused, the task is held, or worker
@@ -416,13 +384,7 @@ export const resolutionSchema = z.object({
     .strict()
     .nullable()
     .default(null),
-  prePrResumeInstruction: z
-    .string()
-    .trim()
-    .min(1)
-    .max(12000)
-    .nullable()
-    .default(null),
+  prePrResumeInstruction: z.string().trim().min(1).max(12000).nullable().default(null),
   attention: z.boolean().default(false),
   /**
    * Owner restart released the occupying run before its continuation exists.

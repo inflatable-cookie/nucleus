@@ -16,10 +16,7 @@ const entry = (lane: string, horizon: "now" | "next" | "later" = "now") => ({
   note: "",
   horizon,
 });
-const plan = (
-  version: number,
-  entries: ProjectPlan["entries"],
-): ProjectPlan => ({
+const plan = (version: number, entries: ProjectPlan["entries"]): ProjectPlan => ({
   project: "app",
   version,
   entries,
@@ -28,11 +25,7 @@ const plan = (
 });
 
 test("Planning groups the current plan even when the saved-membership read lags", () => {
-  const latest = plan(1, [
-    entry("first"),
-    entry("second", "later"),
-    entry("joined"),
-  ]);
+  const latest = plan(1, [entry("first"), entry("second", "later"), entry("joined")]);
   assert.deepEqual(
     planningPlan(latest, plan(1, latest.entries.slice(0, 2)), [
       "first",
@@ -47,10 +40,7 @@ test("Planning groups the current plan even when the saved-membership read lags"
       unplanned: [entry("not-planned", "later")],
     },
   );
-  assert.deepEqual(planningPlan(latest, plan(0, [])).now, [
-    entry("first"),
-    entry("joined"),
-  ]);
+  assert.deepEqual(planningPlan(latest, plan(0, [])).now, [entry("first"), entry("joined")]);
 });
 
 test("026-14 Planning tab reorders and moves lanes with their horizon", () => {
@@ -130,30 +120,17 @@ test("041-1 roadmap view splits bands, counts tasks, leads and activity, and kee
         closedAt: "2026-10-01T00:00:00Z",
       },
     ],
-    lanes: [
-      lane("a", 2, 5),
-      lane("b", 0, 0),
-      lane("c", 1, 1),
-      lane("d", 0, 0),
-      lane("u", 0, 0),
-    ],
+    lanes: [lane("a", 2, 5), lane("b", 0, 0), lane("c", 1, 1), lane("d", 0, 0), lane("u", 0, 0)],
     leads: [lead("l1", "a"), lead("l2", "a", "promoted"), lead("l3", "c")],
   });
   assert.deepEqual(
-    [
-      view.now.map((s) => s.lane),
-      view.next.map((s) => s.lane),
-      view.later.map((s) => s.lane),
-    ],
+    [view.now.map((s) => s.lane), view.next.map((s) => s.lane), view.later.map((s) => s.lane)],
     [["a", "b"], ["c"], ["d"]],
   );
+  const [firstNow] = view.now;
+  assert.ok(firstNow);
   assert.deepEqual(
-    [
-      view.now[0].tasksLive,
-      view.now[0].tasksDone,
-      view.now[0].openLeads,
-      view.now[0].lastActivityAt,
-    ],
+    [firstNow.tasksLive, firstNow.tasksDone, firstNow.openLeads, firstNow.lastActivityAt],
     [2, 5, 1, "2026-10-02T10:00:00Z"],
   );
   assert.deepEqual(
@@ -161,8 +138,12 @@ test("041-1 roadmap view splits bands, counts tasks, leads and activity, and kee
     [false, true],
     "a now step without doneWhen is marked",
   );
-  assert.equal(view.next[0].doneWhenMissing, true);
-  assert.equal(view.later[0].doneWhenMissing, false);
+  const [firstNext] = view.next;
+  const [firstLater] = view.later;
+  assert.ok(firstNext);
+  assert.ok(firstLater);
+  assert.equal(firstNext.doneWhenMissing, true);
+  assert.equal(firstLater.doneWhenMissing, false);
   assert.deepEqual(
     view.done.map((d) => d.lane),
     ["new", "old"],
@@ -173,9 +154,7 @@ test("041-1 roadmap view splits bands, counts tasks, leads and activity, and kee
     ["u"],
   );
   assert.ok(
-    [...view.now, ...view.next, ...view.later, ...view.unplanned].every(
-      (s) => s.drained === null,
-    ),
+    [...view.now, ...view.next, ...view.later, ...view.unplanned].every((s) => s.drained === null),
   );
 });
 
@@ -198,32 +177,22 @@ test("041-3 moves between Next and Now change the horizon", () => {
     ],
   );
   assert.deepEqual(
-    reorderPlan([entry("x", "next"), entry("y", "next")], "y", -1).map(
-      (e) => e.lane,
-    ),
+    reorderPlan([entry("x", "next"), entry("y", "next")], "y", -1).map((e) => e.lane),
     ["y", "x"],
   );
 });
 
 test("865 a draft is stale once the plan moves past its version; reapply keeps its horizons and drops lanes the plan no longer has", async () => {
-  const { planDraftStale, rebaseDraft, sameOrder } = await import(
-    "../shared/planning-tab"
-  );
+  const { planDraftStale, rebaseDraft, sameOrder } = await import("../shared/planning-tab");
   assert.equal(planDraftStale(4, plan(4, [])), false);
   assert.equal(planDraftStale(4, plan(5, [])), true);
   assert.equal(planDraftStale(4, undefined), false);
   assert.equal(
-    sameOrder(
-      [entry("a"), entry("b", "later")],
-      [entry("a"), entry("b", "later")],
-    ),
+    sameOrder([entry("a"), entry("b", "later")], [entry("a"), entry("b", "later")]),
     true,
   );
   assert.equal(
-    sameOrder(
-      [entry("a"), entry("b", "later")],
-      [entry("b", "later"), entry("a")],
-    ),
+    sameOrder([entry("a"), entry("b", "later")], [entry("b", "later"), entry("a")]),
     false,
     "order matters",
   );

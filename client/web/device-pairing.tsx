@@ -15,25 +15,20 @@ const pairCodeSchema = z.strictObject({
 
 export type DevicePairCode = z.infer<typeof pairCodeSchema>;
 
-export function formatCountdown(remainingMs: number): string {
+function formatCountdown(remainingMs: number): string {
   const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));
   const minutes = Math.floor(totalSeconds / 60);
   const seconds = totalSeconds % 60;
   return `${minutes}:${String(seconds).padStart(2, "0")}`;
 }
 
-export async function createDevicePairCode(
-  fetcher: typeof fetch = fetch,
-): Promise<DevicePairCode> {
+async function createDevicePairCode(fetcher: typeof fetch = fetch): Promise<DevicePairCode> {
   return createRustBoardTransport(fetcher).read(pairCodeSchema, "/pair/code", {
     method: "POST",
   });
 }
 
-export async function redeemDevicePairCode(
-  code: string,
-  fetcher: typeof fetch = fetch,
-): Promise<void> {
+async function redeemDevicePairCode(code: string, fetcher: typeof fetch = fetch): Promise<void> {
   const response = await requestRustBoard(
     "/pair/redeem",
     {
@@ -93,12 +88,7 @@ export function DevicesSettings({
         text="Pair another browser or device with a short code. Each code works once, expires after 5 minutes, and replaces any earlier open code. Revoke paired devices with nucleus ui --revoke."
       />
       <View style={row}>
-        <Button
-          c={c}
-          text="Pair a device"
-          disabled={busy}
-          onPress={() => void requestCode()}
-        />
+        <Button c={c} text="Pair a device" disabled={busy} onPress={() => void requestCode()} />
       </View>
       {active && (
         <View
@@ -131,14 +121,10 @@ export function DevicesSettings({
             accessibilityLabel="Pairing code countdown"
             accessibilityRole={expired ? "alert" : undefined}
             style={
-              expired
-                ? { color: c.statusWarning, fontSize: typeScale.body.fontSize }
-                : muted(c)
+              expired ? { color: c.statusWarning, fontSize: typeScale.body.fontSize } : muted(c)
             }
           >
-            {expired
-              ? "Code expired"
-              : `Expires in ${formatCountdown(remainingMs)}`}
+            {expired ? "Code expired" : `Expires in ${formatCountdown(remainingMs)}`}
           </Text>
         </View>
       )}

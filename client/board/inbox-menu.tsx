@@ -90,9 +90,7 @@ function MenuEntry({
         opacity: options.dimmed && !on && !themedNavigation ? 0.55 : 1,
       }}
     >
-      {options.icon && (
-        <Icon name={options.icon} size={16} color={labelColor} />
-      )}
+      {options.icon && <Icon name={options.icon} size={16} color={labelColor} />}
       <Text
         numberOfLines={1}
         style={{
@@ -146,23 +144,18 @@ export function InboxMenu({
   standalone?: boolean;
   onSelect: (view: BoardView) => void;
 }) {
-  const allEntries: readonly { id: BoardView; label: string; icon: string }[] =
-    rust
-      ? [
-          { id: "projects", label: "Projects", icon: "Columns3" },
-          ...inboxViews.slice(0, -1),
-          { id: "merging", label: "Merging", icon: "GitMerge" },
-          ...inboxViews.slice(-1),
-          { id: "history", label: "History", icon: "History" },
-        ]
-      : inboxViews;
+  const allEntries: readonly { id: BoardView; label: string; icon: string }[] = rust
+    ? [
+        { id: "projects", label: "Projects", icon: "Columns3" },
+        ...inboxViews.slice(0, -1),
+        { id: "merging", label: "Merging", icon: "GitMerge" },
+        ...inboxViews.slice(-1),
+        { id: "history", label: "History", icon: "History" },
+      ]
+    : inboxViews;
   const entries = standalone
     ? allEntries.filter(
-        ({ id }) =>
-          id !== "projects" &&
-          id !== "planning" &&
-          id !== "leads" &&
-          id !== "papercuts",
+        ({ id }) => id !== "projects" && id !== "planning" && id !== "leads" && id !== "papercuts",
       )
     : allEntries;
   const count = (id: BoardView) => {
@@ -203,9 +196,7 @@ export function InboxMenu({
     />
   );
   // Groups part with spacing, not a drawn line (nucleus#1540).
-  const divider = (key: string) => (
-    <View key={key} style={{ height: space.md }} />
-  );
+  const divider = (key: string) => <View key={key} style={{ height: space.md }} />;
   return (
     <ScrollView
       accessibilityRole="tablist"
@@ -215,8 +206,7 @@ export function InboxMenu({
     >
       {entries.map((entry) => (
         <React.Fragment key={entry.id}>
-          {(entry.id === "working" ||
-            (entry.id === "needs" && entries[0]?.id !== "needs")) &&
+          {(entry.id === "working" || (entry.id === "needs" && entries[0]?.id !== "needs")) &&
             divider(`${entry.id}-divider`)}
           {item(
             entry.id,

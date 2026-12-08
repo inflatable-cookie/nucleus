@@ -15,5 +15,9 @@ export function useRetainedRead<T>(
   const next = !retain ? undefined : query.data !== undefined ? query.data : last;
   if (!Object.is(next, last)) setLast(() => next);
   const data = next;
-  return { data, error: data === undefined ? query.error : null, stale: data !== undefined && query.error ? query.error : null };
+  return {
+    data,
+    error: data === undefined ? query.error : null,
+    stale: data !== undefined && query.error ? query.error : null,
+  };
 }

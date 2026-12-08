@@ -20,35 +20,15 @@ import {
   type PlanHorizon,
   type ProjectGroup,
 } from "../shared/planning-read";
-import {
-  projectLanes,
-  roadmapView,
-  type RoadmapStep,
-} from "../shared/planning-tab";
+import { projectLanes, roadmapView, type RoadmapStep } from "../shared/planning-tab";
 import { decisionAge } from "../shared/pipeline-board";
 import { formatLocalDateTime } from "../shared/date-time";
 import type { ProjectBadge } from "../shared/t3/project-badge";
-import {
-  ActionButton,
-  Button,
-  SurfacePress,
-  row,
-  useCardFill,
-  type Colors,
-} from "./controls";
+import { ActionButton, Button, SurfacePress, row, useCardFill, type Colors } from "./controls";
 import { ReopenHelp } from "./lane-mark-done";
 import { LaneMilestoneList } from "./lane-milestone-list";
 import { LaneRunwayProgress } from "./lane-runway";
-import {
-  cardRow,
-  planningRead,
-  radius,
-  roles,
-  space,
-  toneSurface,
-  toneWash,
-  type,
-} from "./design";
+import { cardRow, planningRead, radius, roles, space, toneSurface, toneWash, type } from "./design";
 import { ProjectBadgeMark } from "./board/cards";
 import { Icon } from "./shell";
 
@@ -107,8 +87,7 @@ export function Pill({
       numberOfLines={1}
       style={{
         color,
-        backgroundColor:
-          tone === "muted" ? r.raised : toneSurface(color, r.raised),
+        backgroundColor: tone === "muted" ? r.raised : toneSurface(color, r.raised),
         borderRadius: radius.full,
         paddingHorizontal: space.xs,
         fontSize: type.metadata.fontSize,
@@ -123,13 +102,7 @@ export function Pill({
 }
 
 /** The project's badge, or the folder icon when it has none. Decorative: the name beside it is the label. */
-export function ProjectMark({
-  badge,
-  c,
-}: {
-  badge?: ProjectBadge | null;
-  c: Colors;
-}) {
+function ProjectMark({ badge, c }: { badge?: ProjectBadge | null; c: Colors }) {
   return badge ? (
     <ProjectBadgeMark badge={badge} c={c} />
   ) : (
@@ -138,7 +111,7 @@ export function ProjectMark({
 }
 
 /** The phase groups' colours, from the theme roles only. */
-export function phaseGroupColor(group: PhaseGroup, c: Colors): string {
+function phaseGroupColor(group: PhaseGroup, c: Colors): string {
   const r = roles(c);
   switch (group) {
     case "attention":
@@ -157,7 +130,7 @@ export function phaseGroupColor(group: PhaseGroup, c: Colors): string {
 }
 
 /** The live tasks as one bar, then the counts in words and the finished count. */
-export function LaneProgress({
+function LaneProgress({
   lane,
   c,
 }: {
@@ -229,16 +202,14 @@ export function LaneProgress({
             </Text>
           </View>
         ))}
-        <Text style={meta(c)}>
-          {lane.terminalCount.toLocaleString()} finished
-        </Text>
+        <Text style={meta(c)}>{lane.terminalCount.toLocaleString()} finished</Text>
       </View>
     </View>
   );
 }
 
 /** One lane on the roadmap: its title and attention, its aim, its live work and its finish line. */
-export function LaneCard({
+function LaneCard({
   step,
   lane,
   onOpen,
@@ -304,10 +275,7 @@ export function LaneCard({
         </View>
       </View>
       {Boolean(step.aim) && (
-        <Text
-          numberOfLines={planningRead.aimLines}
-          style={{ ...body(c), color: r.muted }}
-        >
+        <Text numberOfLines={planningRead.aimLines} style={{ ...body(c), color: r.muted }}>
           {step.aim}
         </Text>
       )}
@@ -316,9 +284,7 @@ export function LaneCard({
         <View style={{ paddingTop: space.xxs }}>
           {step.doneWhen ? (
             <Text style={{ ...meta(c), lineHeight: type.body.lineHeight }}>
-              <Text style={{ color: r.foreground, fontWeight: "500" }}>
-                Done when{" "}
-              </Text>
+              <Text style={{ color: r.foreground, fontWeight: "500" }}>Done when </Text>
               {step.doneWhen}
             </Text>
           ) : (
@@ -337,11 +303,7 @@ export function LaneCard({
     <View style={{ backgroundColor: fill, borderRadius: radius.panel }}>
       {content}
       <View style={{ paddingHorizontal: space.sm, paddingBottom: space.sm }}>
-        <LaneRunwayProgress
-          runway={lane.runway}
-          onOpenTask={onOpenTask}
-          c={c}
-        />
+        <LaneRunwayProgress runway={lane.runway} onOpenTask={onOpenTask} c={c} />
       </View>
     </View>
   ) : (
@@ -376,9 +338,7 @@ export function Breadcrumb({
               accessibilityLabel={item.label ?? `Back to ${item.text}`}
               onPress={item.onPress}
             >
-              <Text style={{ ...body(c), color: roles(c).muted }}>
-                {item.text}
-              </Text>
+              <Text style={{ ...body(c), color: roles(c).muted }}>{item.text}</Text>
             </Pressable>
           ) : (
             <Text numberOfLines={1} style={{ ...body(c), flexShrink: 1 }}>
@@ -449,10 +409,7 @@ export function ProjectRow({
           }}
         >
           <ProjectMark badge={model.badge} c={c} />
-          <Text
-            numberOfLines={1}
-            style={{ ...body(c), fontWeight: "600", flex: 1, minWidth: 0 }}
-          >
+          <Text numberOfLines={1} style={{ ...body(c), fontWeight: "600", flex: 1, minWidth: 0 }}>
             {project.name}
           </Text>
           {model.age && <Text style={meta(c)}>{model.age}</Text>}
@@ -463,9 +420,7 @@ export function ProjectRow({
             accessibilityLabel={`Status for ${project.name}: ${[state.attention, state.rest].filter(Boolean).join(" · ")}`}
             style={{ ...body(c), color: r.muted }}
           >
-            {state.attention && (
-              <Text style={{ color: r.warning }}>{state.attention} · </Text>
-            )}
+            {state.attention && <Text style={{ color: r.warning }}>{state.attention} · </Text>}
             {state.rest}
           </Text>
         ) : (
@@ -557,16 +512,10 @@ function Banner({
         gap: space.xxs,
         padding: space.md,
         borderRadius: radius.panel,
-        backgroundColor: toneSurface(
-          r.warning,
-          r.section,
-          planningRead.bannerAlpha,
-        ),
+        backgroundColor: toneSurface(r.warning, r.section, planningRead.bannerAlpha),
       }}
     >
-      <Text style={{ ...body(c), color: r.warning, fontWeight: "600" }}>
-        Dormant
-      </Text>
+      <Text style={{ ...body(c), color: r.warning, fontWeight: "600" }}>Dormant</Text>
       <Text style={body(c)}>
         No recent activity and no lane in Now. New work makes it active again.
       </Text>
@@ -605,8 +554,7 @@ function PlanHistory({
     version: latest.version,
   });
   const viewing = pick.project === project.key ? pick.version : latest.version;
-  const setViewing = (version: number) =>
-    setPick({ project: project.key, version });
+  const setViewing = (version: number) => setPick({ project: project.key, version });
   const [read, setRead] = useState<{
     version: number;
     plan?: ProjectPlan;
@@ -644,8 +592,7 @@ function PlanHistory({
         : undefined;
   const savedLine = (plan: ProjectPlan) =>
     `Version ${plan.version} · saved ${plan.createdAt ? formatLocalDateTime(plan.createdAt) : "at an unknown time"}${plan.author ? ` by ${plan.author}` : ""}`;
-  const title = (key: string) =>
-    lanes.find((lane) => lane.key === key)?.title ?? key;
+  const title = (key: string) => lanes.find((lane) => lane.key === key)?.title ?? key;
   return (
     <View
       accessibilityLabel={`Plan history for ${project.name}`}
@@ -665,9 +612,7 @@ function PlanHistory({
             {isLatest ? " · the latest" : " · not the latest"}
           </Text>
           {PLAN_HORIZONS.map((horizon) => {
-            const entries = shown.entries.filter(
-              (entry) => entry.horizon === horizon,
-            );
+            const entries = shown.entries.filter((entry) => entry.horizon === horizon);
             return (
               <View
                 key={horizon}
@@ -679,10 +624,7 @@ function PlanHistory({
                   {entries.length ? "" : ": nothing"}
                 </Text>
                 {entries.map((entry) => (
-                  <Text
-                    key={entry.lane}
-                    style={{ ...meta(c), paddingLeft: space.sm }}
-                  >
+                  <Text key={entry.lane} style={{ ...meta(c), paddingLeft: space.sm }}>
                     {title(entry.lane)}
                     {entry.doneWhen ? ` · Done when ${entry.doneWhen}` : ""}
                     {entry.note ? ` · ${entry.note}` : ""}
@@ -693,10 +635,7 @@ function PlanHistory({
           })}
         </>
       ) : read?.error ? (
-        <Text
-          accessibilityRole="alert"
-          style={{ ...body(c), color: r.warning }}
-        >
+        <Text accessibilityRole="alert" style={{ ...body(c), color: r.warning }}>
           Couldn’t load version {read.version}: {read.error}
         </Text>
       ) : (
@@ -754,18 +693,10 @@ export function roadmapSideBySide(width: number, stacked: boolean): boolean {
  * Side by side, the parts above and below the columns keep their own scroll, capped to a
  * share of the pane, so the columns keep the height the header and Focus leave them.
  */
-function CappedScroll({
-  active,
-  children,
-}: {
-  active: boolean;
-  children: ReactNode;
-}) {
+function CappedScroll({ active, children }: { active: boolean; children: ReactNode }) {
   if (!active) return <>{children}</>;
   return (
-    <ScrollView style={{ flexGrow: 0, flexShrink: 0, maxHeight: "40%" }}>
-      {children}
-    </ScrollView>
+    <ScrollView style={{ flexGrow: 0, flexShrink: 0, maxHeight: "40%" }}>{children}</ScrollView>
   );
 }
 
@@ -824,29 +755,22 @@ export function ProjectRoadmapView({
   // History is open for one project at a time, so a newly picked project's opens closed.
   const [historyFor, setHistoryFor] = useState<string | null>(null);
   const history = historyFor === section.project.key;
-  const setHistory = (open: boolean) =>
-    setHistoryFor(open ? section.project.key : null);
+  const setHistory = (open: boolean) => setHistoryFor(open ? section.project.key : null);
   const [finished, setFinished] = useState(false);
   const { project, latest, error } = section;
   // The kept version of a plan whose refresh failed: writes against it wait for a fresh read.
   const stale = Boolean(latest && error);
   const name = project.name;
-  const scopedLanes = lanes.filter(
-    (lane) => !lane.project || lane.project === project.key,
-  );
+  const scopedLanes = lanes.filter((lane) => !lane.project || lane.project === project.key);
   const laneFor = (key: string) => scopedLanes.find((lane) => lane.key === key);
   // "Not in the plan yet" is against the latest save as stored: a lane that joined the
   // live projection after it is not planned until a save names it.
   const planned = new Set([
-    ...(section.saved?.entries ?? latest?.entries ?? []).map(
-      (entry) => entry.lane,
-    ),
+    ...(section.saved?.entries ?? latest?.entries ?? []).map((entry) => entry.lane),
     ...(latest?.done ?? []).map((entry) => entry.lane),
   ]);
   const unplanned = projectLanes(project, scopedLanes).filter(
-    (lane) =>
-      !planned.has(lane.key) &&
-      (lane.status === "active" || lane.status === "paused"),
+    (lane) => !planned.has(lane.key) && (lane.status === "active" || lane.status === "paused"),
   );
   const roadmap = roadmapView({
     entries: latest?.entries ?? [],
@@ -928,18 +852,11 @@ export function ProjectRoadmapView({
                   horizon === "now"
                     ? r.accent
                     : horizon === "next"
-                      ? toneSurface(
-                          r.accent,
-                          r.raised,
-                          planningRead.reviewAlpha,
-                        )
+                      ? toneSurface(r.accent, r.raised, planningRead.reviewAlpha)
                       : r.muted,
               }}
             />
-            <Text
-              accessibilityRole="header"
-              style={{ ...body(c), fontWeight: "600" }}
-            >
+            <Text accessibilityRole="header" style={{ ...body(c), fontWeight: "600" }}>
               {horizonTitle(horizon)}
             </Text>
             <Text style={meta(c)}>{steps.length}</Text>
@@ -1041,9 +958,7 @@ export function ProjectRoadmapView({
                 </Text>
               </View>
               <Text style={{ ...body(c), color: r.muted }}>
-                {savedVersion !== undefined
-                  ? `Saved version ${savedVersion}. `
-                  : ""}
+                {savedVersion !== undefined ? `Saved version ${savedVersion}. ` : ""}
                 {planUpdatedLine(latest, (at) => decisionAge(at))}
               </Text>
             </View>
@@ -1109,9 +1024,8 @@ export function ProjectRoadmapView({
               }}
             >
               <Text style={{ ...meta(c), color: r.warning }}>
-                The latest plan could not be refreshed: {error}. This may be out
-                of date. Edit and Reopen wait until it reads again. Showing
-                version {latest.version}.
+                The latest plan could not be refreshed: {error}. This may be out of date. Edit and
+                Reopen wait until it reads again. Showing version {latest.version}.
               </Text>
               {onRetry && (
                 <View style={row}>
@@ -1142,12 +1056,8 @@ export function ProjectRoadmapView({
             </CappedScroll>
           )}
           <CappedScroll active={sideBySide}>{milestoneGroups}</CappedScroll>
-          {latest && (
-            <Banner plan={latest} lanes={scopedLanes} group={group} c={c} />
-          )}
-          {!latest && group === "dormant" && (
-            <Banner lanes={scopedLanes} group={group} c={c} />
-          )}
+          {latest && <Banner plan={latest} lanes={scopedLanes} group={group} c={c} />}
+          {!latest && group === "dormant" && <Banner lanes={scopedLanes} group={group} c={c} />}
           {latest && Boolean(latest.entries.length) && (
             <View
               accessibilityLabel="Roadmap"
@@ -1162,16 +1072,13 @@ export function ProjectRoadmapView({
               {PLAN_HORIZONS.map((horizon) => column(horizon, list))}
             </View>
           )}
-          {latest &&
-            !latest.entries.length &&
-            !milestones.length &&
-            group !== "dormant" && (
-              <Text style={{ ...body(c), color: r.muted }}>
-                {unplanned.length
-                  ? "No lanes in the plan yet. Edit plan to start one."
-                  : "No lanes for this project yet."}
-              </Text>
-            )}
+          {latest && !latest.entries.length && !milestones.length && group !== "dormant" && (
+            <Text style={{ ...body(c), color: r.muted }}>
+              {unplanned.length
+                ? "No lanes in the plan yet. Edit plan to start one."
+                : "No lanes for this project yet."}
+            </Text>
+          )}
           <CappedScroll active={sideBySide}>
             {list.unplanned.length > 0 && (
               <View style={{ gap: space.xs, paddingBottom: space.sm }}>
@@ -1232,22 +1139,14 @@ export function ProjectRoadmapView({
                           >
                             <Text style={{ ...body(c), color: r.muted }}>
                               {item.status === "done" ? "✓" : "✕"} {item.title}
-                              {item.closedAt
-                                ? ` · ${item.closedAt.slice(0, 10)}`
-                                : ""}
+                              {item.closedAt ? ` · ${item.closedAt.slice(0, 10)}` : ""}
                             </Text>
                           </Pressable>
                           {item.note ? (
-                            <Text style={{ ...body(c), color: r.muted }}>
-                              {item.note}
-                            </Text>
+                            <Text style={{ ...body(c), color: r.muted }}>{item.note}</Text>
                           ) : null}
                           {runway && (
-                            <LaneRunwayProgress
-                              runway={runway}
-                              onOpenTask={onOpenTask}
-                              c={c}
-                            />
+                            <LaneRunwayProgress runway={runway} onOpenTask={onOpenTask} c={c} />
                           )}
                           {onReopenLane && (
                             <View style={row}>

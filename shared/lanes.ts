@@ -4,9 +4,11 @@ export const LANE_KEY_PATTERN = /^(?!\.{1,2}$)[A-Za-z0-9._-]+$/;
 /** Normalise a git remote or `owner/name` to Queue's origin slug. */
 export function normalizeRepositoryOrigin(value: string): string | null {
   const trimmed = value.trim().replace(/\.git$/i, "");
-  const hosted = trimmed.match(/(?:github\.com[:/]|gitlab\.com[:/]|bitbucket\.org[:/])([^/]+\/[^/#?]+)$/i);
+  const hosted = trimmed.match(
+    /(?:github\.com[:/]|gitlab\.com[:/]|bitbucket\.org[:/])([^/]+\/[^/#?]+)$/i,
+  );
   const slug = hosted ? hosted[1] : trimmed;
-  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(slug)) return null;
+  if (slug === undefined || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(slug)) return null;
   return slug.toLowerCase();
 }
 
@@ -15,7 +17,9 @@ export function laneListsRepository(
   repoPath: string,
   origin?: string | null,
 ): boolean {
-  return repositories.some(repo => repo.path === repoPath || Boolean(origin && repo.origin === origin));
+  return repositories.some(
+    (repo) => repo.path === repoPath || Boolean(origin && repo.origin === origin),
+  );
 }
 
 export type LaneBoardTask = { lanes: string[]; repoPath: string; repository?: string | null };

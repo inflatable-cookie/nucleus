@@ -7,7 +7,7 @@ import { z } from "zod";
  */
 const id = z.string().min(1);
 /** A model's option choice: one selectable value of one option descriptor (nightly `ProviderOptionChoice`). */
-export const optionChoice = z.object({
+const optionChoice = z.object({
   id,
   label: z.string(),
   description: z.string().optional(),
@@ -56,8 +56,7 @@ export const runtimeModes = [
 export const runtimeMode = z.enum(runtimeModes);
 export type RuntimeMode = z.infer<typeof runtimeMode>;
 /** The mode a launch uses when the profile names none (`DEFAULT_RUNTIME_MODE`). */
-export const defaultRuntimeMode: RuntimeMode = "full-access";
-export const modelCapabilities = z.object({
+const modelCapabilities = z.object({
   optionDescriptors: z.array(optionDescriptor).optional(),
 });
 /**
@@ -67,7 +66,7 @@ export const modelCapabilities = z.object({
  * is a settled fact or a provider mid-probe is the thinking carrier's decision
  * (`. /thinking`), never this schema's.
  */
-export const modelCapabilitiesOrNull = modelCapabilities.nullable();
+const modelCapabilitiesOrNull = modelCapabilities.nullable();
 /** One provider of `server.getConfig`'s snapshot. */
 export const configProvider = z.object({
   instanceId: id,

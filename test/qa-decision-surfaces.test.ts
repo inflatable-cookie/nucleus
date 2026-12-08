@@ -17,9 +17,7 @@ async function settle(probe: () => boolean) {
 // ---- Native questions: the thread's own requests on the shared controls ---
 
 test("a native question submit names why it is unavailable, and a failed answer is not confirmed", async () => {
-  const { NativeQuestionAnswer, bindWebQuestions } = await import(
-    "../client/native-questions"
-  );
+  const { NativeQuestionAnswer, bindWebQuestions } = await import("../client/native-questions");
   const sent: unknown[] = [];
   const unbind = bindWebQuestions(async (agentId, requestId, answers) => {
     sent.push([agentId, requestId, answers]);
@@ -44,18 +42,9 @@ test("a native question submit names why it is unavailable, and a failed answer 
         c,
       }),
     );
-    assert.equal(
-      ui.get("Submit answer").props.accessibilityState.disabled,
-      true,
-    );
-    assert.equal(
-      ui.get("Submit answer").props.accessibilityHint,
-      "Answer every question first",
-    );
-    assert.equal(
-      ui.get("Answer Question 1: release").props.accessibilityState.selected,
-      false,
-    );
+    assert.equal(ui.get("Submit answer").props.accessibilityState.disabled, true);
+    assert.equal(ui.get("Submit answer").props.accessibilityHint, "Answer every question first");
+    assert.equal(ui.get("Answer Question 1: release").props.accessibilityState.selected, false);
     const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
     assert.equal(
       ui.get("Answer Question 1: release").props.style.borderWidth,
@@ -75,10 +64,7 @@ test("a native question submit names why it is unavailable, and a failed answer 
     );
     ui.get("Answer Question 1: release").props.onHoverOut();
     ui.press("Answer Question 1: release");
-    assert.equal(
-      ui.get("Answer Question 1: release").props.accessibilityState.selected,
-      true,
-    );
+    assert.equal(ui.get("Answer Question 1: release").props.accessibilityState.selected, true);
     assert.equal(
       ui.get("Answer Question 1: release").props.style.backgroundColor,
       pill(0.145),
@@ -90,13 +76,9 @@ test("a native question submit names why it is unavailable, and a failed answer 
       "the other option returns to rest",
     );
     ui.press("Submit answer");
-    await settle(() =>
-      ui.text().includes("Answer not confirmed: Thread is no longer waiting"),
-    );
+    await settle(() => ui.text().includes("Answer not confirmed: Thread is no longer waiting"));
     assert.match(ui.text(), /Check the question before answering again\./);
-    assert.deepEqual(sent, [
-      ["worker", "permission-1", { "Question 1": "release" }],
-    ]);
+    assert.deepEqual(sent, [["worker", "permission-1", { "Question 1": "release" }]]);
   } finally {
     unbind();
   }

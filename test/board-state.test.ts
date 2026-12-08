@@ -10,13 +10,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // entry. A static import keeps them in the same module cache the client bundle's
 // own SDK imports resolve to (one React context instance).
 import { PluginRpcProvider } from "./support/board-shell";
-import { boardShellPlugin, mount, useNativeStubs } from "./support/render";
-import {
-  acrossViews,
-  openView,
-  planningEntry,
-  showInView,
-} from "./support/inbox";
+import { boardShellPlugin, mount, required, useNativeStubs } from "./support/render";
+import { acrossViews, openView, planningEntry, showInView } from "./support/inbox";
 /** The inbox lists one view at a time; card reads reach every view (support/inbox.ts). */
 const mountInbox = (element: React.ReactElement) => acrossViews(mount(element));
 import { build } from "esbuild";
@@ -33,17 +28,16 @@ const load = async () => {
   return queue;
 };
 const loadBundle = async () => {
-  const bytes = (
-    await build({
-      entryPoints: [new URL("../client/queue.tsx", import.meta.url).pathname],
-      bundle: true,
-      plugins: [boardShellPlugin],
-      platform: "node",
-      format: "cjs",
-      packages: "external",
-      write: false,
-    })
-  ).outputFiles[0].text;
+  const built = await build({
+    entryPoints: [new URL("../client/queue.tsx", import.meta.url).pathname],
+    bundle: true,
+    plugins: [boardShellPlugin],
+    platform: "node",
+    format: "cjs",
+    packages: "external",
+    write: false,
+  });
+  const bytes = required(built.outputFiles[0], "the built queue bundle").text;
   const compiled = { exports: {} as QueueModule };
   new Function("require", "module", "exports", bytes)(
     createRequire(import.meta.url),
@@ -193,9 +187,7 @@ test("026-14c both surfaces hydrate one board projection: a surface mounting aft
   await load();
   const client = new QueryClient();
   const first = mountInbox(surfaceTree(client));
-  await settle(
-    () => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1,
-  );
+  await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1);
   // The second surface mounts with the board already cached (the workspace panel
   // opening while the operator's main surface is running).
   const second = mountInbox(surfaceTree(client));
@@ -212,13 +204,9 @@ test("026-14c both surfaces hydrate one board projection: a surface mounting aft
   // An unchanged refresh merges the bounded counters into the shared projection.
   await client.refetchQueries({ queryKey: ["nucleus", "state"] });
   assert.ok(ackFetches >= 1, "the refresh sent the observed revision");
+  assert.ok(Boolean(second.raw.query("Plan for App")), "planning survives the unchanged refresh");
   assert.ok(
-    Boolean(second.raw.query("Plan for App")),
-    "planning survives the unchanged refresh",
-  );
-  assert.ok(
-    Boolean(first.raw.query("Plan for App")) &&
-      Boolean(second.raw.query("Plan for App")),
+    Boolean(first.raw.query("Plan for App")) && Boolean(second.raw.query("Plan for App")),
     "both surfaces keep the projection through an unchanged refresh",
   );
   first.update(h("View", null));
@@ -249,11 +237,7 @@ test("026 rendered bundle in dark theme lists leads and papercuts as separate me
     state: "promoted" as const,
     targets: [{ kind: "task" as const, repository: repo.origin }],
   };
-  leadRows = [
-    makeLead("Tagged", ["papercut"]),
-    makeLead("Plain", ["idea"]),
-    briefed,
-  ];
+  leadRows = [makeLead("Tagged", ["papercut"]), makeLead("Plain", ["idea"]), briefed];
   const client = new QueryClient();
   const dark = new Proxy(
     { surface0: "#111111", surface1: "#1b1b1b", foreground: "#eeeeee" },
@@ -283,23 +267,15 @@ test("026 rendered bundle in dark theme lists leads and papercuts as separate me
     openView(ui, "Leads");
     const leads = ui.raw;
     assert.ok(leads.query("Leads, 1") && leads.query("Papercuts, 1"));
-    assert.equal(
-      leads.query(/^(Leads|Papercuts) tab, /),
-      undefined,
-      "no tab switch inside Leads",
-    );
-    assert.ok(
-      leads.text().includes("Plain") && !leads.text().includes("Tagged"),
-    );
+    assert.equal(leads.query(/^(Leads|Papercuts) tab, /), undefined, "no tab switch inside Leads");
+    assert.ok(leads.text().includes("Plain") && !leads.text().includes("Tagged"));
     // The tag filter sits in the list header, after the item count (Tom, 2026-11-21).
     assert.ok(leads.text().includes("1 item"));
     // A dropdown of the tags the Leads view shows, with counts (Tom, 2026-10-15). Papercuts are
     // their own list, so the reserved papercut tag is never offered here.
     leads.press("Filter leads by tag, All tags (1)");
     assert.deepEqual(
-      leads
-        .all(/^Filter leads by tag: /)
-        .map((node) => node.props.accessibilityLabel),
+      leads.all(/^Filter leads by tag: /).map((node) => node.props.accessibilityLabel),
       ["Filter leads by tag: All tags (1)", "Filter leads by tag: idea (1)"],
     );
     assert.ok(
@@ -315,9 +291,7 @@ test("026 rendered bundle in dark theme lists leads and papercuts as separate me
     assert.ok(leads.text().includes("Plain"));
     // Papercuts are their own list, unfiltered by the Leads tag (Tom, 2026-11-21).
     openView(ui, "Papercuts");
-    assert.ok(
-      ui.raw.text().includes("Tagged") && !ui.raw.text().includes("Plain"),
-    );
+    assert.ok(ui.raw.text().includes("Tagged") && !ui.raw.text().includes("Plain"));
     assert.equal(
       ui.raw.query(/^Filter leads by tag/),
       undefined,
@@ -325,9 +299,7 @@ test("026 rendered bundle in dark theme lists leads and papercuts as separate me
     );
     // Back on Leads, the tag filter still narrows the list.
     openView(ui, "Leads");
-    assert.ok(
-      ui.raw.text().includes("Plain") && !ui.raw.text().includes("Tagged"),
-    );
+    assert.ok(ui.raw.text().includes("Plain") && !ui.raw.text().includes("Tagged"));
   } finally {
     ui.update(h("View", null));
     leadRows = [];
@@ -379,9 +351,7 @@ function domainBoard() {
     return invoke(method, input);
   };
   const reads = () =>
-    ["lead.board", "decision.list", "queue.plans"].map(
-      (method) => counts.get(method) ?? 0,
-    );
+    ["lead.board", "decision.list", "queue.plans"].map((method) => counts.get(method) ?? 0);
   const calls = (method: string) => counts.get(method) ?? 0;
   /** A run event or telemetry write: the board revision moves, no planning domain does. */
   const unrelatedWrite = () => {
@@ -433,21 +403,10 @@ test("377 rendered: the Leads list reads the bounded lead.board projection and n
   const ui = mountDomainBoard(client, board.rpc);
   try {
     await settle(() => showInView(ui, "Steady lead"));
-    assert.ok(
-      ui.text().includes("Steady lead"),
-      "the Leads list shows the bounded card",
-    );
+    assert.ok(ui.text().includes("Steady lead"), "the Leads list shows the bounded card");
     assert.ok(board.calls("lead.board") >= 1, "the list reads lead.board");
-    assert.equal(
-      board.calls("lead.list"),
-      0,
-      "no full lead page is read for a list",
-    );
-    assert.equal(
-      board.calls("lead.get"),
-      0,
-      "a list reads no full lead record",
-    );
+    assert.equal(board.calls("lead.list"), 0, "no full lead page is read for a list");
+    assert.equal(board.calls("lead.get"), 0, "a list reads no full lead record");
   } finally {
     ui.update(h("View", null));
   }
@@ -479,12 +438,7 @@ test("an unavailable decision read stays visible on the board", async () => {
   }
 });
 
-function boardWithTask(
-  revision: number,
-  taskId: string,
-  title: string,
-  activeWorkers = 0,
-) {
+function boardWithTask(revision: number, taskId: string, title: string, activeWorkers = 0) {
   return {
     ...board,
     revision,
@@ -515,9 +469,7 @@ function boardAck(revision: number, activeWorkers: number) {
 
 test("board projection changes preserve matching counters and reject revisions out of order", () => {
   const projection = (revision: number, activeWorkers: number) =>
-    uiSnapshot.output.parse(
-      boardWithTask(revision, "task", "Retained task", activeWorkers),
-    );
+    uiSnapshot.output.parse(boardWithTask(revision, "task", "Retained task", activeWorkers));
   const retained = projection(7, 1);
   const matching = boardAck(7, 2);
   assert.deepEqual(nextBoardState(undefined, matching), matching);
@@ -532,15 +484,8 @@ test("board projection changes preserve matching counters and reject revisions o
   assert.equal(nextBoardState(retained, projection(6, 9)), retained);
   assert.equal(nextBoardState(retained, projection(8, 4)).revision, 8);
   assert.equal(nextBoardState(retained, projection(7, 4)).activeWorkers, 4);
-  assert.equal(
-    nextBoardState(retained, projection(1, 0), { allowReplacement: true })
-      .revision,
-    1,
-  );
-  assert.equal(
-    nextBoardState(retained, boardAck(1, 9), { allowReplacement: true }),
-    retained,
-  );
+  assert.equal(nextBoardState(retained, projection(1, 0), { allowReplacement: true }).revision, 1);
+  assert.equal(nextBoardState(retained, boardAck(1, 9), { allowReplacement: true }), retained);
 });
 
 test("a bounded board read keeps the projection and a replacement can restart its revision", async () => {
@@ -549,9 +494,7 @@ test("a bounded board read keeps the projection and a replacement can restart it
     defaultOptions: { queries: { retry: false } },
   });
   const requestedRevisions: Array<number | undefined> = [];
-  let response = uiSnapshot.output.parse(
-    boardWithTask(6, "task-6", "Current board", 5),
-  );
+  let response = uiSnapshot.output.parse(boardWithTask(6, "task-6", "Current board", 5));
 
   const rpc = async (method: string, input: unknown) => {
     if (method === "queue.ui-snapshot") {
@@ -571,34 +514,21 @@ test("a bounded board read keeps the projection and a replacement can restart it
   );
 
   try {
-    await settle(
-      () => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 6,
-    );
+    await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 6);
     assert.deepEqual(requestedRevisions, [undefined]);
 
     response = boardAck(6, 8);
     await client.refetchQueries({ queryKey: BOARD_STATE_KEY, exact: true });
-    assert.equal(
-      requestedRevisions.at(-1),
-      6,
-      "bounded read sends the retained revision",
-    );
+    assert.equal(requestedRevisions.at(-1), 6, "bounded read sends the retained revision");
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision, 6);
-    assert.equal(
-      client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.activeWorkers,
-      8,
-    );
+    assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.activeWorkers, 8);
     const retained = client.getQueryData<UiBoard>(BOARD_STATE_KEY);
     assert.ok(retained && !("unchanged" in retained));
     assert.equal(retained.tasks[0]?.title, "Current board");
 
-    response = uiSnapshot.output.parse(
-      boardWithTask(1, "task-r1", "Replaced board", 0),
-    );
+    response = uiSnapshot.output.parse(boardWithTask(1, "task-r1", "Replaced board", 0));
     await client.refetchQueries({ queryKey: BOARD_STATE_KEY, exact: true });
-    await settle(
-      () => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1,
-    );
+    await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1);
     const replacement = client.getQueryData<UiBoard>(BOARD_STATE_KEY);
     assert.ok(replacement && !("unchanged" in replacement));
     assert.equal(replacement.tasks[0]?.title, "Replaced board");

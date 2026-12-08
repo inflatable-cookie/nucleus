@@ -177,9 +177,7 @@ export const operationBackpressuredSchema = z
     reason: z.string().min(1).max(600),
   })
   .strict();
-export type OperationBackpressured = z.infer<
-  typeof operationBackpressuredSchema
->;
+export type OperationBackpressured = z.infer<typeof operationBackpressuredSchema>;
 
 export const operationAcceptanceSchema = z.union([
   operationAcceptedSchema,
@@ -209,12 +207,7 @@ export function operationOccurrenceSettlement(
 /** Compact queued/running/attention state for board, detail and control feedback. */
 export function operationStateLabel(
   operation: Pick<QueueOperation, "kind" | "state" | "diagnostic"> &
-    Partial<
-      Pick<
-        QueueOperation,
-        "id" | "inputHash" | "attempts" | "effect" | "settlement"
-      >
-    >,
+    Partial<Pick<QueueOperation, "id" | "inputHash" | "attempts" | "effect" | "settlement">>,
 ) {
   const kind =
     operation.kind === "submit"
@@ -235,7 +228,14 @@ export function operationStateLabel(
     operation.inputHash &&
     operation.attempts !== undefined &&
     operation.effect !== undefined
-      ? operationOccurrenceSettlement({ id: operation.id, inputHash: operation.inputHash, attempts: operation.attempts, effect: operation.effect, settlement: operation.settlement, state: operation.state })
+      ? operationOccurrenceSettlement({
+          id: operation.id,
+          inputHash: operation.inputHash,
+          attempts: operation.attempts,
+          effect: operation.effect,
+          settlement: operation.settlement,
+          state: operation.state,
+        })
       : null;
   if (settlement) return `${kind} ${settlement}`;
   if (operation.state === "pending") return `${kind} queued`;
@@ -262,9 +262,7 @@ export const operationSummarySchema = z
   })
   .strict();
 export type OperationSummary = z.infer<typeof operationSummarySchema>;
-export function summarizeOperation(
-  operation: QueueOperation,
-): OperationSummary {
+export function summarizeOperation(operation: QueueOperation): OperationSummary {
   return operationSummarySchema.parse({
     id: operation.id,
     key: operation.key,

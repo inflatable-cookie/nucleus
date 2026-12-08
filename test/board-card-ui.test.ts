@@ -11,14 +11,9 @@ import { recentProjectActivity } from "./support/project-activity";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { observeIntersections } from "./support/intersection";
-import {
-  acrossViews,
-  openPlanning,
-  openView,
-  planningEntry,
-} from "./support/inbox";
+import { acrossViews, openPlanning, openView, planningEntry } from "./support/inbox";
 
 import { taskStopReasons } from "../shared/task-stop";
 import { waitStates } from "../shared/wait-state";
@@ -54,8 +49,7 @@ const head = "a".repeat(40),
 const LONG_TITLE =
   "Board cards keep the title to two lines when the task title runs well past what a narrow column can show, so the reader still sees where the task starts";
 const MERGE = "Merge held by operator: external receipt pending";
-const DISPATCH =
-  "Dispatch held by operator: planning owes a ruling on the cleared origin";
+const DISPATCH = "Dispatch held by operator: planning owes a ruling on the cleared origin";
 const fence = (reason: string) => ({
   owner: "operator",
   reason,
@@ -132,10 +126,7 @@ const serviceState = {
 };
 
 /** Mounts the board at a narrow (compact) or wide layout. Queries do not retry, so an error settles at once. */
-function mountBoard(
-  invoke: (method: string, input: unknown) => Promise<unknown>,
-  compact = false,
-) {
+function mountBoard(invoke: (method: string, input: unknown) => Promise<unknown>, compact = false) {
   const surfaceProps = {
     theme: { colors: c },
     host: { id: "host", label: "Host" },
@@ -159,9 +150,7 @@ function mountBoard(
 }
 
 /** The board mounted the way the app mounts it: with the Rust board's invalidator, so the planning reads are the Rust ones. */
-function mountRustBoard(
-  invoke: (method: string, input: unknown) => Promise<unknown>,
-) {
+function mountRustBoard(invoke: (method: string, input: unknown) => Promise<unknown>) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -199,14 +188,11 @@ const otherProject = {
  */
 function pagingObserver(t: { after(fn: () => void): void }) {
   const io = observeIntersections(t);
-  const sentinel = (tree: ReturnType<typeof mountBoard>) =>
-    tree.raw.query(/^Show \d+ more /);
+  const sentinel = (tree: ReturnType<typeof mountBoard>) => tree.raw.query(/^Show \d+ more /);
   return {
-    scrollToEnd: (tree: ReturnType<typeof mountBoard>) =>
-      io.enter(sentinel(tree)),
+    scrollToEnd: (tree: ReturnType<typeof mountBoard>) => io.enter(sentinel(tree)),
     fillTall(tree: ReturnType<typeof mountBoard>) {
-      for (let step = 0; step < 20 && sentinel(tree); step++)
-        io.enter(sentinel(tree));
+      for (let step = 0; step < 20 && sentinel(tree); step++) io.enter(sentinel(tree));
     },
   };
 }
@@ -306,8 +292,7 @@ function invokeWith(
     if (method === "queue.service-state") return serviceState;
     if (method === "queue.detail") return undefined;
     if (method === "task.next") return null;
-    if (method === "queue.queued-page")
-      throw new Error("retired queue pager was called");
+    if (method === "queue.queued-page") throw new Error("retired queue pager was called");
     if (method === "project.qa.list" || method === "host.run.list") return [];
     if (method === "host.run.board")
       return {
@@ -370,9 +355,7 @@ test("a T3Code task row names the host in its accessible label, not on the row",
     const label = ui
       .all(/.*/)
       .find((node) =>
-        String(node.props.accessibilityLabel ?? "").includes(
-          "Action: open task details",
-        ),
+        String(node.props.accessibilityLabel ?? "").includes("Action: open task details"),
       )?.props.accessibilityLabel as string;
     assert.match(label, /T3Code/);
     assert.doesNotMatch(
@@ -412,21 +395,12 @@ test("a queued hold shows its state and keeps the complete reason accessible", a
   );
   try {
     assert.match(ui.text(), /Dispatch held/);
-    assert.doesNotMatch(
-      ui.text(),
-      /record the source ruling|start after that decision/,
-    );
+    assert.doesNotMatch(ui.text(), /record the source ruling|start after that decision/);
     const label = ui
       .all(/.*/)
-      .find((node) =>
-        String(node.props.accessibilityLabel ?? "").includes(
-          "Full hold reason:",
-        ),
-      )?.props.accessibilityLabel as string;
-    assert.ok(
-      label.includes(fullReason),
-      "the accessible name retains the unmodified full reason",
-    );
+      .find((node) => String(node.props.accessibilityLabel ?? "").includes("Full hold reason:"))
+      ?.props.accessibilityLabel as string;
+    assert.ok(label.includes(fullReason), "the accessible name retains the unmodified full reason");
   } finally {
     ui.update(h("View", null));
   }
@@ -438,8 +412,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
     const uuid = "7a3c4bc4-e0db-48bb-9071-4ae6f3a09222";
-    const digest =
-      "79768fb6010d5f4859798c1040303dff4a9cb3697ad3f773f755480d4a4164a8";
+    const digest = "79768fb6010d5f4859798c1040303dff4a9cb3697ad3f773f755480d4a4164a8";
     const rows = [
       makeTask("operator-wait", {
         phase: "blocked",
@@ -447,11 +420,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       }),
       makeTask("escalation-wait", {
         phase: "blocked",
-        reason:
-          "Waiting with the planner or task owner " +
-          uuid +
-          ": blocker escalation " +
-          digest,
+        reason: "Waiting with the planner or task owner " + uuid + ": blocker escalation " + digest,
       }),
       makeTask("source-wait", {
         phase: "queued",
@@ -470,7 +439,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       ...project,
       planner: { agentId: uuid, setBy: "operator", setAt: at },
     });
-    const escalation = rows[1];
+    const escalation = required(rows[1], "the second card summary");
     rows[1] = {
       ...escalation,
       resolution: {
@@ -484,6 +453,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       },
     };
     const base = visibleTaskSummaries(rows, [plannerProject]);
+    const reasonBase = required(base[4], "the reason card summary");
     const decision = {
       id: "decision-card",
       version: 1,
@@ -513,7 +483,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
     };
     const cards = [
       {
-        ...base[0],
+        ...required(base[0], "the operator-wait summary"),
         waitState: {
           state: "needs_operator_input" as const,
           owner: "operator",
@@ -523,7 +493,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         reason: `Waiting on ${uuid} ${digest}`,
       },
       {
-        ...base[1],
+        ...required(base[1], "the escalation-wait summary"),
         stop: "run" as const,
         stopRecord: {
           reason: "escalated" as const,
@@ -533,7 +503,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         },
       },
       {
-        ...base[2],
+        ...required(base[2], "the source-wait summary"),
         waitState: {
           state: "needs_source_rights" as const,
           owner: "operator",
@@ -541,16 +511,13 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         },
       },
       {
-        ...base[3],
+        ...required(base[3], "the held-attention summary"),
         holdEscalated: true,
         hold: { owner: uuid, reason: `receipt ${uuid} ${digest}`, since: at },
       },
-      { ...base[4], reason: `Working on ${uuid}; ref ${digest}` },
+      { ...required(base[4], "the working summary"), reason: `Working on ${uuid}; ref ${digest}` },
     ];
-    const raw = new RegExp(
-      `(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`,
-      "i",
-    );
+    const raw = new RegExp(`(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`, "i");
     const decisionTree = mount(
       h(queue.DecisionCard as never, {
         decision,
@@ -566,9 +533,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       assert.ok(
         decisionTree
           .all(/.*/)
-          .every(
-            (node) => !raw.test(String(node.props.accessibilityLabel ?? "")),
-          ),
+          .every((node) => !raw.test(String(node.props.accessibilityLabel ?? ""))),
       );
     } finally {
       decisionTree.update(h("View", null));
@@ -587,9 +552,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         const text = card
           .ofType("Text")
           .flatMap((node) =>
-            node.children.filter(
-              (child): child is string => typeof child === "string",
-            ),
+            node.children.filter((child): child is string => typeof child === "string"),
           );
         assert.equal(
           text.some((value) => raw.test(value)),
@@ -612,7 +575,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
     for (const card of cards) assertPlainCard(card);
     for (const state of waitStates)
       assertPlainCard({
-        ...base[4],
+        ...reasonBase,
         waitState: {
           state,
           owner:
@@ -625,7 +588,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       });
     for (const reason of taskStopReasons)
       assertPlainCard({
-        ...base[4],
+        ...reasonBase,
         stop: "run",
         stopRecord: {
           reason,
@@ -639,7 +602,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       });
     for (const kind of ["dispatch", "merge"] as const)
       assertPlainCard({
-        ...base[4],
+        ...reasonBase,
         holds: {
           [kind]: {
             owner: uuid,
@@ -668,10 +631,7 @@ test("the card drops the repository and phase chips: its meta line is the short 
     }),
   );
   const number = `#${String(held.number).padStart(3, "0")}`;
-  assert.ok(
-    ui.text().includes(number),
-    "the meta line carries the short number",
-  );
+  assert.ok(ui.text().includes(number), "the meta line carries the short number");
   assert.doesNotMatch(ui.text(), /\/app/, "no repository path chip on the row");
   assert.match(ui.text(), /Dispatch held/);
 });
@@ -679,18 +639,13 @@ test("the card drops the repository and phase chips: its meta line is the short 
 // Triage (Tom, 2026-11-07): a lead card is a title, a kind, the project and one state line. The
 // body preview the read carries stays out of the card; the record holds it.
 // The read bounds a preview to LEAD_PREVIEW_MAX characters; the fixture is exactly that long.
-const LONG_BODY =
-  `What happened ${"the reader stops at the first line. ".repeat(12)}Impact`.slice(
-    0,
-    LEAD_PREVIEW_MAX,
-  );
+const LONG_BODY = `What happened ${"the reader stops at the first line. ".repeat(12)}Impact`.slice(
+  0,
+  LEAD_PREVIEW_MAX,
+);
 const LONG_CUT =
   "A papercut whose title runs well past the single line a Triage card can show, so the row stays short and the record carries the rest";
-const triageLead = (
-  id: string,
-  title: string,
-  patch: Record<string, unknown> = {},
-) => ({
+const triageLead = (id: string, title: string, patch: Record<string, unknown> = {}) => ({
   id,
   title,
   preview: LONG_BODY,
@@ -726,9 +681,7 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
         check: { ok: true },
       }),
     ];
-    mounted = mountBoard(
-      invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads),
-    );
+    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query(/Checked · awaiting approval/)));
     const text = tree.text();
@@ -736,14 +689,8 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
       tree.query(/^Papercut: A papercut whose title runs well past/),
       "the papercut row keeps its full title in its accessible label",
     );
-    assert.ok(
-      tree.query(/Open · board/),
-      "a papercut names its area accessibly",
-    );
-    assert.ok(
-      !text.includes("What happened"),
-      "the body passage stays in the record",
-    );
+    assert.ok(tree.query(/Open · board/), "a papercut names its area accessibly");
+    assert.ok(!text.includes("What happened"), "the body passage stays in the record");
     // Each row: the project on line 1 (a single-kind view drops the kind word),
     // the title on its own line, then the status line.
     for (const [title, view, kind, icon, status] of [
@@ -759,17 +706,14 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
         /^\s*(?:AP\s+)?App\s/,
         "line 1 starts with the project; the single-kind view drops the kind word",
       );
-      const lineTexts = new Set((rowNode).children.flatMap(function texts(
-        node: HostNode | string,
-      ): string[] {
-        if (typeof node === "string") return [node];
-        if (
-          node.type === "Text" &&
-          node.children.every((child) => typeof child === "string")
-        )
-          return [node.children.join("")];
-        return node.children.flatMap(texts);
-      }));
+      const lineTexts = new Set(
+        rowNode.children.flatMap(function texts(node: HostNode | string): string[] {
+          if (typeof node === "string") return [node];
+          if (node.type === "Text" && node.children.every((child) => typeof child === "string"))
+            return [node.children.join("")];
+          return node.children.flatMap(texts);
+        }),
+      );
       assert.ok(
         !lineTexts.has(kind),
         "the kind word stays in the accessible label, not the visible row",
@@ -781,21 +725,14 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
         "the status line closes the row",
       );
       assert.ok(
-        nodeHas(
-          rowNode,
-          (child) => child.type === "Icon" && child.props.name === icon,
-        ),
+        nodeHas(rowNode, (child) => child.type === "Icon" && child.props.name === icon),
         `the ${kind} row draws its kind tile`,
       );
       const lines = tree
         .ofType("Text")
         .filter((node) => node.children.join("") === title)
         .map((node) => node.props.numberOfLines);
-      assert.deepEqual(
-        lines,
-        [1],
-        `the title "${title.slice(0, 24)}…" is one line`,
-      );
+      assert.deepEqual(lines, [1], `the title "${title.slice(0, 24)}…" is one line`);
     }
   } finally {
     mounted?.update(h("View", null));
@@ -808,11 +745,7 @@ test("Papercuts load the next page near the end and keep the real total", async 
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
     mounted = mountBoard(
-      invokeWith(
-        board([]),
-        async () => ({ tasks: [], hasMore: false }),
-        triagePapercuts(30),
-      ),
+      invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), triagePapercuts(30)),
     );
     const tree = mounted;
     await settle(() => Boolean(tree.query("Papercuts, 30")));
@@ -835,9 +768,7 @@ test("Leads load the next page near the end and keep the real total", async (t) 
     const leads = Array.from({ length: 30 }, (_, index) =>
       triageLead(`idea-${index}`, `Idea ${index}`, { tags: ["idea"] }),
     );
-    mounted = mountBoard(
-      invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads),
-    );
+    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 30")));
     openView(tree, "Leads");
@@ -866,9 +797,7 @@ test("Leads fill a tall pane, and changing the tag or view resets the page", asy
         }),
       ),
     ];
-    mounted = mountBoard(
-      invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads),
-    );
+    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 60")));
     openView(tree, "Leads");
@@ -907,9 +836,7 @@ test("switching views at a tall viewport fills a short list without a new layout
         triageLead(`idea-${index}`, `Idea ${index}`, { tags: ["idea"] }),
       ),
     ];
-    mounted = mountBoard(
-      invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads),
-    );
+    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 30")));
     // A tall pane measured on Papercuts: the whole short list fits at once.
@@ -937,16 +864,11 @@ test("the Leads tag filter sits in the list header row, beside the title and the
       triageLead("idea-one", "Idea one", { tags: ["idea"] }),
       triageLead("idea-two", "Idea two", { tags: ["idea"] }),
     ];
-    mounted = mountBoard(
-      invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads),
-    );
+    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 2")));
     openView(tree, "Leads");
-    const contains = (
-      node: HostNode | string,
-      match: (candidate: HostNode) => boolean,
-    ): boolean =>
+    const contains = (node: HostNode | string, match: (candidate: HostNode) => boolean): boolean =>
       typeof node !== "string" &&
       (match(node) || node.children.some((child) => contains(child, match)));
     const labelled = (prefix: string) => (candidate: HostNode) =>
@@ -957,9 +879,7 @@ test("the Leads tag filter sits in the list header row, beside the title and the
     // sit inside that same row (the count and filter share one child group). A filter on a
     // row of its own below the title fails: the title row would not hold it.
     const titleChild = (row: HostNode) =>
-      row.children.some(
-        (child) => typeof child !== "string" && texted("Leads")(child),
-      );
+      row.children.some((child) => typeof child !== "string" && texted("Leads")(child));
     const headerRow = tree.raw
       .ofType("View")
       .map((view) => view)
@@ -988,9 +908,7 @@ test("the Leads tag filter narrows the list; papercuts have no filter and the me
       triageLead("idea-lead", "Idea lead", { tags: ["idea"] }),
       triageLead("plain-lead", "Plain lead", { tags: ["research"] }),
     ];
-    mounted = mountBoard(
-      invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads),
-    );
+    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 2")));
     openView(tree, "Leads");
@@ -998,9 +916,7 @@ test("the Leads tag filter narrows the list; papercuts have no filter and the me
     tree.press("Filter leads by tag, All tags (2)");
     assert.equal(tree.query("Filter leads by tag: Papercut (10)"), undefined);
     tree.press("Filter leads by tag: idea (1)");
-    await settle(() =>
-      Boolean(tree.query(/^(?:Lead|Papercut): Idea lead, Status: /)),
-    );
+    await settle(() => Boolean(tree.query(/^(?:Lead|Papercut): Idea lead, Status: /)));
     assert.equal(
       tree.all(/^(?:Lead|Papercut): (Papercut|Plain)/).length,
       0,
@@ -1014,10 +930,7 @@ test("the Leads tag filter narrows the list; papercuts have no filter and the me
       undefined,
       "the papercut list has no tag filter",
     );
-    assert.ok(
-      tree.query("Papercuts, 10"),
-      "the papercut total is unaffected by the Leads filter",
-    );
+    assert.ok(tree.query("Papercuts, 10"), "the papercut total is unaffected by the Leads filter");
     assert.equal(
       tree.all(/^(?:Lead|Papercut): Papercut /).length,
       10,
@@ -1059,10 +972,7 @@ test("the Leads tag survives view changes while triage pages reset", async (t) =
     await settle(() => !tree.raw.query("Leads list"));
     openView(tree, "Leads");
     await settle(() => Boolean(tree.raw.query("Leads list")));
-    assert.ok(
-      tree.raw.query("Filter leads by tag, idea (1)"),
-      "the Leads tag filter is kept",
-    );
+    assert.ok(tree.raw.query("Filter leads by tag, idea (1)"), "the Leads tag filter is kept");
   } finally {
     mounted?.update(h("View", null));
   }
@@ -1081,9 +991,7 @@ test("a Triage card names its project, not its repository, when the two are name
       ]),
     );
     const tree = mounted;
-    await settle(() =>
-      Boolean(tree.query(/^(?:Lead|Papercut): Named lead, Status: /)),
-    );
+    await settle(() => Boolean(tree.query(/^(?:Lead|Papercut): Named lead, Status: /)));
     const eyebrows = tree
       .ofType("Text")
       .map((node) => node.children.join(""))
@@ -1128,10 +1036,7 @@ const rowFrame = (
             label.test(String(child.props.accessibilityLabel ?? "")),
         ),
     );
-const nodeHas = (
-  node: HostNode | string,
-  match: (node: HostNode) => boolean,
-): boolean =>
+const nodeHas = (node: HostNode | string, match: (node: HostNode) => boolean): boolean =>
   typeof node === "string"
     ? false
     : match(node) || node.children.some((child) => nodeHas(child, match));
@@ -1144,9 +1049,7 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
       triageLead("idea-lead", "Idea lead", { tags: ["idea"] }),
       triageLead("tiny-cut", "Tiny papercut", { tags: ["papercut"] }),
     ];
-    mounted = mountBoard(
-      invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads),
-    );
+    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query(/^Lead: Idea lead, Status: /)));
     openView(tree, "Leads");
@@ -1157,15 +1060,9 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
       undefined,
       "the Leads view drops the kind word; the label keeps it",
     );
-    assert.match(
-      nodeText(card),
-      /^\s*(?:AP\s+)?App\s/,
-      "line 1 starts with the project",
-    );
+    assert.match(nodeText(card), /^\s*(?:AP\s+)?App\s/, "line 1 starts with the project");
     openView(tree, "Papercuts");
-    const cut = tree.raw.query(
-      /^Papercut: Tiny papercut, Status: /,
-    );
+    const cut = tree.raw.query(/^Papercut: Tiny papercut, Status: /);
     assert.ok(cut, "the papercut row is listed");
     assert.equal(nodeText(cut).match(/\bPapercut\b/g)?.length, undefined);
     // A list that mixes kinds keeps the kind word: the shared row defaults to showing it.
@@ -1195,9 +1092,7 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
       );
       try {
         assert.ok(
-          !bare
-            .ofType("Text")
-            .some((node) => node.children.join("") === "Lead"),
+          !bare.ofType("Text").some((node) => node.children.join("") === "Lead"),
           "a single-kind list drops it",
         );
       } finally {
@@ -1228,9 +1123,7 @@ test("a resumed-thread count never adds a header pill", async () => {
     "the resumed count survives a restart with nothing to act on, so it earns no pill",
   );
   assert.deepEqual(
-    headerStatePills({ ...state, stoppedThreads: 2 } as never).map(
-      (pill) => pill.label,
-    ),
+    headerStatePills({ ...state, stoppedThreads: 2 } as never).map((pill) => pill.label),
     ["2 waiting to resume"],
     "stopped threads keep their pill",
   );
@@ -1254,8 +1147,7 @@ test("lead-only and papercut-only repositories render T3 project badges on the b
       }),
     ];
     const rpcFor =
-      (snapshot: ReturnType<typeof board>) =>
-      async (method: string, input: unknown) => {
+      (snapshot: ReturnType<typeof board>) => async (method: string, input: unknown) => {
         if (method === "queue.ui-snapshot") return snapshot;
         if (method === "lead.board") return { cards: leads, links: [] };
         if (method === "decision.list") return [];
@@ -1272,22 +1164,14 @@ test("lead-only and papercut-only repositories render T3 project badges on the b
     };
     t3Mounted = mountBoard(rpcFor(t3Snapshot));
     await settle(() =>
-      Boolean(
-        t3Mounted?.query(/^(?:Lead|Papercut): Lead without tasks, Status: /),
-      ),
+      Boolean(t3Mounted?.query(/^(?:Lead|Papercut): Lead without tasks, Status: /)),
     );
     /** Badge text nodes on the Leads and Papercuts lists: the lead card and the papercut card. */
     const tabMonograms = (mounted: ReturnType<typeof mountBoard>) => {
       openView(mounted, "Leads");
-      const found = mounted
-        .ofType("Text")
-        .filter((node) => node.children.join("") === "BA");
+      const found = mounted.ofType("Text").filter((node) => node.children.join("") === "BA");
       openView(mounted, "Papercuts");
-      found.push(
-        ...mounted
-          .ofType("Text")
-          .filter((node) => node.children.join("") === "BA"),
-      );
+      found.push(...mounted.ofType("Text").filter((node) => node.children.join("") === "BA"));
       openView(mounted, "Leads");
       return found;
     };
@@ -1299,10 +1183,7 @@ test("lead-only and papercut-only repositories render T3 project badges on the b
     );
     for (const node of monograms) {
       assert.equal(node.props.style.color, "rgb(237, 106, 255)");
-      assert.equal(
-        node.props.style.backgroundColor,
-        "rgba(237, 106, 255, 0.14)",
-      );
+      assert.equal(node.props.style.backgroundColor, "rgba(237, 106, 255, 0.14)");
     }
     assert.match(t3Mounted.text(), /Biock Aase/);
     assert.match(t3Mounted.text(), /Lead/);
@@ -1314,9 +1195,7 @@ test("lead-only and papercut-only repositories render T3 project badges on the b
           : (node.type === "Icon" && node.props.name === "Folder" ? 1 : 0) +
             node.children.reduce((sum, child) => sum + count(child), 0);
       const tabCards = () =>
-        mounted.raw
-          .all(/^(?:Lead|Papercut): /)
-          .reduce((sum, card) => sum + count(card), 0);
+        mounted.raw.all(/^(?:Lead|Papercut): /).reduce((sum, card) => sum + count(card), 0);
       openView(mounted, "Leads");
       let total = tabCards();
       openView(mounted, "Papercuts");
@@ -1329,9 +1208,7 @@ test("lead-only and papercut-only repositories render T3 project badges on the b
     const plainSnapshot = { ...board([]), projects: [named] };
     plainMounted = mountBoard(rpcFor(plainSnapshot));
     await settle(() =>
-      Boolean(
-        plainMounted?.query(/^(?:Lead|Papercut): Lead without tasks, Status: /),
-      ),
+      Boolean(plainMounted?.query(/^(?:Lead|Papercut): Lead without tasks, Status: /)),
     );
     assert.equal(
       tabMonograms(plainMounted).length,
@@ -1371,9 +1248,7 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
       author: "planner-agent",
       createdAt: at,
       entries: [{ lane: name, note: "", horizon: "now", doneWhen: "It ships" }],
-      savedEntries: [
-        { lane: name, note: "", horizon: "now", doneWhen: "It ships" },
-      ],
+      savedEntries: [{ lane: name, note: "", horizon: "now", doneWhen: "It ships" }],
       laneViews: [
         {
           id: `lane-${name}`,
@@ -1382,9 +1257,7 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
           aim: `Ship ${name}.`,
           status: "active",
           note: "",
-          repositories: [
-            { origin: `owner/${projectKey}`, path: `/${projectKey}` },
-          ],
+          repositories: [{ origin: `owner/${projectKey}`, path: `/${projectKey}` }],
           createdAt: at,
           updatedAt: at,
           closedAt: null,
@@ -1411,8 +1284,7 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
       if (method === "queue.service-state") return serviceState;
       if (method === "queue.detail") return undefined;
       if (method === "task.next") return null;
-      if (method === "queue.plans")
-        return [plan("lane-a", "app"), plan("lane-b", "second")];
+      if (method === "queue.plans") return [plan("lane-a", "app"), plan("lane-b", "second")];
       if (method === "project.qa.list" || method === "host.run.list") return [];
       if (method === "host.run.board")
         return {
@@ -1438,16 +1310,8 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
         borderBottomWidth?: number;
         backgroundColor?: string;
       };
-    assert.equal(
-      style("App").borderWidth,
-      undefined,
-      "no card border inside the list pane",
-    );
-    assert.equal(
-      style("App").borderBottomWidth,
-      undefined,
-      "no divider between rows",
-    );
+    assert.equal(style("App").borderWidth, undefined, "no card border inside the list pane");
+    assert.equal(style("App").borderBottomWidth, undefined, "no divider between rows");
     assert.equal(
       row("App").props.accessibilityState.selected,
       true,
@@ -1470,16 +1334,11 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
     );
     assert.equal(wash("Second"), undefined, "and no wash");
     tree.raw.press("Project row Second");
-    await settle(
-      () => row("Second").props.accessibilityState.selected === true,
-    );
+    await settle(() => row("Second").props.accessibilityState.selected === true);
     assert.equal(wash("Second"), selectedSurface(dark as never));
     assert.ok(tree.raw.query("Plan for Second"));
     // The project with no recent activity lists under Dormant.
-    assert.ok(
-      tree.raw.query("Dormant projects"),
-      "the dormant project is grouped",
-    );
+    assert.ok(tree.raw.query("Dormant projects"), "the dormant project is grouped");
     assert.ok(
       nodeHas(
         tree.raw.get("Dormant projects"),
@@ -1560,35 +1419,26 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
       },
     };
     mounted = mountBoard(
-      invokeWith(snapshot, async () => ({ tasks: [], hasMore: false }), leads, [
-        decision,
-      ]),
+      invokeWith(snapshot, async () => ({ tasks: [], hasMore: false }), leads, [decision]),
     );
     const tree = mounted;
-    await settle(() =>
-      Boolean(tree.query(/^Decision: Which repo hosts the badge\?/)),
-    );
+    await settle(() => Boolean(tree.query(/^Decision: Which repo hosts the badge\?/)));
 
     // A failed recheck wins over a retained approval; the lead row carries its age and full status.
-    const lead = tree.query(/^Lead: Rechecked lead,/);
+    const lead = required(tree.query(/^Lead: Rechecked lead,/), "the rechecked lead");
     assert.equal(
       lead.props.accessibilityLabel,
       "Lead: Rechecked lead, Status: Checks failed · brief needs revising",
     );
-    assert.match(
-      nodeText(lead),
-      /^\s*AP\s+App\s+\d+d ago\s+Rechecked lead\s+Checks failed\s*$/,
-    );
+    assert.match(nodeText(lead), /^\s*AP\s+App\s+\d+d ago\s+Rechecked lead\s+Checks failed\s*$/);
 
     // A decision from a T3-matched repository draws that project's badge.
-    const asked = tree.query(
-      /^Decision: Which repo hosts the badge\?/,
+    const asked = required(
+      tree.query(/^Decision: Which repo hosts the badge\?/),
+      "the decision card",
     );
     assert.ok(
-      nodeHas(
-        asked,
-        (child) => child.type === "Text" && child.children.join("") === "AP",
-      ),
+      nodeHas(asked, (child) => child.type === "Text" && child.children.join("") === "AP"),
       "the decision's asking repository shows its T3 badge",
     );
 
@@ -1601,31 +1451,16 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
     // Many projects stay inside line 1: two marks, a count, and the age keeps its place,
     // at the board's measured narrow layout (390 points, below the 720 breakpoint).
     openView(tree.raw, "Leads");
-    const pane = tree.raw
-      .ofType("View")
-      .find((node) => typeof node.props.onLayout === "function");
+    const pane = tree.raw.ofType("View").find((node) => typeof node.props.onLayout === "function");
     assert.ok(pane, "the board measures its pane");
     pane.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
-    assert.ok(
-      tree.raw.query("Open the board menu"),
-      "the board is in its narrow layout",
-    );
-    const wide = tree.raw.query(/^Lead: Spans many projects,/);
+    assert.ok(tree.raw.query("Open the board menu"), "the board is in its narrow layout");
+    const wide = required(tree.raw.query(/^Lead: Spans many projects,/), "the many-projects lead");
     const marks = (node: HostNode): number =>
       (node.type === "Text" && /^P\d+$/.test(node.children.join("")) ? 1 : 0) +
-      node.children.reduce(
-        (sum, child) => sum + (typeof child === "string" ? 0 : marks(child)),
-        0,
-      );
-    assert.equal(
-      marks(wide),
-      2,
-      `two project marks are drawn: ${nodeText(wide)}`,
-    );
-    assert.match(
-      nodeText(wide),
-      /proj-1\s+\+14\s+\d+d ago\s+Spans many projects/,
-    );
+      node.children.reduce((sum, child) => sum + (typeof child === "string" ? 0 : marks(child)), 0);
+    assert.equal(marks(wide), 2, `two project marks are drawn: ${nodeText(wide)}`);
+    assert.match(nodeText(wide), /proj-1\s+\+14\s+\d+d ago\s+Spans many projects/);
     const group = (node: HostNode): HostNode | undefined =>
       node.type === "View" && node.props.style?.overflow === "hidden"
         ? node
@@ -1646,9 +1481,7 @@ test("the narrow header keeps the title, and its project selector becomes an ico
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
-    mounted = mountBoard(
-      invokeWith(board([]), async () => ({ tasks: [], hasMore: false })),
-    );
+    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false })));
     const tree = mounted;
     await settle(() => Boolean(tree.raw.query(/^Projects, /)));
     // The board measures its own pane; 390 points is below the 720-point breakpoint.
@@ -1658,14 +1491,9 @@ test("the narrow header keeps the title, and its project selector becomes an ico
     assert.ok(measured, "the board measures its pane");
     measured.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
 
+    assert.ok(tree.raw.query("Open the board menu"), "the menu button stays reachable");
     assert.ok(
-      tree.raw.query("Open the board menu"),
-      "the menu button stays reachable",
-    );
-    assert.ok(
-      tree.raw
-        .ofType("Text")
-        .some((node) => node.children.join("") === "Nucleus"),
+      tree.raw.ofType("Text").some((node) => node.children.join("") === "Nucleus"),
       "the title stays visible",
     );
     const trigger = tree.raw.query(/^Projects, /);

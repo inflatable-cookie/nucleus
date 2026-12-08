@@ -18,7 +18,7 @@ import type { CreatedMcpToken, McpToken } from "../../shared/schema/mcp-tokens";
 import { createRustApi } from "./rust-api";
 import { isRustRefusal } from "./rust-board";
 
-export const MCP_TOKENS_KEY = ["nucleus", "mcp-tokens"] as const;
+const MCP_TOKENS_KEY = ["nucleus", "mcp-tokens"] as const;
 
 type PendingReconcile =
   | {
@@ -39,19 +39,15 @@ type PendingReconcile =
 
 type Notice = { text: string; tone: "danger" | "warning" };
 
-export function defaultMcpEndpoint(): string {
-  const origin =
-    typeof window !== "undefined" ? window.location?.origin : undefined;
+function defaultMcpEndpoint(): string {
+  const origin = typeof window !== "undefined" ? window.location?.origin : undefined;
   if (origin && origin !== "null") return `${origin}/mcp`;
   return "http://127.0.0.1:4319/mcp";
 }
 
 async function copyToClipboard(value: string): Promise<boolean> {
   try {
-    if (
-      typeof navigator !== "undefined" &&
-      typeof navigator.clipboard?.writeText === "function"
-    ) {
+    if (typeof navigator !== "undefined" && typeof navigator.clipboard?.writeText === "function") {
       await navigator.clipboard.writeText(value);
       return true;
     }
@@ -59,10 +55,7 @@ async function copyToClipboard(value: string): Promise<boolean> {
     // Fall through to execCommand fallback.
   }
   try {
-    if (
-      typeof document !== "undefined" &&
-      typeof document.execCommand === "function"
-    ) {
+    if (typeof document !== "undefined" && typeof document.execCommand === "function") {
       const textarea = document.createElement("textarea");
       textarea.value = value;
       textarea.setAttribute("readonly", "");
@@ -116,12 +109,9 @@ export function McpTokensSettings({
   const [busy, setBusy] = useState(false);
   const [revokingId, setRevokingId] = useState<string | null>(null);
   const [notice, setNotice] = useState<Notice | null>(null);
-  const [pendingReconcile, setPendingReconcile] =
-    useState<PendingReconcile | null>(null);
+  const [pendingReconcile, setPendingReconcile] = useState<PendingReconcile | null>(null);
   const [createdToken, setCreatedToken] = useState<CreatedMcpToken | null>(null);
-  const [copiedTarget, setCopiedTarget] = useState<"endpoint" | "token" | null>(
-    null,
-  );
+  const [copiedTarget, setCopiedTarget] = useState<"endpoint" | "token" | null>(null);
 
   const tokensQuery = useQuery({
     queryKey: MCP_TOKENS_KEY,
@@ -205,10 +195,7 @@ export function McpTokensSettings({
       setPendingReconcile(settled.nextPending);
       setNotice(settled.nextPending ? null : settled.notice);
     } catch (error) {
-      if (
-        pending.kind === "revoke" &&
-        createdToken?.id === pending.tokenId
-      ) {
+      if (pending.kind === "revoke" && createdToken?.id === pending.tokenId) {
         // Never keep a potentially-revoked plaintext secret displayed as active.
         setCreatedToken(null);
       }
@@ -325,8 +312,7 @@ export function McpTokensSettings({
     return [...active, ...revoked];
   }, [tokensQuery.data]);
 
-  const createBlocked =
-    busy || !name.trim() || pendingReconcile?.kind === "create";
+  const createBlocked = busy || !name.trim() || pendingReconcile?.kind === "create";
 
   return (
     <ScrollView
@@ -340,10 +326,7 @@ export function McpTokensSettings({
         text="Connect external MCP clients such as Gemini desktop to the loopback /mcp endpoint with a named bearer token, or run nucleus mcp for stdio clients. Tokens identify the client in task origins and audits."
       />
 
-      <View
-        accessibilityLabel="MCP endpoint card"
-        style={{ ...sectionCard(c), gap: space.xs }}
-      >
+      <View accessibilityLabel="MCP endpoint card" style={{ ...sectionCard(c), gap: space.xs }}>
         <Text
           style={{
             ...muted(c),

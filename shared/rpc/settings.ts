@@ -1,31 +1,74 @@
 import { defineRpc } from "../rpc";
 import { telemetryFilterSchema, telemetrySnapshotSchema } from "../telemetry";
 import { z } from "zod";
-import { capacityAuthorityStateSchema, capacitySchema, poolRecordFromLegacy, poolSchema, usageLevelSchema, usageViewSchema } from "../schema/settings";
-import { nucleusProfileInputSchema, nucleusProfileSchema, nucleusProfileUpdateSchema } from "../profiles";
+import {
+  capacityAuthorityStateSchema,
+  capacitySchema,
+  poolRecordFromLegacy,
+  poolSchema,
+  usageLevelSchema,
+  usageViewSchema,
+} from "../schema/settings";
+import {
+  nucleusProfileInputSchema,
+  nucleusProfileSchema,
+  nucleusProfileUpdateSchema,
+} from "../profiles";
 import { storedHostCatalogSchema } from "../host";
 import { hostKindSchema } from "../host-kind";
 import { availabilityMarkSchema } from "../schema/state";
 import { projectDispatchLimitSchema } from "../schema/capacity";
 
-export const telemetry = defineRpc({ name: "queue.telemetry", input: telemetryFilterSchema, output: telemetrySnapshotSchema });
+export const telemetry = defineRpc({
+  name: "queue.telemetry",
+  input: telemetryFilterSchema,
+  output: telemetrySnapshotSchema,
+});
 
-export const configurePool = defineRpc({ name: "queue.pool", input: z.object({ entries: z.array(z.preprocess(raw => poolRecordFromLegacy(raw), poolSchema)) }), output: z.object({ ok: z.literal(true) }) });
+export const configurePool = defineRpc({
+  name: "queue.pool",
+  input: z.object({
+    entries: z.array(z.preprocess((raw) => poolRecordFromLegacy(raw), poolSchema)),
+  }),
+  output: z.object({ ok: z.literal(true) }),
+});
 
 /**
  * Nucleus's own profile list (Spec 052). Selection uses these stored records
  * with availability computed from the host catalog.
  */
-export const listNucleusProfiles = defineRpc({ name: "profile.list", input: z.object({}).strict(), output: z.object({ profiles: z.array(nucleusProfileSchema) }) });
+export const listNucleusProfiles = defineRpc({
+  name: "profile.list",
+  input: z.object({}).strict(),
+  output: z.object({ profiles: z.array(nucleusProfileSchema) }),
+});
 
-export const createNucleusProfile = defineRpc({ name: "profile.create", input: nucleusProfileInputSchema, output: z.object({ profile: nucleusProfileSchema }) });
+export const createNucleusProfile = defineRpc({
+  name: "profile.create",
+  input: nucleusProfileInputSchema,
+  output: z.object({ profile: nucleusProfileSchema }),
+});
 
-export const updateNucleusProfile = defineRpc({ name: "profile.update", input: nucleusProfileUpdateSchema, output: z.object({ profile: nucleusProfileSchema }) });
+export const updateNucleusProfile = defineRpc({
+  name: "profile.update",
+  input: nucleusProfileUpdateSchema,
+  output: z.object({ profile: nucleusProfileSchema }),
+});
 
-export const removeNucleusProfile = defineRpc({ name: "profile.remove", input: z.object({ id: z.string().min(1).max(240) }).strict(), output: z.object({ removed: z.boolean() }) });
+export const removeNucleusProfile = defineRpc({
+  name: "profile.remove",
+  input: z.object({ id: z.string().min(1).max(240) }).strict(),
+  output: z.object({ removed: z.boolean() }),
+});
 
 /** The host catalog: every provider it reports, with models, thinking options, modes and features. */
-export const readHostCatalog = defineRpc({ name: "host.catalog", input: z.object({ cwd: z.string().min(1).max(4000).optional(), refresh: z.boolean().optional() }).strict(), output: storedHostCatalogSchema });
+export const readHostCatalog = defineRpc({
+  name: "host.catalog",
+  input: z
+    .object({ cwd: z.string().min(1).max(4000).optional(), refresh: z.boolean().optional() })
+    .strict(),
+  output: storedHostCatalogSchema,
+});
 
 /**
  * Settings' profile form choices (task 1158): every registered host's catalog in
@@ -35,7 +78,13 @@ export const readHostCatalog = defineRpc({ name: "host.catalog", input: z.object
  * host's table uses to carry thinking or a mode. `cwd` and `refresh` read the
  * primary host as `host.catalog` does.
  */
-export const readProfileVocabulary = defineRpc({ name: "profile.vocabulary", input: z.object({ cwd: z.string().min(1).max(4000).optional(), refresh: z.boolean().optional() }).strict(), output: storedHostCatalogSchema });
+export const readProfileVocabulary = defineRpc({
+  name: "profile.vocabulary",
+  input: z
+    .object({ cwd: z.string().min(1).max(4000).optional(), refresh: z.boolean().optional() })
+    .strict(),
+  output: storedHostCatalogSchema,
+});
 
 /**
  * Each profile on each registered host (nucleus#1151, task 1158): works or not,
@@ -45,32 +94,70 @@ export const readProfileVocabulary = defineRpc({ name: "profile.vocabulary", inp
  * so it follows a catalog change and a Settings edit at once. A host whose
  * catalog was never read answers `unknown`.
  */
-export const profileCompatibilityRowSchema = z.object({
-  profileId: z.string(), hostId: z.string(),
-  status: z.enum(["works", "unavailable", "unknown"]),
-  reason: z.string(),
-  translated: z.array(z.string()),
-  launch: z.object({ provider: z.string(), model: z.string(), modeId: z.string().optional(), thinkingOptionId: z.string().optional(), featureValues: z.record(z.string(), z.unknown()).optional() }).strict().nullable(),
-}).strict();
+export const profileCompatibilityRowSchema = z
+  .object({
+    profileId: z.string(),
+    hostId: z.string(),
+    status: z.enum(["works", "unavailable", "unknown"]),
+    reason: z.string(),
+    translated: z.array(z.string()),
+    launch: z
+      .object({
+        provider: z.string(),
+        model: z.string(),
+        modeId: z.string().optional(),
+        thinkingOptionId: z.string().optional(),
+        featureValues: z.record(z.string(), z.unknown()).optional(),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
 export type ProfileCompatibilityRow = z.infer<typeof profileCompatibilityRowSchema>;
-export const profileCompatibilityHostSchema = z.object({
-  hostId: z.string(), kind: hostKindSchema, label: z.string(), online: z.boolean(),
-  readAt: z.string().nullable(),
-}).strict();
+export const profileCompatibilityHostSchema = z
+  .object({
+    hostId: z.string(),
+    kind: hostKindSchema,
+    label: z.string(),
+    online: z.boolean(),
+    readAt: z.string().nullable(),
+  })
+  .strict();
 export type ProfileCompatibilityHost = z.infer<typeof profileCompatibilityHostSchema>;
-export const readProfileCompatibility = defineRpc({ name: "profile.compatibility", input: z.object({}).strict(),
-  output: z.object({ hosts: z.array(profileCompatibilityHostSchema), rows: z.array(profileCompatibilityRowSchema) }).strict() });
+export const readProfileCompatibility = defineRpc({
+  name: "profile.compatibility",
+  input: z.object({}).strict(),
+  output: z
+    .object({
+      hosts: z.array(profileCompatibilityHostSchema),
+      rows: z.array(profileCompatibilityRowSchema),
+    })
+    .strict(),
+});
 
 export const configureProfile = defineRpc({
   name: "queue.profile",
-  input: z.preprocess((raw) => poolRecordFromLegacy(raw), poolSchema.extend({
-    groupChanged: z.boolean().optional(),
-  })),
+  input: z.preprocess(
+    (raw) => poolRecordFromLegacy(raw),
+    poolSchema.extend({
+      groupChanged: z.boolean().optional(),
+    }),
+  ),
   // An older service can still answer ok. Settings needs the stored entry to confirm a save.
   output: z.object({ ok: z.literal(true), entry: poolSchema.optional() }),
 });
 
-export const queueControl = defineRpc({ name: "queue.control", input: z.object({ paused: z.boolean().optional(), dispatchHeld: z.boolean().optional() }).strict().refine(input => input.paused !== undefined || input.dispatchHeld !== undefined, "Provide paused or dispatchHeld"), output: z.object({ ok: z.literal(true) }) });
+export const queueControl = defineRpc({
+  name: "queue.control",
+  input: z
+    .object({ paused: z.boolean().optional(), dispatchHeld: z.boolean().optional() })
+    .strict()
+    .refine(
+      (input) => input.paused !== undefined || input.dispatchHeld !== undefined,
+      "Provide paused or dispatchHeld",
+    ),
+  output: z.object({ ok: z.literal(true) }),
+});
 
 /**
  * Queue #650: the operator's stop-every-active-thread control, available only
@@ -81,26 +168,63 @@ export const queueControl = defineRpc({ name: "queue.control", input: z.object({
 export const stopThreads = defineRpc({
   name: "queue.stop-threads",
   input: z.object({ caller: z.string().trim().min(1).max(200).optional() }).strict(),
-  output: z.object({
-    ok: z.literal(true),
-    stopped: z.array(z.object({
-      taskId: z.string(), runId: z.string().nullable(), agentId: z.string(), role: z.string(),
-    }).strict()),
-  }).strict(),
+  output: z
+    .object({
+      ok: z.literal(true),
+      stopped: z.array(
+        z
+          .object({
+            taskId: z.string(),
+            runId: z.string().nullable(),
+            agentId: z.string(),
+            role: z.string(),
+          })
+          .strict(),
+      ),
+    })
+    .strict(),
 });
 
-export const availabilityControl = defineRpc({ name: "queue.availability", input: z.union([
-  availabilityMarkSchema,
-  z.object({ action: z.literal("remove"), group: z.string().trim().min(1) }).strict(),
-]), output: z.object({ ok: z.literal(true) }) });
+export const availabilityControl = defineRpc({
+  name: "queue.availability",
+  input: z.union([
+    availabilityMarkSchema,
+    z.object({ action: z.literal("remove"), group: z.string().trim().min(1) }).strict(),
+  ]),
+  output: z.object({ ok: z.literal(true) }),
+});
 
-export const refreshCatalog = defineRpc({ name: "queue.refresh", input: z.object({}), output: z.object({ ok: z.literal(true) }) });
+export const refreshCatalog = defineRpc({
+  name: "queue.refresh",
+  input: z.object({}),
+  output: z.object({ ok: z.literal(true) }),
+});
 
-export const configureCapacity = defineRpc({ name: "queue.capacity", input: capacitySchema, output: z.object({ ok: z.literal(true) }) });
+export const configureCapacity = defineRpc({
+  name: "queue.capacity",
+  input: capacitySchema,
+  output: z.object({ ok: z.literal(true) }),
+});
 
-export const capacityState = defineRpc({ name: "queue.capacity-state", input: z.object({}).strict(), output: capacityAuthorityStateSchema });
+export const capacityState = defineRpc({
+  name: "queue.capacity-state",
+  input: z.object({}).strict(),
+  output: capacityAuthorityStateSchema,
+});
 
+export const configureUsage = defineRpc({
+  name: "queue.usage",
+  input: z
+    .object({
+      level: usageLevelSchema,
+      until: z.string().datetime({ offset: true }).nullable().optional(),
+    })
+    .strict(),
+  output: usageViewSchema,
+});
 
-export const configureUsage = defineRpc({ name: "queue.usage", input: z.object({ level: usageLevelSchema, until: z.string().datetime({ offset: true }).nullable().optional() }).strict(), output: usageViewSchema });
-
-export const configureProjectDispatchLimit = defineRpc({ name: "queue.project-dispatch-limit", input: projectDispatchLimitSchema, output: z.object({ ok: z.literal(true) }) });
+export const configureProjectDispatchLimit = defineRpc({
+  name: "queue.project-dispatch-limit",
+  input: projectDispatchLimitSchema,
+  output: z.object({ ok: z.literal(true) }),
+});

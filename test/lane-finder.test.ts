@@ -15,10 +15,7 @@ import {
 } from "../shared/lane-finder";
 
 const repo = (name: string) => ({ origin: `owner/${name}`, path: `/${name}` });
-const project = (
-  key: string,
-  ...repos: Array<{ origin: string; path: string }>
-) =>
+const project = (key: string, ...repos: Array<{ origin: string; path: string }>) =>
   ({
     key,
     name: key,
@@ -42,14 +39,13 @@ const entry = (name: string, horizon: "now" | "next" | "later") => ({
   note: "",
   horizon,
 });
-const plan = (key: string, entries: ReturnType<typeof entry>[]): ProjectPlan =>
-  ({
-    project: key,
-    version: 2,
-    entries,
-    author: null,
-    createdAt: null,
-  });
+const plan = (key: string, entries: ReturnType<typeof entry>[]): ProjectPlan => ({
+  project: key,
+  version: 2,
+  entries,
+  author: null,
+  createdAt: null,
+});
 
 const alpha = project("alpha", repo("a"), repo("shared"));
 const beta = project("beta", repo("b"), repo("shared"));
@@ -82,34 +78,27 @@ test("866-1 a lane lists its projects and each project orders it separately", ()
     },
   ]);
   // There is no global order: only each project's own position is reported.
-  assert.equal(
-    lanePlaceLabel({ ...lanePlaces(shared, projects, plans)[0] }),
-    "Now",
-  );
-  assert.equal(
-    lanePlaceLabel({ ...lanePlaces(shared, projects, plans)[1] }),
-    "Later",
-  );
+  const [first, second] = lanePlaces(shared, projects, plans);
+  assert.ok(first);
+  assert.ok(second);
+  assert.equal(lanePlaceLabel({ ...first }), "Now");
+  assert.equal(lanePlaceLabel({ ...second }), "Later");
 });
 
 test("866-2 a project that lists the lane but has not planned it says so; an unlisted lane has no places", () => {
   const unplanned = lane("unplanned", { repositories: [repo("a")] });
-  assert.deepEqual(
-    lanePlaces(unplanned, projects, [plan("alpha", [entry("other", "now")])]),
-    [
-      {
-        key: "alpha",
-        name: "alpha",
-        horizon: null,
-        position: null,
-        size: null,
-      },
-    ],
-  );
-  assert.equal(
-    lanePlaceLabel(lanePlaces(unplanned, projects, [])[0]),
-    "Not in the plan",
-  );
+  assert.deepEqual(lanePlaces(unplanned, projects, [plan("alpha", [entry("other", "now")])]), [
+    {
+      key: "alpha",
+      name: "alpha",
+      horizon: null,
+      position: null,
+      size: null,
+    },
+  ]);
+  const [unplannedPlace] = lanePlaces(unplanned, projects, []);
+  assert.ok(unplannedPlace);
+  assert.equal(lanePlaceLabel(unplannedPlace), "Not in the plan");
   assert.deepEqual(
     lanePlaces(lane("orphan"), projects, []),
     [],
@@ -144,30 +133,21 @@ test("866-3 Find lanes lists every lane in scope, open lanes first, and matches 
     "open lanes by title, then paused, then closed",
   );
   assert.deepEqual(
-    laneFinderRows({ lanes, projects, plans: [], query: "search across" }).map(
-      (row) => row.key,
-    ),
+    laneFinderRows({ lanes, projects, plans: [], query: "search across" }).map((row) => row.key),
     ["open-one"],
     "an aim matches",
   );
   assert.deepEqual(
-    laneFinderRows({ lanes, projects, plans: [], query: "beta" }).map(
-      (row) => row.key,
-    ),
+    laneFinderRows({ lanes, projects, plans: [], query: "beta" }).map((row) => row.key),
     ["beta-one"],
     "a project name matches",
   );
   assert.deepEqual(
-    laneFinderRows({ lanes, projects, plans: [], query: "OPEN ONE" }).map(
-      (row) => row.key,
-    ),
+    laneFinderRows({ lanes, projects, plans: [], query: "OPEN ONE" }).map((row) => row.key),
     ["open-one"],
     "matching ignores case",
   );
-  assert.deepEqual(
-    laneFinderRows({ lanes, projects, plans: [], query: "nothing here" }),
-    [],
-  );
+  assert.deepEqual(laneFinderRows({ lanes, projects, plans: [], query: "nothing here" }), []);
 });
 
 test("866-4 the scope is the chosen project, or every project (parking is retired, 2026-11-22)", () => {
@@ -186,9 +166,7 @@ test("866-4 the scope is the chosen project, or every project (parking is retire
     ["alpha-lane"],
   );
   assert.deepEqual(
-    laneFinderRows({ lanes, projects: withExtra, plans: [] }).map(
-      (row) => row.key,
-    ),
+    laneFinderRows({ lanes, projects: withExtra, plans: [] }).map((row) => row.key),
     ["alpha-lane", "extra-lane"],
     "All projects lists every project's lanes",
   );
@@ -208,7 +186,7 @@ test("866-4 the scope is the chosen project, or every project (parking is retire
       projects,
       plans: [],
       selection: ["alpha", "beta"],
-    })[0].shared,
+    })[0]?.shared,
     true,
     "a lane two projects list is marked shared",
   );
@@ -218,16 +196,13 @@ test("866-4 the scope is the chosen project, or every project (parking is retire
       projects,
       plans: [],
       selection: ["alpha"],
-    })[0].shared,
+    })[0]?.shared,
     true,
     "the shared flag describes the lane, not the scope",
   );
   assert.deepEqual(laneFinderScopeLabel(projects, []), "All projects");
   assert.deepEqual(laneFinderScopeLabel(projects, ["alpha"]), "alpha");
-  assert.deepEqual(
-    laneFinderScopeLabel(projects, ["alpha", "beta"]),
-    "2 projects",
-  );
+  assert.deepEqual(laneFinderScopeLabel(projects, ["alpha", "beta"]), "2 projects");
 });
 
 test("866-5 the count line names results of the whole lane record, never a first page", () => {

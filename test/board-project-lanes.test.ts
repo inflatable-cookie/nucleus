@@ -25,9 +25,7 @@ test("built board keeps same-key lanes and item labels in their project", async 
       {
         name: id === "alpha" ? "Alpha" : "Beta",
         archived: false,
-        repositories: [
-          { origin: `example/${id}`, path: `/work/${id}`, base: "main" },
-        ],
+        repositories: [{ origin: `example/${id}`, path: `/work/${id}`, base: "main" }],
       },
     ]),
   );
@@ -69,9 +67,7 @@ test("built board keeps same-key lanes and item labels in their project", async 
               },
               { once: true },
             );
-            controller.enqueue(
-              new TextEncoder().encode("event: refresh\ndata: {}\n\n"),
-            );
+            controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
           },
         }),
       );
@@ -106,14 +102,13 @@ test("built board keeps same-key lanes and item labels in their project", async 
     const match = path.match(/^\/api\/engine\/planning\/(alpha|beta)\/(.*)$/);
     if (match) {
       const [, id, route] = match;
+      assert.ok(route);
       const title = id === "alpha" ? "Alpha" : "Beta";
       if (route === "plan")
         return Response.json({
           version: 1,
           idle: false,
-          lanes: [
-            { key: "shared", horizon: "now", doneWhen: "", statusNote: "" },
-          ],
+          lanes: [{ key: "shared", horizon: "now", doneWhen: "", statusNote: "" }],
           documents:
             id === "alpha"
               ? alphaDocuments
@@ -149,8 +144,7 @@ test("built board keeps same-key lanes and item labels in their project", async 
   };
   Object.assign(dom.window, {
     innerWidth: 1280,
-    matchMedia: () =>
-      Object.assign(new dom.window.EventTarget(), { matches: true }),
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
     fetch: fetcher,
     TextDecoder,
     TextEncoder,
@@ -164,15 +158,8 @@ test("built board keeps same-key lanes and item labels in their project", async 
     dom.window.document.querySelector<HTMLElement>(`[aria-label="${label}"]`);
   const wait = async (check: () => boolean, why: string) => {
     const end = Date.now() + 5000;
-    while (!check() && Date.now() < end)
-      await new Promise((resolve) => setTimeout(resolve, 15));
-    if (!check())
-      console.error(
-        "FAIL",
-        why,
-        dom.window.document.body.textContent,
-        requests,
-      );
+    while (!check() && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 15));
+    if (!check()) console.error("FAIL", why, dom.window.document.body.textContent, requests);
     assert.ok(check(), why);
   };
   const click = async (label: string) => {
@@ -201,17 +188,13 @@ test("built board keeps same-key lanes and item labels in their project", async 
   // Beta plans the same lane key, but a lane belongs to its own project: its page lists only Alpha's plan,
   // so no other project's plan is offered from the Alpha lane.
   assert.equal(
-    [...dom.window.document.querySelectorAll<HTMLElement>("[aria-label]")].find(
-      (node) => /^Show the Beta/.test(node.getAttribute("aria-label") ?? ""),
+    [...dom.window.document.querySelectorAll<HTMLElement>("[aria-label]")].find((node) =>
+      /^Show the Beta/.test(node.getAttribute("aria-label") ?? ""),
     ),
     undefined,
     "the Alpha lane offers no Beta plan",
   );
-  assert.match(
-    text(),
-    /Plans it’s in[\s\S]*Alpha/,
-    "the lane page lists its own project's plan",
-  );
+  assert.match(text(), /Plans it’s in[\s\S]*Alpha/, "the lane page lists its own project's plan");
   await click("Projects, Alpha");
   await click("Project Beta, 0 active, 1 in total");
   await wait(
@@ -225,22 +208,15 @@ test("built board keeps same-key lanes and item labels in their project", async 
     () => (find("Planning lane")?.textContent ?? "").includes("Alpha aim"),
     "cross-scope search opens Alpha",
   );
-  const before = requests.filter(
-    (path) => path === "/api/engine/planning/alpha/plan",
-  ).length;
+  const before = requests.filter((path) => path === "/api/engine/planning/alpha/plan").length;
   alphaDocuments = [{ key: "shared" }];
   stream!.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\n"));
   await wait(
     () =>
-      requests.filter((path) => path === "/api/engine/planning/alpha/plan")
-        .length >=
-      before + 1,
+      requests.filter((path) => path === "/api/engine/planning/alpha/plan").length >= before + 1,
     "partial refresh",
   );
-  await wait(
-    () => text().includes("alpha lane shared: version:"),
-    "partial read reported",
-  );
+  await wait(() => text().includes("alpha lane shared: version:"), "partial read reported");
   alphaDocuments = [
     {
       key: "shared",
@@ -251,14 +227,11 @@ test("built board keeps same-key lanes and item labels in their project", async 
       status: "open",
     },
   ];
-  const partialCount = requests.filter(
-    (path) => path === "/api/engine/planning/alpha/plan",
-  ).length;
+  const partialCount = requests.filter((path) => path === "/api/engine/planning/alpha/plan").length;
   stream!.enqueue(new TextEncoder().encode("event: planning\ndata: {}\n\n"));
   await wait(
     () =>
-      requests.filter((path) => path === "/api/engine/planning/alpha/plan")
-        .length > partialCount &&
+      requests.filter((path) => path === "/api/engine/planning/alpha/plan").length > partialCount &&
       (find("Planning lane")?.textContent ?? "").includes("Alpha aim"),
     "selection returns after partial read",
   );

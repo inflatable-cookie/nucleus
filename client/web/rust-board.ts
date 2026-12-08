@@ -5,10 +5,7 @@ import {
   projectActivityRows,
 } from "../../shared/project-activity";
 import type { Project, leadBoard } from "../../shared/board-contracts";
-import {
-  batchShardViewSchema,
-  batchSummarySchema,
-} from "../../shared/schema/batch";
+import { batchShardViewSchema, batchSummarySchema } from "../../shared/schema/batch";
 import {
   useInfiniteQuery,
   useQuery,
@@ -27,9 +24,7 @@ export {
   compareRustTasks,
   compareRustTasksForColumn,
   rustCardAgeAt,
-  rustColumns,
   rustTaskColumn,
-  sortRustQueueTasks,
 } from "./rust-task-order";
 export type { RustBoardView } from "./rust-task-order";
 
@@ -152,15 +147,7 @@ const transcript = z.object({
 const lifecycle = z.object({
   steps: z.array(
     z.object({
-      key: z.enum([
-        "queued",
-        "working",
-        "review",
-        "merge",
-        "close",
-        "report_ready",
-        "done",
-      ]),
+      key: z.enum(["queued", "working", "review", "merge", "close", "report_ready", "done"]),
       label: z.string(),
       state: z.enum(["todo", "current", "done"]),
       tone: z.enum(["accent", "danger", "warning", "success", "muted"]),
@@ -267,9 +254,7 @@ const detail = summary.extend({
       reservedAt: timestamp,
       lastSendAt: timestamp.nullable(),
       revoked: z.boolean(),
-      activity: z
-        .object({ label: z.string(), startedAt: timestamp.nullable() })
-        .nullable(),
+      activity: z.object({ label: z.string(), startedAt: timestamp.nullable() }).nullable(),
     })
     .nullable(),
   shards: z.array(batchShardViewSchema).default([]),
@@ -391,10 +376,7 @@ const history = z.array(
   }),
 );
 const summaries = z.array(summary);
-const applied = z.union([
-  summary,
-  z.object({ status: z.literal("pending"), version: revision }),
-]);
+const applied = z.union([summary, z.object({ status: z.literal("pending"), version: revision })]);
 const change = z.object({
   taskId: z.string(),
   version: revision,
@@ -410,12 +392,8 @@ export type RustLifecycle = z.infer<typeof lifecycle>;
 export type RustTask = z.infer<typeof summary>;
 export type RustTaskDetail = z.infer<typeof detail>;
 export type RustNext = z.infer<typeof next>;
-export type RustVerdict = z.infer<typeof verdict>;
 export type RustHistoryPage = z.infer<typeof history>;
-export type RustRunOutcome = z.infer<typeof runOutcome>;
 export type RustDependency = z.infer<typeof dependencyFact>;
-export type RustStepVisit = z.infer<typeof stepVisit>;
-export type RustTranscript = z.infer<typeof transcript>;
 export type RustTranscriptCard = z.infer<typeof transcriptCard>;
 export type RustTranscriptOutcome = z.infer<typeof transcriptOutcome>;
 export type RustCommand =
@@ -429,11 +407,7 @@ export type RustCommand =
       };
     }
   | {
-      answer:
-        | { work: string }
-        | "retry"
-        | "extend"
-        | { accept: { head: string; reason: string } };
+      answer: { work: string } | "retry" | "extend" | { accept: { head: string; reason: string } };
     }
   | { amend: string; briefVersion: number }
   | { recheck: number }
@@ -463,11 +437,7 @@ export function isRustRefusal(error: unknown): boolean {
 }
 
 export function createRustBoardTransport(fetcher: typeof fetch = fetch) {
-  async function read<T>(
-    schema: z.ZodType<T>,
-    path: string,
-    options?: BoardRequest,
-  ): Promise<T> {
+  async function read<T>(schema: z.ZodType<T>, path: string, options?: BoardRequest): Promise<T> {
     const response = await requestRustBoard(path, options, fetcher);
     const body: unknown = await response.json().catch(() => null);
     if (!response.ok) {
@@ -484,18 +454,15 @@ export function createRustBoardTransport(fetcher: typeof fetch = fetch) {
       throw Object.assign(new Error(message), { status: response.status });
     }
     const result = schema.safeParse(body);
-    if (!result.success)
-      throw new Error("The task engine returned an invalid response.");
+    if (!result.success) throw new Error("The task engine returned an invalid response.");
     return result.data;
   }
 
   return {
     read,
     list: (signal: AbortSignal) => read(summaries, "/tasks", { signal }),
-    detail: (id: string, signal: AbortSignal) =>
-      read(detail, taskPath(id), { signal }),
-    next: (id: string, signal: AbortSignal) =>
-      read(next, taskPath(id) + "/next", { signal }),
+    detail: (id: string, signal: AbortSignal) => read(detail, taskPath(id), { signal }),
+    next: (id: string, signal: AbortSignal) => read(next, taskPath(id) + "/next", { signal }),
     history: (id: string, before: number | undefined, signal: AbortSignal) => {
       const search = new URLSearchParams({ limit: String(historyPageSize) });
       if (before !== undefined) search.set("before", String(before));
@@ -507,8 +474,7 @@ export function createRustBoardTransport(fetcher: typeof fetch = fetch) {
         headers: { "content-type": "application/json" },
         body: JSON.stringify(command),
       }),
-    events: (signal: AbortSignal) =>
-      requestRustBoard("/events", { signal }, fetcher),
+    events: (signal: AbortSignal) => requestRustBoard("/events", { signal }, fetcher),
   };
 }
 
@@ -537,17 +503,12 @@ export function rustProjectActivity(
   leads: NonNullable<z.infer<typeof leadBoard.output>["activity"]>,
 ) {
   const items = activityItems();
-  const byProject = new Map(
-    projects.map((project) => [project.key, project.repositories]),
-  );
+  const byProject = new Map(projects.map((project) => [project.key, project.repositories]));
   const repositories = projects.flatMap((project) => project.repositories);
   for (const task of tasks) {
     const origin = task.identity.repository;
-    const repo = repositories.find((candidate) =>
-      matchesRepository(candidate, origin, origin),
-    );
-    const at =
-      task.latestEventAtMs ?? task.stateSinceMs ?? task.lifecycle.admittedAtMs;
+    const repo = repositories.find((candidate) => matchesRepository(candidate, origin, origin));
+    const at = task.latestEventAtMs ?? task.stateSinceMs ?? task.lifecycle.admittedAtMs;
     items.add(`task:${task.identity.id}`, {
       at: at == null ? null : new Date(at).toISOString(),
       executing: EXECUTING_TASK_PHASES.includes(task.phase),
@@ -586,9 +547,7 @@ export function rustSelectorCounts(
   for (const task of tasks) {
     if (task.phase === "done" || task.phase === "cancelled") continue;
     const origin = task.identity.repository;
-    const repo = repositories.find((candidate) =>
-      matchesRepository(candidate, origin, origin),
-    );
+    const repo = repositories.find((candidate) => matchesRepository(candidate, origin, origin));
     if (repo?.path) counts.set(repo.path, (counts.get(repo.path) ?? 0) + 1);
   }
   return [...counts].map(([repoPath, count]) => ({ repoPath, count }));
@@ -596,10 +555,7 @@ export function rustSelectorCounts(
 
 export type RustBoardTransport = ReturnType<typeof createRustBoardTransport>;
 
-export function useRustTasks(
-  enabled: boolean,
-  boardTransport: RustBoardTransport = transport,
-) {
+export function useRustTasks(enabled: boolean, boardTransport: RustBoardTransport = transport) {
   return useQuery({
     ...pushQuery,
     queryKey: rustTaskListKey,
@@ -625,8 +581,7 @@ export function useRustDetail(id: string, showHistory: boolean) {
     queryKey: [...key, "history"],
     enabled: showHistory,
     initialPageParam: undefined as number | undefined,
-    queryFn: ({ pageParam, signal }) =>
-      transport.history(id, pageParam, signal),
+    queryFn: ({ pageParam, signal }) => transport.history(id, pageParam, signal),
     getNextPageParam: (page) =>
       page.length === historyPageSize ? page.at(-1)?.sequence : undefined,
   });
@@ -637,17 +592,13 @@ export const postRustCommand = transport.command;
 export type RustInvalidation = (id?: string, detailOnly?: boolean) => void;
 
 /** Activity and readiness notices can share the stored task revision. */
-export function rustInvalidationFromFrame(
-  frame: LiveFrame,
-  invalidate: RustInvalidation,
-) {
+export function rustInvalidationFromFrame(frame: LiveFrame, invalidate: RustInvalidation) {
   if (frame.event === "refresh") {
     invalidate();
   } else if (frame.event === "invalidate" && frame.data !== null) {
     try {
       const parsed = change.safeParse(JSON.parse(frame.data));
-      if (parsed.success)
-        invalidate(parsed.data.taskId, parsed.data.detailOnly);
+      if (parsed.success) invalidate(parsed.data.taskId, parsed.data.detailOnly);
     } catch {
       // Ignore malformed events. A subsequent refresh or invalidation recovers the view.
     }
@@ -674,16 +625,10 @@ export function createPushInvalidator(client: QueryClient) {
       if (waiting.has(query.queryHash)) continue;
       // Plans publish project results as they arrive. Restart their aggregate
       // read immediately, coalescing pushes while cancellation settles.
-      if (
-        query.queryKey[1] === "plans" &&
-        query.state.fetchStatus === "fetching"
-      ) {
+      if (query.queryKey[1] === "plans" && query.state.fetchStatus === "fetching") {
         waiting.add(query.queryHash);
         void client
-          .cancelQueries(
-            { queryKey: query.queryKey, exact: true },
-            { revert: false, silent: true },
-          )
+          .cancelQueries({ queryKey: query.queryKey, exact: true }, { revert: false, silent: true })
           .then(() => {
             waiting.delete(query.queryHash);
             return client.invalidateQueries({
@@ -732,11 +677,9 @@ export async function listenForRustChanges(
     const attempt = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const stopped = new Promise<never>((_, reject) => {
-      attempt.signal.addEventListener(
-        "abort",
-        () => reject(new Error("Stream stopped")),
-        { once: true },
-      );
+      attempt.signal.addEventListener("abort", () => reject(new Error("Stream stopped")), {
+        once: true,
+      });
     });
     const stop = () => attempt.abort();
     const resetDeadline = () => {
@@ -747,16 +690,12 @@ export async function listenForRustChanges(
     signal.addEventListener("abort", stop, { once: true });
     resetDeadline();
     try {
-      const response = await Promise.race([
-        boardTransport.events(attempt.signal),
-        stopped,
-      ]);
+      const response = await Promise.race([boardTransport.events(attempt.signal), stopped]);
       if (response.status === 401) {
         board?.connection("expired");
         return;
       }
-      if (!response.ok || !response.body)
-        throw new Error("Task activity stream unavailable");
+      if (!response.ok || !response.body) throw new Error("Task activity stream unavailable");
       board?.connection("live");
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
@@ -765,9 +704,7 @@ export async function listenForRustChanges(
         while (!signal.aborted) {
           const { value, done } = await Promise.race([reader.read(), stopped]);
           if (done) break;
-          const read = readLiveFrames(
-            pending + decoder.decode(value, { stream: true }),
-          );
+          const read = readLiveFrames(pending + decoder.decode(value, { stream: true }));
           pending = read.rest;
           if (read.frames.length) resetDeadline();
           for (const frame of read.frames) {
@@ -778,8 +715,7 @@ export async function listenForRustChanges(
             if (frame.event === "planning") board?.planningChanged();
             if (frame.event === "profile-usage") board?.profileUsageChanged();
             if (frame.event === "decisions") board?.decisionsChanged?.();
-            if (frame.event === "theme" || frame.event === "refresh")
-              board?.themeChanged?.();
+            if (frame.event === "theme" || frame.event === "refresh") board?.themeChanged?.();
             if (frame.event === "catalog") board?.catalogChanged?.();
           }
         }
@@ -829,14 +765,7 @@ export function groupRustTasks(
     if (column !== "needs") columns[column].push(task);
     else if (task.attention !== "attention") columns.working.push(task);
   }
-  for (const column of [
-    "needs",
-    "working",
-    "review",
-    "merging",
-    "closing",
-    "history",
-  ] as const)
+  for (const column of ["needs", "working", "review", "merging", "closing", "history"] as const)
     columns[column].sort((a, b) => compareRustTasksForColumn(a, b, column));
   columns.queue = sortRustQueueTasks(columns.queue, tasks, projects);
   return columns;
@@ -887,8 +816,7 @@ export function rustWaitDetail({
 const repairPrompts: Record<z.infer<typeof repair>, string> = {
   pull_request_unavailable: "The pull request could not be confirmed.",
   workspace_head_mismatch: "The workspace differs from the pull request head.",
-  revision_has_same_head:
-    "The revision still has the previously reviewed head.",
+  revision_has_same_head: "The revision still has the previously reviewed head.",
   merge_blocked: "GitHub is blocking the merge.",
   merge_unconfirmed: "GitHub has not confirmed the merge.",
   merge_unanswered: "GitHub never answered the merge.",
@@ -902,11 +830,9 @@ export function rustQuestionText(question: RustQuestion): string {
     return `Dirty review checkout. Preserve or clean the changes, then run ${recovery}.\n\n${paths}`;
   }
   if ("work" in question) return question.work.prompt;
-  if ("retry" in question)
-    return `The ${question.retry.role} could not finish. Try again?`;
+  if ("retry" in question) return `The ${question.retry.role} could not finish. Try again?`;
   if ("accept" in question) return "Accept the external merge?";
-  if ("allowance" in question)
-    return "The task needs more allowance before its next run.";
+  if ("allowance" in question) return "The task needs more allowance before its next run.";
   return repairPrompts[question.repair];
 }
 

@@ -1,6 +1,14 @@
+import { required } from "./support/required";
 import { authorDeclarationSchema } from "../shared/schema/review/acceptance";
 import { availabilitySchema, eventSchema } from "../shared/schema/state";
-import { capacityAuthorityValuesSchema, capacityBounds, capacitySchema, capacityStateFields, DEFAULT_HOST_CALL_LIMIT, MAX_HOST_CALL_LIMIT } from "../shared/schema/settings/capacity";
+import {
+  capacityAuthorityValuesSchema,
+  capacityBounds,
+  capacitySchema,
+  capacityStateFields,
+  DEFAULT_HOST_CALL_LIMIT,
+  MAX_HOST_CALL_LIMIT,
+} from "../shared/schema/settings/capacity";
 import { profileWeightSchema } from "../shared/schema/settings/capability";
 import { legacyHoldProjectionFields } from "../shared/schema/task-holds";
 import { reviewEntryInputSchema } from "../shared/schema/review/entry";
@@ -11,7 +19,6 @@ import { retiredSubmissionRefusals } from "../shared/schema/review/retired-submi
 import { syncHoldProjection } from "../shared/holds";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-
 
 /**
  * Boundaries of the floor-7 `shared/schema` owners: the retired-submission
@@ -59,11 +66,11 @@ test("one retired-submission rule answers every surface with its own wording", (
     "a submission reports one combined verdicts refusal, in submission field order",
   );
   assert.match(
-    surface[0].message,
+    required(surface[0], "the responsible refusal").message,
     /^responsible: false is no longer supported/,
   );
   assert.match(
-    surface[2].message,
+    required(surface[2], "the verdicts refusal").message,
     /^reviewVerdicts and reviewPassGate are no longer available/,
   );
 
@@ -82,11 +89,11 @@ test("one retired-submission rule answers every surface with its own wording", (
     "frontmatter names each retired queue key separately",
   );
   assert.match(
-    frontmatter[0].message,
+    required(frontmatter[0], "the frontmatter responsible refusal").message,
     /^queue\.responsible: false is no longer supported/,
   );
   assert.match(
-    frontmatter[3].message,
+    required(frontmatter[3], "the frontmatter reviewPassGate refusal").message,
     /^queue\.reviewPassGate is no longer available/,
   );
 
@@ -121,25 +128,23 @@ test("one retired-submission rule answers every surface with its own wording", (
 
 test("the rotation weight is five named stops with Default at the centre", () => {
   assert.deepEqual(profileWeightSchema.options, ["fewest", "fewer", "default", "more", "most"]);
-  assert.equal(profileWeightSchema.options[Math.floor(profileWeightSchema.options.length / 2)], "default");
+  assert.equal(
+    profileWeightSchema.options[Math.floor(profileWeightSchema.options.length / 2)],
+    "default",
+  );
 });
 
 test("the capacity catalogue is the only place a limit is bounded and defaulted", () => {
   assert.deepEqual(capacitySchema.parse({ revision: "v1", projectLimit: 3 }), {
-    revision: "v1", projectLimit: 3,
+    revision: "v1",
+    projectLimit: 3,
   });
   assert.throws(() => capacitySchema.parse({ revision: "v1" }));
   assert.throws(() => capacitySchema.parse({ revision: "v1", heavySlots: 2 ** 32 }));
   assert.throws(() => capacitySchema.parse({ revision: "v1", globalLimit: 2 }));
   // An absent field keeps the catalogue's default, and the bound is the catalogue's.
-  assert.equal(
-    capacityStateFields.hostCallLimit.parse(undefined),
-    DEFAULT_HOST_CALL_LIMIT,
-  );
-  assert.equal(
-    capacityStateFields.hostCallLimit.parse(MAX_HOST_CALL_LIMIT),
-    MAX_HOST_CALL_LIMIT,
-  );
+  assert.equal(capacityStateFields.hostCallLimit.parse(undefined), DEFAULT_HOST_CALL_LIMIT);
+  assert.equal(capacityStateFields.hostCallLimit.parse(MAX_HOST_CALL_LIMIT), MAX_HOST_CALL_LIMIT);
   assert.throws(() =>
     capacitySchema.parse({
       globalLimit: 1,
@@ -148,17 +153,12 @@ test("the capacity catalogue is the only place a limit is bounded and defaulted"
     }),
   );
   // A settings write is the whole state: every bounded limit is required, not patched.
-  assert.throws(() =>
-    capacityAuthorityValuesSchema.parse({ globalLimit: 1, projectLimit: 1 }),
-  );
+  assert.throws(() => capacityAuthorityValuesSchema.parse({ globalLimit: 1, projectLimit: 1 }));
   const whole = capacityAuthorityValuesSchema.parse(
     Object.fromEntries([
       ["globalLimit", 1],
       ["projectLimit", 1],
-      ...Object.entries(capacityBounds).map(([field, bound]) => [
-        field,
-        bound.fallback,
-      ]),
+      ...Object.entries(capacityBounds).map(([field, bound]) => [field, bound.fallback]),
       ["operatorDefaultHostKind", "paseo"],
     ]),
   );
@@ -214,7 +214,7 @@ test("the task row carries the legacy hold projection from one owner", () => {
   });
   assert.equal(projected.holdOwner, "operator");
   assert.equal(projected.holdGeneration, 2);
-  assert.equal((projected).holds.dispatch?.reason, "Waiting");
+  assert.equal(projected.holds.dispatch?.reason, "Waiting");
 });
 
 test("the board event record refuses a field the contract does not declare, and availability keeps its set-payload tolerance", () => {

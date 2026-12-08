@@ -14,5 +14,8 @@ export default async function* timingFailures(source) {
     if (event.type === "test:summary" && !event.data.file) summary = event.data.counts;
   }
   if (summary && process.env.QUEUE_TIMING_FAILURES_FILE)
-    writeFileSync(process.env.QUEUE_TIMING_FAILURES_FILE, JSON.stringify({ failures, failed: summary.failed, cancelled: summary.cancelled }));
+    writeFileSync(
+      process.env.QUEUE_TIMING_FAILURES_FILE,
+      JSON.stringify({ failures, failed: summary.failed, cancelled: summary.cancelled }),
+    );
 }

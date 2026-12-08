@@ -1,10 +1,16 @@
-import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
-import { runnerFlags } from './test-runner-flags.mjs';
-import activeTests from './active-tests.json';
-import durations from './test-durations.json';
-import { durationReporterArgs, durationTablePath, failureSummaryPath, flushDurationTable, flushFailureSummary } from './duration-reporter.mjs';
+import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
+import { resolve } from "node:path";
+import { runnerFlags } from "./test-runner-flags.mjs";
+import activeTests from "./active-tests.json";
+import durations from "./test-durations.json";
+import {
+  durationReporterArgs,
+  durationTablePath,
+  failureSummaryPath,
+  flushDurationTable,
+  flushFailureSummary,
+} from "./duration-reporter.mjs";
 
 /**
  * Node test-runner options that take their value as the next argv entry rather
@@ -12,14 +18,14 @@ import { durationReporterArgs, durationTablePath, failureSummaryPath, flushDurat
  * never separate; every other option is self-contained or fails at Node.
  */
 const VALUE_TEST_OPTIONS = new Set([
-  '--experimental-test-isolation',
-  '--test-concurrency',
-  '--test-name-pattern',
-  '--test-reporter',
-  '--test-reporter-destination',
-  '--test-shard',
-  '--test-skip-pattern',
-  '--test-timeout',
+  "--experimental-test-isolation",
+  "--test-concurrency",
+  "--test-name-pattern",
+  "--test-reporter",
+  "--test-reporter-destination",
+  "--test-shard",
+  "--test-skip-pattern",
+  "--test-timeout",
 ]);
 
 /** The unit selector's argv split into Node test options and requested files. */
@@ -43,15 +49,16 @@ export function splitRunnerArgs(argv: string[]): RunnerArgs {
   let afterSeparator = false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === undefined) continue;
     if (afterSeparator) {
       requestedFiles.push(arg);
-    } else if (arg === '--') {
+    } else if (arg === "--") {
       afterSeparator = true;
-    } else if (!arg.startsWith('-')) {
+    } else if (!arg.startsWith("-")) {
       requestedFiles.push(arg);
     } else {
       options.push(arg);
-      if (!arg.includes('=') && VALUE_TEST_OPTIONS.has(arg)) {
+      if (!arg.includes("=") && VALUE_TEST_OPTIONS.has(arg)) {
         const value = argv[index + 1];
         if (value !== undefined) {
           options.push(value);
@@ -66,9 +73,13 @@ export function splitRunnerArgs(argv: string[]): RunnerArgs {
 export function selectTestFiles(requestedFiles: string[], availableFiles: string[]) {
   if (requestedFiles.length) return [...requestedFiles];
   return availableFiles
-    .filter(file => file.endsWith('.test.ts'))
-    .sort((a, b) => ((durations as Record<string, number>)[b] ?? 0) - ((durations as Record<string, number>)[a] ?? 0) || a.localeCompare(b))
-    .map(file => `test/${file}`);
+    .filter((file) => file.endsWith(".test.ts"))
+    .sort(
+      (a, b) =>
+        ((durations as Record<string, number>)[b] ?? 0) -
+          ((durations as Record<string, number>)[a] ?? 0) || a.localeCompare(b),
+    )
+    .map((file) => `test/${file}`);
 }
 
 /** The Node test invocation: the board's fixed shape, then options, then files. */
@@ -77,25 +88,28 @@ export function testRunnerArgs(
   files: string[],
   reporters: string[] = durationReporterArgs(),
 ): string[] {
-  return [
-    ...runnerFlags(6, 120000),
-    ...reporters,
-    ...options,
-    ...files,
-  ];
+  return [...runnerFlags(6, 120000), ...reporters, ...options, ...files];
 }
 
 function run() {
   const require = createRequire(import.meta.url);
-  const availableFiles = activeTests.map(file => file.slice('test/'.length));
+  const availableFiles = activeTests.map((file) => file.slice("test/".length));
   const { options, requestedFiles } = splitRunnerArgs(process.argv.slice(2));
   const files = selectTestFiles(requestedFiles, availableFiles);
   const table = durationTablePath();
   const failureSummary = failureSummaryPath();
-  const result = spawnSync(process.execPath, [
-    require.resolve('tsx/cli'),
-    ...testRunnerArgs(options, files),
-  ], { stdio: 'inherit', env: { ...process.env, QUEUE_QA_DURATIONS_FILE: table, QUEUE_TEST_FAILURES_FILE: failureSummary } });
+  const result = spawnSync(
+    process.execPath,
+    [require.resolve("tsx/cli"), ...testRunnerArgs(options, files)],
+    {
+      stdio: "inherit",
+      env: {
+        ...process.env,
+        QUEUE_QA_DURATIONS_FILE: table,
+        QUEUE_TEST_FAILURES_FILE: failureSummary,
+      },
+    },
+  );
   flushDurationTable(table);
   flushFailureSummary(failureSummary);
 

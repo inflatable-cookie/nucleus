@@ -48,13 +48,8 @@ export function useWebTheme(
   appearance: BoardAppearance;
   theme: BoardTheme;
 } {
-  const media = useMemo(
-    () => window.matchMedia("(prefers-color-scheme: dark)"),
-    [],
-  );
-  const [system, setSystem] = useState<BoardAppearance>(() =>
-    media.matches ? "dark" : "light",
-  );
+  const media = useMemo(() => window.matchMedia("(prefers-color-scheme: dark)"), []);
+  const [system, setSystem] = useState<BoardAppearance>(() => (media.matches ? "dark" : "light"));
   const [snapshot, setSnapshot] = useState<BoardThemeSnapshot | null>(null);
 
   useEffect(() => {
@@ -76,10 +71,7 @@ export function useWebTheme(
   }, [read, revision]);
 
   return useMemo(() => {
-    const preferred =
-      !snapshot || snapshot.appearance === "system"
-        ? system
-        : snapshot.appearance;
+    const preferred = !snapshot || snapshot.appearance === "system" ? system : snapshot.appearance;
     const other = preferred === "dark" ? "light" : "dark";
     const preferredTheme = resolvePalette(preferred, snapshot?.[preferred]);
     if (preferredTheme) return { appearance: preferred, theme: preferredTheme };
@@ -138,10 +130,7 @@ function createColorResolver() {
 }
 
 /** The board's shared primitives and tint helper consume hex or legacy rgb/rgba. */
-function srgbColor(
-  context: CanvasRenderingContext2D,
-  value: string,
-): string | undefined {
+function srgbColor(context: CanvasRenderingContext2D, value: string): string | undefined {
   // The canvas ignores an invalid assignment. Try a second sentinel when the
   // result equals the first so that the sentinel itself is a valid colour.
   context.fillStyle = "#010203";
@@ -157,22 +146,20 @@ function srgbColor(
   context.clearRect(0, 0, 1, 1);
   context.fillRect(0, 0, 1, 1);
   const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+  if (red === undefined || green === undefined || blue === undefined || alpha === undefined)
+    return undefined;
   if (alpha === 255)
     return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
   return `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;
 }
 
 function contrastingText(hex: string): string {
-  const seed =
-    hex.length === 4 ? hex.slice(1).replaceAll(/./g, "$&$&") : hex.slice(1);
+  const seed = hex.length === 4 ? hex.slice(1).replaceAll(/./g, "$&$&") : hex.slice(1);
   const rgb = Number.parseInt(seed, 16);
   const linear = (channel: number) => {
     const value = (channel & 255) / 255;
     return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
   };
-  const luminance =
-    0.2126 * linear(rgb >> 16) +
-    0.7152 * linear(rgb >> 8) +
-    0.0722 * linear(rgb);
+  const luminance = 0.2126 * linear(rgb >> 16) + 0.7152 * linear(rgb >> 8) + 0.0722 * linear(rgb);
   return luminance < 0.179 ? "#ffffff" : "#000000";
 }

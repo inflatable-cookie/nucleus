@@ -1,22 +1,11 @@
 import type { TaskActivity } from "../../shared/schema/task-activity";
 import { useTaskQuestions } from "../native-questions";
 import { formatAgentId } from "../../shared/agent-identity";
-import {
-  blockingHold,
-  dispatchWaitFence,
-  taskStateLabel,
-} from "../../shared/task-state";
+import { blockingHold, dispatchWaitFence, taskStateLabel } from "../../shared/task-state";
 import React, { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon } from "../shell";
-import {
-  Button,
-  Field,
-  StateWash,
-  row,
-  useCardFill,
-  type Colors,
-} from "../controls";
+import { Button, Field, StateWash, row, useCardFill, type Colors } from "../controls";
 import {
   HOST_KIND_LABELS,
   hostKindOf,
@@ -29,14 +18,8 @@ import {
 import { waitStateLabels } from "../../shared/wait-state";
 import { recordedStopIsHeld, recordedStopIsWait } from "../../shared/task-stop";
 import { decisionAge, phaseNeedsAttention } from "../../shared/pipeline-board";
-import {
-  UNKNOWN_ASKER_LABEL,
-  decisionProjectLabel,
-} from "../../shared/decision-project";
-import {
-  taskWaitCardLabel,
-  waitOwnerLabel,
-} from "../../shared/task-detail-summary";
+import { UNKNOWN_ASKER_LABEL, decisionProjectLabel } from "../../shared/decision-project";
+import { taskWaitCardLabel, waitOwnerLabel } from "../../shared/task-detail-summary";
 import {
   generatedProjectBadge,
   isDarkSurface,
@@ -58,12 +41,7 @@ import {
   longShellCommandStart,
 } from "./text";
 import { useTick } from "../use-tick";
-import {
-  HoldBadge,
-  PullRequestBadge,
-  Badge,
-  BudgetBadge,
-} from "./badges";
+import { HoldBadge, PullRequestBadge, Badge, BudgetBadge } from "./badges";
 import {
   cardLabelColor,
   cardRow,
@@ -94,17 +72,10 @@ import { useFocusVisible } from "../focus-modality";
  * content and actions are the card's own either way.
  */
 export type BoardCardVariant = "card" | "row";
-export const BoardCardVariantContext =
-  React.createContext<BoardCardVariant>("card");
+export const BoardCardVariantContext = React.createContext<BoardCardVariant>("card");
 
 /** What a card is. Each kind has one fixed tile icon and colour; phase never changes it. */
-export type CardKind =
-  | "task"
-  | "decision"
-  | "hold"
-  | "lane"
-  | "lead"
-  | "papercut";
+export type CardKind = "task" | "decision" | "hold" | "lane" | "lead" | "papercut";
 /** A status or tile tone, read from the theme's colour roles. */
 export type CardTone = "accent" | "success" | "warning" | "danger" | "muted";
 
@@ -187,7 +158,8 @@ export function CardProject({
 }) {
   const color = cardLabelColor(c);
   // A decision with no project label has no name to read initials from; its key stands in.
-  const mark = badge ?? (projectKey ? generatedProjectBadge((name ?? "").trim() || projectKey) : null);
+  const mark =
+    badge ?? (projectKey ? generatedProjectBadge((name ?? "").trim() || projectKey) : null);
   return (
     <>
       {mark ? (
@@ -238,7 +210,11 @@ export function StatusLine({
   const color = status.tone === "muted" ? labelColor : toneColor(status.tone, c);
   return (
     <View
-      ref={stateOnly ? (node) => setNativeTitle(node, status.detail && plainCardText(status.detail)) : undefined}
+      ref={
+        stateOnly
+          ? (node) => setNativeTitle(node, status.detail && plainCardText(status.detail))
+          : undefined
+      }
       accessible={Boolean(status.a11y)}
       accessibilityLabel={status.a11y ? plainCardText(status.a11y) : undefined}
       style={{
@@ -284,9 +260,7 @@ export function StatusLine({
 
 /** The status as a row's accessible label reads it: `Status: <state> · <detail>`, identifiers sanitized. */
 export function statusLabel(status: CardStatus): string {
-  return plainCardText(
-    `Status: ${status.state}${status.detail ? ` · ${status.detail}` : ""}`,
-  );
+  return plainCardText(`Status: ${status.state}${status.detail ? ` · ${status.detail}` : ""}`);
 }
 
 export const BoardCard = React.memo(function BoardCard({
@@ -342,10 +316,7 @@ export const BoardCard = React.memo(function BoardCard({
   const variant = React.useContext(BoardCardVariantContext);
   const hasMeta = Boolean(meta || project || age);
   const content = (
-    <View
-      pointerEvents="box-none"
-      style={{ flex: 1, minWidth: 0, gap: space.xxs }}
-    >
+    <View pointerEvents="box-none" style={{ flex: 1, minWidth: 0, gap: space.xxs }}>
       {hasMeta && (
         <View
           pointerEvents="none"
@@ -417,7 +388,11 @@ export const BoardCard = React.memo(function BoardCard({
       </Text>
       {status ? (
         <View>
-          <StatusLine status={status} c={c} stateOnly={kind === "task" || kind === "lead" || kind === "papercut"} />
+          <StatusLine
+            status={status}
+            c={c}
+            stateOnly={kind === "task" || kind === "lead" || kind === "papercut"}
+          />
         </View>
       ) : null}
     </View>
@@ -505,7 +480,13 @@ export const BoardCard = React.memo(function BoardCard({
           </View>
         )}
         {progress && (
-          <View style={{ paddingLeft: space.md + actionInset, paddingRight: space.md, paddingBottom: space.sm }}>
+          <View
+            style={{
+              paddingLeft: space.md + actionInset,
+              paddingRight: space.md,
+              paddingBottom: space.sm,
+            }}
+          >
             {progress}
           </View>
         )}
@@ -555,20 +536,11 @@ export const BoardCard = React.memo(function BoardCard({
  * the T3 renderer's colours for the surface's mode and is decorative: the project name
  * beside it is the label.
  */
-export function ProjectBadgeMark({
-  badge,
-  c,
-}: {
-  badge: ProjectBadge;
-  c: Colors;
-}) {
+export function ProjectBadgeMark({ badge, c }: { badge: ProjectBadge; c: Colors }) {
   // A Text box in converted sRGB: react-native-web drops the pinned `oklch()` text
   // and the `color-mix()` tint through its normalizeColor, so the boundary converts
   // the assigned palette entry to rgb and the same entry at 14% alpha (nucleus#1487).
-  const { color, backgroundColor } = projectBadgeWebStyle(
-    badge,
-    isDarkSurface(c.surface0),
-  );
+  const { color, backgroundColor } = projectBadgeWebStyle(badge, isDarkSurface(c.surface0));
   return (
     <Text
       numberOfLines={1}
@@ -614,13 +586,9 @@ const ROW_PHASE_WORDS: Record<Task["phase"], string> = {
   closing: "Closing",
   done: "Done",
 };
-export function rowPhaseWords(
-  task: Pick<TaskSummary, "phase" | "disposition">,
-) {
-  if (task.disposition && task.disposition.status !== "complete")
-    return "Cancelling";
-  if (task.phase === "cancelled" && task.disposition?.kind === "supersede")
-    return "Superseded";
+export function rowPhaseWords(task: Pick<TaskSummary, "phase" | "disposition">) {
+  if (task.disposition && task.disposition.status !== "complete") return "Cancelling";
+  if (task.phase === "cancelled" && task.disposition?.kind === "supersede") return "Superseded";
   return ROW_PHASE_WORDS[task.phase];
 }
 export function phaseTone(task: Pick<TaskSummary, "phase">): CardTone {
@@ -642,10 +610,7 @@ function blockingHoldKinds(task: TaskSummary): HoldKind[] {
   if (blocking === "dispatch" || blocking === "merge") return [blocking];
   return blocking === "held" ? presentHoldKinds(task) : [];
 }
-function taskFallbackStatus(
-  task: TaskSummary,
-  cardAttention: boolean,
-): CardStatus {
+function taskFallbackStatus(task: TaskSummary, cardAttention: boolean): CardStatus {
   // A declared wait (Spec 043 (a)) names its state, with its next action as the detail;
   // its owner rides the accessible label.
   if (task.waitState)
@@ -732,15 +697,13 @@ export const TaskCard = React.memo(function TaskCard({
   const stopWait = stopRecord ? recordedStopIsWait(stopRecord) : false;
   const stopHeld = stopRecord ? recordedStopIsHeld(stopRecord) : false;
   const attentionOwner =
-    stopRecord?.reason === "operator_needed" ||
-    stopRecord?.reason === "run_stalled"
+    stopRecord?.reason === "operator_needed" || stopRecord?.reason === "run_stalled"
       ? "you"
       : (task.stopDisplayOwner ?? "the task owner");
   const stopDetail = stopRecord?.detail
     .replace(
       /^(Dispatch|Merge) held by [^:]+:/i,
-      (_match, kind: string) =>
-        `${kind} held by ${task.holdDisplayOwner ?? "a planner thread"}:`,
+      (_match, kind: string) => `${kind} held by ${task.holdDisplayOwner ?? "a planner thread"}:`,
     )
     .replace(
       /Waiting with the planner or task owner\s+[0-9a-f-]{36}:\s*blocker escalation\s+[0-9a-f]{40,64}/i,
@@ -749,9 +712,7 @@ export const TaskCard = React.memo(function TaskCard({
   const cardAttention = attention(task) && !stopWait;
   const prerequisite = prerequisiteLine(task);
   const longCommandStartedAt = longShellCommandStart(task.reason);
-  const budgetExhausted = Boolean(
-    task.budget && budgetFields(task.budget).exhausted,
-  );
+  const budgetExhausted = Boolean(task.budget && budgetFields(task.budget).exhausted);
   const hostWait = task.hostWait;
   const holdOwner = task.holdDisplayOwner ?? "a planner thread";
   const firstQuestion = questions[0]?.questions[0]?.question;
@@ -766,94 +727,92 @@ export const TaskCard = React.memo(function TaskCard({
         : [];
   const words = rowPhaseWords(task);
   const ownStop =
-    stopRecord && stopRecord.reason !== "host_unavailable"
-      ? (stopDetail ?? stopLabel)
-      : null;
+    stopRecord && stopRecord.reason !== "host_unavailable" ? (stopDetail ?? stopLabel) : null;
   // The one status line (nucleus#1515): the wait or stop that moves the task next,
   // else its phase and latest report. The host's name and the routing sentence behind
   // the host choice stay in the task detail.
   const status: CardStatus = task.activity
     ? { ...activityStatus(task.activity), holds: blockingHoldKinds(task) }
     : hostWait
-    ? ownStop && !stopWait && !stopHeld
-      ? {
-          tone: "warning",
-          state: "Needs attention",
-          detail: `${ownStop} · waiting on the host`,
-        }
-      : {
-          tone: "muted",
-          state: "Waiting",
-          detail: ownStop ? `${ownStop} · waiting on the host` : "on the host",
-        }
-    : plainWait
-      ? {
-          tone: "warning",
-          state: "Waiting on you",
-          detail: plainWait.replace(/^Waiting on you · /, ""),
-        }
-      : task.heavyRun
-        ? task.heavyRun.state === "queued"
-          ? {
-              tone: "muted",
-              state: "Waiting",
-              detail: `for QA capacity · position ${task.heavyRun.position ?? "unknown"}`,
-            }
-          : {
-              tone: "accent",
-              state: words,
-              detail: `Testing: ${task.heavyRun.selector} · ${elapsedRun(task.heavyRun.launchedAt ?? task.heavyRun.submittedAt)}`,
-            }
-        : firstQuestion
-          ? { tone: "warning", state: "Question", detail: firstQuestion }
-          : archiveRetry
+      ? ownStop && !stopWait && !stopHeld
+        ? {
+            tone: "warning",
+            state: "Needs attention",
+            detail: `${ownStop} · waiting on the host`,
+          }
+        : {
+            tone: "muted",
+            state: "Waiting",
+            detail: ownStop ? `${ownStop} · waiting on the host` : "on the host",
+          }
+      : plainWait
+        ? {
+            tone: "warning",
+            state: "Waiting on you",
+            detail: plainWait.replace(/^Waiting on you · /, ""),
+          }
+        : task.heavyRun
+          ? task.heavyRun.state === "queued"
             ? {
-                tone: "warning",
-                state: "Needs attention",
-                detail: `Workspace archive failed: ${archiveRetry.error}`,
+                tone: "muted",
+                state: "Waiting",
+                detail: `for QA capacity · position ${task.heavyRun.position ?? "unknown"}`,
               }
-            : prerequisite
+            : {
+                tone: "accent",
+                state: words,
+                detail: `Testing: ${task.heavyRun.selector} · ${elapsedRun(task.heavyRun.launchedAt ?? task.heavyRun.submittedAt)}`,
+              }
+          : firstQuestion
+            ? { tone: "warning", state: "Question", detail: firstQuestion }
+            : archiveRetry
               ? {
-                  tone: "muted",
-                  state: waitStateLabels.waiting_prerequisite,
-                  detail: prerequisite,
+                  tone: "warning",
+                  state: "Needs attention",
+                  detail: `Workspace archive failed: ${archiveRetry.error}`,
                 }
-              : longCommandStartedAt
+              : prerequisite
                 ? {
-                    tone: "accent",
-                    state: words,
-                    detail: `Long shell command · ${elapsedRun(longCommandStartedAt)}`,
+                    tone: "muted",
+                    state: waitStateLabels.waiting_prerequisite,
+                    detail: prerequisite,
                   }
-                : dispatchWait
+                : longCommandStartedAt
                   ? {
-                      tone: "muted",
-                      state: "Dispatch held",
-                      detail: `by ${holdOwner}: ${dispatchWait.reason}`,
-                      holds: ["dispatch"],
+                      tone: "accent",
+                      state: words,
+                      detail: `Long shell command · ${elapsedRun(longCommandStartedAt)}`,
                     }
-                  : stopRecord
-                    ? stopWait
-                      ? {
-                          tone: "muted",
-                          state: "Waiting",
-                          detail: stopDetail?.replace(
-                            /^(?:lifecycle|prerequisite|capacity|validation):?\s*/i,
-                            "",
-                          ),
-                        }
-                      : stopHeld
+                  : dispatchWait
+                    ? {
+                        tone: "muted",
+                        state: "Dispatch held",
+                        detail: `by ${holdOwner}: ${dispatchWait.reason}`,
+                        holds: ["dispatch"],
+                      }
+                    : stopRecord
+                      ? stopWait
                         ? {
                             tone: "muted",
-                            state: "Held",
-                            detail: stopDetail,
-                            holds: heldStopKinds,
+                            state: "Waiting",
+                            detail: stopDetail?.replace(
+                              /^(?:lifecycle|prerequisite|capacity|validation):?\s*/i,
+                              "",
+                            ),
                           }
-                        : {
-                            tone: "warning",
-                            state: "Needs attention",
-                            detail: stopDetail ?? stopLabel,
-                          }
-                    : taskFallbackStatus(task, cardAttention);
+                        : stopHeld
+                          ? {
+                              tone: "muted",
+                              state: "Held",
+                              detail: stopDetail,
+                              holds: heldStopKinds,
+                            }
+                          : {
+                              tone: "warning",
+                              state: "Needs attention",
+                              detail: stopDetail ?? stopLabel,
+                            }
+                      : taskFallbackStatus(task, cardAttention);
   const since =
     task.activity?.since ??
     stopRecord?.since ??
@@ -875,17 +834,10 @@ export const TaskCard = React.memo(function TaskCard({
     : status;
   // A hold flag is dropped only when the branch that chose the status stands for that
   // hold; any other status (a host wait, a question, a report) keeps it as a flag.
-  const flagHoldKinds = allHoldKinds.filter(
-    (kind) => !status.holds?.includes(kind),
-  );
+  const flagHoldKinds = allHoldKinds.filter((kind) => !status.holds?.includes(kind));
   // The approved exception set (nucleus#1515): holds, parked, budget and
   // the PR. Stop categories, a paused stop and linked decisions are in the task detail.
-  const hasFlags = Boolean(
-    task.parked ||
-      flagHoldKinds.length ||
-      budgetExhausted ||
-      task.prUrl,
-  );
+  const hasFlags = Boolean(task.parked || flagHoldKinds.length || budgetExhausted || task.prUrl);
   const stopA11y = stopRecord
     ? stopWait
       ? `Waiting: ${stopDetail}`
@@ -931,9 +883,7 @@ export const TaskCard = React.memo(function TaskCard({
           .map((label) => `, ${label}`)
           .join("")
       : holdLabel;
-  const fullHoldReasonA11y = dispatchWait
-    ? `, Full hold reason: ${dispatchWait.reason}`
-    : "";
+  const fullHoldReasonA11y = dispatchWait ? `, Full hold reason: ${dispatchWait.reason}` : "";
   const reference = taskNumberLabel(task, false) || null;
   return (
     <BoardCard
@@ -967,9 +917,7 @@ export const TaskCard = React.memo(function TaskCard({
               />
             )}
             {budgetExhausted && <BudgetBadge task={task} c={c} />}
-            {task.prUrl && (
-              <PullRequestBadge task={task} state={prState} c={c} small flag />
-            )}
+            {task.prUrl && <PullRequestBadge task={task} state={prState} c={c} small flag />}
           </>
         ) : undefined
       }
@@ -982,16 +930,13 @@ export const TaskCard = React.memo(function TaskCard({
  */
 export function decisionChoicePresentation(decision: DecisionView) {
   const raw =
-    decision.choices ??
-    decision.options.slice(0, 3).map((label) => ({ label, consequence: "" }));
+    decision.choices ?? decision.options.slice(0, 3).map((label) => ({ label, consequence: "" }));
   const identified = raw.some((choice) => "id" in choice);
   const recommended =
     decision.recommended ??
     raw.find((choice) => /\s*\(recommended\)\s*$/i.test(choice.label))?.label;
   const first = raw.find((choice) => choice.label === recommended);
-  const ordered = first
-    ? [first, ...raw.filter((choice) => choice !== first)]
-    : raw;
+  const ordered = first ? [first, ...raw.filter((choice) => choice !== first)] : raw;
   const labelCounts = new Map<string, number>();
   for (const { label } of raw) {
     const visible = label.replace(/\s*\(recommended\)\s*$/i, "").trim();
@@ -1000,13 +945,10 @@ export function decisionChoicePresentation(decision: DecisionView) {
   return {
     identified,
     choices: ordered.map((choice) => {
-      const optionId =
-        "id" in choice && typeof choice.id === "string" ? choice.id : null;
+      const optionId = "id" in choice && typeof choice.id === "string" ? choice.id : null;
       const visible = choice.label.replace(/\s*\(recommended\)\s*$/i, "").trim();
       const displayLabel =
-        optionId && (labelCounts.get(visible) ?? 0) > 1
-          ? `${visible} (${optionId})`
-          : visible;
+        optionId && (labelCounts.get(visible) ?? 0) > 1 ? `${visible} (${optionId})` : visible;
       return {
         ...choice,
         optionId,
@@ -1116,9 +1058,7 @@ export const HoldPromptCard = React.memo(function HoldPromptCard({
     [reason, setReason] = useState("");
   const blocking = blockingHold(task);
   const kind =
-    blocking === "dispatch" || (!blocking && task.holdKind === "dispatch")
-      ? "dispatch"
-      : "merge";
+    blocking === "dispatch" || (!blocking && task.holdKind === "dispatch") ? "dispatch" : "merge";
   const hold = task.hold;
   const ready = kind === "dispatch" ? "Ready to dispatch" : "Ready to merge";
   const reference = taskNumberLabel(task, false) || null;
@@ -1143,21 +1083,11 @@ export const HoldPromptCard = React.memo(function HoldPromptCard({
         age={since ? decisionAge(since) : null}
         title={task.title}
         status={status}
-        flags={
-          task.prUrl ? (
-            <PullRequestBadge task={task} c={c} small flag />
-          ) : undefined
-        }
+        flags={task.prUrl ? <PullRequestBadge task={task} c={c} small flag /> : undefined}
         actions={
           <View style={{ gap: space.xs }}>
             <View style={{ ...row, gap: space.xs }}>
-              <Button
-                small
-                c={c}
-                disabled={busy}
-                text="Release"
-                onPress={onRelease}
-              />
+              <Button small c={c} disabled={busy} text="Release" onPress={onRelease} />
               <Button
                 small
                 c={c}

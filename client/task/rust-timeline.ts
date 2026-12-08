@@ -14,14 +14,9 @@ import type {
   RustTranscriptOutcome,
 } from "../web/rust-board";
 
-export type TimelineTone =
-  | "accent"
-  | "danger"
-  | "warning"
-  | "success"
-  | "muted";
+export type TimelineTone = "accent" | "danger" | "warning" | "success" | "muted";
 /** `lit` is a step that is not current but has finished rounds (Review after changes). */
-export type TimelineState = "todo" | "current" | "done" | "lit";
+type TimelineState = "todo" | "current" | "done" | "lit";
 
 export type TimelineSegment = {
   /** `track` is a step not started; `wait` drifts while the current step waits. */
@@ -66,7 +61,7 @@ type Round = {
 };
 
 /** Seconds while under an hour, so a live value visibly ticks. */
-export function duration(ms: number): string {
+function duration(ms: number): string {
   const seconds = Math.floor(Math.max(0, ms) / 1000);
   const minutes = Math.floor(seconds / 60);
   if (minutes === 0) return `${seconds}s`;
@@ -143,9 +138,7 @@ function outcomeWords(outcome: RustTranscriptOutcome | null): string | null {
 
 /** A round that stopped for someone else (a question, a limit, a failure) resumes in place. */
 const paused = (outcome: RustTranscriptOutcome | null) =>
-  outcome?.kind === "question" ||
-  outcome?.kind === "provider_limit" ||
-  outcome?.kind === "blocked";
+  outcome?.kind === "question" || outcome?.kind === "provider_limit" || outcome?.kind === "blocked";
 
 const outcomeTone = (outcome: RustTranscriptOutcome | null): TimelineTone =>
   outcome?.kind === "review" && outcome.decision === "changes"
@@ -156,13 +149,8 @@ const outcomeTone = (outcome: RustTranscriptOutcome | null): TimelineTone =>
         ? "warning"
         : "success";
 
-function span(
-  start: number | null,
-  end: number | null,
-  now: number,
-): string | null {
-  if (start === null)
-    return end === null ? null : `Until ${clockTime(end, now)}`;
+function span(start: number | null, end: number | null, now: number): string | null {
+  if (start === null) return end === null ? null : `Until ${clockTime(end, now)}`;
   return end === null
     ? `Since ${clockTime(start, now)}`
     : `${clockTime(start, now)} → ${clockTime(end, now)}`;
@@ -180,8 +168,7 @@ function visitTime(
   let live = false;
   for (const visit of visits) {
     if (visit.enteredAtMs === null) return { ms: null, live: false };
-    if (visit.leftAtMs !== null)
-      total += Math.max(0, visit.leftAtMs - visit.enteredAtMs);
+    if (visit.leftAtMs !== null) total += Math.max(0, visit.leftAtMs - visit.enteredAtMs);
     else if (running) {
       total += Math.max(0, now - visit.enteredAtMs);
       live = true;
@@ -200,10 +187,7 @@ const PERSON_WAITS = new Set([
   "input",
 ]);
 
-export function rustTimeline(
-  lifecycle: RustLifecycle,
-  context: TimelineContext,
-): TimelineStep[] {
+export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext): TimelineStep[] {
   const { now } = context;
   const cards = lifecycle.transcript?.cards ?? [];
   const stopped = context.phase === "cancelled";
@@ -212,12 +196,7 @@ export function rustTimeline(
     question !== null &&
     ("dirty_review" in question || "repair" in question || "retry" in question);
   return lifecycle.steps.map((step) => {
-    const role =
-      step.key === "working"
-        ? "worker"
-        : step.key === "review"
-          ? "reviewer"
-          : null;
+    const role = step.key === "working" ? "worker" : step.key === "review" ? "reviewer" : null;
     const rounds = role ? roundsFor(cards, role) : [];
     const current = step.state === "current";
     const active = current && !stopped;
@@ -237,11 +216,7 @@ export function rustTimeline(
       (context.attention === "waiting" ||
         context.attention === "attention" ||
         (context.wait !== null && PERSON_WAITS.has(context.wait)));
-    const tone: TimelineTone = blocked
-      ? "danger"
-      : current
-        ? step.tone
-        : "muted";
+    const tone: TimelineTone = blocked ? "danger" : current ? step.tone : "muted";
     const currentFill = waiting ? "wait" : "solid";
 
     const segments: TimelineSegment[] = [];
@@ -273,11 +248,7 @@ export function rustTimeline(
         liveMs = recorded === null ? null : recorded + attemptMs;
       }
       const resting = active && last && !live && paused(round.outcome);
-      const unreported =
-        !live &&
-        latest !== undefined &&
-        !latest.ended &&
-        latest.outcome === null;
+      const unreported = !live && latest !== undefined && !latest.ended && latest.outcome === null;
       const words = live
         ? "in progress"
         : unreported
@@ -294,15 +265,8 @@ export function rustTimeline(
             : "time not recorded";
       segments.push({
         fill: live || resting ? currentFill : "solid",
-        tone:
-          live || resting
-            ? tone
-            : unreported
-              ? "muted"
-              : outcomeTone(round.outcome),
-        label: [`${step.label} round ${round.round}`, words]
-          .filter(Boolean)
-          .join(" · "),
+        tone: live || resting ? tone : unreported ? "muted" : outcomeTone(round.outcome),
+        label: [`${step.label} round ${round.round}`, words].filter(Boolean).join(" · "),
         hint: [
           [`Round ${round.round}`, words].filter(Boolean).join(" · "),
           [round.model, timing].filter(Boolean).join(" · "),
@@ -315,12 +279,7 @@ export function rustTimeline(
     const lastLive = attemptMs !== null;
     const lastResting = lastRound !== undefined && paused(lastRound.outcome);
     // A reported run that has not ended yet keeps its outcome; the next round waits for the end.
-    if (
-      active &&
-      !lastLive &&
-      !lastResting &&
-      (lastRound === undefined || lastRound.ended)
-    ) {
+    if (active && !lastLive && !lastResting && (lastRound === undefined || lastRound.ended)) {
       // The current step before (or between) its runs, or a step with no rounds.
       const round = (lastRound?.round ?? 0) + 1;
       segments.push({
@@ -348,8 +307,7 @@ export function rustTimeline(
       });
     }
 
-    const state: TimelineState =
-      step.state === "todo" && rounds.length > 0 ? "lit" : step.state;
+    const state: TimelineState = step.state === "todo" && rounds.length > 0 ? "lit" : step.state;
     const stepTone: TimelineTone = current
       ? tone
       : state === "lit"
@@ -366,19 +324,12 @@ export function rustTimeline(
     if (role && rounds.length > 0) {
       const totals = rounds.map((round) => roundMs.get(round.round) ?? null);
       if (!totals.includes(null)) {
-        ms =
-          totals.reduce<number>((sum, value) => sum + (value ?? 0), 0) +
-          (attemptMs ?? 0);
+        ms = totals.reduce<number>((sum, value) => sum + (value ?? 0), 0) + (attemptMs ?? 0);
       }
       live = attemptMs !== null;
-    } else if (
-      role &&
-      (step.elapsedMs !== null || step.activeSinceMs !== null)
-    ) {
+    } else if (role && (step.elapsedMs !== null || step.activeSinceMs !== null)) {
       const running = active && step.activeSinceMs !== null;
-      ms =
-        (step.elapsedMs ?? 0) +
-        (running ? Math.max(0, now - (step.activeSinceMs ?? now)) : 0);
+      ms = (step.elapsedMs ?? 0) + (running ? Math.max(0, now - (step.activeSinceMs ?? now)) : 0);
       live = running;
     } else if (!role) {
       ({ ms, live } = visitTime(step, now, active));
@@ -401,9 +352,7 @@ export function rustTimeline(
               ? duration(ms)
               : formatSpan(ms);
     const since =
-      active && context.stateSinceMs !== null
-        ? duration(now - context.stateSinceMs)
-        : null;
+      active && context.stateSinceMs !== null ? duration(now - context.stateSinceMs) : null;
     let waitingText: string | null = null;
     let value: string | null;
     if (blocked) {
@@ -412,8 +361,7 @@ export function rustTimeline(
     } else {
       value = [roundPrefix, shown].filter(Boolean).join(" · ") || null;
       // Queued's own time is its wait.
-      if (waiting && since && step.key !== "queued")
-        waitingText = `waiting ${since}`;
+      if (waiting && since && step.key !== "queued") waitingText = `waiting ${since}`;
       if (current && stopped) waitingText = "stopped";
     }
     const enteredHint =
@@ -425,10 +373,7 @@ export function rustTimeline(
       const segment = segments.find((candidate) =>
         candidate.label.startsWith(`${step.label} round ${round.round}`),
       );
-      return (
-        segment?.hint.split("\n").slice(0, 2).join(" · ") ??
-        `Round ${round.round}`
-      );
+      return segment?.hint.split("\n").slice(0, 2).join(" · ") ?? `Round ${round.round}`;
     });
     const hint = [
       ...roundLines,

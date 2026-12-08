@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createRustBoardTransport } from "../client/web/rust-board";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { planningFixture } from "./support/planning-fixture";
 import { planningEntry } from "./support/inbox";
 import type { BoardTheme } from "../client/shell/types";
@@ -34,26 +34,78 @@ async function mountBoard(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const rows: unknown = JSON.parse(readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"));
-  const base = (await createRustBoardTransport(async () => Response.json(rows)).list(new AbortController().signal))[0];
-  const boardTransport = createRustBoardTransport(async () => Response.json(fixture.tasks.map((task) => ({
-    ...base, identity: { ...base.identity, id: task.id, reference: task.reference, repository: "fixture/roadmap" },
-    title: task.title, number: task.number, reference: task.reference, lanes: task.lanes,
-    phase: task.phase, attention: task.phase === "blocked" ? "attention" : "active",
-    stateLabel: task.phase === "reviewing" ? "In review" : task.phase[0].toUpperCase() + task.phase.slice(1),
-  })).concat(fixture.outcomes.map((outcome, index) => ({
-    ...base, identity: { ...base.identity, id: outcome.taskId, reference: `roadmap#${100 + index}`, repository: "fixture/roadmap" },
-    title: outcome.title, number: 100 + index, reference: `roadmap#${100 + index}`, lanes: outcome.lanes,
-    phase: outcome.outcome, attention: "finished", stateLabel: outcome.outcome,
-    pullRequest: outcome.prNumber === null ? null : { url: `https://github.com/fixture/roadmap/pull/${outcome.prNumber}`, head: "a".repeat(40) },
-    lifecycle: { ...base.lifecycle, finishedAtMs: Date.parse(outcome.finishedAt) },
-  })))));
+  const rows: unknown = JSON.parse(
+    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
+  );
+  const base = required(
+    (
+      await createRustBoardTransport(async () => Response.json(rows)).list(
+        new AbortController().signal,
+      )
+    )[0],
+    "the first fixture task row",
+  );
+  const boardTransport = createRustBoardTransport(async () =>
+    Response.json(
+      fixture.tasks
+        .map((task) => ({
+          ...base,
+          identity: {
+            ...base.identity,
+            id: task.id,
+            reference: task.reference,
+            repository: "fixture/roadmap",
+          },
+          title: task.title,
+          number: task.number,
+          reference: task.reference,
+          lanes: task.lanes,
+          phase: task.phase,
+          attention: task.phase === "blocked" ? "attention" : "active",
+          stateLabel:
+            task.phase === "reviewing"
+              ? "In review"
+              : task.phase.charAt(0).toUpperCase() + task.phase.slice(1),
+        }))
+        .concat(
+          fixture.outcomes.map((outcome, index) => ({
+            ...base,
+            identity: {
+              ...base.identity,
+              id: outcome.taskId,
+              reference: `roadmap#${100 + index}`,
+              repository: "fixture/roadmap",
+            },
+            title: outcome.title,
+            number: 100 + index,
+            reference: `roadmap#${100 + index}`,
+            lanes: outcome.lanes,
+            phase: outcome.outcome,
+            attention: "finished",
+            stateLabel: outcome.outcome,
+            pullRequest:
+              outcome.prNumber === null
+                ? null
+                : {
+                    url: `https://github.com/fixture/roadmap/pull/${outcome.prNumber}`,
+                    head: "a".repeat(40),
+                  },
+            lifecycle: { ...base.lifecycle, finishedAtMs: Date.parse(outcome.finishedAt) },
+          })),
+        ),
+    ),
+  );
   const ui = mount(
     h(QueryClientProvider, {
       client,
       children: h(PluginRpcProvider, {
         invoke: fixture.invoke,
-        children: h(MainSurface, { theme: { colors }, layout: { compact }, rustBoard: () => {}, boardTransport }),
+        children: h(MainSurface, {
+          theme: { colors },
+          layout: { compact },
+          rustBoard: () => {},
+          boardTransport,
+        }),
       }),
     }),
   );
@@ -84,10 +136,7 @@ test("1531 wide: the list groups projects with a status line in words, and the f
     );
     // The probe task sits in two lanes; summing the lanes' counts would say 5 (Spec 019: count it once).
     assert.match(textOf(ui.get("Active projects")), /roadmap/);
-    assert.match(
-      textOf(ui.get("Dormant projects")),
-      /dormant[\s\S]*No recent activity/,
-    );
+    assert.match(textOf(ui.get("Dormant projects")), /dormant[\s\S]*No recent activity/);
     assert.equal(
       ui.query(/^Plan for /)?.props.accessibilityLabel,
       "Plan for roadmap",
@@ -109,25 +158,15 @@ test("1531 wide: the list groups projects with a status line in words, and the f
     const now = textOf(ui.get("Now column")),
       next = textOf(ui.get("Next column")),
       later = textOf(ui.get("Later column"));
-    assert.match(
-      now,
-      /Being worked on[\s\S]*Queue reliability[\s\S]*BB as a host/,
-    );
+    assert.match(now, /Being worked on[\s\S]*Queue reliability[\s\S]*BB as a host/);
     assert.match(
       now,
       /Done when[\s\S]*Milestone QA passes and one observed week needs no manual unsticking\./,
     );
     assert.match(next, /Starts when a Now lane finishes[\s\S]*Activity types/);
     assert.match(later, /Planned, not scheduled[\s\S]*Native containers/);
-    assert.doesNotMatch(
-      later,
-      /Board UI/,
-      "a finished lane leaves the columns",
-    );
-    assert.ok(
-      ui.get("1 need you in Queue reliability"),
-      "the card carries the attention pill",
-    );
+    assert.doesNotMatch(later, /Board UI/, "a finished lane leaves the columns");
+    assert.ok(ui.get("1 need you in Queue reliability"), "the card carries the attention pill");
     assert.equal(ui.query("1 need you in BB as a host"), undefined);
     assert.ok(
       ui.get(
@@ -179,15 +218,9 @@ test("1531 wide: the list groups projects with a status line in words, and the f
     );
     ui.press("Show the later version of the roadmap plan");
     await waitFor("Now in version 2");
-    assert.match(
-      textOf(ui.get("Plan history for roadmap")),
-      /Version 2 · .* · the latest/,
-    );
+    assert.match(textOf(ui.get("Plan history for roadmap")), /Version 2 · .* · the latest/);
     ui.press("Edit roadmap plan");
-    assert.ok(
-      ui.get("Draft plan for roadmap"),
-      "Edit plan opens today's editor",
-    );
+    assert.ok(ui.get("Draft plan for roadmap"), "Edit plan opens today's editor");
   } finally {
     board.close();
   }
@@ -205,16 +238,11 @@ test("1531 wide: the columns sit side by side, and See all pages through the lan
     await waitFor("See all finished work in BB as a host");
     const before = textOf(ui.get("Recently finished"));
     assert.match(before, /13 in total/);
-    assert.doesNotMatch(
-      before,
-      /Host follow-up 1 /,
-      "only the newest show before See all",
-    );
+    assert.doesNotMatch(before, /Host follow-up 1 /, "only the newest show before See all");
     ui.press("See all finished work in BB as a host");
     for (
       let i = 0;
-      i < 400 &&
-      !/Sibling and callback parity/.test(textOf(ui.get("Recently finished")));
+      i < 400 && !/Sibling and callback parity/.test(textOf(ui.get("Recently finished")));
       i++
     )
       await new Promise((resolve) => setTimeout(resolve, 5));
@@ -246,12 +274,14 @@ test("1616 mounted: board pane dividers appear at wide widths and disappear when
   try {
     await waitFor("Nucleus navigation");
     ui.press(/^Needs you/);
-    const panel = ui.ofType("View").find(
-      (node) =>
-        typeof node.props.onLayout === "function" &&
-        node.props.style?.flex === 1 &&
-        node.props.style?.backgroundColor === "#000",
-    );
+    const panel = ui
+      .ofType("View")
+      .find(
+        (node) =>
+          typeof node.props.onLayout === "function" &&
+          node.props.style?.flex === 1 &&
+          node.props.style?.backgroundColor === "#000",
+      );
     assert.ok(panel, "the board panel reports its measured width");
     panel.props.onLayout({ nativeEvent: { layout: { width: 1280, height: 900 } } });
     assert.equal(
@@ -308,7 +338,9 @@ test("1531 wide: projects without activity show the dormant state", async () => 
     board.ui.press("Project row dormant");
     assert.match(textOf(board.ui.get("Dormant")), /No recent activity/);
     assert.equal(board.ui.query("Roadmap"), undefined);
-  } finally { board.close(); }
+  } finally {
+    board.close();
+  }
 });
 
 test("1531 wide: a lane page shows its finish line, why it is open, status, work, leads and finished work, with a breadcrumb back", async () => {
@@ -322,20 +354,11 @@ test("1531 wide: a lane page shows its finish line, why it is open, status, work
     await waitFor("#1, Spec 067 batch 2: run.start and phase.set");
     await waitFor("Open lead Show the stuck cause on every card");
     const page = textOf(ui.get("Lane Queue reliability"));
-    assert.match(
-      textOf(ui.get("Breadcrumb")),
-      /Planning › roadmap › Queue reliability/,
-    );
+    assert.match(textOf(ui.get("Breadcrumb")), /Planning › roadmap › Queue reliability/);
     assert.match(page, /Now[\s\S]*Open/);
-    assert.match(
-      textOf(ui.get("Aim")),
-      /every stuck state has a visible cause and an exit/,
-    );
+    assert.match(textOf(ui.get("Aim")), /every stuck state has a visible cause and an exit/);
     const finish = textOf(ui.get("Finish line"));
-    assert.match(
-      finish,
-      /Milestone QA passes and one observed week needs no manual unsticking\./,
-    );
+    assert.match(finish, /Milestone QA passes and one observed week needs no manual unsticking\./);
     assert.match(
       finish,
       /Why it’s still open:[\s\S]*the launch batch still needed a manual restart/,
@@ -349,33 +372,21 @@ test("1531 wide: a lane page shows its finish line, why it is open, status, work
     assert.match(flight, /4 tasks/);
     assert.match(flight, /#1[\s\S]*Spec 067 batch 2[\s\S]*In review/);
     assert.match(flight, /Blocked/);
-    assert.match(
-      textOf(ui.get("Waiting to start")),
-      /Show the stuck cause on every card/,
-    );
+    assert.match(textOf(ui.get("Waiting to start")), /Show the stuck cause on every card/);
     const finished = textOf(ui.get("Recently finished"));
     assert.match(finished, /2 in total/);
-    assert.match(
-      finished,
-      /Spec 067 batch 1: typed decision fields/,
-    );
+    assert.match(finished, /Spec 067 batch 1: typed decision fields/);
     assert.ok(ui.get("Live tasks: 4"));
     assert.ok(ui.get("Need you: 1"));
     assert.ok(ui.get("Leads waiting: 1"));
-    assert.ok(
-      ui.get("roadmap: Now"),
-      "the plans it is in, with their horizons",
-    );
+    assert.ok(ui.get("roadmap: Now"), "the plans it is in, with their horizons");
     assert.doesNotMatch(
       page,
       /step \d+ of|Shared by|plan orders this lane separately/,
       "no step counter or shared-lane caveat",
     );
     ui.press("Show details for Queue reliability");
-    assert.ok(
-      ui.get("Lane repositories"),
-      "the key and repositories stay under Details",
-    );
+    assert.ok(ui.get("Lane repositories"), "the key and repositories stay under Details");
     ui.press("Back to roadmap");
     assert.ok(ui.get("Plan for roadmap"));
     assert.equal(ui.query("Lane Queue reliability"), undefined);
@@ -405,18 +416,10 @@ test("1531 medium: the roadmap opens in place of the list, and the lane page ope
     await waitFor(planningEntry);
     ui.press(planningEntry);
     await waitFor("Project row roadmap");
-    assert.equal(
-      ui.query(/^Plan for /),
-      undefined,
-      "the list shows first without a detail pane",
-    );
+    assert.equal(ui.query(/^Plan for /), undefined, "the list shows first without a detail pane");
     ui.press("Project row roadmap");
     assert.ok(ui.get("Plan for roadmap"));
-    assert.equal(
-      ui.query("Project row idle"),
-      undefined,
-      "the roadmap takes the list pane",
-    );
+    assert.equal(ui.query("Project row idle"), undefined, "the roadmap takes the list pane");
     assert.equal(
       ui.get("Roadmap").props.style.flexDirection,
       "column",
@@ -430,15 +433,14 @@ test("1531 medium: the roadmap opens in place of the list, and the lane page ope
     assert.equal(ui.query("Lane detail"), undefined);
     assert.ok(ui.get("Plan for roadmap"));
     ui.press("Back to Planning");
-    assert.ok(
-      ui.get("Project row idle"),
-      "Planning returns to the project list",
-    );
-    const panel = ui.ofType("View").find(
-      (node) =>
-        typeof node.props.onLayout === "function" &&
-        node.props.style?.backgroundColor === colors.surface0,
-    );
+    assert.ok(ui.get("Project row idle"), "Planning returns to the project list");
+    const panel = ui
+      .ofType("View")
+      .find(
+        (node) =>
+          typeof node.props.onLayout === "function" &&
+          node.props.style?.backgroundColor === colors.surface0,
+      );
     assert.ok(panel, "the board measures its panel");
     panel.props.onLayout({ nativeEvent: { layout: { width: 400, height: 800 } } });
     ui.press("Project row roadmap");

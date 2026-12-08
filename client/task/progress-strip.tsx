@@ -64,9 +64,7 @@ export function ProgressStrip({
         const bar = (
           <View
             style={{
-              height: barsOnly
-                ? taskDetail.compactStepBarHeight
-                : taskDetail.stepBarHeight,
+              height: barsOnly ? taskDetail.compactStepBarHeight : taskDetail.stepBarHeight,
               borderRadius: taskDetail.stepBarRadius,
               backgroundColor: barColor,
             }}
@@ -130,15 +128,7 @@ export function ProgressStrip({
 }
 
 /** The strip has one accessible summary. Hover reveals one step without adding tab stops. */
-function StepHint({
-  c,
-  text,
-  children,
-}: {
-  c: Colors;
-  text: string;
-  children: ReactNode;
-}) {
+function StepHint({ c, text, children }: { c: Colors; text: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<ViewInstance | null>(null);
   return (
@@ -161,9 +151,7 @@ function StepHint({
               borderRadius: radius.control,
             }}
           >
-            <Text style={{ ...typeScale.metadata, color: roles(c).foreground }}>
-              {text}
-            </Text>
+            <Text style={{ ...typeScale.metadata, color: roles(c).foreground }}>{text}</Text>
           </View>
         </Popover>
       )}

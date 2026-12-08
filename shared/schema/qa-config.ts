@@ -28,16 +28,13 @@ export const projectQaStageSchema = z
       .trim()
       .min(1)
       .max(80)
-      .regex(
-        PROJECT_QA_STAGE_NAME_PATTERN,
-        "QA stage name must be slug-shaped",
-      ),
+      .regex(PROJECT_QA_STAGE_NAME_PATTERN, "QA stage name must be slug-shaped"),
     argv: z
       .array(z.string().max(4096))
       .min(1)
       .max(32)
       .refine(
-        (argv) => argv[0].length > 0,
+        (argv) => argv[0] !== undefined && argv[0].length > 0,
         "QA stage executable must not be empty",
       ),
     timeoutMs: z.number().int().min(1).max(PROJECT_QA_TIMEOUT_MAX_MS),
@@ -65,14 +62,12 @@ export const projectQaSchema = z
       .array(z.string().max(4096))
       .min(1)
       .max(32)
-      .refine((argv) => argv[0].length > 0, "QA executable must not be empty")
+      .refine(
+        (argv) => argv[0] !== undefined && argv[0].length > 0,
+        "QA executable must not be empty",
+      )
       .optional(),
-    timeoutMs: z
-      .number()
-      .int()
-      .min(1)
-      .max(PROJECT_QA_TIMEOUT_MAX_MS)
-      .optional(),
+    timeoutMs: z.number().int().min(1).max(PROJECT_QA_TIMEOUT_MAX_MS).optional(),
     maxOutputBytes: z
       .number()
       .int()
@@ -86,11 +81,7 @@ export const projectQaSchema = z
       .max(PROCESS_TERMINATION_GRACE_MAX_MS)
       .default(DEFAULT_PROCESS_TERMINATION_GRACE_MS),
     /** Ordered validation evidence commands, with execution details retained for legacy rows. */
-    stages: z
-      .array(projectQaStageSchema)
-      .min(1)
-      .max(PROJECT_QA_STAGE_MAX)
-      .optional(),
+    stages: z.array(projectQaStageSchema).min(1).max(PROJECT_QA_STAGE_MAX).optional(),
   })
   .strict()
   .superRefine((qa, context) => {
@@ -98,8 +89,7 @@ export const projectQaSchema = z
       if (qa.argv || qa.timeoutMs)
         context.addIssue({
           code: "custom",
-          message:
-            "A staged QA setting replaces argv and timeoutMs; it cannot set both",
+          message: "A staged QA setting replaces argv and timeoutMs; it cannot set both",
         });
       const names = new Set<string>();
       for (const stage of qa.stages) {
@@ -109,11 +99,7 @@ export const projectQaSchema = z
             message: `QA stage names must be unique: ${stage.name}`,
           });
         names.add(stage.name);
-        if (
-          (PROJECT_QA_RESERVED_STAGE_NAMES as readonly string[]).includes(
-            stage.name,
-          )
-        )
+        if ((PROJECT_QA_RESERVED_STAGE_NAMES as readonly string[]).includes(stage.name))
           context.addIssue({
             code: "custom",
             message: `QA stage name is reserved for the run's own step: ${stage.name}`,

@@ -53,8 +53,7 @@ export const usageStripColors = {
 /** Interpolate the Profiles usage cue without reusing action or warning colors. */
 export function usageStripColor(ratio: number): string {
   const position = Math.max(0, Math.min(1, ratio));
-  const channel = (start: number, end: number) =>
-    Math.round(start + (end - start) * position);
+  const channel = (start: number, end: number) => Math.round(start + (end - start) * position);
   return `rgb(${channel(usageStripColors.cool.red, usageStripColors.warm.red)}, ${channel(usageStripColors.cool.green, usageStripColors.warm.green)}, ${channel(usageStripColors.cool.blue, usageStripColors.warm.blue)})`;
 }
 
@@ -239,11 +238,7 @@ export const overlay = { scrim: "rgba(0,0,0,0.68)", shadow: "#000" } as const;
  * Parses hex (`#rgb`, `#rrggbb`, `#rrggbbaa`) and `rgb()`/`rgba()` strings into `rgba(r, g, b, alpha)`,
  * falling back to `fallback` (typically `surface2`) when a host palette omits a role.
  */
-export function toneSurface(
-  color: string | undefined,
-  fallback: string,
-  alpha = 0.14,
-): string {
+export function toneSurface(color: string | undefined, fallback: string, alpha = 0.14): string {
   if (!color) return fallback;
   const trimmed = color.trim();
   const hex = trimmed.match(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i)?.[1];
@@ -260,9 +255,7 @@ export function toneSurface(
     const b = Number.parseInt(full.slice(4, 6), 16);
     return `rgba(${r}, ${g}, ${b}, ${alpha})`;
   }
-  const rgb = trimmed.match(
-    /^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i,
-  );
+  const rgb = trimmed.match(/^rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/i);
   if (rgb) return `rgba(${rgb[1]}, ${rgb[2]}, ${rgb[3]}, ${alpha})`;
   return fallback;
 }

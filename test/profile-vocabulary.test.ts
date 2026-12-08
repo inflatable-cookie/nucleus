@@ -25,16 +25,15 @@ import { nightlyProviders, poolShapes } from "./support/pool-shapes";
  * Profiles store one canonical vocabulary and the current host translates it
  * through its own table (nucleus#1158).
  */
-const stored = (index: number): NucleusProfile =>
-  nucleusProfileSchema.parse({
+const stored = (index: number): NucleusProfile => {
+  const shape = poolShapes[index];
+  assert.ok(shape);
+  return nucleusProfileSchema.parse({
     id: `shape-${index}`,
-    name: poolShapes[index].profile.label,
-    ...Object.fromEntries(
-      Object.entries(poolShapes[index].profile).filter(
-        ([key]) => key !== "label",
-      ),
-    ),
+    name: shape.profile.label,
+    ...Object.fromEntries(Object.entries(shape.profile).filter(([key]) => key !== "label")),
   });
+};
 
 const expected: Record<string, LaunchValues | string> = {
   "Codex grind (full-access)": {
@@ -102,17 +101,12 @@ const expected: Record<string, LaunchValues | string> = {
   },
 };
 
-function coverageFailures(
-  vocabulary: HostVocabulary,
-  catalog: HostCatalog,
-): string[] {
+function coverageFailures(vocabulary: HostVocabulary, catalog: HostCatalog): string[] {
   const failures: string[] = [];
   for (const [index, shape] of poolShapes.entries()) {
     const want = expected[shape.profile.label];
     if (want === undefined) {
-      failures.push(
-        `${shape.profile.label}: no expected ${vocabulary.label} launch`,
-      );
+      failures.push(`${shape.profile.label}: no expected ${vocabulary.label} launch`);
       continue;
     }
     const answer = profileCompatibility(stored(index), catalog, vocabulary);
@@ -141,8 +135,7 @@ function without(
   const copy = structuredClone(vocabulary);
   const providers = copy.providers as Record<
     string,
-    | { thinking: Record<string, string>; modes: Record<string, unknown> }
-    | undefined
+    { thinking: Record<string, string>; modes: Record<string, unknown> } | undefined
   >;
   if (!field) delete providers[provider];
   else delete providers[provider]![field][key!];
@@ -154,21 +147,16 @@ test("every pool shape is canonical and translates on the T3 catalog to its laun
     const { label: _label, ...values } = shape.profile;
     assert.ok(isCanonicalProvider(values.provider));
     if (values.modeId) assert.ok(isRuntimeMode(values.modeId));
-    if (values.thinkingOptionId)
-      assert.ok(isThinkingLevel(values.thinkingOptionId));
+    if (values.thinkingOptionId) assert.ok(isThinkingLevel(values.thinkingOptionId));
     assert.ok(!("auto_accept" in (values.featureValues ?? {})));
     nucleusProfileInputSchema.parse({ name: shape.profile.label, ...values });
   }
-  const catalog = t3HostCatalog(
-    nightlyProviders().map((p) => configProvider.parse(p)),
-  );
+  const catalog = t3HostCatalog(nightlyProviders().map((p) => configProvider.parse(p)));
   assert.deepEqual(coverageFailures(t3codeVocabulary, catalog), []);
 });
 
 test("removing a T3 translation entry used by the pool fails coverage with the value named", () => {
-  const catalog = t3HostCatalog(
-    nightlyProviders().map((p) => configProvider.parse(p)),
-  );
+  const catalog = t3HostCatalog(nightlyProviders().map((p) => configProvider.parse(p)));
   const removals: [string, ("thinking" | "modes")?, string?][] = [
     ["claude"],
     ["pi"],
@@ -181,10 +169,7 @@ test("removing a T3 translation entry used by the pool fails coverage with the v
     ["grok", "modes", "full-access"],
   ];
   for (const [provider, field, key] of removals) {
-    const failures = coverageFailures(
-      without(t3codeVocabulary, provider, field, key),
-      catalog,
-    );
+    const failures = coverageFailures(without(t3codeVocabulary, provider, field, key), catalog);
     const named = key ?? provider;
     assert.ok(failures.length > 0);
     assert.ok(
@@ -195,9 +180,7 @@ test("removing a T3 translation entry used by the pool fails coverage with the v
 });
 
 test("unavailable T3 values have a computed reason and the form exposes canonical values", () => {
-  const catalog = t3HostCatalog(
-    nightlyProviders().map((p) => configProvider.parse(p)),
-  );
+  const catalog = t3HostCatalog(nightlyProviders().map((p) => configProvider.parse(p)));
   const answer = (values: Record<string, unknown>) =>
     profileCompatibility(
       nucleusProfileSchema.parse({ id: "p", name: "P", ...values }),
@@ -222,8 +205,7 @@ test("unavailable T3 values have a computed reason and the form exposes canonica
     { provider: "claude", thinkingOptionId: "ultrathink" },
   ])
     assert.equal(
-      nucleusProfileInputSchema.safeParse({ name: "P", model: "m", ...input })
-        .success,
+      nucleusProfileInputSchema.safeParse({ name: "P", model: "m", ...input }).success,
       false,
     );
 

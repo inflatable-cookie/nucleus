@@ -20,9 +20,7 @@ export const laneRunwaySchema = z
         .passthrough(),
     ),
     history: z.array(
-      z
-        .object({ actor: z.string(), atMs: z.number(), summary: z.string() })
-        .passthrough(),
+      z.object({ actor: z.string(), atMs: z.number(), summary: z.string() }).passthrough(),
     ),
     stalled: z.boolean(),
     churn: z.boolean(),
@@ -45,12 +43,7 @@ export const laneContextSchema = z
 
 export type LaneContext = z.infer<typeof laneContextSchema>;
 
-export const laneStatusSchema = z.enum([
-  "active",
-  "paused",
-  "done",
-  "abandoned",
-]);
+export const laneStatusSchema = z.enum(["active", "paused", "done", "abandoned"]);
 
 export const laneRepositorySchema = z
   .object({
@@ -103,8 +96,7 @@ export const laneSchema = z
     repositories: z
       .array(laneRepositorySchema)
       .refine(
-        (repos) =>
-          new Set(repos.map((repo) => repo.origin)).size === repos.length,
+        (repos) => new Set(repos.map((repo) => repo.origin)).size === repos.length,
         "Duplicate repository origin",
       ),
     createdAt: z.string(),
@@ -153,8 +145,7 @@ export const laneUpsertInputSchema = z
       .array(laneRepositorySchema)
       .min(1)
       .refine(
-        (repos) =>
-          new Set(repos.map((repo) => repo.origin)).size === repos.length,
+        (repos) => new Set(repos.map((repo) => repo.origin)).size === repos.length,
         "Duplicate repository origin",
       ),
   })

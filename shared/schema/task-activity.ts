@@ -40,17 +40,8 @@ export type ParticipantProcess = NonNullable<ParticipantActivity["process"]>;
 
 export const taskActivitySchema = z
   .object({
-    state: z.enum([
-      "active",
-      "nucleus",
-      "recovering",
-      "needs_person",
-      "finished",
-      "unclassified",
-    ]),
-    role: z
-      .enum(["worker", "reviewer", "coordinator", "closeout", "executor"])
-      .nullable(),
+    state: z.enum(["active", "nucleus", "recovering", "needs_person", "finished", "unclassified"]),
+    role: z.enum(["worker", "reviewer", "coordinator", "closeout", "executor"]).nullable(),
     since: z.string(),
     /**
      * What this reading is and when it began: the fact that owns it. Stable for as long

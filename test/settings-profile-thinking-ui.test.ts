@@ -25,8 +25,7 @@ function t3Catalog(): HostCatalog {
   return t3HostCatalog(configProvider.array().parse(nightlyProviders()));
 }
 
-const canonicalT3Catalog = () =>
-  canonicalCatalog(t3codeVocabulary, t3Catalog());
+const canonicalT3Catalog = () => canonicalCatalog(t3codeVocabulary, t3Catalog());
 
 async function editor(
   catalog: HostCatalog,
@@ -76,15 +75,8 @@ test("a model whose host carries thinking as a feature shows exactly one Thinkin
   });
   assert.equal(controls(ui, "Thinking").length, 1, "one Thinking control");
   assert.equal(controls(ui, "Mode").length, 1, "one Mode control");
-  assert.equal(
-    ui.get(/^Thinking, /).props.accessibilityLabel,
-    "Thinking, Medium",
-  );
-  assert.doesNotMatch(
-    ui.text(),
-    /Reasoning|Effort/,
-    "no carrier shows as a feature",
-  );
+  assert.equal(ui.get(/^Thinking, /).props.accessibilityLabel, "Thinking, Medium");
+  assert.doesNotMatch(ui.text(), /Reasoning|Effort/, "no carrier shows as a feature");
   // T3's codex reasoning select is the Thinking control, never a feature beside it.
   const codex = await editor(merged, {
     id: "synthetic-luna",
@@ -122,15 +114,8 @@ test("a thinking carrier the migration kept shows under the one Thinking control
     },
     calls,
   );
-  assert.equal(
-    controls(ui, "Thinking").length,
-    1,
-    "still one Thinking control",
-  );
-  assert.match(
-    ui.get("Stored thinking option").children.join(""),
-    /Also stored: thinking max/,
-  );
+  assert.equal(controls(ui, "Thinking").length, 1, "still one Thinking control");
+  assert.match(ui.get("Stored thinking option").children.join(""), /Also stored: thinking max/);
   ui.press("Thinking, Low");
   ui.press("Thinking: High");
   await waitFor(
@@ -178,10 +163,7 @@ test("a saved model no host reports keeps its retained thinking shown and repair
   );
   assert.equal(controls(ui, "Thinking").length, 1, "one Thinking control");
   assert.equal(controls(ui, "Mode").length, 1, "one Mode control");
-  assert.match(
-    ui.get("Stored thinking option").children.join(""),
-    /Also stored: thinking max/,
-  );
+  assert.match(ui.get("Stored thinking option").children.join(""), /Also stored: thinking max/);
   ui.press("Thinking, Low");
   ui.press("Thinking: High");
   await waitFor(

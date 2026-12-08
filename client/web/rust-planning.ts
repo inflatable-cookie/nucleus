@@ -72,7 +72,7 @@ export function boardProject(key: string, project: RustProject): api.Project {
   };
 }
 
-export function boardLane(
+function boardLane(
   lane: RustLane,
   project: RustProject,
   projectKey: string,
@@ -135,11 +135,7 @@ function boardPlan(
   };
 }
 
-export function boardItem(
-  item: RustItem,
-  project: RustProject,
-  projectKey: string,
-): api.BoardLead | null {
+function boardItem(item: RustItem, project: RustProject, projectKey: string): api.BoardLead | null {
   if (item.state !== "open" && item.state !== "parked") return null;
   return {
     id: item.id,
@@ -166,20 +162,15 @@ export function boardItem(
   };
 }
 
-export function boardDecision(
+function boardDecision(
   decision: RustDecision,
   key: string,
   project: RustProject,
 ): api.DecisionView {
   const primary = repositories(project)[0] ?? null;
   const answer = decision.answer;
-  const chosen =
-    answer && decision.options.find((option) => option.id === answer.optionId);
-  const status = decision.withdrawn
-    ? "withdrawn"
-    : answer
-      ? "answered"
-      : "open";
+  const chosen = answer && decision.options.find((option) => option.id === answer.optionId);
+  const status = decision.withdrawn ? "withdrawn" : answer ? "answered" : "open";
   return {
     id: decision.id,
     version: 1,
@@ -247,10 +238,7 @@ function readableByPairing<T>() {
   };
 }
 
-export function listenForPlanningIssues(
-  rust: RustApi,
-  report: ReportPlanningIssues,
-) {
+export function listenForPlanningIssues(rust: RustApi, report: ReportPlanningIssues) {
   listeners.set(rust, report);
   return () => {
     listeners.delete(rust);
@@ -273,10 +261,7 @@ export type PlanningProgress =
 type ReportPlanningProgress = (event: PlanningProgress) => void;
 const progressListeners = new WeakMap<RustApi, ReportPlanningProgress>();
 
-export function listenForPlanningProgress(
-  rust: RustApi,
-  report: ReportPlanningProgress,
-) {
+export function listenForPlanningProgress(rust: RustApi, report: ReportPlanningProgress) {
   progressListeners.set(rust, report);
   return () => {
     progressListeners.delete(rust);
@@ -307,13 +292,10 @@ async function laneRevision(
   saved: RustLane,
   metadata: { author?: string; createdAt?: string } = {},
 ) {
-  const hash = await crypto.subtle.digest(
-    "SHA-256",
-    new TextEncoder().encode(saved.document),
+  const hash = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(saved.document));
+  const hex = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join(
+    "",
   );
-  const hex = Array.from(new Uint8Array(hash), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
   return {
     key: saved.key,
     version: saved.version,
@@ -370,31 +352,25 @@ export function createRustPlanning(
       scopes.set(caller, scope);
     }
     const access = scope;
-    return Object.entries(view.settings.value.projects).flatMap(
-      ([id, project]) => {
-        if (
-          project.archived ||
-          access.denied.has(id) ||
-          (caller.planningProjects !== null &&
-            !caller.planningProjects.includes(id))
-        )
-          return [];
-        return [
-          {
-            id,
-            project,
-            scope: access,
-            board: boardProject(keys().key(id), project),
-          },
-        ];
-      },
-    );
+    return Object.entries(view.settings.value.projects).flatMap(([id, project]) => {
+      if (
+        project.archived ||
+        access.denied.has(id) ||
+        (caller.planningProjects !== null && !caller.planningProjects.includes(id))
+      )
+        return [];
+      return [
+        {
+          id,
+          project,
+          scope: access,
+          board: boardProject(keys().key(id), project),
+        },
+      ];
+    });
   }
 
-  async function readProject<T>(
-    { id, scope }: ProjectRow,
-    read: (id: string) => Promise<T>,
-  ) {
+  async function readProject<T>({ id, scope }: ProjectRow, read: (id: string) => Promise<T>) {
     if (scope.denied.has(id)) return undefined;
     try {
       return await read(id);
@@ -405,11 +381,7 @@ export function createRustPlanning(
     }
   }
 
-  function planningRead<T>(
-    row: ProjectRow,
-    path: string,
-    schema: z.ZodType<T>,
-  ) {
+  function planningRead<T>(row: ProjectRow, path: string, schema: z.ZodType<T>) {
     return readProject(row, (id) =>
       rust.board.read(schema, `/planning/${encodeURIComponent(id)}/${path}`),
     );
@@ -421,35 +393,22 @@ export function createRustPlanning(
     id: string,
     version: number,
   ) {
-    const records = await planningRead(
-      row,
-      `history/${kind}/${encodeURIComponent(id)}`,
-      history,
-    );
+    const records = await planningRead(row, `history/${kind}/${encodeURIComponent(id)}`, history);
     const matches = records?.filter(
-      (record) =>
-        snapshotVersion.safeParse(record.snapshot).data?.version === version,
+      (record) => snapshotVersion.safeParse(record.snapshot).data?.version === version,
     );
     // Imports can record the normalized snapshot again. The original version
     // owns its author and timestamp. Native history is ordered by sequence;
     // later disposition changes and re-imports do not create a revision.
-    const saved =
-      matches?.find((record) => record.action === "legacy_version") ??
-      matches?.[0];
-    if (!saved)
-      throw new Error(`Version ${version} of ${kind} ${id} is unavailable.`);
+    const saved = matches?.find((record) => record.action === "legacy_version") ?? matches?.[0];
+    if (!saved) throw new Error(`Version ${version} of ${kind} ${id} is unavailable.`);
     return saved;
   }
 
   async function currentLaneRevision(row: ProjectRow, current: RustLane) {
     let metadata: { author?: string; createdAt?: string } = {};
     try {
-      const saved = await savedRevision(
-        row,
-        "lane",
-        current.key,
-        current.version,
-      );
+      const saved = await savedRevision(row, "lane", current.key, current.version);
       const snapshot = z
         .object({
           key: z.string(),
@@ -458,12 +417,8 @@ export function createRustPlanning(
         })
         .safeParse(saved.snapshot).data;
       if (snapshot?.key === current.key) {
-        const author =
-          saved.action === "legacy_version" ? snapshot.author : saved.actor;
-        const at =
-          saved.action === "legacy_version"
-            ? snapshot.createdAt
-            : iso(saved.atMs);
+        const author = saved.action === "legacy_version" ? snapshot.author : saved.actor;
+        const at = saved.action === "legacy_version" ? snapshot.createdAt : iso(saved.atMs);
         metadata = {
           ...(author?.trim() ? { author } : {}),
           ...(at && Number.isFinite(Date.parse(at)) ? { createdAt: at } : {}),
@@ -480,8 +435,7 @@ export function createRustPlanning(
   const latestRead = new Map<PlanningCollection, symbol>();
   const plansReadable = readableByPairing<api.PlanningPlanSnapshot>();
   const planWrites = new Map<string, symbol>();
-  const emitPlanning = (event: PlanningProgress) =>
-    progressListeners.get(rust)?.(event);
+  const emitPlanning = (event: PlanningProgress) => progressListeners.get(rust)?.(event);
   // A project's last readable result, kept per pairing. Only the current read
   // writes it, so a late read cannot replace a newer result. A failed read of a
   // project serves its kept result and reports it as failed. Access loss, an
@@ -502,18 +456,14 @@ export function createRustPlanning(
     let aborted = false;
     // A read publishes only while it is the latest one for this pairing and has not lost authorization.
     const current = async () =>
-      !aborted &&
-      latestRead.get(collection) === ticket &&
-      caller === (await session());
+      !aborted && latestRead.get(collection) === ticket && caller === (await session());
     try {
       const rows = await projects();
       if (kept && (await current())) {
         const present = new Set(rows.map((row) => row.id));
-        for (const id of [...kept.keys()])
-          if (!present.has(id)) kept.delete(id);
+        for (const id of [...kept.keys()]) if (!present.has(id)) kept.delete(id);
       }
-      if (progress && (await current()))
-        progress.begin(rows.map((row) => row.board.key));
+      if (progress && (await current())) progress.begin(rows.map((row) => row.board.key));
       // Each project stores and publishes as its own read settles, so a slow or stalled project holds only itself.
       const results = await Promise.all(
         rows.map(async (row) => {
@@ -547,18 +497,13 @@ export function createRustPlanning(
               planWrites.get(row.id) === writeAtStart ||
               (!failed &&
                 (snapshotVersion.safeParse(values[0]).data?.version ?? -1) >
-                  (snapshotVersion.safeParse(kept?.get(row.id)?.[0]).data
-                    ?.version ?? -1)))
+                  (snapshotVersion.safeParse(kept?.get(row.id)?.[0]).data?.version ?? -1)))
           ) {
             if (kept && !failed) {
               if (result.values.length) kept.set(row.id, result.values);
               else kept.delete(row.id);
             }
-            progress?.settle(
-              row.board.key,
-              result.values,
-              failed ? issues.join("\n") : undefined,
-            );
+            progress?.settle(row.board.key, result.values, failed ? issues.join("\n") : undefined);
           }
           return result;
         }),
@@ -566,8 +511,7 @@ export function createRustPlanning(
       // A write may have committed while another project's read was stalled.
       // Use the committed snapshot in the aggregate as well as in progress.
       const settled = results.map((result) =>
-        collection === "Plans" &&
-        planWrites.get(result.row.id) !== result.writeAtStart
+        collection === "Plans" && planWrites.get(result.row.id) !== result.writeAtStart
           ? {
               ...result,
               values: kept?.get(result.row.id) ?? [],
@@ -584,10 +528,7 @@ export function createRustPlanning(
             collection === "Plans"
               ? settled
                   .filter((result) => result.failed)
-                  .map((result) => [
-                    result.row.board.key,
-                    result.issues.join("\n"),
-                  ])
+                  .map((result) => [result.row.board.key, result.issues.join("\n")])
               : [],
           ),
         );
@@ -601,16 +542,9 @@ export function createRustPlanning(
     }
   }
 
-  async function findRecord<T>(
-    row: ProjectRow,
-    path: string,
-    schema: z.ZodType<T>,
-    id: string,
-  ) {
+  async function findRecord<T>(row: ProjectRow, path: string, schema: z.ZodType<T>, id: string) {
     const records = await planningRead(row, path, rawList);
-    const raw = records?.find(
-      (record) => address.safeParse(record).data?.id === id,
-    );
+    const raw = records?.find((record) => address.safeParse(record).data?.id === id);
     return raw === undefined ? undefined : schema.parse(raw);
   }
 
@@ -618,13 +552,9 @@ export function createRustPlanning(
     const row = (await projects()).find((entry) => entry.board.key === project);
     if (!row) throw new Error(`Project ${project} has no accessible plan.`);
     const plan = await planningRead(row, "plan", rawPlan);
-    const raw = plan?.documents.find(
-      (document) => address.safeParse(document).data?.key === key,
-    );
+    const raw = plan?.documents.find((document) => address.safeParse(document).data?.key === key);
     if (raw === undefined)
-      throw new Error(
-        `Lane ${key} is not in project ${project}'s accessible plan.`,
-      );
+      throw new Error(`Lane ${key} is not in project ${project}'s accessible plan.`);
     return { row, lane: lane.parse(raw) };
   }
 
@@ -643,8 +573,7 @@ export function createRustPlanning(
       if (match) throw new Error(`Record ${id} is ambiguous across projects.`);
       match = { row, record };
     }
-    if (!match)
-      throw new Error(`Could not identify ${id} in the accessible projects.`);
+    if (!match) throw new Error(`Could not identify ${id} in the accessible projects.`);
     return match;
   }
 
@@ -662,10 +591,7 @@ export function createRustPlanning(
   }
 
   /** The item as the detail view reads it, with its history. */
-  async function itemDetail(
-    row: ProjectRow,
-    record: RustItem,
-  ): Promise<api.ItemDetail> {
+  async function itemDetail(row: ProjectRow, record: RustItem): Promise<api.ItemDetail> {
     const records = await planningRead(
       row,
       `history/item/${encodeURIComponent(record.id)}`,
@@ -687,22 +613,16 @@ export function createRustPlanning(
       title: record.title,
       body: record.body,
       lanes: record.lanes,
-      repositories: repositories(row.project, record.repositories).map(
-        (repo) => ({
-          origin: repo.origin,
-          bound: bound.has(repo.origin.toLowerCase()),
-        }),
-      ),
+      repositories: repositories(row.project, record.repositories).map((repo) => ({
+        origin: repo.origin,
+        bound: bound.has(repo.origin.toLowerCase()),
+      })),
       author: record.author,
       authorLabel: record.authorLabel,
       state: record.state,
       reason: record.reason ?? null,
-      disposition:
-        record.state === "dropped"
-          ? (record.disposition ?? "deprecated")
-          : null,
-      briefComplexity:
-        record.kind === "lead" ? (record.complexity ?? null) : null,
+      disposition: record.state === "dropped" ? (record.disposition ?? "deprecated") : null,
+      briefComplexity: record.kind === "lead" ? (record.complexity ?? null) : null,
       revisitAt: record.state === "parked" ? (record.revisitAt ?? null) : null,
       taskId: record.state === "promoted" ? (record.taskId ?? null) : null,
       version: record.version,
@@ -716,22 +636,11 @@ export function createRustPlanning(
           atMs: entry.atMs,
           action: entry.action,
           // Why an assessment send is waiting shows as that entry's note.
-          note:
-            (entry.action === "assess_blocked"
-              ? snapshot?.cause
-              : snapshot?.note) ?? null,
-          disposition:
-            entry.action === "drop"
-              ? (snapshot?.disposition ?? "deprecated")
-              : null,
-          recipient:
-            entry.action === "assess" ? (snapshot?.recipient ?? null) : null,
-          recipientLabel:
-            entry.action === "assess" ? (entry.recipientLabel ?? null) : null,
-          send:
-            entry.action === "assess"
-              ? entry.sequence
-              : (snapshot?.send ?? null),
+          note: (entry.action === "assess_blocked" ? snapshot?.cause : snapshot?.note) ?? null,
+          disposition: entry.action === "drop" ? (snapshot?.disposition ?? "deprecated") : null,
+          recipient: entry.action === "assess" ? (snapshot?.recipient ?? null) : null,
+          recipientLabel: entry.action === "assess" ? (entry.recipientLabel ?? null) : null,
+          send: entry.action === "assess" ? entry.sequence : (snapshot?.send ?? null),
         };
       }),
     };
@@ -746,11 +655,7 @@ export function createRustPlanning(
           if (raw === undefined) return [];
           let milestones: api.Milestone[];
           try {
-            const result = await planningRead(
-              row,
-              "milestones",
-              z.array(api.milestoneSchema),
-            );
+            const result = await planningRead(row, "milestones", z.array(api.milestoneSchema));
             if (result === undefined) return [];
             milestones = result;
           } catch (error) {
@@ -762,32 +667,17 @@ export function createRustPlanning(
             const plan = rawPlan.parse(raw);
             // The saved order is one versioned record. Editing a partial order
             // could erase a step, so withhold that project's plan if a step fails.
-            const entries = collectRows(
-              plan.lanes,
-              `${row.id} plan step`,
-              issues,
-              (value) => {
-                const step = planView.shape.lanes.element.parse(value);
-                return api.planEntrySchema.parse(boardStep(step));
-              },
-            );
+            const entries = collectRows(plan.lanes, `${row.id} plan step`, issues, (value) => {
+              const step = planView.shape.lanes.element.parse(value);
+              return api.planEntrySchema.parse(boardStep(step));
+            });
             if (entries.length !== plan.lanes.length) return [];
-            const laneViews = collectRows(
-              plan.documents,
-              `${row.id} lane`,
-              issues,
-              (value) => {
-                const record = lane.parse(value);
-                return api.laneViewSchema.parse(
-                  boardLane(
-                    record,
-                    row.project,
-                    row.board.key,
-                    plan.runways?.[record.key],
-                  ),
-                );
-              },
-            );
+            const laneViews = collectRows(plan.documents, `${row.id} lane`, issues, (value) => {
+              const record = lane.parse(value);
+              return api.laneViewSchema.parse(
+                boardLane(record, row.project, row.board.key, plan.runways?.[record.key]),
+              );
+            });
             const projected = boardPlan(row.board.key, {
               ...plan,
               lanes: entries.map((entry) => ({
@@ -818,11 +708,10 @@ export function createRustPlanning(
           settle: (project, values, failure) =>
             emitPlanning({ kind: "settle", project, plan: values[0], failure }),
         },
-      )),
+      ),
+    ),
     "plan.get": route(api.planGet.input, async (input: { project?: string; version?: number }) => {
-      const row = (await projects()).find(
-        (entry) => entry.board.key === input.project,
-      );
+      const row = (await projects()).find((entry) => entry.board.key === input.project);
       if (!row) throw new Error(`Project ${input.project} has no plan.`);
       if (input.version !== undefined) {
         const saved = await savedRevision(row, "plan", row.id, input.version);
@@ -839,193 +728,168 @@ export function createRustPlanning(
         };
       }
       const current = await readProject(row, rust.plan);
-      if (!current)
-        throw new Error(`Project ${input.project} has no accessible plan.`);
+      if (!current) throw new Error(`Project ${input.project} has no accessible plan.`);
       return boardPlan(row.board.key, current);
     }),
-    "plan.set": route(api.planSet.input, async (input: {
-      project?: string;
-      version: number;
-      entries: Array<{
-        lane: string;
-        note: string;
-        horizon: "now" | "next" | "later";
-        doneWhen?: string;
-      }>;
-    }) => {
-      const caller = await session();
-      const row = (await projects()).find(
-        (entry) => entry.board.key === input.project,
-      );
-      if (!row) throw new Error(`Project ${input.project} has no plan.`);
-      const saved = await rust.setPlan(row.id, {
-        version: input.version,
-        lanes: input.entries.map((entry) => ({
-          key: entry.lane,
-          horizon: entry.horizon,
-          doneWhen: entry.doneWhen ?? "",
-          statusNote: entry.note,
-        })),
-      });
-      const result = boardPlan(row.board.key, saved);
-      // Scope verification and publication must not delay or reject the PUT acknowledgment.
-      void (async () => {
-        // Check the pairing again after the registry read, which can itself be held.
-        if (
-          caller !== (await session()) ||
-          !(await projects()).some((entry) => entry.id === row.id) ||
-          caller !== (await session())
-        )
-          return;
-        // A committed write is the newest known plan, even if the next read fails.
-        planWrites.set(row.id, Symbol());
-        const kept = plansReadable(caller);
-        const previous = kept.get(row.id)?.[0];
-        // PUT returns the canonical saved order, not the live projection. Keep
-        // known finished lanes out of active columns until a fresh read settles.
-        const finished = new Map(
-          (previous?.done ?? []).map((entry) => [entry.lane, entry]),
-        );
-        const savedByLane = new Map(
-          result.entries.map((entry) => [entry.lane, entry]),
-        );
-        const snapshot =
-          previous && previous.version > result.version
-            ? previous
-            : {
-                ...previous,
-                ...result,
-                savedEntries: result.entries,
-                entries: result.entries.filter(
-                  (entry) => !finished.has(entry.lane),
-                ),
-                done: [...finished.values()].map((entry) => ({
-                  ...entry,
-                  ...savedByLane.get(entry.lane),
-                })),
-              };
-        kept.set(row.id, [snapshot]);
-        emitPlanning({
-          kind: "settle",
-          project: row.board.key,
-          plan: snapshot,
-          failure: undefined,
+    "plan.set": route(
+      api.planSet.input,
+      async (input: {
+        project?: string;
+        version: number;
+        entries: Array<{
+          lane: string;
+          note: string;
+          horizon: "now" | "next" | "later";
+          doneWhen?: string;
+        }>;
+      }) => {
+        const caller = await session();
+        const row = (await projects()).find((entry) => entry.board.key === input.project);
+        if (!row) throw new Error(`Project ${input.project} has no plan.`);
+        const saved = await rust.setPlan(row.id, {
+          version: input.version,
+          lanes: input.entries.map((entry) => ({
+            key: entry.lane,
+            horizon: entry.horizon,
+            doneWhen: entry.doneWhen ?? "",
+            statusNote: entry.note,
+          })),
         });
-      })().catch(() => {
-        // A later refresh can recover publication; the write has already committed.
-      });
-      return result;
-    }),
-    "lane.document.get": route(api.laneDocumentGet.input, async (input: {
-      key: string;
-      project: string;
-      version?: number;
-    }) => {
-      if (input.version !== undefined) {
-        const row = (await projects()).find(
-          (entry) => entry.board.key === input.project,
-        );
-        if (!row)
-          throw new Error(`Project ${input.project} has no accessible plan.`);
-        const saved = await savedRevision(
-          row,
-          "lane",
-          input.key,
-          input.version,
-        );
-        const document =
-          saved.action === "legacy_version"
-            ? laneDocumentVersionSchema.parse(saved.snapshot)
-            : await laneRevision(lane.parse(saved.snapshot), {
-                author: saved.actor,
-                createdAt: iso(saved.atMs),
-              });
-        if (document.key !== input.key)
-          throw new Error("The saved lane key differs.");
-        return document;
-      }
-      const { row, lane: current } = await projectLane(
-        input.project,
-        input.key,
-      );
-      return current.version ? currentLaneRevision(row, current) : null;
-    }),
-    "lane.document.edit": route(api.laneDocumentEdit.input, async (input: {
-      key: string;
-      project: string;
-      version: number;
-      text: string;
-    }) => {
-      const { row, lane } = await projectLane(input.project, input.key);
-      const saved = await rust.putLane(row.id, lane.key, {
-        version: input.version,
-        title: lane.title,
-        aim: lane.aim,
-        document: input.text,
-      });
-      return currentLaneRevision(row, saved);
-    }),
-    "rust.lane-runway.read": route(rustContracts.rustLaneRunwayRead.input, async (input: {
-      project: string;
-      key: string;
-    }) => {
-      const row = (await projects()).find(
-        ({ board }) => board.key === input.project,
-      );
-      if (!row)
-        throw new Error(`Project ${input.project} has no accessible plan.`);
-      return rust.readRunway(row.id, input.key);
-    }),
-    "rust.lane-runway.resume": route(rustContracts.rustLaneRunwayResume.input, async (input: {
-      project: string;
-      key: string;
-      gateId: string;
-    }) => {
-      const row = (await projects()).find(
-        ({ board }) => board.key === input.project,
-      );
-      if (!row)
-        throw new Error(`Project ${input.project} has no accessible plan.`);
-      await rust.resumeRunway(row.id, input.key, input.gateId);
-      return { ok: true as const };
-    }),
-    "lane.status": route(api.laneStatus.input, async (input: {
-      key: string;
-      project: string;
-      status: "active" | "paused" | "done" | "abandoned";
-      note?: string;
-    }) => {
-      const { row } = await projectLane(input.project, input.key);
-      if (input.status === "paused")
-        throw new Error("This engine supports Open, Done and Abandon.");
-      const status =
-        input.status === "done"
-          ? { status: "done" as const, note: input.note ?? "" }
-          : input.status === "abandoned"
-            ? { status: "dropped" as const, note: input.note ?? "" }
-            : { status: "open" as const };
-      const saved = await rust.laneStatus(row.id, input.key, status);
-      const view = boardLane(saved, row.project, row.board.key);
-      if (!view) throw new Error(`Lane ${input.key} needs a title and aim.`);
-      const {
-        project,
-        liveByPhase,
-        liveByRepository,
-        terminalCount,
-        lastActivityAt,
-        recentOutcomes,
-        ...lane
-      } = view;
-      void [
-        project,
-        liveByPhase,
-        liveByRepository,
-        terminalCount,
-        lastActivityAt,
-        recentOutcomes,
-      ];
-      return lane;
-    }),
+        const result = boardPlan(row.board.key, saved);
+        // Scope verification and publication must not delay or reject the PUT acknowledgment.
+        void (async () => {
+          // Check the pairing again after the registry read, which can itself be held.
+          if (
+            caller !== (await session()) ||
+            !(await projects()).some((entry) => entry.id === row.id) ||
+            caller !== (await session())
+          )
+            return;
+          // A committed write is the newest known plan, even if the next read fails.
+          planWrites.set(row.id, Symbol());
+          const kept = plansReadable(caller);
+          const previous = kept.get(row.id)?.[0];
+          // PUT returns the canonical saved order, not the live projection. Keep
+          // known finished lanes out of active columns until a fresh read settles.
+          const finished = new Map((previous?.done ?? []).map((entry) => [entry.lane, entry]));
+          const savedByLane = new Map(result.entries.map((entry) => [entry.lane, entry]));
+          const snapshot =
+            previous && previous.version > result.version
+              ? previous
+              : {
+                  ...previous,
+                  ...result,
+                  savedEntries: result.entries,
+                  entries: result.entries.filter((entry) => !finished.has(entry.lane)),
+                  done: [...finished.values()].map((entry) => ({
+                    ...entry,
+                    ...savedByLane.get(entry.lane),
+                  })),
+                };
+          kept.set(row.id, [snapshot]);
+          emitPlanning({
+            kind: "settle",
+            project: row.board.key,
+            plan: snapshot,
+            failure: undefined,
+          });
+        })().catch(() => {
+          // A later refresh can recover publication; the write has already committed.
+        });
+        return result;
+      },
+    ),
+    "lane.document.get": route(
+      api.laneDocumentGet.input,
+      async (input: { key: string; project: string; version?: number }) => {
+        if (input.version !== undefined) {
+          const row = (await projects()).find((entry) => entry.board.key === input.project);
+          if (!row) throw new Error(`Project ${input.project} has no accessible plan.`);
+          const saved = await savedRevision(row, "lane", input.key, input.version);
+          const document =
+            saved.action === "legacy_version"
+              ? laneDocumentVersionSchema.parse(saved.snapshot)
+              : await laneRevision(lane.parse(saved.snapshot), {
+                  author: saved.actor,
+                  createdAt: iso(saved.atMs),
+                });
+          if (document.key !== input.key) throw new Error("The saved lane key differs.");
+          return document;
+        }
+        const { row, lane: current } = await projectLane(input.project, input.key);
+        return current.version ? currentLaneRevision(row, current) : null;
+      },
+    ),
+    "lane.document.edit": route(
+      api.laneDocumentEdit.input,
+      async (input: { key: string; project: string; version: number; text: string }) => {
+        const { row, lane } = await projectLane(input.project, input.key);
+        const saved = await rust.putLane(row.id, lane.key, {
+          version: input.version,
+          title: lane.title,
+          aim: lane.aim,
+          document: input.text,
+        });
+        return currentLaneRevision(row, saved);
+      },
+    ),
+    "rust.lane-runway.read": route(
+      rustContracts.rustLaneRunwayRead.input,
+      async (input: { project: string; key: string }) => {
+        const row = (await projects()).find(({ board }) => board.key === input.project);
+        if (!row) throw new Error(`Project ${input.project} has no accessible plan.`);
+        return rust.readRunway(row.id, input.key);
+      },
+    ),
+    "rust.lane-runway.resume": route(
+      rustContracts.rustLaneRunwayResume.input,
+      async (input: { project: string; key: string; gateId: string }) => {
+        const row = (await projects()).find(({ board }) => board.key === input.project);
+        if (!row) throw new Error(`Project ${input.project} has no accessible plan.`);
+        await rust.resumeRunway(row.id, input.key, input.gateId);
+        return { ok: true as const };
+      },
+    ),
+    "lane.status": route(
+      api.laneStatus.input,
+      async (input: {
+        key: string;
+        project: string;
+        status: "active" | "paused" | "done" | "abandoned";
+        note?: string;
+      }) => {
+        const { row } = await projectLane(input.project, input.key);
+        if (input.status === "paused")
+          throw new Error("This engine supports Open, Done and Abandon.");
+        const status =
+          input.status === "done"
+            ? { status: "done" as const, note: input.note ?? "" }
+            : input.status === "abandoned"
+              ? { status: "dropped" as const, note: input.note ?? "" }
+              : { status: "open" as const };
+        const saved = await rust.laneStatus(row.id, input.key, status);
+        const view = boardLane(saved, row.project, row.board.key);
+        if (!view) throw new Error(`Lane ${input.key} needs a title and aim.`);
+        const {
+          project,
+          liveByPhase,
+          liveByRepository,
+          terminalCount,
+          lastActivityAt,
+          recentOutcomes,
+          ...lane
+        } = view;
+        void [
+          project,
+          liveByPhase,
+          liveByRepository,
+          terminalCount,
+          lastActivityAt,
+          recentOutcomes,
+        ];
+        return lane;
+      },
+    ),
     "lead.board": route(api.leadBoard.input, async () => {
       const items = await collectProjects("Items", async (row, issues) => {
         const raw = await planningRead(row, "items", rawList);
@@ -1068,47 +932,43 @@ export function createRustPlanning(
             boardDecision(decision.parse(value), row.board.key, row.project),
           ),
         ).filter((view) => !input.status || view.status === input.status);
-      })),
-    "decision.get": route(api.decisionGet.input, async (input: { id: string; project?: string }) => {
-      const { row, record } = await recordOwner(
-        "decisions",
-        decision,
-        input.id,
-        input.project,
-      );
-      return boardDecision(record, row.board.key, row.project);
-    }),
-    "decision.answer": route(api.decisionAnswer.input, async (input: {
-      id: string;
-      project?: string;
-      optionId?: string;
-      answer?: string;
-      basedOnOptionId?: string;
-      note?: string;
-    }) => {
-      const { row, record } = await recordOwner(
-        "decisions",
-        decision,
-        input.id,
-        input.project,
-      );
-      const { optionId } = input;
-      const saved = await rust.answerDecision(row.id, record.id, {
-        ...(optionId
-          ? { optionId }
-          : { answer: input.answer, basedOnOptionId: input.basedOnOptionId }),
-        note: input.note || null,
-      });
-      return boardDecision(saved, row.board.key, row.project);
-    }),
+      }),
+    ),
+    "decision.get": route(
+      api.decisionGet.input,
+      async (input: { id: string; project?: string }) => {
+        const { row, record } = await recordOwner("decisions", decision, input.id, input.project);
+        return boardDecision(record, row.board.key, row.project);
+      },
+    ),
+    "decision.answer": route(
+      api.decisionAnswer.input,
+      async (input: {
+        id: string;
+        project?: string;
+        optionId?: string;
+        answer?: string;
+        basedOnOptionId?: string;
+        note?: string;
+      }) => {
+        const { row, record } = await recordOwner("decisions", decision, input.id, input.project);
+        const { optionId } = input;
+        const saved = await rust.answerDecision(row.id, record.id, {
+          ...(optionId
+            ? { optionId }
+            : { answer: input.answer, basedOnOptionId: input.basedOnOptionId }),
+          note: input.note || null,
+        });
+        return boardDecision(saved, row.board.key, row.project);
+      },
+    ),
     "item.closed": route(api.itemClosed.input, async (input: { kind: "lead" | "papercut" }) => {
       const closed = await collectProjects("Items", async (row, issues) => {
         const raw = await planningRead(row, "items", rawList);
         return collectRows(raw ?? [], `${row.id} item`, issues, (value) =>
           item.parse(value),
         ).flatMap((record): api.ClosedItem[] =>
-          record.kind === input.kind &&
-          (record.state === "promoted" || record.state === "dropped")
+          record.kind === input.kind && (record.state === "promoted" || record.state === "dropped")
             ? [
                 {
                   id: record.id,
@@ -1118,9 +978,7 @@ export function createRustPlanning(
                   title: record.title,
                   state: record.state,
                   disposition:
-                    record.state === "dropped"
-                      ? (record.disposition ?? "deprecated")
-                      : null,
+                    record.state === "dropped" ? (record.disposition ?? "deprecated") : null,
                   atMs: record.updatedAtMs ?? record.createdAtMs ?? null,
                 },
               ]
@@ -1130,12 +988,7 @@ export function createRustPlanning(
       return closed.sort((a, b) => (b.atMs ?? 0) - (a.atMs ?? 0));
     }),
     "item.get": route(api.itemGet.input, async (input: { project?: string; id: string }) => {
-      const { row, record } = await recordOwner(
-        "items",
-        item,
-        input.id,
-        input.project,
-      );
+      const { row, record } = await recordOwner("items", item, input.id, input.project);
       return itemDetail(row, record);
     }),
     "item.edit": route(api.itemEdit.input, async (input: output<typeof api.itemEdit.input>) => {
@@ -1158,25 +1011,25 @@ export function createRustPlanning(
     }),
     "item.drop": route(api.itemDrop.input, async (input: output<typeof api.itemDrop.input>) => {
       const { row, record } = await itemOwner(input);
-      await rust.dropItem(
-        row.id,
-        record.id,
-        input.note || null,
-        input.disposition,
-        input.version,
-      );
+      await rust.dropItem(row.id, record.id, input.note || null, input.disposition, input.version);
       return true;
     }),
-    "item.reopen": route(api.itemReopen.input, async (input: output<typeof api.itemReopen.input>) => {
-      const { row, record } = await itemOwner(input);
-      await rust.reopenItem(row.id, record.id, { version: input.version });
-      return itemAck(row, record.id);
-    }),
-    "item.assess": route(api.itemAssess.input, async (input: output<typeof api.itemAssess.input>) => {
-      const { row, record } = await itemOwner(input);
-      await rust.assessItem(row.id, record.id, { version: input.version });
-      return itemAck(row, record.id);
-    }),
+    "item.reopen": route(
+      api.itemReopen.input,
+      async (input: output<typeof api.itemReopen.input>) => {
+        const { row, record } = await itemOwner(input);
+        await rust.reopenItem(row.id, record.id, { version: input.version });
+        return itemAck(row, record.id);
+      },
+    ),
+    "item.assess": route(
+      api.itemAssess.input,
+      async (input: output<typeof api.itemAssess.input>) => {
+        const { row, record } = await itemOwner(input);
+        await rust.assessItem(row.id, record.id, { version: input.version });
+        return itemAck(row, record.id);
+      },
+    ),
   };
 
   return { handlers };

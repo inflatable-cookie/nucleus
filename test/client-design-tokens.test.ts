@@ -29,9 +29,7 @@ const LITERAL = new RegExp(
 );
 
 /** Literal token bypasses in one screen source, with the line each sits on. */
-export function findTokenLiterals(
-  source: string,
-): Array<{ line: number; text: string }> {
+export function findTokenLiterals(source: string): Array<{ line: number; text: string }> {
   const stripped = source.replaceAll(COMMENT, (match) => " ".repeat(match.length));
   const hits: Array<{ line: number; text: string }> = [];
   for (const match of stripped.matchAll(LITERAL)) {
@@ -100,9 +98,7 @@ test("the scan flags a new literal and passes a token read", () => {
     "a token read passes",
   );
   assert.deepEqual(
-    findTokenLiterals(
-      `<View style={{ borderRadius: radius.card, borderTopLeftRadius: 0 }} />`,
-    ),
+    findTokenLiterals(`<View style={{ borderRadius: radius.card, borderTopLeftRadius: 0 }} />`),
     [],
     "a token radius and a square corner pass",
   );
@@ -118,11 +114,7 @@ test("the scan flags a new literal and passes a token read", () => {
     [],
     "issue references and id interpolation pass",
   );
-  assert.deepEqual(
-    findTokenLiterals(`/* a #fff swatch in a comment */`),
-    [],
-    "comments pass",
-  );
+  assert.deepEqual(findTokenLiterals(`/* a #fff swatch in a comment */`), [], "comments pass");
   assert.equal(
     findTokenLiterals(`x{{ color: '#a371f7' }}`).length,
     1,

@@ -31,14 +31,7 @@ export const milestoneSchema = z
     title: z.string(),
     scope: z.string(),
     targetKind: z.enum(["milestone_qa", "release"]),
-    status: z.enum([
-      "open",
-      "qa",
-      "qa_failed",
-      "check_in",
-      "settled",
-      "cancelled",
-    ]),
+    status: z.enum(["open", "qa", "qa_failed", "check_in", "settled", "cancelled"]),
     waitingState: z
       .enum([
         "open_members",

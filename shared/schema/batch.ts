@@ -56,7 +56,5 @@ export const batchShardViewSchema = z.object({
 
 export type BatchItemCounts = z.infer<typeof batchItemCountsSchema>;
 export type BatchSummary = z.infer<typeof batchSummarySchema>;
-export type BatchQuestionProjection = z.infer<
-  typeof batchQuestionProjectionSchema
->;
+export type BatchQuestionProjection = z.infer<typeof batchQuestionProjectionSchema>;
 export type BatchShardView = z.infer<typeof batchShardViewSchema>;

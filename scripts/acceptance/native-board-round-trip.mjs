@@ -13,7 +13,12 @@ import { writeFile } from "node:fs/promises";
 import { pathToFileURL } from "node:url";
 
 const env = process.env;
-for (const name of ["NUCLEUS_BOARD_URL", "NUCLEUS_BOARD_OUTPUT", "NUCLEUS_BOARD_PROJECT", "NUCLEUS_PLAYWRIGHT_CORE"]) {
+for (const name of [
+  "NUCLEUS_BOARD_URL",
+  "NUCLEUS_BOARD_OUTPUT",
+  "NUCLEUS_BOARD_PROJECT",
+  "NUCLEUS_PLAYWRIGHT_CORE",
+]) {
   if (!env[name]) throw new Error(`${name} is required`);
 }
 const project = env.NUCLEUS_BOARD_PROJECT;
@@ -33,7 +38,8 @@ page.on("request", (request) => {
 });
 const savedStatus = [];
 page.on("response", (response) => {
-  if (response.request().method() === "PUT" && response.url().includes(planUrl)) savedStatus.push(response.status());
+  if (response.request().method() === "PUT" && response.url().includes(planUrl))
+    savedStatus.push(response.status());
 });
 
 const label = (name) => page.getByLabel(name, { exact: true });
@@ -46,7 +52,10 @@ const moveDown = async (lane, times) => {
 
 try {
   await page.goto(env.NUCLEUS_BOARD_URL);
-  await page.getByLabel(/^Planning, /).first().click();
+  await page
+    .getByLabel(/^Planning, /)
+    .first()
+    .click();
   await label(`Project row ${project}`).click();
   await label(`Edit ${project} plan`).click();
   // Lane 198 moves down six places, across the old cutoff at 200.
@@ -54,17 +63,22 @@ try {
   // Lane 000 moves to Next. With no Later steps in the plan it lands at the end.
   await label(`Move Lane 000 in ${project}`).click();
   await label(`Move Lane 000 to Next in ${project}`).click();
-  const saving = page.waitForResponse((response) => response.request().method() === "PUT" && response.url().includes(planUrl));
+  const saving = page.waitForResponse(
+    (response) => response.request().method() === "PUT" && response.url().includes(planUrl),
+  );
   await label(`Save ${project} plan`).click();
   await saving;
   const boardReadBack = await page.evaluate(async (path) => {
     const response = await fetch(`/api/engine${path}`, { headers: { "x-nucleus-board": "1" } });
     return { status: response.status, ...(await response.json()) };
   }, planUrl);
-  await writeFile(env.NUCLEUS_BOARD_OUTPUT, JSON.stringify({
-    savedRequest: { status: savedStatus.at(-1), ...saves.at(-1) },
-    boardReadBack,
-  }));
+  await writeFile(
+    env.NUCLEUS_BOARD_OUTPUT,
+    JSON.stringify({
+      savedRequest: { status: savedStatus.at(-1), ...saves.at(-1) },
+      boardReadBack,
+    }),
+  );
 } catch (error) {
   await page.screenshot({ path: env.NUCLEUS_BOARD_OUTPUT + ".error.png" });
   throw error;

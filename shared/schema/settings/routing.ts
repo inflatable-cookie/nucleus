@@ -49,7 +49,11 @@ const selectionFromLegacy = (raw: unknown): unknown => {
       const { cost: _cost, effectiveWeight: _effective, ...rest } = row;
       const weight = legacyWeightStop(rest.weight);
       const stop = profileWeightSchema.safeParse(weight);
-      return { ...rest, weight, ...(!("share" in rest) && stop.success ? { share: weightShare(stop.data) } : {}) };
+      return {
+        ...rest,
+        weight,
+        ...(!("share" in rest) && stop.success ? { share: weightShare(stop.data) } : {}),
+      };
     }),
   };
 };
@@ -128,7 +132,10 @@ const selectionExplanationShape = z
       .nullable(),
   })
   .strict();
-export const selectionExplanationSchema = z.preprocess(selectionFromLegacy, selectionExplanationShape);
+export const selectionExplanationSchema = z.preprocess(
+  selectionFromLegacy,
+  selectionExplanationShape,
+);
 export type SelectionExplanation = z.infer<typeof selectionExplanationSchema>;
 
 export const routingPolicySchema = z
@@ -146,10 +153,7 @@ export const routingPolicySchema = z
       .object({ hostId: z.string(), effects: z.array(hostEffectSchema) })
       .strict()
       .optional(),
-    hostSelection: z
-      .object({ hostId: z.string(), reason: z.string() })
-      .strict()
-      .optional(),
+    hostSelection: z.object({ hostId: z.string(), reason: z.string() }).strict().optional(),
     hosts: z
       .array(
         z

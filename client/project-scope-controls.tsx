@@ -71,9 +71,7 @@ export const localStore = (): ScopeStorage | undefined => {
 export function useProjectScope(
   storage: () => ScopeStorage | undefined = localStore,
 ): [ProjectScope, (scope: ProjectScope) => void] {
-  const [scope, setScope] = useState<ProjectScope>(() =>
-    readProjectScope(storage()),
-  );
+  const [scope, setScope] = useState<ProjectScope>(() => readProjectScope(storage()));
   useEffect(() => writeProjectScope(storage(), scope), [scope]);
   return [scope, setScope];
 }
@@ -115,8 +113,7 @@ export function usePlanningLane(
       onLeave();
     }
   }, [lane, project, scopeKey, present]);
-  const setLane = (key: string, project?: string) =>
-    setSelection({ lane: key, project });
+  const setLane = (key: string, project?: string) => setSelection({ lane: key, project });
   return { lane, project, setLane, step, setStep };
 }
 
@@ -136,8 +133,13 @@ function withinBoxes(boxes: React.RefObject<ViewInstance | null>[], target: unkn
   return boxes.some((box) => {
     try {
       const node: unknown = box.current;
-      return Boolean(node && typeof node === "object" && "contains" in node &&
-        typeof node.contains === "function" && node.contains(target));
+      return Boolean(
+        node &&
+        typeof node === "object" &&
+        "contains" in node &&
+        typeof node.contains === "function" &&
+        node.contains(target),
+      );
     } catch {
       return false;
     }
@@ -158,9 +160,9 @@ export type ProjectSelectorActions = {
 function finePointer(): boolean {
   try {
     return Boolean(
-      (
-        globalThis as { matchMedia?: (query: string) => { matches: boolean } }
-      ).matchMedia?.("(hover: hover) and (pointer: fine)")?.matches,
+      (globalThis as { matchMedia?: (query: string) => { matches: boolean } }).matchMedia?.(
+        "(hover: hover) and (pointer: fine)",
+      )?.matches,
     );
   } catch {
     return false;
@@ -192,15 +194,7 @@ function Checkbox({ c, checked }: { c: Colors; checked: boolean }) {
 }
 
 /** A row's active and total counts, at the same place in the name row and rename editor. */
-function Count({
-  c,
-  active,
-  total,
-}: {
-  c: Colors;
-  active: number;
-  total: number;
-}) {
+function Count({ c, active, total }: { c: Colors; active: number; total: number }) {
   return (
     <Text
       accessibilityElementsHidden
@@ -253,9 +247,7 @@ function RowIcon({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={label}
-      accessibilityState={
-        expanded === undefined ? { disabled } : { expanded, disabled }
-      }
+      accessibilityState={expanded === undefined ? { disabled } : { expanded, disabled }}
       disabled={disabled}
       hitSlop={touchSlop(size)}
       onHoverIn={() => {
@@ -286,11 +278,7 @@ function RowIcon({
       }}
     >
       <FocusRing c={c} visible={focus.visible} />
-      <Icon
-        name={icon}
-        size={16}
-        color={hover && !disabled ? c.foreground : color}
-      />
+      <Icon name={icon} size={16} color={hover && !disabled ? c.foreground : color} />
     </Pressable>
   );
 }
@@ -338,9 +326,10 @@ function PanelAction({
         minHeight: tall ? touchTarget : control.compact.height + space.xxs,
         paddingHorizontal: space.xxs,
         borderRadius: radius.control,
-        backgroundColor: (hover || focus.visible) && !disabled
-          ? toneSurface(c.foreground, c.surface1, wash.hover)
-          : "transparent",
+        backgroundColor:
+          (hover || focus.visible) && !disabled
+            ? toneSurface(c.foreground, c.surface1, wash.hover)
+            : "transparent",
         opacity: disabled ? 0.45 : 1,
         ...noOutline(),
       }}
@@ -501,9 +490,7 @@ export function ProjectSelector({
     documentHost.addEventListener("keyup", release);
   };
   const toggleMenu = (key: string) =>
-    menuRef.current?.key === key
-      ? setMenu(null)
-      : setMenu({ key, view: "actions" });
+    menuRef.current?.key === key ? setMenu(null) : setMenu({ key, view: "actions" });
   /** The row's control panel, attached under the row inside its frame, so the picker's outside-press check still sees it. */
   const renderPanel = (full: Project) => {
     const actions = projectActions;
@@ -525,7 +512,10 @@ export function ProjectSelector({
     ) : null;
     const tall = compact || !fine;
     return (
-      <View accessibilityLabel={`Actions for ${name}`} style={{ padding: space.xxs, gap: space.xxs / 2 }}>
+      <View
+        accessibilityLabel={`Actions for ${name}`}
+        style={{ padding: space.xxs, gap: space.xxs / 2 }}
+      >
         {actions.rename && (
           <PanelAction
             c={c}
@@ -560,7 +550,9 @@ export function ProjectSelector({
             text="Archive"
             label={`Archive ${name}`}
             disabled={pending}
-            onPress={() => { if (actions.archive) run(actions.archive(full)); }}
+            onPress={() => {
+              if (actions.archive) run(actions.archive(full));
+            }}
           />
         )}
         {actions.remove && (
@@ -583,12 +575,7 @@ export function ProjectSelector({
     );
   };
   /** Rename edits the name in its own slot: the input takes the label's place, so one name shows throughout. */
-  const renderEditor = (
-    full: Project,
-    tasks: number,
-    total: number,
-    checked: boolean,
-  ) => {
+  const renderEditor = (full: Project, tasks: number, total: number, checked: boolean) => {
     const name = full.name;
     const problem = projectNameProblem(draft);
     const trimmed = draft.trim();
@@ -739,44 +726,34 @@ export function ProjectSelector({
       >
         {rows.map((project, index) => (
           <React.Fragment key={project.key}>
-            {project.dormant &&
-              (index === 0 || !rows[index - 1].dormant) && (
-                <Text
-                  accessibilityRole="header"
-                  accessibilityLabel="Dormant projects"
-                  style={{ color: c.foreground, fontWeight: "600" }}
-                >
-                  Dormant projects
-                </Text>
-              )}
+            {project.dormant && (index === 0 || !rows[index - 1]?.dormant) && (
+              <Text
+                accessibilityRole="header"
+                accessibilityLabel="Dormant projects"
+                style={{ color: c.foreground, fontWeight: "600" }}
+              >
+                Dormant projects
+              </Text>
+            )}
             {(() => {
               const full = byKey.get(project.key);
               const withActions = Boolean(projectActions && full);
               const mine = withActions && menuState?.key === project.key;
               const editing = mine && menuState?.view === "rename";
               const panelOpen = mine && !editing;
-              const editor = editing && full
-                ? renderEditor(
-                    full,
-                    project.tasks,
-                    project.total,
-                    project.checked,
-                  )
-                : null;
+              const editor =
+                editing && full
+                  ? renderEditor(full, project.tasks, project.total, project.checked)
+                  : null;
               // Hidden until hover, focus or an open panel on a hover pointer; it keeps its place either way.
               const interacting = hovered === project.key || focused === project.key || mine;
               const revealed = compact || !fine || interacting;
               const reveal = {
                 onHoverIn: () => setHovered(project.key),
                 onHoverOut: () =>
-                  setHovered((current) =>
-                    current === project.key ? null : current,
-                  ),
+                  setHovered((current) => (current === project.key ? null : current)),
                 onFocus: () => setFocused(project.key),
-                onBlur: () =>
-                  setFocused((current) =>
-                    current === project.key ? null : current,
-                  ),
+                onBlur: () => setFocused((current) => (current === project.key ? null : current)),
               };
               return (
                 // Row and panel share one frame.
@@ -842,11 +819,7 @@ export function ProjectSelector({
                         >
                           {project.name}
                         </Text>
-                        <Count
-                          c={c}
-                          active={project.tasks}
-                          total={project.total}
-                        />
+                        <Count c={c} active={project.tasks} total={project.total} />
                       </Pressable>
                     )}
                     {withActions && full && (
@@ -935,11 +908,7 @@ export function ProjectSelector({
             minWidth: 0,
           }}
         >
-          <Icon
-            name="Folder"
-            size={14}
-            color={filtering ? c.accent : c.foregroundMuted}
-          />
+          <Icon name="Folder" size={14} color={filtering ? c.accent : c.foregroundMuted} />
           {!compact && (
             <Text numberOfLines={1} style={{ ...controlText(c), flexShrink: 1 }}>
               {label}
@@ -947,11 +916,7 @@ export function ProjectSelector({
           )}
         </View>
         {!compact && (
-          <Icon
-            name={open ? "ChevronUp" : "ChevronDown"}
-            size={14}
-            color={c.foregroundMuted}
-          />
+          <Icon name={open ? "ChevronUp" : "ChevronDown"} size={14} color={c.foregroundMuted} />
         )}
         <FocusRing c={c} visible={triggerFocus.visible} />
       </Pressable>

@@ -1,8 +1,5 @@
 import { z } from "zod";
-import {
-  PROJECT_QA_STAGE_NAME_PATTERN,
-  projectQaStageSchema,
-} from "./qa-config";
+import { PROJECT_QA_STAGE_NAME_PATTERN, projectQaStageSchema } from "./qa-config";
 import {
   hostRunClassSchema,
   hostRunEscapedDescendantSchema,
@@ -79,9 +76,7 @@ export const projectQaLogWriteErrorSchema = z
   })
   .strict();
 
-export type ProjectQaLogWriteError = z.infer<
-  typeof projectQaLogWriteErrorSchema
->;
+export type ProjectQaLogWriteError = z.infer<typeof projectQaLogWriteErrorSchema>;
 
 /** A compact identity for a TAP failure, independent of its verbose diagnostic block. */
 export const PROJECT_QA_FAILURE_IDENTITIES_MAX = 128;
@@ -171,12 +166,7 @@ export const projectQaRunSchema = z
     /** The ordered stages of a staged QA setting; absent for single-argv settings and rows written before #121. */
     stages: z.array(projectQaStageSchema).optional(),
     digest: z.string().regex(/^[a-f0-9]{64}$/),
-    terminationGraceMs: z
-      .number()
-      .int()
-      .min(0)
-      .max(PROCESS_TERMINATION_GRACE_MAX_MS)
-      .optional(),
+    terminationGraceMs: z.number().int().min(0).max(PROCESS_TERMINATION_GRACE_MAX_MS).optional(),
     exitCode: z.number().int().nullable(),
     durationMs: z.number().int().nonnegative(),
     outputTail: z.string(),
@@ -235,9 +225,7 @@ export const projectQaRunSchema = z
     escapedDescendants: z.array(hostRunEscapedDescendantSchema).default([]),
     /** Identity-scoped exit proof retained with QA history after host-run pruning. */
     escapedDescendantsProvenDeadAt: z.string().datetime().optional(),
-    escapedDescendantsProvenDead: z
-      .array(hostRunEscapedDescendantSchema)
-      .optional(),
+    escapedDescendantsProvenDead: z.array(hostRunEscapedDescendantSchema).optional(),
     cancelReason: z.string().nullable().default(null),
     /**
      * How many operator teardown retries this run has attempted (task 134). It
@@ -301,9 +289,7 @@ export const qaAdmissionRefusalCodes = [
 
 export const qaAdmissionRefusalCodeSchema = z.enum(qaAdmissionRefusalCodes);
 
-export type QaAdmissionRefusalCode = z.infer<
-  typeof qaAdmissionRefusalCodeSchema
->;
+export type QaAdmissionRefusalCode = z.infer<typeof qaAdmissionRefusalCodeSchema>;
 
 /** Durable delivery identity, written before repository lookup/fetch. */
 export const projectQaRequestSchema = z

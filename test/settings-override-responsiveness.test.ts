@@ -32,10 +32,12 @@ async function waitFor(probe: () => boolean, what: string) {
 }
 
 function selectSettingsTab(ui: ReturnType<typeof mount>, label: string) {
-  const tab = (ui.get("Settings sections")).children.find(
-    (node): node is HostNode =>
-      typeof node !== "string" && node.props.accessibilityLabel === label,
-  );
+  const tab = ui
+    .get("Settings sections")
+    .children.find(
+      (node): node is HostNode =>
+        typeof node !== "string" && node.props.accessibilityLabel === label,
+    );
   assert.ok(tab, `expected tab ${label}`);
   tab.props.onPress();
 }
@@ -107,7 +109,7 @@ test("Settings override removal stays locked across tab switches, distinguishes 
           key: "demo",
           name: "Demo",
           version: 1,
-          
+
           repositories: [{ origin: "owner/demo", path: "/demo" }],
           primary: { origin: "owner/demo", path: "/demo" },
           drain: null,
@@ -192,10 +194,7 @@ test("Settings override removal stays locked across tab switches, distinguishes 
 
   try {
     const slotsLabel = "Task slots for Demo (0–64; 0 admits nothing)";
-    await waitFor(
-      () => Boolean(ui.query("Remove the Demo override")),
-      "initial override row",
-    );
+    await waitFor(() => Boolean(ui.query("Remove the Demo override")), "initial override row");
 
     let releaseWrite!: () => void;
     let releaseRefresh!: () => void;
@@ -210,9 +209,7 @@ test("Settings override removal stays locked across tab switches, distinguishes 
     ui.press("Remove Demo dispatch limit override");
 
     await waitFor(
-      () =>
-        ui.query(slotsLabel)?.props.editable === false &&
-        ui.text().includes("Removing…"),
+      () => ui.query(slotsLabel)?.props.editable === false && ui.text().includes("Removing…"),
       "row locked in saving phase",
     );
 
@@ -220,10 +217,7 @@ test("Settings override removal stays locked across tab switches, distinguishes 
     selectSettingsTab(ui, "Projects");
     await waitFor(() => ui.text().includes("Demo"), "Projects tab");
     selectSettingsTab(ui, "Dispatch limits");
-    await waitFor(
-      () => Boolean(ui.query(slotsLabel)),
-      "return to Dispatch limits",
-    );
+    await waitFor(() => Boolean(ui.query(slotsLabel)), "return to Dispatch limits");
     assert.equal(
       ui.get(slotsLabel).props.editable,
       false,
@@ -270,20 +264,14 @@ test("Settings override removal stays locked across tab switches, distinguishes 
       exact: true,
     });
     selectSettingsTab(ui, "Dispatch limits");
-    await waitFor(
-      () => Boolean(ui.query("Remove the Demo override")),
-      "re-seeded override row",
-    );
+    await waitFor(() => Boolean(ui.query("Remove the Demo override")), "re-seeded override row");
 
     const beforeRefreshFailWrites = writeCount;
     failNextRefresh = true;
     ui.press("Remove the Demo override");
     ui.press("Remove Demo dispatch limit override");
     await waitFor(
-      () =>
-        /Override removed, but refresh failed: .*board snapshot timed out/.test(
-          ui.text(),
-        ),
+      () => /Override removed, but refresh failed: .*board snapshot timed out/.test(ui.text()),
       "refresh failure alert after committed write",
     );
     assert.equal(
@@ -300,10 +288,7 @@ test("Settings override removal stays locked across tab switches, distinguishes 
       queryKey: ["nucleus", "state"],
       exact: true,
     });
-    await waitFor(
-      () => Boolean(ui.query("Remove the Demo override")),
-      "second re-seeded row",
-    );
+    await waitFor(() => Boolean(ui.query("Remove the Demo override")), "second re-seeded row");
     const beforeWriteFailCount = writeCount;
     failNextWrite = true;
     ui.press("Remove the Demo override");

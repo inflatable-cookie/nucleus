@@ -59,13 +59,11 @@ export function HostDefault({
   c: Colors;
   values: api.CapacityAuthorityValues | null;
   hosts: HostView[] | undefined;
-  save: (
-    host: api.CapacityAuthorityValues["operatorDefaultHostKind"],
-  ) => Promise<void>;
+  save: (host: api.CapacityAuthorityValues["operatorDefaultHostKind"]) => Promise<void>;
 }) {
-  const [host, setHost] = useState<
-    api.CapacityAuthorityValues["operatorDefaultHostKind"]
-  >(values ? values.operatorDefaultHostKind : null);
+  const [host, setHost] = useState<api.CapacityAuthorityValues["operatorDefaultHostKind"]>(
+    values ? values.operatorDefaultHostKind : null,
+  );
   const auto = useSectionAutoSave(save);
   const registeredKinds = new Set((hosts ?? []).map(({ kind }) => kind));
   const options = [
@@ -73,14 +71,10 @@ export function HostDefault({
     { value: "inherit", label: "Planner's host" },
   ];
   useEffect(() => {
-    if (values && !auto.saver.busy && !auto.failed)
-      setHost(values.operatorDefaultHostKind);
+    if (values && !auto.saver.busy && !auto.failed) setHost(values.operatorDefaultHostKind);
   }, [values?.operatorDefaultHostKind, auto.failed]);
   if (hosts === undefined || hosts.length < 2) return null;
-  const placeholder =
-    host !== null && !registeredKinds.has(host)
-      ? "Unavailable"
-      : undefined;
+  const placeholder = host !== null && !registeredKinds.has(host) ? "Unavailable" : undefined;
   return (
     <Section
       c={c}
@@ -124,27 +118,13 @@ function HelpLine({
   return (
     <View ref={anchor} style={{ ...row, flexWrap: "nowrap" }}>
       {children}
-      <HelpTip
-        c={c}
-        label={label}
-        text={text}
-        open={open}
-        onOpenChange={setOpen}
-      />
+      <HelpTip c={c} label={label} text={text} open={open} onOpenChange={setOpen} />
       {open && <HelpPopover c={c} anchor={anchor} label={label} text={text} />}
     </View>
   );
 }
 
-function Detail({
-  c,
-  label,
-  value,
-}: {
-  c: Colors;
-  label: string;
-  value: string;
-}) {
+function Detail({ c, label, value }: { c: Colors; label: string; value: string }) {
   return (
     <View style={{ flexDirection: "row", gap: space.sm, minWidth: 0 }}>
       <Text style={{ ...small(c), width: 96, flexShrink: 0 }}>{label}</Text>
@@ -205,15 +185,9 @@ function DependencyRow({
         ? `${dependency.label.slice(0, -1)}ies`
         : `${dependency.label}s`;
   const long = count > DEPENDENT_PREVIEW;
-  const shown =
-    long && !all
-      ? dependency.names.slice(0, DEPENDENT_PREVIEW)
-      : dependency.names;
+  const shown = long && !all ? dependency.names.slice(0, DEPENDENT_PREVIEW) : dependency.names;
   // Only effects follow the service's "kind for task" wording; repository paths may contain " for ".
-  const groups =
-    long && dependency.kind === "effect"
-      ? dependencyGroups(dependency.names)
-      : "";
+  const groups = long && dependency.kind === "effect" ? dependencyGroups(dependency.names) : "";
   return (
     <View style={{ gap: space.xxs }}>
       <Detail
@@ -246,9 +220,7 @@ function DependencyRow({
 
 const ago = (at: string, now: number) => {
   const seconds = Math.max(0, Math.round((now - Date.parse(at)) / 1000));
-  return seconds < 90
-    ? `${seconds} s ago`
-    : `${Math.round(seconds / 60)} min ago`;
+  return seconds < 90 ? `${seconds} s ago` : `${Math.round(seconds / 60)} min ago`;
 };
 
 /** One host: the summary line, and its details and Remove when open. */
@@ -270,11 +242,7 @@ export function HostRow({
   const r = roles(c);
   const { savedEndpoint } = host;
   const stateColor =
-    host.state === "online"
-      ? r.success
-      : host.state === "offline"
-        ? r.muted
-        : r.warning;
+    host.state === "online" ? r.success : host.state === "offline" ? r.muted : r.warning;
   const name = `${host.label} host`;
   const confirm = async () => {
     setBusy(true);
@@ -326,10 +294,7 @@ export function HostRow({
         >
           {host.label}
         </Text>
-        <Text
-          numberOfLines={1}
-          style={{ ...small(c), flexShrink: 1, minWidth: 0 }}
-        >
+        <Text numberOfLines={1} style={{ ...small(c), flexShrink: 1, minWidth: 0 }}>
           {host.id}
         </Text>
         {host.isDefault && (
@@ -371,11 +336,7 @@ export function HostRow({
         <View style={{ gap: space.xxs }}>
           <Detail c={c} label="Endpoint" value={host.endpoint} />
           {savedEndpoint !== host.endpoint && (
-            <Detail
-              c={c}
-              label="Next start"
-              value={savedEndpoint ?? "No saved override"}
-            />
+            <Detail c={c} label="Next start" value={savedEndpoint ?? "No saved override"} />
           )}
         </View>
       )}
@@ -394,29 +355,14 @@ export function HostRow({
       {open && (
         <View style={{ gap: space.xxs }}>
           <Detail c={c} label="ID" value={host.id} />
-          {savedEndpoint === undefined && (
-            <Detail c={c} label="Endpoint" value={host.endpoint} />
-          )}
+          {savedEndpoint === undefined && <Detail c={c} label="Endpoint" value={host.endpoint} />}
           {host.connectedAt ? (
-            <Detail
-              c={c}
-              label="Connected"
-              value={formatLocalDateTime(host.connectedAt)}
-            />
+            <Detail c={c} label="Connected" value={formatLocalDateTime(host.connectedAt)} />
           ) : host.lastSeenAt ? (
-            <Detail
-              c={c}
-              label="Last seen"
-              value={formatLocalDateTime(host.lastSeenAt)}
-            />
+            <Detail c={c} label="Last seen" value={formatLocalDateTime(host.lastSeenAt)} />
           ) : null}
           {host.versions.map((version) => (
-            <Detail
-              key={version.label}
-              c={c}
-              label={version.label}
-              value={version.value}
-            />
+            <Detail key={version.label} c={c} label={version.label} value={version.value} />
           ))}
           {host.heartbeat && (
             <Detail
@@ -429,23 +375,12 @@ export function HostRow({
               }
             />
           )}
-          <HelpLine
-            c={c}
-            label={`Depends on ${host.id}`}
-            text={DEPENDENTS_HELP}
-          >
-            <Text style={{ ...small(c), fontWeight: "600" }}>
-              Depends on it
-            </Text>
+          <HelpLine c={c} label={`Depends on ${host.id}`} text={DEPENDENTS_HELP}>
+            <Text style={{ ...small(c), fontWeight: "600" }}>Depends on it</Text>
           </HelpLine>
           {host.dependents.length ? (
             host.dependents.map((dependency) => (
-              <DependencyRow
-                key={dependency.kind}
-                c={c}
-                hostId={host.id}
-                dependency={dependency}
-              />
+              <DependencyRow key={dependency.kind} c={c} hostId={host.id} dependency={dependency} />
             ))
           ) : (
             <Text style={small(c)}>Nothing</Text>
@@ -565,19 +500,12 @@ export function HostsPanel({
   loadError: unknown;
   retry: () => void;
   defaultValues: api.CapacityAuthorityValues | null;
-  saveDefaultHost: (
-    host: api.CapacityAuthorityValues["operatorDefaultHostKind"],
-  ) => Promise<void>;
+  saveDefaultHost: (host: api.CapacityAuthorityValues["operatorDefaultHostKind"]) => Promise<void>;
   remove: (hostId: string) => Promise<void>;
 }) {
   return (
     <View>
-      <HostDefault
-        c={c}
-        values={defaultValues}
-        hosts={list?.hosts}
-        save={saveDefaultHost}
-      />
+      <HostDefault c={c} values={defaultValues} hosts={list?.hosts} save={saveDefaultHost} />
       <Section
         c={c}
         title="Registered hosts"
@@ -595,13 +523,7 @@ export function HostsPanel({
               }}
             >{`Couldn't read the hosts: ${errorText(loadError)}`}</Text>
             <View style={row}>
-              <Button
-                small
-                c={c}
-                text="Retry"
-                label="Retry reading the hosts"
-                onPress={retry}
-              />
+              <Button small c={c} text="Retry" label="Retry reading the hosts" onPress={retry} />
             </View>
           </View>
         ) : null}
@@ -611,9 +533,7 @@ export function HostsPanel({
           </Text>
         )}
         {list && !list.hosts.length && (
-          <Text style={muted(c)}>
-            None yet. A host registers when it connects.
-          </Text>
+          <Text style={muted(c)}>None yet. A host registers when it connects.</Text>
         )}
         {list &&
           list.hosts.length > 0 &&
@@ -623,8 +543,8 @@ export function HostsPanel({
             // sequence, so an updated status moves the row between groups
             // without remounting it and losing its expanded details.
             const rows: React.ReactNode[] = online.map((host) => (
-                <HostRow key={host.id} c={c} host={host} remove={remove} />
-              ));
+              <HostRow key={host.id} c={c} host={host} remove={remove} />
+            ));
             if (online.length > 0 && rest.length > 0)
               rows.push(
                 <View
@@ -634,9 +554,7 @@ export function HostsPanel({
                 />,
               );
             rows.push(
-              ...rest.map((host) => (
-                <HostRow key={host.id} c={c} host={host} remove={remove} />
-              )),
+              ...rest.map((host) => <HostRow key={host.id} c={c} host={host} remove={remove} />),
             );
             return <View style={{ gap: space.sm }}>{rows}</View>;
           })()}

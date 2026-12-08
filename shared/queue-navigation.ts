@@ -26,11 +26,7 @@ export type SettingsSectionId = (typeof settingsViews)[number]["id"];
 
 export type SettingsTarget = SettingsSectionId;
 
-export function headerControls(
-  paused: boolean,
-  connected: boolean,
-  busy: boolean,
-) {
+export function headerControls(paused: boolean, connected: boolean, busy: boolean) {
   const controls = [
     { id: "settings", icon: "Settings", label: "Settings", disabled: false },
     { id: "refresh", icon: "RefreshCw", label: "Refresh", disabled: busy },

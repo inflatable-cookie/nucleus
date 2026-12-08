@@ -18,20 +18,10 @@ import {
   laneOpen,
   lanePlanContext,
 } from "../shared/planning-read";
-import {
-  ActionButton,
-  Button,
-  row,
-  useCardFill,
-  type Colors,
-} from "./controls";
+import { ActionButton, Button, row, useCardFill, type Colors } from "./controls";
 import { MarkDoneConfirm, ReopenHelp } from "./lane-mark-done";
 import { planningRead, radius, roles, space, toneWash, type } from "./design";
-import {
-  BoardCard,
-  BoardCardVariantContext,
-  type CardKind,
-} from "./board/cards";
+import { BoardCard, BoardCardVariantContext, type CardKind } from "./board/cards";
 import { Pill } from "./planning-roadmap";
 import { PageSentinel } from "./board/page-sentinel";
 import { Markdown } from "./markdown";
@@ -57,42 +47,34 @@ export type LaneDraft = { base: number; text: string; start: string };
  * The draft after a save of `saved` completes. Only the draft that was submitted is cleared. A draft that
  * replaced it while the save was in flight (for this lane or, after a lane change, another one) stays.
  */
-export function draftAfterSave(
-  current: LaneDraft | null,
-  saved: LaneDraft,
-): LaneDraft | null {
+export function draftAfterSave(current: LaneDraft | null, saved: LaneDraft): LaneDraft | null {
   return current === saved ? null : current;
 }
 
 type Mode = "preview" | "read" | "edit";
 
-export const LANE_PREVIEW_LINES = 8;
-export const LANE_PREVIEW_CHARS = 600;
+const LANE_PREVIEW_LINES = 8;
+const LANE_PREVIEW_CHARS = 600;
 
 /** The opening of a document for the lane's preview. `truncated` says there is more to read in full. */
-export function lanePreview(text: string): {
+function lanePreview(text: string): {
   text: string;
   truncated: boolean;
 } {
   const lines = text.split("\n");
-  const truncated =
-    lines.length > LANE_PREVIEW_LINES || text.length > LANE_PREVIEW_CHARS;
+  const truncated = lines.length > LANE_PREVIEW_LINES || text.length > LANE_PREVIEW_CHARS;
   return {
     text: truncated
-      ? lines
-          .slice(0, LANE_PREVIEW_LINES)
-          .join("\n")
-          .slice(0, LANE_PREVIEW_CHARS)
+      ? lines.slice(0, LANE_PREVIEW_LINES).join("\n").slice(0, LANE_PREVIEW_CHARS)
       : text,
     truncated,
   };
 }
 
 /** Papercuts are leads tagged `papercut`; the lane screen lists them apart from other leads. */
-export const isPapercut = (lead: Pick<BoardLead, "tags">) =>
-  lead.tags.includes("papercut");
+export const isPapercut = (lead: Pick<BoardLead, "tags">) => lead.tags.includes("papercut");
 /** Live tasks across every phase. The server computes these from the whole lane, so the total is complete. */
-export const liveTaskCount = (lane: Pick<LaneView, "liveByPhase">) =>
+const liveTaskCount = (lane: Pick<LaneView, "liveByPhase">) =>
   Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0);
 
 const statusWord: Record<LaneView["status"], string> = {
@@ -106,9 +88,9 @@ const statusWord: Record<LaneView["status"], string> = {
  * Lead and papercut lists show one page of eight at a time. The caller's read is complete,
  * so the count and the "showing N of M" line are true totals, never a first page dressed as one.
  */
-export const LANE_LIST_PAGE = 8;
+const LANE_LIST_PAGE = 8;
 /** Recently finished shows this many until See all. */
-export const LANE_FINISHED_PREVIEW = 5;
+const LANE_FINISHED_PREVIEW = 5;
 
 /** One related list: loading, failed, empty and loaded are distinct, and a failed read never shows a count. */
 function RecordList({
@@ -142,13 +124,7 @@ function RecordList({
   };
   const retry = onRetry && (
     <View style={row}>
-      <Button
-        small
-        c={c}
-        text="Retry"
-        label={`Retry loading ${label}`}
-        onPress={onRetry}
-      />
+      <Button small c={c} text="Retry" label={`Retry loading ${label}`} onPress={onRetry} />
     </View>
   );
   if (read.items === undefined)
@@ -187,9 +163,7 @@ function RecordList({
           {retry}
         </View>
       )}
-      {!read.items.length && Boolean(empty) && (
-        <Text style={meta}>{empty}</Text>
-      )}
+      {!read.items.length && Boolean(empty) && <Text style={meta}>{empty}</Text>}
       {read.items.length > shown && (
         <Text style={meta}>
           Showing {shown} of {read.items.length} {label}.
@@ -284,10 +258,7 @@ export function LaneScreen({
   onOpenTask?: (id: string) => void;
   onRunwayResume?: (gateId: string) => Promise<unknown>;
   onRunwayRefresh?: (gateId: string) => Promise<boolean>;
-  onSetStatus?: (
-    status: "active" | "done" | "abandoned",
-    note?: string,
-  ) => void;
+  onSetStatus?: (status: "active" | "done" | "abandoned", note?: string) => void;
   c: Colors;
 }) {
   const r = roles(c);
@@ -337,9 +308,7 @@ export function LaneScreen({
   const shown: Mode = mode === "edit" && !draft ? "preview" : mode;
   // The draft is based on an older version than the latest: saving it now would overwrite newer text.
   const conflict = Boolean(draft && loaded && latestVersion !== draft.base);
-  const unchanged = Boolean(
-    draft && draft.text === draft.start && draft.base === latestVersion,
-  );
+  const unchanged = Boolean(draft && draft.text === draft.start && draft.base === latestVersion);
   const saveBlock = !draft
     ? ""
     : conflict
@@ -415,9 +384,7 @@ export function LaneScreen({
   const cutRead = { items: cutItems, error: leads.error };
   const context = lanePlanContext(lane.key, plans, project);
   const places = lanePlaces(lane, projects, plans);
-  const others = places.filter(
-    (place) => place.key !== context?.project && place.horizon,
-  );
+  const others = places.filter((place) => place.key !== context?.project && place.horizon);
   const open = laneOpen(lane);
   const side = width === 0 ? !compact : width >= planningRead.sideMin;
   const sectionTitle = (title: string, detail?: React.ReactNode) => (
@@ -463,15 +430,10 @@ export function LaneScreen({
     </View>
   );
 
-  const nothingWaiting = Boolean(
-    leadItems && cutItems && !leadItems.length && !cutItems.length,
-  );
+  const nothingWaiting = Boolean(leadItems && cutItems && !leadItems.length && !cutItems.length);
   const waiting = (
     <View accessibilityLabel="Waiting to start" style={{ gap: space.xs }}>
-      {sectionTitle(
-        "Waiting to start",
-        <Text style={meta}>leads and papercuts</Text>,
-      )}
+      {sectionTitle("Waiting to start", <Text style={meta}>leads and papercuts</Text>)}
       {nothingWaiting ? (
         <View style={{ ...box, alignItems: "center" }}>
           <Text style={meta}>Nothing waiting</Text>
@@ -535,9 +497,7 @@ export function LaneScreen({
       {sectionTitle(
         "Recently finished",
         <View style={{ flexDirection: "row", gap: space.xxs }}>
-          <Text style={meta}>
-            {lane.terminalCount.toLocaleString()} in total
-          </Text>
+          <Text style={meta}>{lane.terminalCount.toLocaleString()} in total</Text>
           {moreFinished && (
             <Pressable
               accessibilityRole="button"
@@ -565,12 +525,8 @@ export function LaneScreen({
               {outcome.outcome === "done"
                 ? ""
                 : `${outcome.outcome === "cancelled" ? "Cancelled" : "Superseded"} · `}
-              {outcome.prNumber
-                ? `PR #${outcome.prNumber}`
-                : (outcome.prUrl ?? "No pull request")}
-              {outcome.finishedAt
-                ? ` · ${formatLocalDateTime(outcome.finishedAt)}`
-                : ""}
+              {outcome.prNumber ? `PR #${outcome.prNumber}` : (outcome.prUrl ?? "No pull request")}
+              {outcome.finishedAt ? ` · ${formatLocalDateTime(outcome.finishedAt)}` : ""}
             </Text>
           </View>
         ))}
@@ -586,9 +542,7 @@ export function LaneScreen({
 
   const documentBox = () => {
     const current = doc.data;
-    const heading = (
-      <Text style={{ ...text, fontWeight: "600" }}>Document</Text>
-    );
+    const heading = <Text style={{ ...text, fontWeight: "600" }}>Document</Text>;
     if (current === undefined && !doc.error)
       return (
         <View style={box}>
@@ -639,23 +593,16 @@ export function LaneScreen({
         )}
         {current ? (
           <>
-            <Text style={{ ...text, color: r.muted }}>
-              {laneDocumentName(current.text)}
-            </Text>
+            <Text style={{ ...text, color: r.muted }}>{laneDocumentName(current.text)}</Text>
             <Text style={meta}>
               Version {current.version}
-              {current.createdAt &&
-              Number.isFinite(Date.parse(current.createdAt))
+              {current.createdAt && Number.isFinite(Date.parse(current.createdAt))
                 ? ` · edited ${decisionAge(current.createdAt)}`
                 : ""}
             </Text>
             {Boolean(draft) && (
-              <Text
-                accessibilityRole="alert"
-                style={{ ...meta, color: r.warning }}
-              >
-                You have unsaved changes to this document. Edit lane to save or
-                discard them.
+              <Text accessibilityRole="alert" style={{ ...meta, color: r.warning }}>
+                You have unsaved changes to this document. Edit lane to save or discard them.
               </Text>
             )}
             <View style={row}>
@@ -710,35 +657,20 @@ export function LaneScreen({
       {glance("Live tasks", String(liveTotal))}
       {attention > 0 && glance("Need you", String(attention))}
       {glance("Finished", lane.terminalCount.toLocaleString())}
-      {glance(
-        "Leads waiting",
-        leadItems === undefined ? "…" : String(leadItems.length),
-      )}
-      {glance(
-        "Papercuts waiting",
-        cutItems === undefined ? "…" : String(cutItems.length),
-      )}
-      {glance(
-        "Last activity",
-        lane.lastActivityAt ? decisionAge(lane.lastActivityAt) : "None yet",
-      )}
+      {glance("Leads waiting", leadItems === undefined ? "…" : String(leadItems.length))}
+      {glance("Papercuts waiting", cutItems === undefined ? "…" : String(cutItems.length))}
+      {glance("Last activity", lane.lastActivityAt ? decisionAge(lane.lastActivityAt) : "None yet")}
     </View>
   );
   const plansBox = (
     <View accessibilityLabel={`Plans ${name} is in`} style={box}>
       <Text style={{ ...text, fontWeight: "600" }}>Plans it’s in</Text>
-      {!places.length && (
-        <Text style={meta}>No project lists this lane's repositories yet.</Text>
-      )}
+      {!places.length && <Text style={meta}>No project lists this lane's repositories yet.</Text>}
       {places.map((place) => {
-        const horizon = place.horizon
-          ? horizonTitle(place.horizon)
-          : "Not in the plan";
+        const horizon = place.horizon ? horizonTitle(place.horizon) : "Not in the plan";
         const content = (
           <>
-            <Text style={{ ...text, color: r.muted, flexShrink: 1 }}>
-              {place.name}
-            </Text>
+            <Text style={{ ...text, color: r.muted, flexShrink: 1 }}>{place.name}</Text>
             <Text style={{ ...text, fontWeight: "500" }}>{horizon}</Text>
           </>
         );
@@ -773,8 +705,7 @@ export function LaneScreen({
   );
 
   const pastDocument = () => {
-    if (past === null)
-      return <Text style={meta}>Loading version {pastVersion}…</Text>;
+    if (past === null) return <Text style={meta}>Loading version {pastVersion}…</Text>;
     if (past.error)
       return (
         <Text accessibilityRole="alert" style={{ ...text, color: r.warning }}>
@@ -790,8 +721,7 @@ export function LaneScreen({
         <Text style={meta}>
           Version {past.version}
           {past.document.author ? ` · ${past.document.author}` : ""}
-          {past.document.createdAt &&
-          Number.isFinite(Date.parse(past.document.createdAt))
+          {past.document.createdAt && Number.isFinite(Date.parse(past.document.createdAt))
             ? ` · ${formatLocalDateTime(past.document.createdAt)}`
             : ""}{" "}
           · not the latest
@@ -802,18 +732,9 @@ export function LaneScreen({
   };
 
   const fullRead = (
-    <View
-      accessibilityLabel="Lane document, full text"
-      style={{ gap: space.sm }}
-    >
+    <View accessibilityLabel="Lane document, full text" style={{ gap: space.sm }}>
       <View style={row}>
-        <Button
-          small
-          c={c}
-          text="Back to lane"
-          label={`Back to lane ${name}`}
-          onPress={back}
-        />
+        <Button small c={c} text="Back to lane" label={`Back to lane ${name}`} onPress={back} />
       </View>
       <Text
         accessibilityRole="header"
@@ -914,12 +835,11 @@ export function LaneScreen({
           style={alertPanel}
         >
           <Text style={{ ...text, fontWeight: "600" }}>
-            The document changed to version {latest.version} while you were
-            editing
+            The document changed to version {latest.version} while you were editing
           </Text>
           <Text style={meta}>
-            Your text is kept, and nothing is saved until you choose a base.
-            Latest version, for comparison:
+            Your text is kept, and nothing is saved until you choose a base. Latest version, for
+            comparison:
           </Text>
           <Text selectable style={{ ...text, color: r.muted }}>
             {lanePreview(latest.text).text}
@@ -977,8 +897,8 @@ export function LaneScreen({
         </Text>
       )}
       <Text style={meta}>
-        Saving adds the text as a new version. It is not a plan change and
-        grants no dispatch authority.
+        Saving adds the text as a new version. It is not a plan change and grants no dispatch
+        authority.
       </Text>
       <View style={row}>
         <Button
@@ -1018,14 +938,10 @@ export function LaneScreen({
           {name}
         </Text>
         <View style={{ ...row, gap: space.xxs }}>
-          {context && (
-            <Pill tone="accent" text={horizonTitle(context.horizon)} c={c} />
-          )}
+          {context && <Pill tone="accent" text={horizonTitle(context.horizon)} c={c} />}
           <Pill
             tone={open ? "success" : "muted"}
-            text={
-              open ? (lane.status === "paused" ? "Paused" : "Open") : "Closed"
-            }
+            text={open ? (lane.status === "paused" ? "Paused" : "Open") : "Closed"}
             label={`Lane ${open ? (lane.status === "paused" ? "paused" : "open") : "closed"}`}
             c={c}
           />
@@ -1106,10 +1022,7 @@ export function LaneScreen({
             </Text>
             {(context.author || context.savedAt) && (
               <Text style={meta}>
-                {[
-                  context.author,
-                  context.savedAt ? decisionAge(context.savedAt) : null,
-                ]
+                {[context.author, context.savedAt ? decisionAge(context.savedAt) : null]
                   .filter(Boolean)
                   .join(" · ")}
               </Text>
@@ -1156,9 +1069,8 @@ export function LaneScreen({
           accessibilityLabel={`Nucleus-raised: ${name} drained and escalated to you; the plan owner has not answered the close-out prompt`}
           style={{ ...meta, color: r.warning }}
         >
-          Nucleus-raised · drained, escalated to you{" "}
-          {decisionAge(lane.drain.escalatedAt)} · the plan owner has not
-          answered the close-out prompt
+          Nucleus-raised · drained, escalated to you {decisionAge(lane.drain.escalatedAt)} · the
+          plan owner has not answered the close-out prompt
         </Text>
       )}
       {closing && onSetStatus && (
@@ -1241,27 +1153,17 @@ export function LaneScreen({
           accessibilityState={{ expanded: details }}
           onPress={() => setDetails(!details)}
         >
-          <Text style={{ ...text, fontWeight: "600" }}>
-            {details ? "▾" : "▸"} Details
-          </Text>
+          <Text style={{ ...text, fontWeight: "600" }}>{details ? "▾" : "▸"} Details</Text>
         </Pressable>
         {details && (
-          <View
-            accessibilityLabel={`Lane details for ${name}`}
-            style={{ gap: space.xs }}
-          >
+          <View accessibilityLabel={`Lane details for ${name}`} style={{ gap: space.xs }}>
             <Text selectable style={meta}>
               Key · {lane.key}
             </Text>
-            <Text
-              selectable
-              accessibilityLabel="Lane repositories"
-              style={meta}
-            >
+            <Text selectable accessibilityLabel="Lane repositories" style={meta}>
               Repositories ·{" "}
-              {lane.repositories
-                .map((repo) => `${repo.origin} (${repo.path})`)
-                .join(", ") || "none"}
+              {lane.repositories.map((repo) => `${repo.origin} (${repo.path})`).join(", ") ||
+                "none"}
             </Text>
             {Boolean(lane.note) && (
               <Text selectable style={text}>
@@ -1281,9 +1183,7 @@ export function LaneScreen({
                       label={`Set lane ${lane.key} ${status}`}
                       disabled={busy}
                       onPress={() =>
-                        status === "active"
-                          ? onSetStatus(status)
-                          : setClosing(status)
+                        status === "active" ? onSetStatus(status) : setClosing(status)
                       }
                     />
                   ))}

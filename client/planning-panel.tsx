@@ -1,11 +1,5 @@
 import React, { type ReactNode, useEffect, useState } from "react";
-import {
-  Pressable,
-  ScrollView,
-  Text,
-  TextInput,
-  View,
-} from "react-native";
+import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type {
   LaneView,
   LeadListFacts,
@@ -50,13 +44,7 @@ import {
   type PaneSurface,
 } from "./controls";
 import { MarkDoneConfirm, ReopenHelp } from "./lane-mark-done";
-import {
-  radius,
-  roles,
-  space,
-  toneWash,
-  type,
-} from "./design";
+import { radius, roles, space, toneWash, type } from "./design";
 import { type ProjectActivity } from "../shared/project-activity";
 import {
   PROJECT_GROUP_TITLES,
@@ -87,7 +75,7 @@ export type PlanEdit = PlanDraft;
 
 const HORIZONS = ["now", "next", "later"] as const;
 const horizonTitle = (horizon: PlanEntry["horizon"]) =>
-  horizon[0].toUpperCase() + horizon.slice(1);
+  horizon.charAt(0).toUpperCase() + horizon.slice(1);
 const day = (value: string | null) => value?.slice(0, 10) ?? "No activity";
 
 /**
@@ -176,8 +164,7 @@ function PlanEditor({
   const change = (patch: Partial<PlanEdit>) => {
     if (edit) onEdit(project.key, { ...edit, ...patch });
   };
-  const startEdit = () =>
-    onEdit(project.key, { entries: basePlan, version: latest?.version ?? 0 });
+  const startEdit = () => onEdit(project.key, { entries: basePlan, version: latest?.version ?? 0 });
   const roadmap = roadmapView({
     entries: pending,
     unplanned: groups.unplanned.filter(
@@ -238,22 +225,20 @@ function PlanEditor({
               setMoveOpen(null);
             }}
           />
-          {HORIZONS.filter((horizon) => horizon !== item.horizon).map(
-            (horizon) => (
-              <Button
-                key={horizon}
-                small
-                c={c}
-                text={`Move to ${horizonTitle(horizon)}`}
-                label={`Move ${item.title} to ${horizonTitle(horizon)} in ${name}`}
-                disabled={busy}
-                onPress={() => {
-                  change({ entries: movePlan(pending, item.lane, horizon) });
-                  setMoveOpen(null);
-                }}
-              />
-            ),
-          )}
+          {HORIZONS.filter((horizon) => horizon !== item.horizon).map((horizon) => (
+            <Button
+              key={horizon}
+              small
+              c={c}
+              text={`Move to ${horizonTitle(horizon)}`}
+              label={`Move ${item.title} to ${horizonTitle(horizon)} in ${name}`}
+              disabled={busy}
+              onPress={() => {
+                change({ entries: movePlan(pending, item.lane, horizon) });
+                setMoveOpen(null);
+              }}
+            />
+          ))}
         </View>
       )}
     </View>
@@ -264,9 +249,7 @@ function PlanEditor({
       accessibilityLabel={`Open lane ${item.lane}`}
       onPress={() => onOpenLane(item.lane)}
     >
-      <Text style={{ color: c.foreground, fontWeight: "600" }}>
-        {item.title}
-      </Text>
+      <Text style={{ color: c.foreground, fontWeight: "600" }}>{item.title}</Text>
     </Pressable>
   );
   // Spec 041: the Drained flag carries the episode's age; the prompt already went to the plan owner.
@@ -283,8 +266,7 @@ function PlanEditor({
     padding: space.xs,
     gap: space.xs,
     borderRadius: radius.control,
-    backgroundColor:
-      selectedLane === lane ? roles(c).selected : roles(c).raised,
+    backgroundColor: selectedLane === lane ? roles(c).selected : roles(c).raised,
   });
   const band = (horizon: (typeof HORIZONS)[number]) => {
     const group = roadmap[horizon];
@@ -294,10 +276,7 @@ function PlanEditor({
         accessibilityLabel={`${horizonTitle(horizon)} band`}
         style={{ gap: space.xs }}
       >
-        <Text
-          accessibilityRole="header"
-          style={{ color: c.foreground, fontWeight: "600" }}
-        >
+        <Text accessibilityRole="header" style={{ color: c.foreground, fontWeight: "600" }}>
           {horizonTitle(horizon)}
         </Text>
         {group.map((item, index) =>
@@ -309,9 +288,7 @@ function PlanEditor({
             >
               {open(item)}
               {Boolean(item.aim) && (
-                <Text
-                  style={{ color: c.foreground, fontSize: type.body.fontSize }}
-                >
+                <Text style={{ color: c.foreground, fontSize: type.body.fontSize }}>
                   {item.aim}
                 </Text>
               )}
@@ -336,9 +313,7 @@ function PlanEditor({
                 </Text>
               </View>
               {Boolean(item.aim) && (
-                <Text
-                  style={{ color: c.foreground, fontSize: type.body.fontSize }}
-                >
+                <Text style={{ color: c.foreground, fontSize: type.body.fontSize }}>
                   {item.aim}
                 </Text>
               )}
@@ -386,9 +361,7 @@ function PlanEditor({
       {!ready &&
         (error ? (
           <View accessibilityRole="alert" style={panelBox}>
-            <Text style={{ color: r.foreground }}>
-              Couldn’t load this plan: {error}
-            </Text>
+            <Text style={{ color: r.foreground }}>Couldn’t load this plan: {error}</Text>
             {onRetry && (
               <View style={row}>
                 <Button
@@ -416,8 +389,8 @@ function PlanEditor({
                   lineHeight: type.metadata.lineHeight,
                 }}
               >
-                Showing version {latest.version}. The latest plan could not be
-                refreshed: {error}. It may be out of date.
+                Showing version {latest.version}. The latest plan could not be refreshed: {error}.
+                It may be out of date.
               </Text>
               {onRetry && (
                 <View style={row}>
@@ -446,12 +419,12 @@ function PlanEditor({
                 The plan changed while you were editing
               </Text>
               <Text style={muted(c)}>
-                Version {latest.version} is saved now. Your draft is based on
-                version {edit.version} and is kept.
+                Version {latest.version} is saved now. Your draft is based on version {edit.version}{" "}
+                and is kept.
               </Text>
               <Text style={muted(c)}>
-                Reapply keeps your order and Now, Next and Later choices for
-                steps the saved plan still has. Reload discards the draft.
+                Reapply keeps your order and Now, Next and Later choices for steps the saved plan
+                still has. Reload discards the draft.
               </Text>
               <View style={row}>
                 <Button
@@ -566,19 +539,13 @@ function PlanEditor({
                       accessibilityLabel={`Open lane ${item.lane}`}
                       onPress={() => onOpenLane(item.lane)}
                     >
-                      <Text style={{ color: c.foreground, fontWeight: "600" }}>
-                        {item.title}
-                      </Text>
+                      <Text style={{ color: c.foreground, fontWeight: "600" }}>{item.title}</Text>
                     </Pressable>
-                    <Text
-                      style={{ ...muted(c), fontSize: type.metadata.fontSize }}
-                    >
+                    <Text style={{ ...muted(c), fontSize: type.metadata.fontSize }}>
                       {item.status} · {day(item.closedAt)}
                     </Text>
                   </View>
-                  {Boolean(item.note) && (
-                    <Text style={muted(c)}>{item.note}</Text>
-                  )}
+                  {Boolean(item.note) && <Text style={muted(c)}>{item.note}</Text>}
                   {onReopenLane && (
                     <View style={row}>
                       <Button
@@ -599,10 +566,7 @@ function PlanEditor({
             )}
           </View>
           {roadmap.unplanned.length > 0 && (
-            <View
-              accessibilityLabel="Unplanned lanes"
-              style={{ gap: space.xs }}
-            >
+            <View accessibilityLabel="Unplanned lanes" style={{ gap: space.xs }}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityLabel={`${roadmap.unplanned.length} unplanned lanes`}
@@ -610,8 +574,7 @@ function PlanEditor({
                 onPress={() => setShowUnplanned(!showUnplanned)}
               >
                 <Text style={{ color: c.foreground, fontWeight: "600" }}>
-                  {showUnplanned ? "▾" : "▸"} {roadmap.unplanned.length}{" "}
-                  unplanned lanes
+                  {showUnplanned ? "▾" : "▸"} {roadmap.unplanned.length} unplanned lanes
                 </Text>
               </Pressable>
               {showUnplanned &&
@@ -681,8 +644,7 @@ function PlanEditor({
             lanes.find((lane) => lane.key === confirmLane) ?? {
               key: confirmLane,
               title:
-                roadmap.unplanned.find((item) => item.lane === confirmLane)
-                  ?.title ?? confirmLane,
+                roadmap.unplanned.find((item) => item.lane === confirmLane)?.title ?? confirmLane,
               repositories: [],
               liveByPhase: {},
             }
@@ -715,7 +677,7 @@ const statusWord: Record<LaneView["status"], string> = {
  * result names its project and status; opening it keeps the originating plan
  * context, because the plan column stays where it was.
  */
-export function LaneFinderResults({
+function LaneFinderResults({
   rows,
   total,
   query,
@@ -757,9 +719,7 @@ export function LaneFinderResults({
           backgroundColor: toneWash(r.danger, r.section),
         }}
       >
-        <Text style={{ color: r.foreground }}>
-          Couldn't load lanes: {error}
-        </Text>
+        <Text style={{ color: r.foreground }}>Couldn't load lanes: {error}</Text>
         <Text
           style={{
             ...muted(c),
@@ -767,18 +727,11 @@ export function LaneFinderResults({
             lineHeight: type.metadata.lineHeight,
           }}
         >
-          The list may be incomplete. Nothing found here is a total until it
-          loads.
+          The list may be incomplete. Nothing found here is a total until it loads.
         </Text>
         {onRetry && (
           <View style={row}>
-            <Button
-              small
-              c={c}
-              text="Retry lanes"
-              label="Retry loading lanes"
-              onPress={onRetry}
-            />
+            <Button small c={c} text="Retry lanes" label="Retry loading lanes" onPress={onRetry} />
           </View>
         )}
       </View>
@@ -891,9 +844,7 @@ export function LaneFinderResults({
               lineHeight: type.metadata.lineHeight,
             }}
           >
-            {row.places
-              .map((place) => `${place.name} · ${lanePlaceLabel(place)}`)
-              .join("  ·  ")}
+            {row.places.map((place) => `${place.name} · ${lanePlaceLabel(place)}`).join("  ·  ")}
           </Text>
         </Pressable>
       ))}
@@ -1073,9 +1024,7 @@ export function PlanningTab({
   // The search follows the chooser unless the operator asks for the all-projects scope, which is always labelled.
   const searching = Boolean(query.trim()) || browse;
   const searchSelection =
-    allScope || !effectiveSelection(projects, selection).length
-      ? []
-      : selection;
+    allScope || !effectiveSelection(projects, selection).length ? [] : selection;
   const scopeLabel = laneFinderScopeLabel(projects, searchSelection);
   // The finder reads the lane records only while it is open; the plan column costs nothing otherwise.
   const scoped = searching
@@ -1090,9 +1039,7 @@ export function PlanningTab({
         query,
       })
     : [];
-  const activityByKey = new Map(
-    projectActivity.map((item) => [item.key, item]),
-  );
+  const activityByKey = new Map(projectActivity.map((item) => [item.key, item]));
   const nowMs = Date.now();
   const sections = allSections;
   const [chosen, setChosen] = useState<string | null>(null);
@@ -1109,9 +1056,7 @@ export function PlanningTab({
     sections.filter((section) => groupOf(section) === group),
   );
   const laneOpen = Boolean(selectedLane) && step === "lane";
-  const chosenSection = sections.find(
-    (section) => section.project.key === chosen,
-  );
+  const chosenSection = sections.find((section) => section.project.key === chosen);
   // The roadmap shown: the operator's pick, else the plan an open lane belongs to,
   // else (with a detail pane) the first project listed.
   const laneSection = selectedLaneProject
@@ -1155,8 +1100,7 @@ export function PlanningTab({
         ...base,
         state: { kind: "error", subject: "lanes", error: lanesError },
       };
-    if (lanesLoading || !section.latest)
-      return { ...base, state: { kind: "loading" } };
+    if (lanesLoading || !section.latest) return { ...base, state: { kind: "loading" } };
     const status = {
       ...projectStatus({
         project: section.project,
@@ -1177,9 +1121,7 @@ export function PlanningTab({
         ...parts,
         ...(kept
           ? {
-              attention: ["Plan may be out of date", parts.attention]
-                .filter(Boolean)
-                .join(" · "),
+              attention: ["Plan may be out of date", parts.attention].filter(Boolean).join(" · "),
             }
           : {}),
       },
@@ -1212,17 +1154,13 @@ export function PlanningTab({
     const project = section.project.key;
     const openLane = (lane: string) => onOpenLane(lane, project);
     const closeLane =
-      onCloseLane &&
-      ((lane: string, note: string) => onCloseLane(lane, project, note));
-    const reopenLane =
-      onReopenLane && ((lane: string) => onReopenLane(lane, project));
+      onCloseLane && ((lane: string, note: string) => onCloseLane(lane, project, note));
+    const reopenLane = onReopenLane && ((lane: string) => onReopenLane(lane, project));
     return edits[project] ? (
       <PlanEditor
         section={section}
         leads={leads}
-        lanes={lanes.filter(
-          (lane) => !lane.project || lane.project === project,
-        )}
+        lanes={lanes.filter((lane) => !lane.project || lane.project === project)}
         edits={edits}
         saveErrors={saveErrors}
         selectedLane={selectedLaneProject === project ? selectedLane : ""}
@@ -1270,8 +1208,7 @@ export function PlanningTab({
   const laneTitle =
     lanes.find(
       (lane) =>
-        lane.key === selectedLane &&
-        (!lane.project || lane.project === selectedLaneProject),
+        lane.key === selectedLane && (!lane.project || lane.project === selectedLaneProject),
     )?.title ?? selectedLane;
   const laneCrumb = (
     <Breadcrumb
@@ -1283,10 +1220,7 @@ export function PlanningTab({
           // With a detail pane the list is already beside it, so Planning returns to the lane's plan.
           onPress:
             twoPane || sections.length === 1
-              ? () =>
-                  laneSection
-                    ? pickProject(laneSection.project.key)
-                    : onStep("plan")
+              ? () => (laneSection ? pickProject(laneSection.project.key) : onStep("plan"))
               : backToList,
         },
         ...(laneSection
@@ -1317,9 +1251,7 @@ export function PlanningTab({
   );
   const projectList = (
     <>
-      {!sections.length && (
-        <Text style={{ ...muted(c), padding: space.md }}>No projects yet.</Text>
-      )}
+      {!sections.length && <Text style={{ ...muted(c), padding: space.md }}>No projects yet.</Text>}
       {(["active", "dormant"] as const).map((group) => {
         const members = ordered.filter((section) => groupOf(section) === group);
         if (!members.length) return null;
@@ -1396,11 +1328,7 @@ export function PlanningTab({
       <PaneSurfaceContext.Provider value={inbox.listSurface ?? "canvas"}>
         <View
           style={listStyle}
-          onLayout={
-            twoPane
-              ? undefined
-              : (event) => setDetailWidth(event.nativeEvent.layout.width)
-          }
+          onLayout={twoPane ? undefined : (event) => setDetailWidth(event.nativeEvent.layout.width)}
         >
           <View
             accessibilityLabel="Planning header"
@@ -1438,8 +1366,7 @@ export function PlanningTab({
                     lineHeight: type.metadata.lineHeight,
                   }}
                 >
-                  {sections.length}{" "}
-                  {sections.length === 1 ? "project" : "projects"}
+                  {sections.length} {sections.length === 1 ? "project" : "projects"}
                 </Text>
               )}
             </View>
@@ -1507,8 +1434,7 @@ export function PlanningTab({
                   lineHeight: type.metadata.lineHeight,
                 }}
               >
-                Searching{" "}
-                {scopeLabel === "All projects" ? "all projects" : scopeLabel}.{" "}
+                Searching {scopeLabel === "All projects" ? "all projects" : scopeLabel}.{" "}
                 {query.trim()
                   ? "Results match the title, aim or project."
                   : "Every lane in scope is listed."}
@@ -1516,9 +1442,7 @@ export function PlanningTab({
             )}
           </View>
           <ScrollView
-            accessibilityLabel={
-              searching ? "Lane search results" : "Planning plan"
-            }
+            accessibilityLabel={searching ? "Lane search results" : "Planning plan"}
             style={{
               flex: 1,
               minHeight: 0,

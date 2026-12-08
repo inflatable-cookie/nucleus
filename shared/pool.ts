@@ -1,6 +1,11 @@
 import { isRecord } from "./record";
 import { profileCapabilityLevels } from "./schema/settings/capability";
-import type { CapabilityLevel, DemandLevel, ProfileCapability, UsageLevel } from "./schema/settings/capability";
+import type {
+  CapabilityLevel,
+  DemandLevel,
+  ProfileCapability,
+  UsageLevel,
+} from "./schema/settings/capability";
 import type { PoolEntry } from "./schema/settings/pool";
 import type { RoutePolicy } from "./schema/settings/routing";
 import type { UsageView } from "./schema/settings/usage";
@@ -17,8 +22,7 @@ export function capabilityRank(value: CapabilityLevel): number {
   return CAPABILITY_LEVELS.indexOf(value);
 }
 /** A profile's four capability brackets, lowest first (Tom, 2026-11-19). */
-export const PROFILE_CAPABILITY_LEVELS: readonly ProfileCapability[] =
-  profileCapabilityLevels;
+export const PROFILE_CAPABILITY_LEVELS: readonly ProfileCapability[] = profileCapabilityLevels;
 /** The bracket names Settings, the board and routing text show. */
 export const BRACKET_LABELS: Record<ProfileCapability, string> = {
   mechanical: "Mechanical",
@@ -35,46 +39,40 @@ export function demandRank(value: DemandLevel): number {
  * The operator's levels, spelled once for diagnostics and Settings: what a
  * level does, in one line, and the rule behind it.
  */
-export const USAGE_LABELS: Record<
-  UsageLevel,
-  { label: string; detail: string; summary: string }
-> = {
-  low: {
-    label: "Low",
-    summary:
-      "Starts one bracket below the task; high-complexity work needs permission at submission",
-    detail:
-      "Every task starts one bracket below the one it may climb to. High and very-high complexity work needs permission when it is submitted. Frontier requires a profile request, as does Heavyweight unless the task starts or climbs there. The reviewer runs one bracket below the worker.",
-  },
-  normal: {
-    label: "Normal",
-    summary:
-      "Low complexity on Mechanical, medium and high on Worker, very high on Heavyweight",
-    detail:
-      "Very-low and low complexity start on Mechanical, medium and high on Worker, and very high on Heavyweight. A high task may climb once to Heavyweight after review changes; a very-high task uses Frontier only on request. The reviewer runs one bracket below the worker.",
-  },
-  high: {
-    label: "High",
-    summary:
-      "High-complexity work starts on Heavyweight; Frontier is request-only",
-    detail:
-      "High and very-high complexity start on Heavyweight; lower complexities start as at Normal. Frontier profiles require an explicit request. The reviewer runs one bracket below a Heavyweight or Frontier worker, and on the worker's bracket otherwise.",
-  },
-  extra_high: {
-    label: "Extra high",
-    summary:
-      "Same starting brackets as High, with automatic Frontier selection",
-    detail:
-      "Every task starts as at High, and no run needs permission. The reviewer runs on the worker's bracket.",
-  },
-  maximum: {
-    label: "Maximum",
-    summary:
-      "Low complexity on Worker, medium and high on Heavyweight, very high on Frontier",
-    detail:
-      "Very-low and low complexity start on Worker, medium and high on Heavyweight, and very high on Frontier. A high task may climb once to Frontier after review changes, and no run needs permission. The reviewer runs on the worker's bracket; the coordinator stays on Mechanical.",
-  },
-};
+export const USAGE_LABELS: Record<UsageLevel, { label: string; detail: string; summary: string }> =
+  {
+    low: {
+      label: "Low",
+      summary:
+        "Starts one bracket below the task; high-complexity work needs permission at submission",
+      detail:
+        "Every task starts one bracket below the one it may climb to. High and very-high complexity work needs permission when it is submitted. Frontier requires a profile request, as does Heavyweight unless the task starts or climbs there. The reviewer runs one bracket below the worker.",
+    },
+    normal: {
+      label: "Normal",
+      summary: "Low complexity on Mechanical, medium and high on Worker, very high on Heavyweight",
+      detail:
+        "Very-low and low complexity start on Mechanical, medium and high on Worker, and very high on Heavyweight. A high task may climb once to Heavyweight after review changes; a very-high task uses Frontier only on request. The reviewer runs one bracket below the worker.",
+    },
+    high: {
+      label: "High",
+      summary: "High-complexity work starts on Heavyweight; Frontier is request-only",
+      detail:
+        "High and very-high complexity start on Heavyweight; lower complexities start as at Normal. Frontier profiles require an explicit request. The reviewer runs one bracket below a Heavyweight or Frontier worker, and on the worker's bracket otherwise.",
+    },
+    extra_high: {
+      label: "Extra high",
+      summary: "Same starting brackets as High, with automatic Frontier selection",
+      detail:
+        "Every task starts as at High, and no run needs permission. The reviewer runs on the worker's bracket.",
+    },
+    maximum: {
+      label: "Maximum",
+      summary: "Low complexity on Worker, medium and high on Heavyweight, very high on Frontier",
+      detail:
+        "Very-low and low complexity start on Worker, medium and high on Heavyweight, and very high on Frontier. A high task may climb once to Frontier after review changes, and no run needs permission. The reviewer runs on the worker's bracket; the coordinator stays on Mechanical.",
+    },
+  };
 
 /**
  * Whether this pool entry requires an explicit profile request (Spec 052). `requested` is the bracket
@@ -102,9 +100,7 @@ export function requestOnly(
     case "low":
       return (
         tier === "frontier" ||
-        (tier === "heavyweight" &&
-          requested !== "frontier" &&
-          climbTier !== "heavyweight")
+        (tier === "heavyweight" && requested !== "frontier" && climbTier !== "heavyweight")
       );
   }
 }
@@ -119,9 +115,7 @@ export function submissionNeedsPermission(
   level: UsageLevel,
   complexity: CapabilityLevel | null | undefined,
 ): boolean {
-  return (
-    level === "low" && (complexity === "high" || complexity === "very_high")
-  );
+  return level === "low" && (complexity === "high" || complexity === "very_high");
 }
 /**
  * Whether automatic selection may ever reach this profile at this level: for a
@@ -161,9 +155,7 @@ export function automaticSelection(
   climbTier?: DemandLevel | null,
   role: "worker" | "reviewer" | "coordinator" = "worker",
 ): NonNullable<RoutePolicy["automatic"]> {
-  return automaticReachable(entry, level, requested, climbTier, role)
-    ? "allowed"
-    : "request_tier";
+  return automaticReachable(entry, level, requested, climbTier, role) ? "allowed" : "request_tier";
 }
 /** One plain sentence for `automaticSelection`; `time` formats the optional end time (the client passes local time). */
 export function describeAutomaticSelection(
@@ -176,9 +168,7 @@ export function describeAutomaticSelection(
 ): string {
   const label = USAGE_LABELS[usage.level].label;
   const ends =
-    !usage.expired && usage.until && usage.level !== "normal"
-      ? ` until ${time(usage.until)}`
-      : "";
+    !usage.expired && usage.until && usage.level !== "normal" ? ` until ${time(usage.until)}` : "";
   const ended =
     usage.expired && usage.until
       ? ` (${USAGE_LABELS[usage.setLevel].label} ended ${time(usage.until)})`
@@ -187,13 +177,9 @@ export function describeAutomaticSelection(
     case "allowed":
       return `${entry.capability === "frontier" ? "Frontier · " : ""}Automatic at ${label}${ends}${ended}`;
     case "request_tier": {
-      const tier = entry.capability
-        ? BRACKET_LABELS[entry.capability]
-        : "Unrated";
+      const tier = entry.capability ? BRACKET_LABELS[entry.capability] : "Unrated";
       const aboveRequested =
-        requested &&
-        entry.capability &&
-        demandRank(entry.capability) > demandRank(requested);
+        requested && entry.capability && demandRank(entry.capability) > demandRank(requested);
       const rule = aboveRequested
         ? `above the task's ${BRACKET_LABELS[requested]} bracket, so an explicit route is required`
         : `request-only at ${label}`;
@@ -213,8 +199,7 @@ export function automaticSelectionTag(
   climbTier?: DemandLevel | null,
   role: "worker" | "reviewer" | "coordinator" = "worker",
 ): string {
-  return automaticSelection(entry, level, requested, climbTier, role) ===
-    "request_tier"
+  return automaticSelection(entry, level, requested, climbTier, role) === "request_tier"
     ? " · request only"
     : "";
 }
@@ -232,22 +217,14 @@ export function describeRoutePolicy(
       : policy.source === "preference"
         ? "Worker preference"
         : `Recorded ${policy.role} run used it (history, not today's policy)`;
-  if (!policy.automatic)
-    return `${source}; not in the pool, so automatic selection never uses it`;
-  const preferenceOnly =
-    policy.source === "preference" && policy.automatic.startsWith("request");
+  if (!policy.automatic) return `${source}; not in the pool, so automatic selection never uses it`;
+  const preferenceOnly = policy.source === "preference" && policy.automatic.startsWith("request");
   return `${source}; automatic selection: ${describeAutomaticSelection(policy, usage, time, requested, climbTier, policy.role)}${preferenceOnly ? "; a preference alone does not select it" : ""}${policy.gates.length ? `; also ${policy.gates.join(", ")}` : ""}`;
 }
-export function saveProfileSettings(
-  pool: PoolEntry[],
-  settings: ProfileSettings,
-): PoolEntry[] {
+export function saveProfileSettings(pool: PoolEntry[], settings: ProfileSettings): PoolEntry[] {
   const group = settings.group.trim();
   if (!group) throw Error("Subscription group is required");
-  return [
-    ...pool.filter((p) => p.profileId !== settings.profileId),
-    { ...settings, group },
-  ];
+  return [...pool.filter((p) => p.profileId !== settings.profileId), { ...settings, group }];
 }
 
 /**
@@ -266,10 +243,7 @@ const canonical = (value: unknown): string =>
     : isRecord(value)
       ? `{${Object.keys(value)
           .sort()
-          .map(
-            (k) =>
-              `${JSON.stringify(k)}:${canonical(value[k])}`,
-          )
+          .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`)
           .join(",")}}`
       : (JSON.stringify(value) ?? "null");
 export function checkPoolEntries(
@@ -281,15 +255,9 @@ export function checkPoolEntries(
     throw Error("Duplicate pool profile");
   const unchanged = new Set(stored.map(canonical));
   for (const entry of entries) {
-    if (
-      !knownProfileIds.has(entry.profileId) &&
-      !unchanged.has(canonical(entry))
-    )
-      throw Error(
-        `Unknown profile ${entry.profileId}: no stored profile has this id`,
-      );
-    if (entry.group.startsWith("profile:"))
-      throw Error("Subscription group prefix is reserved");
+    if (!knownProfileIds.has(entry.profileId) && !unchanged.has(canonical(entry)))
+      throw Error(`Unknown profile ${entry.profileId}: no stored profile has this id`);
+    if (entry.group.startsWith("profile:")) throw Error("Subscription group prefix is reserved");
   }
 }
 
@@ -308,10 +276,7 @@ export function stalePoolEntries(
 }
 
 /** Drop one entry. Every other entry is the same object, so a save stays byte-identical for them. */
-export function removePoolEntry(
-  pool: readonly PoolEntry[],
-  profileId: string,
-): PoolEntry[] {
+export function removePoolEntry(pool: readonly PoolEntry[], profileId: string): PoolEntry[] {
   return pool.filter((entry) => entry.profileId !== profileId);
 }
 
@@ -319,9 +284,7 @@ export function groupIsUnavailable(
   state: { unavailable: boolean; retryAt: string | null },
   at = Date.now(),
 ) {
-  return (
-    state.unavailable && (!state.retryAt || Date.parse(state.retryAt) > at)
-  );
+  return state.unavailable && (!state.retryAt || Date.parse(state.retryAt) > at);
 }
 export function normalizeRetryAt(value: string | null) {
   const retryAt = value?.trim() || null;
@@ -343,9 +306,7 @@ export function unavailableGroupNames(
   at = Date.now(),
 ): Set<string> {
   return new Set(
-    availability
-      .filter((entry) => groupIsUnavailable(entry, at))
-      .map((entry) => entry.group),
+    availability.filter((entry) => groupIsUnavailable(entry, at)).map((entry) => entry.group),
   );
 }
 export function activeGroupLimit(
@@ -358,9 +319,7 @@ export function activeGroupLimit(
   group: string,
   at = Date.now(),
 ) {
-  return availability.find(
-    (a) => a.group === group && groupIsUnavailable(a, at),
-  );
+  return availability.find((a) => a.group === group && groupIsUnavailable(a, at));
 }
 
 /**
@@ -373,11 +332,7 @@ export function workerThinking(task: {
   thinkingOptionId?: string;
   profileRequests?: { worker?: { thinkingOptionId?: string } | null } | null;
 }): string {
-  return (
-    task.profileRequests?.worker?.thinkingOptionId ||
-    task.thinkingOptionId ||
-    ""
-  );
+  return task.profileRequests?.worker?.thinkingOptionId || task.thinkingOptionId || "";
 }
 /** A required request or a request-only profile supersedes an older binding. */
 export function supersedingRouteProfile(
@@ -397,8 +352,7 @@ export function supersedingRouteProfile(
 ): string | null {
   if (!request || request.profileId === recordedProfileId) return null;
   const entry = pool.find((item) => item.profileId === request.profileId);
-  return request.required ||
-    (entry && requestOnly(entry, usage, requested, climbTier))
+  return request.required || (entry && requestOnly(entry, usage, requested, climbTier))
     ? request.profileId
     : null;
 }

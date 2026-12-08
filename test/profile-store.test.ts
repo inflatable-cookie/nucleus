@@ -1,15 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
-  hostCatalogSchema,
-  type HostCatalog,
-  type HostProvider,
-} from "../shared/host";
-import {
-  nucleusProfileSchema,
-  profileAvailability,
-  type NucleusProfile,
-} from "../shared/profiles";
+import { hostCatalogSchema, type HostCatalog, type HostProvider } from "../shared/host";
+import { nucleusProfileSchema, profileAvailability, type NucleusProfile } from "../shared/profiles";
 
 const profile = (overrides: Partial<NucleusProfile> = {}): NucleusProfile =>
   nucleusProfileSchema.parse({
@@ -81,10 +73,7 @@ test("Spec 052 availability: a table of launch values and catalogs", () => {
     {
       label: "a host without the model, even when another provider has it",
       profile: profile({ model: "opus" }),
-      catalog: catalog(
-        provider(),
-        provider({ key: "anthropic", label: "Anthropic" }),
-      ),
+      catalog: catalog(provider(), provider({ key: "anthropic", label: "Anthropic" })),
       available: false,
       problem: "Model opus is not available from provider openai",
       supportedThinking: [],
@@ -108,9 +97,7 @@ test("Spec 052 availability: a table of launch values and catalogs", () => {
     {
       label: "a provider the host reports unusable",
       profile: profile(),
-      catalog: catalog(
-        provider({ available: false, problem: "API key missing" }),
-      ),
+      catalog: catalog(provider({ available: false, problem: "API key missing" })),
       available: false,
       problem: "API key missing",
       supportedThinking: [],

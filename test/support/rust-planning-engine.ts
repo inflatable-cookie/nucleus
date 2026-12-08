@@ -33,7 +33,14 @@ export type StoredItem = {
   | { state: "dropped"; disposition: "completed" | "deprecated"; reason: string | null }
 );
 
-type History = { sequence: number; actor: string; actorLabel: string; atMs: number; action: string; snapshot: unknown };
+type History = {
+  sequence: number;
+  actor: string;
+  actorLabel: string;
+  atMs: number;
+  action: string;
+  snapshot: unknown;
+};
 
 type Repository = { origin: string; path: string; base: string; hostProject?: string };
 type PlanningProject = {
@@ -44,7 +51,10 @@ type PlanningProject = {
   claimedPlannerThreads?: string[];
 };
 
-export const planningProjects: Record<string, { name: string; archived: boolean; repositories: Repository[] }> = {
+const planningProjects: Record<
+  string,
+  { name: string; archived: boolean; repositories: Repository[] }
+> = {
   nucleus: {
     name: "Nucleus",
     archived: false,
@@ -56,7 +66,12 @@ export const planningProjects: Record<string, { name: string; archived: boolean;
     name: "Acowtancy",
     archived: false,
     repositories: [
-      { origin: "example/acowtancy-v2", path: "/work/acowtancy-v2", base: "main", hostProject: "t3-acowtancy" },
+      {
+        origin: "example/acowtancy-v2",
+        path: "/work/acowtancy-v2",
+        base: "main",
+        hostProject: "t3-acowtancy",
+      },
       { origin: "example/dairy", path: "/work/dairy", base: "main" },
     ],
   },
@@ -64,8 +79,18 @@ export const planningProjects: Record<string, { name: string; archived: boolean;
     name: "Orchard",
     archived: false,
     repositories: [
-      { origin: "example/orchard-api", path: "/work/orchard-api", base: "main", hostProject: "t3-orchard-api" },
-      { origin: "example/orchard-web", path: "/work/orchard-web", base: "main", hostProject: "t3-orchard-web" },
+      {
+        origin: "example/orchard-api",
+        path: "/work/orchard-api",
+        base: "main",
+        hostProject: "t3-orchard-api",
+      },
+      {
+        origin: "example/orchard-web",
+        path: "/work/orchard-web",
+        base: "main",
+        hostProject: "t3-orchard-web",
+      },
     ],
   },
 };
@@ -78,7 +103,9 @@ function declaredComplexity(body: string): string | null {
   const front = /^---\n([\s\S]*?)\n---/.exec(body)?.[1] ?? "";
   const flow = /^queue:[ \t]*\{([^}]*)\}/m.exec(front)?.[1];
   if (flow !== undefined) return /(?:^|,)\s*complexity:\s*([a-z_]+)/.exec(flow)?.[1] ?? null;
-  return /^queue:\n(?:[ \t]+.*\n)*?[ \t]+complexity:[ \t]*([a-z_]+)/m.exec(front + "\n")?.[1] ?? null;
+  return (
+    /^queue:\n(?:[ \t]+.*\n)*?[ \t]+complexity:[ \t]*([a-z_]+)/m.exec(front + "\n")?.[1] ?? null
+  );
 }
 
 const snapshot = (value: unknown) => ({ value, revision: "1", configured: true });
@@ -100,8 +127,20 @@ const settings = (projects: Record<string, PlanningProject> = planningProjects) 
     active: { endpoint: "http://127.0.0.1:3773/", status: "reachable" },
   },
   storage: {
-    settings: snapshot({ enabled: true, workRoot: null, scratchRoot: null, logRoot: null, retention: { keepNewest: 5, maxAgeDays: null } }),
-    active: { databaseRoot: "/e/db", workRoot: "/e/work", backupRoot: "/e/backups", scratchRoot: "/e/scratch", logRoot: "/e/logs" },
+    settings: snapshot({
+      enabled: true,
+      workRoot: null,
+      scratchRoot: null,
+      logRoot: null,
+      retention: { keepNewest: 5, maxAgeDays: null },
+    }),
+    active: {
+      databaseRoot: "/e/db",
+      workRoot: "/e/work",
+      backupRoot: "/e/backups",
+      scratchRoot: "/e/scratch",
+      logRoot: "/e/logs",
+    },
     configBackups: { complete: true, issues: 0, verified: [] },
     backups: { complete: true, issues: 0, verified: [] },
   },
@@ -119,7 +158,11 @@ export function planningEngine(now: () => number = Date.now) {
   const recipients = new Map<string, string>();
 
   const actorLabel = (project: string, actor: string) => {
-    if (/^(operator|nucleus:operator|fixture-operator)$/i.test(actor) || /^operator via /i.test(actor)) return "Operator";
+    if (
+      /^(operator|nucleus:operator|fixture-operator)$/i.test(actor) ||
+      /^operator via /i.test(actor)
+    )
+      return "Operator";
     const isClaimedPlanner = (settings: PlanningProject | undefined) =>
       settings &&
       (settings.claimedPlannerThreads?.includes(actor) ||
@@ -134,8 +177,24 @@ export function planningEngine(now: () => number = Date.now) {
   };
   const recipientLabel = (project: string, recipient: string) =>
     recipient === "new planner thread" ? recipient : actorLabel(project, recipient);
-  const record = (project: string, id: string, actor: string, atMs: number, action: string, snapshot: unknown) =>
-    history.push({ project, id, sequence: ++sequence, actor, actorLabel: actorLabel(project, actor), atMs, action, snapshot });
+  const record = (
+    project: string,
+    id: string,
+    actor: string,
+    atMs: number,
+    action: string,
+    snapshot: unknown,
+  ) =>
+    history.push({
+      project,
+      id,
+      sequence: ++sequence,
+      actor,
+      actorLabel: actorLabel(project, actor),
+      atMs,
+      action,
+      snapshot,
+    });
 
   /** Files an item at `atMs` and replays `steps` as later history, as the store would have recorded them. */
   function seed(
@@ -143,9 +202,15 @@ export function planningEngine(now: () => number = Date.now) {
     item: StoredItem,
     filed: { actor: string; atMs: number },
     steps: Array<{
-      actor: string; atMs: number; action: string; item: StoredItem; note?: string; recipient?: string;
+      actor: string;
+      atMs: number;
+      action: string;
+      item: StoredItem;
+      note?: string;
+      recipient?: string;
       /** An assessment outcome's cause, and the history sequence of its send. */
-      cause?: string; send?: number;
+      cause?: string;
+      send?: number;
     }> = [],
   ) {
     record(project, item.id, filed.actor, filed.atMs, "add", { ...item, state: "open" });
@@ -185,22 +250,37 @@ export function planningEngine(now: () => number = Date.now) {
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace("/api/engine", "");
     const method = init?.method ?? "GET";
-    if (path === "/session") return json({ id: "operator-session", canEditSettings: true, planningProjects: null });
+    if (path === "/session")
+      return json({ id: "operator-session", canEditSettings: true, planningProjects: null });
     const domain = /^\/settings\/(profiles|dispatch|projects|hosts|storage)$/.exec(path)?.[1];
-    if (domain) return json(Object.entries(settings(projectSettings)).find(([key]) => key === domain)?.[1]);
+    if (domain)
+      return json(Object.entries(settings(projectSettings)).find(([key]) => key === domain)?.[1]);
     if (path === "/tasks") return json([]);
-    const match = /^\/planning\/([^/]+)\/(items|history\/item)(?:\/([^/]+))?(?:\/(park|drop|reopen|assess))?$/.exec(path);
+    const match =
+      /^\/planning\/([^/]+)\/(items|history\/item)(?:\/([^/]+))?(?:\/(park|drop|reopen|assess))?$/.exec(
+        path,
+      );
     if (!match) return json({ error: `no route ${path}` }, 404);
-    const [, project, collection, rawId, action] = match as unknown as [string, string, string, string | undefined, string | undefined];
+    const [, project, collection, rawId, action] = match as unknown as [
+      string,
+      string,
+      string,
+      string | undefined,
+      string | undefined,
+    ];
     const id = rawId && decodeURIComponent(rawId);
     if (collection === "history/item")
       return json(
         history
           .filter((row) => row.project === project && row.id === id)
           .map(({ sequence, actor, actorLabel, atMs, action, snapshot }) => {
-            const recipient = typeof snapshot === "object" && snapshot !== null && "recipient" in snapshot && typeof snapshot.recipient === "string"
-              ? snapshot.recipient
-              : undefined;
+            const recipient =
+              typeof snapshot === "object" &&
+              snapshot !== null &&
+              "recipient" in snapshot &&
+              typeof snapshot.recipient === "string"
+                ? snapshot.recipient
+                : undefined;
             return {
               sequence,
               actor,
@@ -208,11 +288,18 @@ export function planningEngine(now: () => number = Date.now) {
               atMs,
               action,
               snapshot,
-              ...(action === "assess" && recipient ? { recipientLabel: recipientLabel(project, recipient) } : {}),
+              ...(action === "assess" && recipient
+                ? { recipientLabel: recipientLabel(project, recipient) }
+                : {}),
             };
           }),
       );
-    if (!id) return json([...items.values()].filter((entry) => entry.project === project).map((entry) => withTimes(project, entry.item.id)));
+    if (!id)
+      return json(
+        [...items.values()]
+          .filter((entry) => entry.project === project)
+          .map((entry) => withTimes(project, entry.item.id)),
+      );
     const entry = items.get(key(project, id));
     if (!entry) return json({ error: "planning record missing" }, 404);
     const body = init?.body ? JSON.parse(String(init.body)) : null;
@@ -225,29 +312,56 @@ export function planningEngine(now: () => number = Date.now) {
     };
     switch (action) {
       case "park":
-        if (!body.reason?.trim() || (current.state !== "open" && current.state !== "parked")) return conflict();
-        save({ ...base(current), state: "parked", reason: body.reason, revisitAt: body.revisitAt ?? null }, "park");
+        if (!body.reason?.trim() || (current.state !== "open" && current.state !== "parked"))
+          return conflict();
+        save(
+          {
+            ...base(current),
+            state: "parked",
+            reason: body.reason,
+            revisitAt: body.revisitAt ?? null,
+          },
+          "park",
+        );
         return json(entry.item);
       case "drop":
-        if (current.state === "promoted" || (body.version !== undefined && body.version !== withTimes(project, id).version)) return conflict();
-        save({ ...base(current), state: "dropped", disposition: body.disposition ?? "deprecated", reason: body.reason ?? null }, "drop");
+        if (
+          current.state === "promoted" ||
+          (body.version !== undefined && body.version !== withTimes(project, id).version)
+        )
+          return conflict();
+        save(
+          {
+            ...base(current),
+            state: "dropped",
+            disposition: body.disposition ?? "deprecated",
+            reason: body.reason ?? null,
+          },
+          "drop",
+        );
         return json(entry.item);
       case "reopen": {
         const version = withTimes(project, id).version;
-        if ((body.version !== undefined && body.version !== version) || (current.state !== "parked" && current.state !== "dropped")) return conflict();
+        if (
+          (body.version !== undefined && body.version !== version) ||
+          (current.state !== "parked" && current.state !== "dropped")
+        )
+          return conflict();
         save({ ...base(current), state: "open" }, "reopen", body.note);
         return json(withTimes(project, id));
       }
       case "assess": {
         if (current.state !== "open" && current.state !== "parked") return conflict();
-        if (!(body.version > 0) || body.version !== withTimes(project, id).version) return conflict();
+        if (!(body.version > 0) || body.version !== withTimes(project, id).version)
+          return conflict();
         const recipient = recipients.get(project) ?? "new planner thread";
         record(project, id, "operator", at, "assess", { ...current, recipient });
         return json(withTimes(project, id));
       }
       default: {
         if (method !== "PUT") return json({ error: "method" }, 405);
-        if (!(body.version > 0) || body.version !== withTimes(project, id).version) return conflict();
+        if (!(body.version > 0) || body.version !== withTimes(project, id).version)
+          return conflict();
         entry.item = { ...current, title: body.title, body: body.body, lanes: body.lanes };
         record(project, id, "operator", at, "edit", entry.item);
         return json(withTimes(project, id));
@@ -283,5 +397,15 @@ export function planningEngine(now: () => number = Date.now) {
 
 function base(item: StoredItem) {
   const { id, kind, author, authorProjectId, title, body, lanes, repositories, taskLinks } = item;
-  return { id, kind, author, ...(authorProjectId ? { authorProjectId } : {}), title, body, lanes, ...(repositories ? { repositories } : {}), ...(taskLinks ? { taskLinks } : {}) };
+  return {
+    id,
+    kind,
+    author,
+    ...(authorProjectId ? { authorProjectId } : {}),
+    title,
+    body,
+    lanes,
+    ...(repositories ? { repositories } : {}),
+    ...(taskLinks ? { taskLinks } : {}),
+  };
 }
