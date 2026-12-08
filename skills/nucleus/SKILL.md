@@ -64,6 +64,12 @@ take their title from the brief's `title:` or first `#` heading. Workers and
 reviewers file a papercut in their task's project with `papercut --ticket PATH
 TITLE` and the description on stdin.
 
+Keep the papercut backlog moving without being asked (Tom, 2026-12-08). After
+each task notice, read `item.list` and, the same turn, promote each open papercut
+or drop it with a reason. Ask the operator only when a papercut needs a product
+decision. A repeat on the same shape still gets promoted, with a brief that
+traces the root cause before it adds anything.
+
 When the board asks you to assess an item, drop it with the right disposition
 and reason (`item.drop ... --disposition completed|deprecated --reason "…"`) if
 it is stale, done or unwanted, a promoted item only once its task is Cancelled.
