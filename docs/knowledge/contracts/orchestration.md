@@ -288,7 +288,10 @@ identify what now sits at the path, and an empty directory is not proof that
 Nucleus created it. Cleanup verifies the marker before removing anything. A
 launch whose recorded root is gone uses the run-scratch directory.
 Nextest names the assigned directory in `NUCLEUS_TEST_TMPDIR` for test
-processes, while Oxide manages build temp. See
+processes, and its setup script publishes the physical path of that directory as
+`TMPDIR`, `TMP` and `TEMP`. Oxide manages build temp and hands the caller's temp
+to test binaries canonicalised, so the script and the test compare physical
+paths and agree whichever wrapper ran them. See
 [run test temp](../../../engine/crates/nucleus-service/src/scratch/test_temp.rs)
 and [Nextest setup scripts](https://nexte.st/docs/configuration/setup-scripts/).
 
