@@ -213,10 +213,11 @@ impl Status {
 }
 
 impl Projection {
-    pub(crate) fn closed(
+    pub(crate) fn closed_with_legacy(
         row: &Value,
         sequence: Option<u64>,
         binding: &Binding,
+        legacy_role_binding: Option<&Binding>,
         id: &str,
     ) -> Result<Self, HostError> {
         let shell = ShellCustody(row);
@@ -231,12 +232,13 @@ impl Projection {
             ) if live && quiet => json!([{"id":run,"status":status}]),
             _ => json!([]),
         };
-        let mut projection = Self::parse(
+        let mut projection = Self::parse_with_legacy(
             json!({
                 "snapshotSequence": sequence.unwrap_or_default(),
                 "projection": {"thread": row, "runs": runs, "messages": [], "runtimeRequests": []}
             }),
             binding,
+            legacy_role_binding,
             id,
         )?;
         projection.closed_row_busy = Some(live && !quiet);
@@ -244,7 +246,17 @@ impl Projection {
         Ok(projection)
     }
 
+    #[cfg(test)]
     pub(crate) fn parse(value: Value, binding: &Binding, id: &str) -> Result<Self, HostError> {
+        Self::parse_with_legacy(value, binding, None, id)
+    }
+
+    pub(crate) fn parse_with_legacy(
+        value: Value,
+        binding: &Binding,
+        legacy_role_binding: Option<&Binding>,
+        id: &str,
+    ) -> Result<Self, HostError> {
         let Snapshot {
             mut projection,
             sequence,
@@ -261,10 +273,16 @@ impl Projection {
         if thread.id != id || thread.project_id != binding.project_id {
             return Err(HostError::Binding);
         }
-        if thread.deleted_at.is_none()
-            && (thread.branch.as_ref() != Some(&binding.branch)
-                || thread.worktree_path.as_ref() != Some(&binding.worktree_path))
-        {
+        let matches_binding = thread.branch.as_ref() == Some(&binding.branch)
+            && thread.worktree_path.as_ref() == Some(&binding.worktree_path);
+        let matches_legacy = legacy_role_binding.is_some_and(|legacy| {
+            thread.project_id == legacy.project_id
+                && thread.worktree_path.as_ref() == Some(&legacy.worktree_path)
+                && (thread.branch.as_ref() == Some(&legacy.branch)
+                    || thread.branch.as_ref() == Some(&binding.branch)
+                    || thread.branch.is_none())
+        });
+        if thread.deleted_at.is_none() && !matches_binding && !matches_legacy {
             return Err(HostError::Binding);
         }
         projection.windowed = has_more_history == Some(true);

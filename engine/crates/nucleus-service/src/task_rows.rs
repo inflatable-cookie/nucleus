@@ -531,10 +531,14 @@ impl Service {
         }
         let _projects = self.project_writes.read().await;
         let route = self.project_for(task.identity()).await?;
-        match self.prepare_terminal_archive(task, &route)? {
-            nucleus_hosts::DoneArchive::Finished => Ok(None),
-            nucleus_hosts::DoneArchive::Wait(_) => Ok(retry),
-            nucleus_hosts::DoneArchive::Write(write) => {
+        let legacy_parent = self
+            .legacy_batch_parent_binding(task, &route.host_project)
+            .await?;
+        match self.prepare_terminal_archive(task, &route, legacy_parent.as_ref()) {
+            Ok(nucleus_hosts::DoneArchive::Finished)
+            | Err(ServiceError::Host(HostError::Binding)) => Ok(None),
+            Ok(nucleus_hosts::DoneArchive::Wait(_)) => Ok(retry),
+            Ok(nucleus_hosts::DoneArchive::Write(write)) => {
                 let running = || {
                     self.state.try_lock().is_ok_and(|state| {
                         state.dispatch_mode() == nucleus_store::DispatchMode::Running
@@ -543,6 +547,7 @@ impl Service {
                 self.host.write_archive(write, running).await?;
                 Ok(retry)
             }
+            Err(error) => Err(error),
         }
     }
 

@@ -439,6 +439,7 @@ pub struct RoleLeftover {
 pub struct QuietCheckout {
     rpc: Arc<Rpc>,
     binding: Binding,
+    legacy_role_binding: Option<Binding>,
     parent: String,
     threads: Vec<String>,
     missing: Vec<String>,
@@ -453,11 +454,19 @@ enum CheckoutThreads {
 }
 
 impl CheckoutThreads {
-    fn check(&self, binding: &Binding, row: &Value) -> Result<(), HostError> {
+    fn check(
+        &self,
+        binding: &Binding,
+        legacy_role_binding: Option<&Binding>,
+        is_parent: bool,
+        row: &Value,
+    ) -> Result<(), HostError> {
         match self {
             Self::Absent if !row["deletedAt"].is_string() => Err(HostError::RowChildBusy),
-            Self::Absent => check_quiet_thread(binding, row, &[]),
-            Self::Quiet(stopped) => check_quiet_thread(binding, row, stopped),
+            Self::Absent => check_quiet_thread(binding, legacy_role_binding, is_parent, row, &[]),
+            Self::Quiet(stopped) => {
+                check_quiet_thread(binding, legacy_role_binding, is_parent, row, stopped)
+            }
         }
     }
 }
@@ -473,6 +482,7 @@ impl QuietCheckout {
             check_live_threads(
                 shell,
                 &self.binding,
+                self.legacy_role_binding.as_ref(),
                 &self.parent,
                 &self.threads,
                 &self.requirement,
@@ -501,6 +511,8 @@ fn request_cleared(row: &Value, stopped: &[RoleStop]) -> bool {
 
 fn check_quiet_thread(
     binding: &Binding,
+    legacy_role_binding: Option<&Binding>,
+    is_parent: bool,
     row: &Value,
     stopped: &[RoleStop],
 ) -> Result<(), HostError> {
@@ -510,7 +522,11 @@ fn check_quiet_thread(
     {
         return Err(HostError::RowChildBusy);
     }
-    if !binding.matches_shell_row(row) {
+    let matches = binding.matches_shell_row(row)
+        || (!is_parent
+            && legacy_role_binding
+                .is_some_and(|legacy| legacy.matches_legacy_shard_row(row, binding)));
+    if !matches {
         return Err(HostError::Binding);
     }
     Ok(())
@@ -519,6 +535,7 @@ fn check_quiet_thread(
 fn check_live_threads(
     shell: &ThreadSnapshots,
     binding: &Binding,
+    legacy_role_binding: Option<&Binding>,
     parent: &str,
     threads: &[impl AsRef<str>],
     requirement: &CheckoutThreads,
@@ -529,7 +546,7 @@ fn check_live_threads(
         .chain(shell.children(parent))
     {
         if let Some(row) = shell.marker(id) {
-            requirement.check(binding, &row)?;
+            requirement.check(binding, legacy_role_binding, id == parent, &row)?;
         }
     }
     Ok(())
@@ -549,7 +566,7 @@ impl T3 {
                 let row = shell
                     .and_then(|shell| shell.marker(thread))
                     .ok_or(HostError::Uncertain)?;
-                check_quiet_thread(binding, &row, &[])?;
+                check_quiet_thread(binding, None, false, &row, &[])?;
             }
             Ok(())
         })
@@ -677,8 +694,29 @@ impl T3 {
         task: &Task,
         stopped: &[RoleStop],
     ) -> Result<QuietCheckout, HostError> {
-        self.prepare_checkout_threads(binding, task, CheckoutThreads::Quiet(stopped.to_vec()))
+        self.prepare_quiet_checkout_with_legacy(binding, None, task, stopped)
             .await
+    }
+
+    /// Check both shell inventories before checkout closeout, accepting legacy shared
+    /// batch-parent bindings for stored shard role threads.
+    ///
+    /// # Errors
+    /// Returns an error if any task thread is active, its binding differs, or the evidence is incomplete.
+    pub async fn prepare_quiet_checkout_with_legacy(
+        &self,
+        binding: &Binding,
+        legacy_role_binding: Option<&Binding>,
+        task: &Task,
+        stopped: &[RoleStop],
+    ) -> Result<QuietCheckout, HostError> {
+        self.prepare_checkout_threads(
+            binding,
+            legacy_role_binding,
+            task,
+            CheckoutThreads::Quiet(stopped.to_vec()),
+        )
+        .await
     }
 
     /// Prove that a sent, revoked run and all of its checkout's T3 participants
@@ -703,13 +741,14 @@ impl T3 {
         {
             return Err(HostError::Binding);
         }
-        self.prepare_checkout_threads(binding, task, CheckoutThreads::Absent)
+        self.prepare_checkout_threads(binding, None, task, CheckoutThreads::Absent)
             .await
     }
 
     async fn prepare_checkout_threads(
         &self,
         binding: &Binding,
+        legacy_role_binding: Option<&Binding>,
         task: &Task,
         requirement: CheckoutThreads,
     ) -> Result<QuietCheckout, HostError> {
@@ -723,7 +762,14 @@ impl T3 {
             .collect();
         let (revision, missing) = self.rpc.with_shell(|shell| {
             let shell = shell.ok_or(HostError::Uncertain)?;
-            check_live_threads(shell, binding, &parent, &threads, &requirement)?;
+            check_live_threads(
+                shell,
+                binding,
+                legacy_role_binding,
+                &parent,
+                &threads,
+                &requirement,
+            )?;
             let missing = threads
                 .iter()
                 .filter(|id| shell.marker(id).is_none())
@@ -746,11 +792,19 @@ impl T3 {
             if row["archivedAt"].is_null() && row["deletedAt"].is_null() {
                 return Err(HostError::Protocol);
             }
-            requirement.check(binding, row)?;
+            requirement.check(
+                binding,
+                legacy_role_binding,
+                row["id"] == parent.as_str(),
+                row,
+            )?;
         }
         for id in &missing {
             if !rows.iter().any(|row| row["id"] == id.as_str()) {
-                let (thread, _) = self.observe_thread(binding, id, ThreadRead::Exact).await?;
+                let legacy = (id != &parent).then_some(legacy_role_binding).flatten();
+                let (thread, _) = self
+                    .observe_thread_with_legacy(binding, legacy, id, ThreadRead::Exact)
+                    .await?;
                 if thread.is_some_and(|thread| !thread.deleted()) {
                     return Err(HostError::Uncertain);
                 }
@@ -759,6 +813,7 @@ impl T3 {
         let guard = QuietCheckout {
             rpc: self.rpc.clone(),
             binding: binding.clone(),
+            legacy_role_binding: legacy_role_binding.cloned(),
             parent,
             threads,
             missing,
@@ -780,16 +835,18 @@ impl T3 {
         reviewer: Option<&str>,
         worker: Option<&str>,
     ) -> Result<DoneArchive, HostError> {
-        self.prepare_archive_with_rotations(binding, reviewer, worker, std::iter::empty())
+        self.prepare_archive_with_rotations(binding, None, reviewer, worker, std::iter::empty())
     }
 
-    /// Archive retired batch workers with the same held identity check.
+    /// Archive retired batch workers with the same held identity check, accepting
+    /// legacy shared batch-parent bindings for stored shard role threads.
     ///
     /// # Errors
     /// Returns an error if a listed role belongs to another checkout.
     pub fn prepare_archive_with_rotations<'a>(
         &self,
         binding: &Binding,
+        legacy_role_binding: Option<&Binding>,
         reviewer: Option<&'a str>,
         worker: Option<&'a str>,
         rotated: impl IntoIterator<Item = &'a str>,
@@ -809,10 +866,12 @@ impl T3 {
                 let Some(marker) = shell.marker(thread).filter(|row| !closed_row(row)) else {
                     continue;
                 };
-                if marker["projectId"] != binding.project_id
-                    || marker["worktreePath"] != binding.worktree_path
-                    || marker["branch"] != binding.branch
-                {
+                let matches = binding.matches_shell_row(&marker)
+                    || (role != "task"
+                        && legacy_role_binding.is_some_and(|legacy| {
+                            legacy.matches_legacy_shard_row(&marker, binding)
+                        }));
+                if !matches {
                     return Err(HostError::Binding);
                 }
                 let reason = match row_activity(&marker) {

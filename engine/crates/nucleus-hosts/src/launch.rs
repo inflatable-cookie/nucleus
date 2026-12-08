@@ -23,6 +23,14 @@ impl Binding {
             && row["worktreePath"] == self.worktree_path
             && row["branch"] == self.branch
     }
+
+    pub(crate) fn matches_legacy_shard_row(&self, row: &Value, shard: &Self) -> bool {
+        row["projectId"] == self.project_id
+            && row["worktreePath"] == self.worktree_path
+            && (row["branch"] == self.branch
+                || row["branch"] == shard.branch
+                || row["branch"].is_null())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

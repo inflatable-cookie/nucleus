@@ -1887,9 +1887,20 @@ impl Service {
             state.schedule.reset_failures(id);
             None
         };
-        // A cancelled task shows an archive cause only for a failure which backs off.
+        let owner_action = matches!(
+            wait,
+            Some(
+                WaitReason::HostObservationBlocked
+                    | WaitReason::ParentBindingBlocked
+                    | WaitReason::ReviewPublicationBlocked
+                    | WaitReason::ExternalMergeBlocked
+            )
+        );
+        // A cancelled task shows an archive cause only for a failure which backs off
+        // or parks on owner action.
         let archive_due = (current.task.phase() == Phase::Done
-            || (current.task.phase() == Phase::Cancelled && retry_after.is_some()))
+            || (current.task.phase() == Phase::Cancelled
+                && (retry_after.is_some() || owner_action)))
             && current.task.run().is_none()
             && !matches!(result, Ok(Action::Nothing));
         let retired = state.retired_with_project(&current.task)?;
@@ -1998,15 +2009,6 @@ impl Service {
         if state.observe_task_allowance(&row.task, wait)? {
             self.publish_detail(id, row.version);
         }
-        let owner_action = matches!(
-            wait,
-            Some(
-                WaitReason::HostObservationBlocked
-                    | WaitReason::ParentBindingBlocked
-                    | WaitReason::ReviewPublicationBlocked
-                    | WaitReason::ExternalMergeBlocked
-            )
-        );
         if owner_action {
             state.schedule.park(id);
         } else if !checking_workspace {
@@ -3328,6 +3330,12 @@ fn task_wait(
 }
 
 fn host_wait(row: &TaskRow, error: &HostError) -> (Option<WaitReason>, Option<WaitDetail>) {
+    if row.task.phase().is_terminal() && matches!(error, HostError::Binding) {
+        return (
+            Some(WaitReason::ParentBindingBlocked),
+            Some(WaitDetail::Archive(error.to_string())),
+        );
+    }
     if matches!(error, HostError::RoleReplyPending { .. }) {
         return (
             Some(WaitReason::Starting),

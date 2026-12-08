@@ -378,7 +378,10 @@ impl Service {
         let route = {
             let _projects = self.project_writes.read().await;
             let route = self.project_for(identity).await?;
-            match self.prepare_terminal_archive(task, &route)? {
+            let legacy_parent = self
+                .legacy_batch_parent_binding(task, &route.host_project)
+                .await?;
+            match self.prepare_terminal_archive(task, &route, legacy_parent.as_ref())? {
                 DoneArchive::Finished => route,
                 DoneArchive::Wait(cause) => return Err(ServiceError::ArchiveEvidence(cause)),
                 DoneArchive::Write(write) => {
@@ -576,10 +579,32 @@ impl Service {
         .await
     }
 
+    pub(super) async fn legacy_batch_parent_binding(
+        &self,
+        task: &Task,
+        project_id: &str,
+    ) -> Result<Option<Binding>, ServiceError> {
+        let identity = task.identity();
+        let Some(shard) = self.batch_execution(&identity.id).await? else {
+            return Ok(None);
+        };
+        let path = nucleus_work::checkout_path(
+            self.storage.work().path(),
+            &identity.repository,
+            &shard.task,
+        );
+        Ok(Some(Binding {
+            project_id: project_id.into(),
+            worktree_path: path.to_str().ok_or(ServiceError::Project)?.into(),
+            branch: format!("ns-{}", shard.task),
+        }))
+    }
+
     pub(super) fn prepare_terminal_archive(
         &self,
         task: &Task,
         route: &ProjectRoute,
+        legacy_parent: Option<&Binding>,
     ) -> Result<DoneArchive, ServiceError> {
         let identity = task.identity();
         let path = nucleus_work::checkout_path(
@@ -591,6 +616,7 @@ impl Service {
         let binding = route.thread_binding(&path, &branch)?;
         Ok(self.host.prepare_archive_with_rotations(
             &binding,
+            legacy_parent,
             task.threads().get(Role::Reviewer),
             task.threads().get(Role::Worker),
             task.threads().rotated_workers(),
@@ -3329,9 +3355,12 @@ impl Service {
                 return Ok(());
             }
             let stopped = self.role_stops(id).await?;
+            let legacy_parent = self
+                .legacy_batch_parent_binding(task, &binding.project_id)
+                .await?;
             let Ok(quiet) = self
                 .host
-                .prepare_quiet_checkout(binding, task, &stopped)
+                .prepare_quiet_checkout_with_legacy(binding, legacy_parent.as_ref(), task, &stopped)
                 .await
             else {
                 return Ok(());
@@ -3613,11 +3642,14 @@ impl Service {
             }
         }
         let stopped = self.role_stops(&task.identity().id).await?;
+        let legacy_parent = self
+            .legacy_batch_parent_binding(task, &binding.project_id)
+            .await?;
         let evidence = RetirementEvidence {
             route: route.clone(),
             quiet: self
                 .host
-                .prepare_quiet_checkout(binding, task, &stopped)
+                .prepare_quiet_checkout_with_legacy(binding, legacy_parent.as_ref(), task, &stopped)
                 .await?,
         };
         let state = self.state.clone();

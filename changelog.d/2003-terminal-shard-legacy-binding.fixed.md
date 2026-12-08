@@ -1,0 +1,1 @@
+Terminal batch shards whose stored T3 role threads predate per-shard parent bindings now finish thread archiving and checkout retirement cleanly, and any remaining terminal thread binding mismatch parks once instead of retrying every housekeeping pass.
