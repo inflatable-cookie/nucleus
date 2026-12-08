@@ -1004,16 +1004,18 @@ export function MainSurface({
 
 /**
  * Spec 026 row 14c, the per-project workspace board. The panel resolves the
- * workspace's Nucleus project from its project root (`project.get` by repository)
- * and renders the main surface's board preset to that project. A workspace
- * outside every Nucleus project shows a plain message; there is no second copy of
- * board code — the panel is MainSurface with the workspace preset.
+ * workspace's Nucleus project from its project root against the live project
+ * list (`projects`, the method the Rust adapter answers; `project.get` had
+ * no handler and was retired in nucleus#2021) and renders the main surface's
+ * board preset to that project. A workspace outside every Nucleus project
+ * shows a plain message; there is no second copy of board code — the panel
+ * is MainSurface with the workspace preset.
  */
 export function QueueBoardPanel(props: BoardWorkspacePanelProps) {
   const c = props.theme.colors;
   const workspace = useWorkspace(props.workspaceId, (w) => w);
   const root = workspace ? workspace.projectRootPath || workspace.directory : null;
-  const fetchProject = useRpc(api.projectGet);
+  const fetchProjects = useRpc(api.projects);
   const [resolution, setResolution] = useState<
     "loading" | "outside" | "error" | WorkspaceBoardScope
   >("loading");
@@ -1021,8 +1023,11 @@ export function QueueBoardPanel(props: BoardWorkspacePanelProps) {
     if (!root) return;
     let live = true;
     setResolution("loading");
-    fetchProject({ repository: { origin: null, path: root } })
-      .then((project) => {
+    fetchProjects({})
+      .then((all) => {
+        const project = all.find(({ repositories }) =>
+          repositories.some((repo) => repo.path === root),
+        );
         if (live) setResolution(project ? { key: project.key, name: project.name } : "outside");
       })
       .catch(() => {
@@ -1031,7 +1036,7 @@ export function QueueBoardPanel(props: BoardWorkspacePanelProps) {
     return () => {
       live = false;
     };
-  }, [root, fetchProject]);
+  }, [root, fetchProjects]);
   return (
     <View style={{ flex: 1, minHeight: 0, backgroundColor: roles(c).canvas }}>
       {!workspace && (

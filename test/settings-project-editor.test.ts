@@ -626,15 +626,7 @@ test("a project keeps test temp on RAM or the scratch drive and says which it sa
 test("Settings → Projects drives the Rust adapter for premerge edits, planner clear, rejection feedback and repository move without merge-check", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
-  const contracts = {
-    ...(await import("../shared/rpc/project-settings")),
-    ...(await import("../shared/rpc/settings")),
-    ...(await import("../shared/rpc/projects")),
-    ...(await import("../shared/rpc/project-management")),
-    ...(await import("../shared/rpc/state")),
-    ...(await import("../shared/rpc/work-storage")),
-    ...(await import("../shared/rpc/hosts")),
-  };
+  const contracts = { ...(await import("../shared/board-contracts")) };
   const requests: Array<{ method: string; path: string }> = [];
   let revision = 1;
   let storedProjects: Record<
@@ -820,8 +812,6 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
           contracts.configureProfile,
           contracts.configureProfile.input.parse(input),
         );
-      case contracts.configurePool.name:
-        return adapter.rpc(contracts.configurePool, contracts.configurePool.input.parse(input));
       case contracts.availabilityControl.name:
         return adapter.rpc(
           contracts.availabilityControl,
@@ -859,14 +849,10 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
         );
       case contracts.hostList.name:
         return adapter.rpc(contracts.hostList, contracts.hostList.input.parse(input));
-      case contracts.hostRemove.name:
-        return adapter.rpc(contracts.hostRemove, contracts.hostRemove.input.parse(input));
       case contracts.projectSettings.name:
         return adapter.rpc(contracts.projectSettings, contracts.projectSettings.input.parse(input));
       case contracts.projects.name:
         return adapter.rpc(contracts.projects, contracts.projects.input.parse(input));
-      case contracts.projectGet.name:
-        return adapter.rpc(contracts.projectGet, contracts.projectGet.input.parse(input));
       case contracts.projectUpsert.name:
         return adapter.rpc(contracts.projectUpsert, contracts.projectUpsert.input.parse(input));
       case contracts.projectSetPlanner.name:

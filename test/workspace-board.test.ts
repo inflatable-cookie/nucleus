@@ -49,14 +49,11 @@ const board = {
   prStates: {},
 };
 
-/** RPC stub: project.get resolves by repository path; the board's reads return empty projections. */
+/** RPC stub: `projects` lists the projects; the panel resolves its root against them. */
 const invoke = (project: unknown) => async (method: string, input: unknown) => {
-  if (method === "project.get") {
-    const repository = (input as { repository: { origin: string | null; path: string } })
-      .repository;
-    return project !== undefined && repository.origin === null && repository.path === "/repo"
-      ? project
-      : null;
+  if (method === "projects") {
+    void input;
+    return project === null ? [] : [project];
   }
   if (method === "queue.ui-snapshot") return project === undefined ? ({} as never) : board;
   if (method === "queue.service-state")

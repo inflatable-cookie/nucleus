@@ -1,7 +1,7 @@
 /**
  * Why one live thread is a candidate for a project's cross-project messages,
- * strongest first. `project.get` reports the same list so a routing choice can
- * be checked without reading the queue's internals (nucleus#1379).
+ * strongest first. Project settings report the same list so a routing choice
+ * can be checked without reading the queue's internals (nucleus#1379).
  *
  * - `registered-planner`: the project's `project.set-planner` thread.
  * - `dispatcher`: a thread that dispatched or owns tasks in the project.

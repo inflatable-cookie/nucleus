@@ -1,10 +1,9 @@
 import * as rustContracts from "../rust-contracts";
-import { projects as projectsContract } from "../../shared/rpc/projects";
 import { route } from "./rpc-handler";
 import { z } from "zod";
 import * as api from "../../shared/board-contracts";
 import { DEFAULT_HOST_KIND } from "../../shared/host-kind";
-import type { RpcContract } from "../../shared/rpc";
+import type { RpcContract } from "../../shared/board-contracts";
 import { capacityBounds } from "../../shared/schema/settings/capacity";
 import {
   createRustApi,
@@ -381,7 +380,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
 
   const handlers: Record<string, Handler> = {
     "queue.ui-snapshot": route(api.uiSnapshot.input, snapshot),
-    projects: route(projectsContract.input, async () => (await planningProjects()).projects),
+    projects: route(api.projects.input, async () => (await planningProjects()).projects),
     "rust.planning-projects": route(rustContracts.rustPlanningProjects.input, planningProjects),
     "rust.profile-usage": route(rustContracts.rustProfileUsage.input, async () => {
       const usage = await rust.profileUsage();
@@ -634,7 +633,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       },
     ),
     "host.list": route(api.hostList.input, async () => {
-      const { active, settings } = await rust.domain(hostsView, "hosts");
+      const { active } = await rust.domain(hostsView, "hosts");
       const state = {
         reachable: "online",
         unavailable: "offline",
@@ -644,20 +643,11 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         hosts: [
           {
             id: "t3",
-            kind: "t3code",
             label: "T3 Code",
             endpoint: active.endpoint,
-            savedEndpoint: settings.value.t3?.endpoint ?? null,
             state: state[active.status],
-            reason: "",
-            isDefault: true,
-            versions: [],
-            dependents: [],
-            removalBlockers: ["T3 is the engine's only host (Spec 070 ruling 5)."],
           },
         ],
-        defaultHostKind: "t3code",
-        removals: [],
       };
     }),
     "queue.work-storage": route(api.workStorage.input, async () => storageState()),

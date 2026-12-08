@@ -1,5 +1,5 @@
-import { uiSnapshot as contract_uiSnapshot } from "../shared/rpc/state";
-import { leadBoard as contract_leadBoard } from "../shared/rpc/leads";
+import { uiSnapshot as contract_uiSnapshot } from "../shared/board-contracts";
+import { leadBoard as contract_leadBoard } from "../shared/board-contracts";
 import type { BoardLead as contract_BoardLead } from "../shared/schema/leads";
 import { laneViewSchema as contract_laneViewSchema } from "../shared/schema/lanes";
 /**

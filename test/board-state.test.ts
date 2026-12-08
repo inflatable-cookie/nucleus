@@ -1,4 +1,4 @@
-import { uiSnapshot } from "../shared/rpc/state";
+import { uiSnapshot } from "../shared/board-contracts";
 import type { UiBoard } from "../shared/schema/state";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";

@@ -27,8 +27,8 @@ function imports(path: string) {
     .filter((node) => node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier));
 }
 
-test("domain modules do not import the board contract surface", () => {
-  for (const path of [...files(resolve(root, "schema")), ...files(resolve(root, "rpc"))]) {
+test("schema modules do not import the board contract surface", () => {
+  for (const path of files(resolve(root, "schema"))) {
     for (const node of imports(path)) {
       const target = resolve(
         dirname(path),
@@ -39,8 +39,8 @@ test("domain modules do not import the board contract surface", () => {
   }
 });
 
-test("domain modules form an acyclic graph with schemas below RPC definitions", () => {
-  const paths = [...files(resolve(root, "schema")), ...files(resolve(root, "rpc"))];
+test("schema modules form an acyclic graph", () => {
+  const paths = files(resolve(root, "schema"));
   const modules = new Set(paths.map((path) => path.replace(/\.ts$/, "")));
   const graph = new Map(
     paths.map((path) => [
@@ -62,13 +62,10 @@ test("domain modules form an acyclic graph with schemas below RPC definitions", 
       `Domain import cycle: ${[...ancestors, path].join(" -> ")}`,
     );
     if (visited.has(path)) return;
+    visited.add(path);
     for (const target of graph.get(path) ?? []) {
-      if (path.startsWith(resolve(root, "schema") + "/")) {
-        assert.ok(!target.startsWith(resolve(root, "rpc") + "/"), `${path} imports an RPC module`);
-      }
       visit(target, [...ancestors, path]);
     }
-    visited.add(path);
   }
   for (const path of graph.keys()) visit(path, []);
 });

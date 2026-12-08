@@ -166,15 +166,6 @@ export const projectUpsertInputSchema = z
 
 export type ProjectUpsertInput = z.infer<typeof projectUpsertInputSchema>;
 
-export const projectQuerySchema = z.union([
-  z.object({ key: z.string().min(1) }).strict(),
-  // Last so the typed input resolves a project by repository; the legacy string
-  // form below is still accepted at runtime and refused with a migration pointer
-  // by the handler.
-  z.object({ repository: projectRepositorySchema }).strict(),
-  z.object({ repository: z.string().min(1) }).strict(),
-]);
-
 /** Spec 058 (task 540): the operator or the planner thread itself names the project's fallback planner; null clears it. */
 export const projectSetPlannerInputSchema = z
   .object({

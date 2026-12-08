@@ -1,10 +1,10 @@
 import { boardProfileUsage } from "../client/web/rust-profiles";
-import { uiSnapshot as contract_uiSnapshot } from "../shared/rpc/state";
+import { uiSnapshot as contract_uiSnapshot } from "../shared/board-contracts";
 import {
   workStorage as contract_workStorage,
   saveWorkStorage as contract_saveWorkStorage,
-} from "../shared/rpc/work-storage";
-import { projectSettings as contract_projectSettings } from "../shared/rpc/project-settings";
+} from "../shared/board-contracts";
+import { projectSettings as contract_projectSettings } from "../shared/board-contracts";
 import {
   configureUsage as contract_configureUsage,
   queueControl as contract_queueControl,
@@ -19,31 +19,29 @@ import {
   readProfileVocabulary as contract_readProfileVocabulary,
   readProfileCompatibility as contract_readProfileCompatibility,
   availabilityControl as contract_availabilityControl,
-  configurePool as contract_configurePool,
   removeNucleusProfile as contract_removeNucleusProfile,
-} from "../shared/rpc/settings";
+} from "../shared/board-contracts";
 import {
   plans as contract_plans,
   planGet as contract_planGet,
   planSet as contract_planSet,
-} from "../shared/rpc/plans";
+} from "../shared/board-contracts";
 import {
   projects as contract_projects,
   projectSetPlanner as contract_projectSetPlanner,
   projectUpsert as contract_projectUpsert,
-  projectGet as contract_projectGet,
-} from "../shared/rpc/projects";
-import { leadBoard as contract_leadBoard } from "../shared/rpc/leads";
+} from "../shared/board-contracts";
+import { leadBoard as contract_leadBoard } from "../shared/board-contracts";
 import {
   decisionList as contract_decisionList,
   decisionGet as contract_decisionGet,
   decisionAnswer as contract_decisionAnswer,
-} from "../shared/rpc/decisions";
+} from "../shared/board-contracts";
 import {
   laneDocumentEdit as contract_laneDocumentEdit,
   laneDocumentGet as contract_laneDocumentGet,
   laneStatus as contract_laneStatus,
-} from "../shared/rpc/lanes";
+} from "../shared/board-contracts";
 import {
   DEFAULT_HOST_CALL_LIMIT as contract_DEFAULT_HOST_CALL_LIMIT,
   MAX_GLOBAL_SLOTS as contract_MAX_GLOBAL_SLOTS,
@@ -52,16 +50,12 @@ import {
   capacityBounds as contract_capacityBounds,
   capacitySchema as contract_capacitySchema,
 } from "../shared/schema/settings/capacity";
-import type { CapacityAuthorityValues as contract_CapacityAuthorityValues } from "../shared/schema/settings/capacity";
-import {
-  hostList as contract_hostList,
-  hostRemove as contract_hostRemove,
-} from "../shared/rpc/hosts";
+import { hostList as contract_hostList } from "../shared/board-contracts";
 import {
   projectManagementPreview as contract_projectManagementPreview,
   projectManage as contract_projectManage,
   projectMerge as contract_projectMerge,
-} from "../shared/rpc/project-management";
+} from "../shared/board-contracts";
 import {
   planEntriesSchema as contract_planEntriesSchema,
   planEntrySchema as contract_planEntrySchema,
@@ -81,7 +75,7 @@ import {
   itemEdit as contract_itemEdit,
   itemClosed as contract_itemClosed,
   itemPark as contract_itemPark,
-} from "../shared/rpc/items";
+} from "../shared/board-contracts";
 import {
   blockingHoldKind as contract_blockingHoldKind,
   taskNumberLabel as contract_taskNumberLabel,
@@ -143,7 +137,7 @@ import {
   rustProfileUsage,
   rustProjectArchive,
 } from "../client/rust-contracts";
-import { defineRpc } from "../shared/rpc";
+import { defineRpc } from "../shared/board-contracts";
 import { profileUsage } from "../client/settings-profile-helpers";
 import { nightlyProviders } from "./support/pool-shapes";
 import { z } from "zod";
@@ -1111,17 +1105,13 @@ for (const mode of ["failed", "stalled"] as const)
     );
   });
 
-test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrides separate", async () => {
+test("the Rust Hosts panel renders one status card on the real wire shape", async () => {
   useNativeStubs();
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   const { HostsPanel } = await import("../client/hosts-settings");
   const h = React.createElement;
-  const mountPanel = (
-    list: HostList,
-    defaultHostKind: contract_CapacityAuthorityValues["operatorDefaultHostKind"],
-    saveDefaultHost: () => Promise<void> = async () => {},
-  ) => {
+  const mountPanel = (list: HostList) => {
     const client = new QueryClient({
       defaultOptions: { queries: { retry: false } },
     });
@@ -1137,11 +1127,6 @@ test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrid
               loading: false,
               loadError: null,
               retry: () => {},
-              defaultValues: {
-                operatorDefaultHostKind: defaultHostKind,
-              } as contract_CapacityAuthorityValues,
-              saveDefaultHost,
-              remove: async () => {},
             }),
           }),
         }),
@@ -1156,107 +1141,41 @@ test("the Rust Hosts panel shows the running T3 endpoint and keeps saved overrid
     };
   };
 
-  const list = await adapter.rpc(contract_hostList, {});
-  assert.deepEqual(
-    list.hosts.map(({ kind }) => kind),
-    ["t3code"],
-  );
-  let hiddenSaves = 0;
-  const registered = mountPanel(list, "t3code", async () => {
-    hiddenSaves++;
-  });
-  try {
-    assert.ok(registered.ui.query("T3 Code host t3, Online, default"));
-    assert.match(registered.ui.text(), /Endpoint\s*http:\/\/127\.0\.0\.1:3773\//);
-    assert.doesNotMatch(registered.ui.text(), /Next start/);
-    assert.equal(registered.ui.query("Default host, T3 Code"), undefined);
-    assert.doesNotMatch(registered.ui.text(), /Paseo|BB/);
-    assert.equal(hiddenSaves, 0);
-  } finally {
-    registered.close();
-  }
-
-  // The current adapter reports only T3; retain its real row and add a registered
-  // future-host fixture to exercise the two-host path the board keeps available.
-  const secondHostList = contract_hostList.output.parse({
-    ...list,
-    hosts: [
-      ...list.hosts,
-      {
-        id: "bb:fixture",
-        kind: "bb",
-        label: "BB",
-        endpoint: "bb-data-dir:/synthetic/bb",
-        state: "offline",
-        reason: "Fixture host",
-        isDefault: false,
-        versions: [],
-        dependents: [],
-        removalBlockers: [],
-      },
-    ],
-  });
-  const multiple = mountPanel(secondHostList, "t3code");
-  try {
-    multiple.ui.press("Default host, T3 Code");
-    assert.deepEqual(
-      multiple.ui
-        .all(/^Default host: /)
-        .map(({ props }) => props.accessibilityLabel)
-        .sort(),
-      ["Default host: BB", "Default host: Planner's host", "Default host: T3 Code"],
-    );
-  } finally {
-    multiple.close();
-  }
-
-  // Hosts GET retains the active endpoint while a planner stages or clears
-  // the override, as in hosts_storage_cases.rs.
+  // The real wire shape is the engine's hosts domain (`hostsView`): the active
+  // endpoint and its status, with any saved override kept out of the read.
   const running = "http://127.0.0.1:3773/";
   const staged = "http://127.0.0.1:4100/";
-  const restarted = "http://127.0.0.1:4101/";
   const cases = [
-    { active: running, status: "reachable", saved: staged, state: "Online", next: staged },
-    { active: running, status: "unavailable", saved: staged, state: "Offline", next: staged },
-    { active: staged, status: "reachable", saved: staged, state: "Online", next: null },
-    { active: staged, status: "unknown", saved: null, state: "Unknown", next: "No saved override" },
-    {
-      active: restarted,
-      status: "reachable",
-      saved: null,
-      state: "Online",
-      next: "No saved override",
-    },
+    { active: running, status: "reachable", saved: staged, state: "Online" },
+    { active: running, status: "unavailable", saved: staged, state: "Offline" },
+    { active: staged, status: "unknown", saved: null, state: "Unknown" },
   ] as const;
-  for (const { active, status, saved, state, next } of cases) {
-    fake.setHosts(
-      saved === null
-        ? null
-        : {
-            endpoint: saved,
-            credentialRef: "T3_SYNTHETIC_KEY",
-          },
-      { endpoint: active, status },
-    );
+  for (const { active, status, saved, state } of cases) {
+    fake.setHosts(saved === null ? null : { endpoint: saved, credentialRef: "T3_SYNTHETIC_KEY" }, {
+      endpoint: active,
+      status,
+    });
     const readsBefore = fake.reads.length;
     const current = await adapter.rpc(contract_hostList, {});
     assert.deepEqual(fake.reads.slice(readsBefore), ["GET /settings/hosts"]);
-    assert.equal(current.hosts.length, 1, "only the running endpoint is a host");
-    assert.equal(current.hosts[0]?.endpoint, active);
-    assert.doesNotMatch(JSON.stringify(current), /T3_SYNTHETIC_KEY/);
-    const panel = mountPanel(current, "bb", async () => {
-      assert.fail("reading Hosts must not change the saved default");
+    assert.deepEqual(current, {
+      hosts: [
+        {
+          id: "t3",
+          label: "T3 Code",
+          endpoint: active,
+          state:
+            status === "reachable" ? "online" : status === "unavailable" ? "offline" : "unknown",
+        },
+      ],
     });
+    assert.doesNotMatch(JSON.stringify(current), /T3_SYNTHETIC_KEY/);
+    const panel = mountPanel(current);
     try {
-      assert.ok(panel.ui.query(`T3 Code host t3, ${state}, default`));
-      assert.equal(panel.ui.query("Default host, Unavailable"), undefined);
-      assert.doesNotMatch(panel.ui.text(), /Paseo|BB/);
-      const details = panel.ui
-        .ofType("Text")
-        .filter(({ props }) => props.selectable)
-        .flatMap(({ children }) => children);
-      assert.deepEqual(details, next === null ? [active] : [active, next]);
-      assert.equal(panel.ui.text().includes("Next start"), next !== null);
+      assert.ok(panel.ui.query(`T3 Code host t3, ${state}`));
+      assert.match(panel.ui.text(), /Endpoint/);
+      assert.ok(panel.ui.text().includes(active));
+      assert.doesNotMatch(panel.ui.text(), /Next start|Default|Remove|Heartbeat|Paseo|BB/);
     } finally {
       panel.close();
     }
@@ -1284,7 +1203,6 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_decisionGet,
       contract_decisionList,
       contract_hostList,
-      contract_hostRemove,
       contract_itemAssess,
       contract_itemClosed,
       contract_itemDrop,
@@ -1303,14 +1221,12 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_projectManagementPreview,
       contract_projectMerge,
       contract_projectSettings,
-      contract_projectGet,
       contract_projectSetPlanner,
       contract_projectUpsert,
       contract_projects,
       contract_availabilityControl,
       contract_capacityState,
       contract_configureCapacity,
-      contract_configurePool,
       contract_configureProfile,
       contract_configureProjectDispatchLimit,
       contract_configureUsage,
@@ -2576,7 +2492,6 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
               state,
               busy: false,
               savePool: async () => {},
-              savePoolList: async () => true,
               saveAvailability: async (input) => {
                 await adapter.rpc(contract_availabilityControl, input);
               },
@@ -4766,7 +4681,6 @@ test("the paired Profiles panel adds, edits, and duplicates using the shared con
             state,
             busy: false,
             savePool: async () => {},
-            savePoolList: async () => true,
             saveAvailability: async () => {},
           }),
         }),
@@ -5847,8 +5761,6 @@ void test("mounted Settings renders every section from captured Rust wire and sa
         return adapter.rpc(contract_stopThreads, contract_stopThreads.input.parse(input));
       case contract_configureProfile.name:
         return adapter.rpc(contract_configureProfile, contract_configureProfile.input.parse(input));
-      case contract_configurePool.name:
-        return adapter.rpc(contract_configurePool, contract_configurePool.input.parse(input));
       case contract_availabilityControl.name:
         return adapter.rpc(
           contract_availabilityControl,
@@ -5886,14 +5798,10 @@ void test("mounted Settings renders every section from captured Rust wire and sa
         );
       case contract_hostList.name:
         return adapter.rpc(contract_hostList, contract_hostList.input.parse(input));
-      case contract_hostRemove.name:
-        return adapter.rpc(contract_hostRemove, contract_hostRemove.input.parse(input));
       case contract_projectSettings.name:
         return adapter.rpc(contract_projectSettings, contract_projectSettings.input.parse(input));
       case contract_projects.name:
         return adapter.rpc(contract_projects, contract_projects.input.parse(input));
-      case contract_projectGet.name:
-        return adapter.rpc(contract_projectGet, contract_projectGet.input.parse(input));
       case contract_projectUpsert.name:
         return adapter.rpc(contract_projectUpsert, contract_projectUpsert.input.parse(input));
       case contract_projectSetPlanner.name:
