@@ -68,9 +68,11 @@ all fragments into the changelog and removes the folded files.
   agent's Nucleus CLI. Work in a separate worktree.
 - Managed runs keep all run scratch and evidence inside their assigned run
   scratch root (allocated through Barge and reclaimed 7 days after task close)
-  and never create folders elsewhere under the scratch namespace. Use the
-  assigned test temp for `TMPDIR`, `TMP`, `TEMP` and `NUCLEUS_TEST_TMPDIR`
-  before tests; older runs use their recorded scratch root for both. Outside a
+  and never create folders elsewhere under the scratch namespace. Before tests,
+  export the assigned test temp to `TMPDIR`, `TMP`, `TEMP` and
+  `NUCLEUS_TEST_TMPDIR`, using one `export` statement per variable. Combining
+  them in one command can expand later values from the previous `TMPDIR`. Older
+  runs use their recorded scratch root for both. Outside a
   managed run, allocate scratch with `barge scratch new --label <what>` and
   release it with `barge scratch done <path>`; never create loose folders in a
   scratch area. If no scratch volume is available, stop without an
