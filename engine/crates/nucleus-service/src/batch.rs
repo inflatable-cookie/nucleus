@@ -435,6 +435,79 @@ impl State {
         }
         Ok(None)
     }
+
+    /// The live reason a shard is not running, through the real launch gates.
+    ///
+    /// A queued shard waits in the scheduler's capacity queue without a stored
+    /// wait ever being recorded, so the stored wait alone always reads empty.
+    /// The slot check below is the same accounting the launch pass runs before
+    /// admitting, so the shard view matches the pass outcome.
+    fn shard_wait(&self, row: &TaskRow) -> Result<Option<WaitReason>, ServiceError> {
+        let task = &row.task;
+        if let Some(wait) = self.effective_wait(task)? {
+            // A Working shard with no active role is between launches even when
+            // an earlier pass recorded a capacity wait at the slot gate, which
+            // only gates the next launch.
+            let launched = task
+                .run()
+                .is_some_and(|run| !run.revoked() && run.report().is_none());
+            if wait == WaitReason::Capacity && task.phase() == Phase::Working && !launched {
+                return Ok(Some(WaitReason::Starting));
+            }
+            return Ok(Some(wait));
+        }
+        if task.hold().is_some() || task.phase().is_terminal() {
+            return Ok(None);
+        }
+        if let Some(wait) = self.batch_launch_wait(task)? {
+            return Ok(Some(wait));
+        }
+        if task
+            .run()
+            .is_some_and(|run| !run.revoked() && run.report().is_none())
+        {
+            return Ok(None);
+        }
+        if task.phase() == Phase::Working {
+            // Admitted but between launches: the next wave has no run yet.
+            // This wins over a full slot, which only gates the next launch.
+            return Ok(Some(WaitReason::Starting));
+        }
+        if matches!(task.phase(), Phase::Queued | Phase::Reviewing)
+            && self.shard_slot_blocked(task)?
+        {
+            return Ok(Some(WaitReason::Capacity));
+        }
+        Ok(None)
+    }
+
+    /// The launch pass's slot gates, read live so `next` matches the pass outcome.
+    fn shard_slot_blocked(&self, task: &Task) -> Result<bool, ServiceError> {
+        if !self.dispatch_mode().allows_launch(self.first_launch(task)?) {
+            return Ok(false);
+        }
+        let Some((project_id, project, _)) = self.settings.project_for_task(task.identity()) else {
+            return Ok(false);
+        };
+        if project.archived {
+            return Ok(false);
+        }
+        let repositories: Vec<String> = project
+            .repositories
+            .iter()
+            .map(|repo| repo.origin.clone())
+            .collect();
+        if self
+            .store
+            .occupied_project_slots(&task.identity().id, &repositories)?
+            >= self.settings.project_slots(project_id)
+        {
+            return Ok(true);
+        }
+        let limits = crate::slot_limits(self);
+        let occupied = self.store.occupied_slots(&task.identity().id)?;
+        Ok(limits.blocks(occupied, task.weight()).is_some())
+    }
 }
 
 fn wave_requires_commit(
@@ -560,6 +633,8 @@ fn shard_state_counts(shards: &[ShardView]) -> ShardStateCounts {
             _ if shard.wait_reason == Some(WaitReason::Capacity) => {
                 counts.waiting_capacity += 1;
             }
+            // Between launches: admitted with no run yet, so not queued.
+            _ if shard.wait_reason == Some(WaitReason::Starting) => counts.running += 1,
             "wave_reviewing" | "pr_reviewing" => counts.in_review += 1,
             _ => counts.queued += 1,
         }
@@ -585,12 +660,10 @@ pub(super) fn shards(state: &State, id: &str) -> Result<Vec<ShardView>, ServiceE
             .filter(|run| !run.revoked() && run.report().is_none())
             .map(|run| run.launch().role);
         let question = row.and_then(|row| row.task.question()).cloned();
-        let wait_reason = if question.is_some() {
-            Some(WaitReason::Question)
-        } else {
-            row.map(|row| state.effective_wait(&row.task))
-                .transpose()?
-                .flatten()
+        let wait_reason = match row {
+            None => None,
+            Some(_) if question.is_some() => Some(WaitReason::Question),
+            Some(row) => state.shard_wait(row)?,
         };
         views.push(ShardView {
             shard_index: shard.index,

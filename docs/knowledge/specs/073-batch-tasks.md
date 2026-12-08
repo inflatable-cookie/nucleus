@@ -662,8 +662,11 @@ pending wave review has approved):
   `shardCount`, `shardStates`) and per-shard rows (`shardIndex`, `phase`,
   `currentWave`, `reviewedWave`, `reviewedHead`, `head`, `pr`, `itemCounts`,
   `activeRole`, `waitReason`, `question`). `shardStates` counts `running` (an
-  active run), `waitingCapacity`, `queued`, `inReview` (wave or PR review),
-  `done` (done or cancelled), and `blockedOrError`. Shard-targeted CLI commands
+  active run, or an admitted shard between launches), `waitingCapacity` (live
+  slot accounting, even before the shard's pass records a stored wait),
+  `queued`, `inReview` (wave or PR review), `done` (done or cancelled), and
+  `blockedOrError`. The per-shard `waitReason` uses the same classification,
+  so it matches the counts. Shard-targeted CLI commands
   (`answer`, `move`, `recheck`) accept `--shard <INDEX>` when multiple shards
   need action.
 - **ACP session & Board visibility:** All shard worker/reviewer threads stay

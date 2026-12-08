@@ -1,0 +1,1 @@
+Batch shard state counts now read capacity waits from live slot accounting instead of the stored wait, so queued shards behind the project slot cap show as waiting for capacity, and admitted shards between launches show as starting and count as running instead of queued.
