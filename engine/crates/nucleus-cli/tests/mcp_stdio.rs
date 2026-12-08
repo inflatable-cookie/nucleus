@@ -425,6 +425,8 @@ async fn nucleus_mcp_reports_clean_errors_for_missing_invalid_and_revoked_tokens
 enum FaultyResponse {
     DropBeforeHeaders,
     TruncateBody,
+    EmptyAccepted,
+    EmptyOk,
 }
 
 async fn read_http_request(stream: &mut TcpStream) -> (String, Vec<u8>) {
@@ -496,7 +498,7 @@ async fn spawn_faulty_proxy(
                 let status = upstream_resp.status();
                 let resp_bytes = upstream_resp.bytes().await.expect("upstream bytes");
 
-                // Commit the first request (`item_add`) upstream, then drop the response.
+                // Commit the first request (`item_add`) upstream, then drop or empty the response.
                 if current == 1 {
                     match fault {
                         FaultyResponse::DropBeforeHeaders => {
@@ -510,6 +512,18 @@ async fn spawn_faulty_proxy(
                             );
                             let _ = client_stream.write_all(partial.as_bytes()).await;
                             let _ = client_stream.shutdown().await;
+                            return;
+                        }
+                        FaultyResponse::EmptyAccepted => {
+                            let _ = client_stream
+                                .write_all(b"HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n")
+                                .await;
+                            return;
+                        }
+                        FaultyResponse::EmptyOk => {
+                            let _ = client_stream
+                                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")
+                                .await;
                             return;
                         }
                     }
@@ -529,7 +543,28 @@ async fn spawn_faulty_proxy(
     (proxy_addr, task)
 }
 
-async fn verify_committed_write_fault(fault: FaultyResponse, title: &str) {
+fn assert_unknown_outcome_error(
+    err: &Value,
+    expected_id: &Value,
+    expected_http_status: Option<u16>,
+) {
+    assert_eq!(&err["id"], expected_id);
+    assert_eq!(err["error"]["code"], -32002);
+    assert_eq!(err["error"]["data"]["outcome"], "unknown");
+    assert_eq!(err["error"]["data"]["retryable"], false);
+    if let Some(status) = expected_http_status {
+        assert_eq!(err["error"]["data"]["httpStatus"], status);
+    }
+    let message = err["error"]["message"].as_str().expect("message");
+    assert!(message.contains("Outcome unknown"), "{message}");
+    assert!(message.contains("before retrying"), "{message}");
+}
+
+async fn verify_committed_write_fault(
+    fault: FaultyResponse,
+    title: &str,
+    expected_http_status: Option<u16>,
+) {
     let server = TestMcpServer::start().await;
     let (_id, token) = server.create_token("fault-proxy").await;
     let (proxy_addr, proxy_task) = spawn_faulty_proxy(server.address, fault).await;
@@ -571,13 +606,7 @@ async fn verify_committed_write_fault(fault: FaultyResponse, title: &str) {
         }),
     )
     .await;
-    assert_eq!(write_err["id"], 10);
-    assert_eq!(write_err["error"]["code"], -32002);
-    assert_eq!(write_err["error"]["data"]["outcome"], "unknown");
-    assert_eq!(write_err["error"]["data"]["retryable"], false);
-    let message = write_err["error"]["message"].as_str().expect("message");
-    assert!(message.contains("Outcome unknown"), "{message}");
-    assert!(message.contains("before retrying"), "{message}");
+    assert_unknown_outcome_error(&write_err, &json!(10), expected_http_status);
 
     // Stdio loop remains healthy and lets the client reconcile current state.
     let items = rpc_round_trip(
@@ -607,14 +636,189 @@ async fn verify_committed_write_fault(fault: FaultyResponse, title: &str) {
     proxy_task.abort();
 }
 
+async fn verify_mixed_batch_empty_response(
+    fault: FaultyResponse,
+    title: &str,
+    expected_http_status: u16,
+) {
+    let server = TestMcpServer::start().await;
+    let (_id, token) = server.create_token("batch-fault-proxy").await;
+    let (proxy_addr, proxy_task) = spawn_faulty_proxy(server.address, fault).await;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args([
+            "mcp",
+            "--endpoint",
+            &proxy_addr.to_string(),
+            "--token",
+            &token,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn nucleus mcp");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
+
+    let batch_err = rpc_round_trip(
+        &mut stdin,
+        &mut lines,
+        &json!([
+            { "jsonrpc": "2.0", "method": "notifications/initialized" },
+            {
+                "jsonrpc": "2.0",
+                "id": 20,
+                "method": "tools/call",
+                "params": {
+                    "name": "item_add",
+                    "arguments": {
+                        "project": PROJECT_KEY,
+                        "kind": "lead",
+                        "title": title,
+                        "body": "Committed upstream inside mixed batch."
+                    }
+                }
+            },
+            { "jsonrpc": "2.0", "id": 21, "method": "ping", "params": {} }
+        ]),
+    )
+    .await;
+    let errors = batch_err.as_array().expect("batch error response array");
+    assert_eq!(errors.len(), 2, "only identified requests receive errors");
+    assert_unknown_outcome_error(&errors[0], &json!(20), Some(expected_http_status));
+    assert_unknown_outcome_error(&errors[1], &json!(21), Some(expected_http_status));
+
+    let items = rpc_round_trip(
+        &mut stdin,
+        &mut lines,
+        &json!({
+            "jsonrpc": "2.0",
+            "id": 22,
+            "method": "tools/call",
+            "params": { "name": "items_list", "arguments": { "project": PROJECT_KEY } }
+        }),
+    )
+    .await;
+    assert_eq!(items["id"], 22);
+    assert_eq!(items["result"]["isError"], false);
+    assert_eq!(
+        items["result"]["structuredContent"]["items"][0]["title"],
+        title
+    );
+
+    drop(stdin);
+    let status = timeout(Duration::from_secs(5), child.wait())
+        .await
+        .expect("exit timeout")
+        .expect("wait");
+    assert!(status.success());
+    proxy_task.abort();
+}
+
 #[tokio::test]
 async fn nucleus_mcp_preserves_unknown_outcome_when_committed_write_loses_headers_or_body() {
     verify_committed_write_fault(
         FaultyResponse::DropBeforeHeaders,
         "Committed before header drop",
+        None,
     )
     .await;
-    verify_committed_write_fault(FaultyResponse::TruncateBody, "Committed before body drop").await;
+    verify_committed_write_fault(
+        FaultyResponse::TruncateBody,
+        "Committed before body drop",
+        Some(200),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn nucleus_mcp_returns_unknown_outcome_for_empty_successful_responses_and_keeps_notifications_silent()
+ {
+    verify_committed_write_fault(
+        FaultyResponse::EmptyAccepted,
+        "Committed before 202 Accepted",
+        Some(202),
+    )
+    .await;
+    verify_committed_write_fault(
+        FaultyResponse::EmptyOk,
+        "Committed before empty 200 OK",
+        Some(200),
+    )
+    .await;
+    verify_mixed_batch_empty_response(
+        FaultyResponse::EmptyAccepted,
+        "Batch committed before 202 Accepted",
+        202,
+    )
+    .await;
+    verify_mixed_batch_empty_response(
+        FaultyResponse::EmptyOk,
+        "Batch committed before empty 200 OK",
+        200,
+    )
+    .await;
+
+    // Pure single notifications and pure-notification batches stay silent on 200 OK empty and 202 Accepted.
+    let server = TestMcpServer::start().await;
+    let (_id, token) = server.create_token("silent-notifications").await;
+    let (proxy_addr, proxy_task) =
+        spawn_faulty_proxy(server.address, FaultyResponse::EmptyOk).await;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args([
+            "mcp",
+            "--endpoint",
+            &proxy_addr.to_string(),
+            "--token",
+            &token,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .expect("spawn nucleus mcp");
+
+    let mut stdin = child.stdin.take().expect("stdin");
+    let mut lines = BufReader::new(child.stdout.take().expect("stdout")).lines();
+
+    // First request hits proxy `EmptyOk` (200 OK with empty body).
+    send_line(
+        &mut stdin,
+        &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+    )
+    .await;
+    // Second request hits real upstream server and receives `202 Accepted`.
+    send_line(
+        &mut stdin,
+        &json!([
+            { "jsonrpc": "2.0", "method": "notifications/initialized" },
+            { "jsonrpc": "2.0", "method": "notifications/cancelled" }
+        ]),
+    )
+    .await;
+
+    // The very first frame on stdout must be the response to id 30.
+    let list = rpc_round_trip(
+        &mut stdin,
+        &mut lines,
+        &json!({ "jsonrpc": "2.0", "id": 30, "method": "tools/list", "params": {} }),
+    )
+    .await;
+    assert_eq!(list["id"], 30);
+    assert!(list["result"]["tools"].is_array());
+
+    drop(stdin);
+    let status = timeout(Duration::from_secs(5), child.wait())
+        .await
+        .expect("exit timeout")
+        .expect("wait");
+    assert!(status.success());
+    proxy_task.abort();
 }
 
 #[tokio::test]
