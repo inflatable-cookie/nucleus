@@ -1,8 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { isDeepStrictEqual } from "node:util";
-import { t3HostCatalog } from "../hosts/t3code/catalog";
-import { configProvider } from "../hosts/t3code/config";
+import { t3Catalog } from "./support/t3-catalog";
 import { t3codeVocabulary } from "../hosts/t3code/vocabulary";
 import {
   nucleusProfileInputSchema,
@@ -151,12 +150,12 @@ test("every pool shape is canonical and translates on the T3 catalog to its laun
     assert.ok(!("auto_accept" in (values.featureValues ?? {})));
     nucleusProfileInputSchema.parse({ name: shape.profile.label, ...values });
   }
-  const catalog = t3HostCatalog(nightlyProviders().map((p) => configProvider.parse(p)));
+  const catalog = t3Catalog(nightlyProviders());
   assert.deepEqual(coverageFailures(t3codeVocabulary, catalog), []);
 });
 
 test("removing a T3 translation entry used by the pool fails coverage with the value named", () => {
-  const catalog = t3HostCatalog(nightlyProviders().map((p) => configProvider.parse(p)));
+  const catalog = t3Catalog(nightlyProviders());
   const removals: [string, ("thinking" | "modes")?, string?][] = [
     ["claude"],
     ["pi"],
@@ -180,7 +179,7 @@ test("removing a T3 translation entry used by the pool fails coverage with the v
 });
 
 test("unavailable T3 values have a computed reason and the form exposes canonical values", () => {
-  const catalog = t3HostCatalog(nightlyProviders().map((p) => configProvider.parse(p)));
+  const catalog = t3Catalog(nightlyProviders());
   const answer = (values: Record<string, unknown>) =>
     profileCompatibility(
       nucleusProfileSchema.parse({ id: "p", name: "P", ...values }),

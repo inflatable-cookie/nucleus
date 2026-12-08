@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { t3HostCatalog } from "../hosts/t3code/catalog";
-import { configProvider } from "../hosts/t3code/config";
+import { t3Catalog } from "./support/t3-catalog";
 import { t3codeVocabulary } from "../hosts/t3code/vocabulary";
 import {
   nucleusProfileSchema,
@@ -39,7 +38,7 @@ const withSpeed = (profile: NucleusProfile, speed: string): NucleusProfile => ({
 });
 
 test("a speed T3 can't express excludes the profile from T3 selection with a per-host note, never a send refusal", () => {
-  const catalog = t3HostCatalog(liveConfigModels.map((p) => configProvider.parse(p)));
+  const catalog = t3Catalog(liveConfigModels);
   const profile = withSpeed(astra, "ultrafast");
   const answer = profileCompatibility(onT3Terra(profile), catalog, t3codeVocabulary);
   assert.equal(answer.status, "unavailable");
@@ -51,7 +50,7 @@ test("a speed T3 can't express excludes the profile from T3 selection with a per
 });
 
 test("the editor shows one Speed control from the T3 catalog and choosing it clears host spellings", () => {
-  const catalog = t3HostCatalog(liveConfigModels.map((p) => configProvider.parse(p)));
+  const catalog = t3Catalog(liveConfigModels);
   const merged = mergeCanonicalCatalogs([canonicalCatalog(t3codeVocabulary, catalog)]);
   const codex = merged.providers.find((provider) => provider.key === "codex")!;
   // The canonical speed option is exposed once despite T3's native spelling.

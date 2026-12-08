@@ -86,8 +86,8 @@ export function cachedInstances(cached: RustCachedCatalog): Instance[] {
       // The actual instance is kept separately. T3's vocabulary is keyed by driver.
       return t3HostCatalog([
         {
-          ...provider,
           instanceId: driver,
+          status: provider.status,
           enabled: provider.enabled && !invalidModes,
           supportedRuntimeModes,
           models,
