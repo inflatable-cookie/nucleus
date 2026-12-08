@@ -3395,25 +3395,27 @@ async fn legacy_archive_host(
                 "_tag": "Exit", "requestId": request["id"],
                 "exit": {"_tag": "Success", "value": {"snapshotSequence": 10, "threads": archived_server.lock().unwrap().clone()}}
             }),
-            Some("orchestration.subscribeThread") => {
-                let thread = request["payload"]["threadId"].as_str().unwrap();
-                json!({
-                    "_tag": "Exit", "requestId": request["id"],
-                    "exit": {"_tag": "Failure", "cause": [{"_tag": "Fail", "error": {
-                        "_tag": "OrchestrationV2GetThreadProjectionError",
-                        "threadId": thread,
-                        "cause": {
-                            "name": "ProjectionStoreThreadNotFoundError",
-                            "message": format!("No orchestration projection exists for thread {thread}.")
-                        }
-                    }}]}
-                })
-            }
+            Some("orchestration.subscribeThread") => missing_thread_reply(request),
             other => panic!("unexpected T3 RPC: {other:?}"),
         },
         None,
     )
     .await
+}
+
+fn missing_thread_reply(request: &serde_json::Value) -> serde_json::Value {
+    let thread = request["payload"]["threadId"].as_str().unwrap();
+    json!({
+        "_tag": "Exit", "requestId": request["id"],
+        "exit": {"_tag": "Failure", "cause": [{"_tag": "Fail", "error": {
+            "_tag": "OrchestrationV2GetThreadProjectionError",
+            "threadId": thread,
+            "cause": {
+                "name": "ProjectionStoreThreadNotFoundError",
+                "message": format!("No orchestration projection exists for thread {thread}.")
+            }
+        }}]}
+    })
 }
 
 async fn mcp_attention_tasks(service: &Service) -> Vec<serde_json::Value> {
@@ -3443,6 +3445,315 @@ async fn mcp_attention_tasks(service: &Service) -> Vec<serde_json::Value> {
         .as_array()
         .unwrap()
         .clone()
+}
+
+async fn cancel_shard_with_legacy_run(
+    service: &Service,
+    id: &str,
+    sent_at: u64,
+) -> (serde_json::Value, serde_json::Value) {
+    let project = service.fixture();
+    let work = service.storage.work().path();
+    let shard_path = nucleus_work::checkout_path(work, REPOSITORY, id);
+    let parent_path = nucleus_work::checkout_path(work, REPOSITORY, PARENT);
+    let binding = Binding {
+        project_id: project.host_project.clone(),
+        worktree_path: shard_path.to_str().unwrap().into(),
+        branch: format!("ns-{id}"),
+    };
+    let parent_binding = Binding {
+        project_id: binding.project_id.clone(),
+        worktree_path: parent_path.to_str().unwrap().into(),
+        branch: format!("ns-{PARENT}"),
+    };
+    let parent = nucleus_hosts::parent_thread(&parent_path);
+    let row = service.task(id).await.unwrap();
+    let mut task = row.task.clone();
+    assert!(task.set_batch_phase(Phase::Working));
+    let instance = task.next_launch_instance().unwrap();
+    let worker = format!("thread:delegated-task:{instance}");
+    task.reserve_grouped_launch(
+        &Observation {
+            host: Observed::Unknown,
+            forge: Observed::Known(Forge::Absent),
+            workspace: Observed::Known(Workspace::Clean(project.start)),
+        },
+        LaunchInputs {
+            thread: worker.clone(),
+            started_at: sent_at,
+            input: json!({
+                "binding": binding, "parent": parent, "parent_binding": parent_binding,
+                "method": "delegate", "payload": {
+                    "type": "delegated_task.request", "commandId": instance,
+                    "parentThreadId": parent, "parentRunId": "fixture-run",
+                    "completionWake": "settled_only", "workspaceStrategy": {
+                        "type": "existing_worktree", "worktreePath": binding.worktree_path,
+                        "branch": binding.branch,
+                    }
+                }
+            })
+            .to_string(),
+            scratch: None,
+        },
+        &[42; 32],
+        None,
+        "fixture".into(),
+    )
+    .unwrap();
+    task.record_send(&instance, sent_at).unwrap();
+    service.save(&row, task, &event("host_send")).await.unwrap();
+    service
+        .command(
+            id,
+            &nucleus_core::Authority::Operator {
+                actor: "fixture".into(),
+            },
+            nucleus_core::Command::Cancel,
+        )
+        .await
+        .unwrap();
+    let cancelled = service.task(id).await.unwrap();
+    assert_eq!(cancelled.task.phase(), Phase::Cancelled);
+    assert!(cancelled.task.run().unwrap().revoked());
+    let row = |id: &str, binding: &Binding| {
+        json!({
+            "id": id, "projectId": binding.project_id, "worktreePath": binding.worktree_path,
+            "branch": binding.branch, "updatedAt": "2026-12-07T10:00:00Z", "status": "idle",
+            "activeRunId": null, "pendingRuntimeRequest": null, "pendingBackgroundTasks": []
+        })
+    };
+    let mut role = row(&worker, &binding);
+    role["parentThreadId"] = json!(parent);
+    (row(&parent, &parent_binding), role)
+}
+
+async fn legacy_closeout_host(
+    service: &Service,
+    threads: &[serde_json::Value],
+    response: impl Fn(&serde_json::Value) -> serde_json::Value + Clone + Send + Sync + 'static,
+) -> (nucleus_hosts::T3, tokio::task::JoinHandle<()>) {
+    let project = service.fixture();
+    let (native, server) = crate::tests::native_fixture_with_traffic(
+        move |request| {
+            assert_eq!(request["tag"], "orchestration.subscribeThread");
+            response(request)
+        },
+        None,
+    )
+    .await;
+    native.fixture_held_shell(&json!({
+        "kind": "snapshot", "snapshot": {
+            "snapshotSequence": 5, "projects": [{"id": project.host_project, "workspaceRoot": project.checkout}],
+            "threads": threads, "archivedThreads": []
+        }
+    }));
+    (native.with_quiet_fixture_processes(), server)
+}
+
+fn legacy_thread_projection(
+    request: &serde_json::Value,
+    row: &serde_json::Value,
+    messages: &[serde_json::Value],
+) -> serde_json::Value {
+    json!({
+        "_tag": "Chunk", "requestId": request["id"], "values": [{
+            "kind": "snapshot", "snapshotSequence": 6,
+            "projection": {"thread": row, "messages": messages, "runs": [], "runtimeRequests": []}
+        }, {"kind": "synchronized"}]
+    })
+}
+
+async fn advance_retained_legacy_run(service: &Service, id: &str) -> Result<Action, ServiceError> {
+    let row = service.task(id).await.unwrap();
+    let action = Box::pin(service.advance_due_task(&row, &service.host.fixture_pass())).await;
+    assert_eq!(service.task(id).await.unwrap(), row, "retain the exact run");
+    action
+}
+
+#[tokio::test]
+async fn cancelled_shard_with_a_missing_legacy_launch_parent_and_worker_settles() {
+    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = &ids[0];
+    let (parent, role) =
+        cancel_shard_with_legacy_run(&service, id, now_ms() - nucleus_hosts::LATE_REPLY_MS).await;
+    let reads = std::sync::Arc::new(AtomicUsize::new(0));
+    let recorded_reads = reads.clone();
+    let (native, server) = legacy_closeout_host(&service, &[], move |request| {
+        let expected =
+            [&parent, &role][recorded_reads.fetch_add(1, std::sync::atomic::Ordering::Relaxed)];
+        assert_eq!(request["payload"]["threadId"], expected["id"]);
+        missing_thread_reply(request)
+    })
+    .await;
+    service.host = native;
+    for expected in [Action::Advance(Phase::Cancelled), Action::Nothing] {
+        let outcome = service
+            .pass()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|outcome| outcome.task == *id)
+            .expect("terminal shard should be due");
+        assert_eq!(outcome.result.unwrap(), expected);
+    }
+    let row = service.task(id).await.unwrap();
+    let state = service.state.lock().await;
+    assert!(row.task.run().is_none());
+    assert!(!state.store.terminal_archive_pending(&row).unwrap());
+    assert_eq!(
+        state.task_attention(&row).unwrap(),
+        crate::attention::TaskAttention::Finished
+    );
+    assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 2);
+    server.abort();
+}
+
+#[tokio::test]
+async fn recent_cancelled_shard_keeps_its_launch_when_the_child_arrives_late() {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = &ids[0];
+    let (parent, role) = cancel_shard_with_legacy_run(&service, id, now_ms()).await;
+    let row = service.task(id).await.unwrap();
+    let instance = &row.task.run().unwrap().launch().instance;
+    let message = json!({"id": format!("message:delegated-task:{instance}"), "runId": null});
+    let child_created = Arc::new(AtomicBool::new(false));
+    let visible = child_created.clone();
+    let (native, server) = legacy_closeout_host(&service, &[], move |request| {
+        let thread = &request["payload"]["threadId"];
+        assert!(thread == &parent["id"] || thread == &role["id"]);
+        if thread == &role["id"] && visible.swap(false, Ordering::Relaxed) {
+            return legacy_thread_projection(request, &role, std::slice::from_ref(&message));
+        }
+        missing_thread_reply(request)
+    })
+    .await;
+    service.host = native;
+    assert_eq!(
+        advance_retained_legacy_run(&service, id).await.unwrap(),
+        Action::Wait(WaitReason::Stopping)
+    );
+    child_created.store(true, Ordering::Relaxed);
+    assert_eq!(
+        advance_retained_legacy_run(&service, id).await.unwrap(),
+        Action::Wait(WaitReason::Stopping)
+    );
+    assert!(
+        !child_created.load(Ordering::Relaxed),
+        "observe the late child"
+    );
+    server.abort();
+}
+
+#[derive(Clone, Copy, Debug)]
+enum LegacyThreadRead {
+    Missing,
+    Present,
+    Foreign,
+    Unknown,
+}
+
+#[tokio::test]
+async fn legacy_run_absence_requires_matching_and_complete_thread_evidence() {
+    use LegacyThreadRead::{Foreign, Missing, Present, Unknown};
+
+    for (parent_read, role_read, expected_error) in [
+        (Foreign, Missing, Some(HostError::Binding)),
+        (Missing, Foreign, Some(HostError::Binding)),
+        (Present, Missing, Some(HostError::Uncertain)),
+        (Missing, Present, None),
+        (Missing, Unknown, Some(HostError::Uncertain)),
+    ] {
+        Box::pin(assert_legacy_run_waits_for_evidence(
+            parent_read,
+            role_read,
+            expected_error,
+        ))
+        .await;
+    }
+}
+
+async fn assert_legacy_run_waits_for_evidence(
+    parent_read: LegacyThreadRead,
+    role_read: LegacyThreadRead,
+    expected_error: Option<HostError>,
+) {
+    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = &ids[0];
+    let (parent, role) =
+        cancel_shard_with_legacy_run(&service, id, now_ms() - nucleus_hosts::LATE_REPLY_MS).await;
+    let row = service.task(id).await.unwrap();
+    let instance = &row.task.run().unwrap().launch().instance;
+    let message = json!({"id": format!("message:delegated-task:{instance}"), "runId": null});
+    let (native, server) = legacy_closeout_host(&service, &[], move |request| {
+        let (row, messages, read) = if request["payload"]["threadId"] == parent["id"] {
+            (&parent, &[][..], parent_read)
+        } else {
+            assert_eq!(request["payload"]["threadId"], role["id"]);
+            (&role, std::slice::from_ref(&message), role_read)
+        };
+        match read {
+            LegacyThreadRead::Missing => missing_thread_reply(request),
+            LegacyThreadRead::Present => legacy_thread_projection(request, row, messages),
+            LegacyThreadRead::Foreign => {
+                let mut foreign = row.clone();
+                foreign["worktreePath"] = json!("/foreign/checkout");
+                legacy_thread_projection(request, &foreign, messages)
+            }
+            LegacyThreadRead::Unknown => json!({
+                "_tag": "Exit", "requestId": request["id"], "exit": {"_tag": "Failure", "cause": []}
+            }),
+        }
+    })
+    .await;
+    service.host = native;
+    let outcome = advance_retained_legacy_run(&service, id).await;
+    if let Some(error) = expected_error {
+        assert!(
+            matches!(&outcome, Err(ServiceError::Host(actual)) if *actual == error),
+            "{parent_read:?}/{role_read:?}: {outcome:?}"
+        );
+    } else {
+        assert_eq!(outcome.unwrap(), Action::Wait(WaitReason::Stopping));
+    }
+    server.abort();
+}
+
+#[tokio::test]
+async fn legacy_run_stays_owned_when_its_parent_observation_changes_during_the_child_read() {
+    use std::sync::{Arc, OnceLock};
+
+    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = &ids[0];
+    let (parent, role) =
+        cancel_shard_with_legacy_run(&service, id, now_ms() - nucleus_hosts::LATE_REPLY_MS).await;
+    let host = Arc::<OnceLock<nucleus_hosts::T3>>::default();
+    let shell_host = host.clone();
+    let mut deleted = role.clone();
+    deleted["deletedAt"] = json!("2026-12-07T10:01:00Z");
+    let (native, server) = legacy_closeout_host(&service, &[role], move |request| {
+        let thread = &request["payload"]["threadId"];
+        if thread == &parent["id"] {
+            return missing_thread_reply(request);
+        }
+        assert_eq!(thread, &deleted["id"]);
+        shell_host.get().unwrap().fixture_held_shell(&json!({
+            "kind": "thread.updated", "sequence": 6, "thread": parent
+        }));
+        legacy_thread_projection(request, &deleted, &[])
+    })
+    .await;
+    assert!(host.set(native.clone()).is_ok());
+    service.host = native;
+    assert!(matches!(
+        advance_retained_legacy_run(&service, id).await,
+        Err(ServiceError::Host(HostError::Uncertain))
+    ));
+    server.abort();
 }
 
 #[tokio::test]

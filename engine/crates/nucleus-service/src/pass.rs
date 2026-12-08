@@ -2820,6 +2820,18 @@ impl Service {
         observation: Observation,
         host: &impl TaskHost,
     ) -> Result<Action, ServiceError> {
+        let task = &row.task;
+        if task.phase().is_terminal()
+            && let Some(run) = task.run().filter(|run| run.revoked())
+            && self.batch_execution(&task.identity().id).await?.is_some()
+        {
+            let _fence = self.effect(row).await?;
+            if self.host.terminal_shard_run_gone(run, now_ms()).await? {
+                return self
+                    .apply_stopped_run(row, checkout, observation, current(task, RunState::Gone)?)
+                    .await;
+            }
+        }
         self.stop_run_with_cause(row, checkout, observation, host, StopCause::Ordinary)
             .await
     }
@@ -2855,8 +2867,7 @@ impl Service {
         let head = run.launch().review_head.as_ref();
         let archive = superseded(head, &observation.forge);
         let stopping = Action::Wait(WaitReason::Stopping);
-        let route = self.project_for(task.identity()).await?;
-        let binding = route.binding(checkout)?;
+        let binding = self.project_for(task.identity()).await?.binding(checkout)?;
         if matches!(observation.forge, Observed::Known(Forge::Merged { .. }))
             && observation.workspace == Observed::Known(Workspace::Absent)
             && !run.rejected_awaiting_archive()
