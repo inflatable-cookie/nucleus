@@ -254,6 +254,8 @@ impl WorkVolume {
         job: impl FnOnce(Arc<Custody>) -> T + Send + 'static,
     ) -> Pin<Box<impl Future<Output = Result<T, StorageError>>>> {
         Box::pin(async move {
+            #[cfg(test)]
+            let deadline = self.gates.deadline(owner, step, deadline);
             if let Some(refusal) = self.refusal(owner) {
                 return Err(refusal);
             }
@@ -408,12 +410,14 @@ pub(crate) mod gates {
     use std::{
         collections::BTreeMap,
         sync::{Arc, Mutex},
+        time::Duration,
     };
 
     use nucleus_work::Custody;
     use tokio::sync::oneshot;
 
     type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
+    type Key = (String, String);
 
     /// Occupy a real scheduler permit while driving arbitration in a fixture.
     pub(crate) fn occupy(volume: &super::WorkVolume, limit: super::Limit) -> impl Sized + '_ {
@@ -421,9 +425,29 @@ pub(crate) mod gates {
     }
 
     #[derive(Default)]
-    pub(crate) struct Gates(Mutex<BTreeMap<(String, String), Gate>>);
+    pub(crate) struct Gates {
+        holds: Mutex<BTreeMap<Key, Gate>>,
+        deadlines: Mutex<BTreeMap<Key, Duration>>,
+    }
 
     impl Gates {
+        /// Give only the next call for this owner and step a shorter deadline.
+        /// Every other call keeps the service's deadline, so a test can bound
+        /// the one call it holds without racing the calls around it.
+        pub(crate) fn tighten(&self, owner: &str, step: &str, deadline: Duration) {
+            self.deadlines
+                .lock()
+                .unwrap()
+                .insert((owner.into(), step.into()), deadline);
+        }
+
+        pub(super) fn deadline(&self, owner: &str, step: &str, default: Duration) -> Duration {
+            self.deadlines
+                .lock()
+                .unwrap()
+                .remove(&(owner.into(), step.into()))
+                .unwrap_or(default)
+        }
         // Dropping the sender also releases the call if a test unwinds.
         pub(crate) fn install(
             &self,
@@ -433,7 +457,7 @@ pub(crate) mod gates {
             let (entered, waiting) = oneshot::channel();
             let (release, held) = oneshot::channel();
             assert!(
-                self.0
+                self.holds
                     .lock()
                     .unwrap()
                     .insert((owner.into(), step.into()), (entered, held))
@@ -443,7 +467,10 @@ pub(crate) mod gates {
         }
 
         fn take(&self, owner: &str, step: &str) -> Option<Gate> {
-            self.0.lock().unwrap().remove(&(owner.into(), step.into()))
+            self.holds
+                .lock()
+                .unwrap()
+                .remove(&(owner.into(), step.into()))
         }
 
         pub(crate) async fn pause(&self, owner: &str, step: &str) {

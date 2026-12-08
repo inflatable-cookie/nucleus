@@ -12,6 +12,10 @@ use crate::{
 
 const KEY: [u8; 32] = [7; 32];
 const ANSWER: Duration = Duration::from_secs(5);
+/// The deadline a held verification gets. Only that call is bounded so.
+const HUNG_READ: Duration = Duration::from_secs(2);
+const VERIFY: &str = "verifying the project checkout";
+const ALLOCATE: &str = "allocating the task checkout";
 
 /// A worker with a sent run, and an external review which needs its checkout.
 struct Outage {
@@ -159,7 +163,8 @@ async fn report_is_accepted(api: &Router, (path, key, body): &(String, [u8; 32],
 
 /// Run real passes until the reviewer task has the outcome the caller expects.
 async fn pass_until(service: &Service, mut done: impl FnMut(&PassOutcome) -> bool) {
-    tokio::time::timeout(Duration::from_mins(1), async {
+    // Generous for a loaded host; no deadline under test is measured by it.
+    tokio::time::timeout(Duration::from_mins(3), async {
         loop {
             crate::profiles::tests::publish_parent_shell(service).await;
             let outcomes = service.pass().await.expect("pass");
@@ -389,15 +394,12 @@ async fn a_hung_checkout_call_never_blocks_reads_or_a_report_for_its_own_task() 
 #[tokio::test]
 async fn reads_which_never_return_do_not_hold_back_their_task() {
     let Outage {
-        home,
+        home: _home,
         mut service,
         forge,
         _native,
         ..
     } = outage().await;
-    let hung = Hung::install(&mut service, home.path());
-    hung.0.holds.store(3, Ordering::SeqCst);
-    service.volume.check = Duration::from_secs(2);
     // The third hung call goes past the limit.
     service.volume.unreturned = 2;
     service.volume.spacing = Duration::from_secs(1);
@@ -405,7 +407,13 @@ async fn reads_which_never_return_do_not_hold_back_their_task() {
     let api = api(&service);
 
     // An outage which outlasts several retries, each leaving a call behind.
+    // Each held verification gives up at its own deadline; the reads around it
+    // keep the service's, so a slow ordinary read cannot end the test early.
+    let mut hung = Vec::new();
     for _ in 0..3 {
+        let (_entered, release) = service.volume.gates.install("reviewer", VERIFY);
+        service.volume.gates.tighten("reviewer", VERIFY, HUNG_READ);
+        hung.push(release);
         pass_until(&service, waits_for_volume).await;
         assert_volume_wait(&service).await;
         reads_answer(&api).await;
@@ -467,7 +475,8 @@ async fn a_stuck_allocation_holds_its_task_until_it_ends_and_then_resumes() {
     let hung = Hung::install(&mut service, home.path());
     hung.0.only.set("add").unwrap();
     hung.0.holds.store(1, Ordering::SeqCst);
-    service.volume.change = ANSWER;
+    // Only the held allocation is bounded; the other calls keep the service's.
+    service.volume.gates.tighten("reviewer", ALLOCATE, ANSWER);
     service.volume.stuck = Duration::ZERO;
     let service = Arc::new(service);
     let api = api(&service);

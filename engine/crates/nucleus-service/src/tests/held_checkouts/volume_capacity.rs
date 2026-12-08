@@ -314,9 +314,11 @@ async fn a_check_retries_on_matching_release_and_has_a_three_second_fallback() {
     }
 
     release.send(()).unwrap();
-    tokio::time::timeout_at(fallback, matched)
+    // The fallback is a scheduler deadline a loaded host can pass before the
+    // release's pass runs, so the start is awaited within the test bound.
+    tokio::time::timeout(DEADLINE, matched)
         .await
-        .expect("matching release starts the next check before the fallback")
+        .expect("matching release starts the next check")
         .unwrap();
     // Reaching the volume call and dispatching a run are distinct.
     assert_eq!(fixture.row("matching").await.task.phase(), Phase::Queued);

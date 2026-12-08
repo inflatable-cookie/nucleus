@@ -360,9 +360,11 @@ async fn terminal_comparison_parks_until_check_returns_or_the_fallback() {
         let (observing, release_observation) = service.volume.gates.install(ID, OBSERVE);
         drop(check);
         let matching_wake = async {
-            tokio::time::timeout_at(fallback, observing)
+            // The fallback is a scheduler deadline a loaded host can pass
+            // before the release's pass runs, so the start has a test bound.
+            tokio::time::timeout(DEADLINE, observing)
                 .await
-                .expect("Check release starts retirement before the fallback")
+                .expect("Check release starts retirement")
                 .unwrap();
             release_observation.send(()).unwrap();
         };

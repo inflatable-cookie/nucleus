@@ -22,8 +22,12 @@ use crate::{
 const KEY: [u8; 32] = [7; 32];
 const T3_KEY: [u8; 32] = [8; 32];
 const PLANNER: &str = "fixture-planner";
-/// Far beyond the work, and far short of the limit on a held checkout call.
-const DEADLINE: Duration = Duration::from_mins(1);
+/// Bounds every wait in these fixtures. A loaded host runs each Git step far
+/// slower than an idle one, so this is generous.
+const DEADLINE: Duration = Duration::from_mins(3);
+/// A held checkout call outlasts every case here, so no ordering fixture
+/// reaches its volume deadline. Tests about a deadline bound their own call.
+const HELD_CALL: Duration = Duration::from_hours(1);
 const SLOW: &str = "slow";
 const SECOND: &str = "second";
 const BY_PLANNER: &str = "by-planner";
@@ -95,6 +99,8 @@ async fn fixture_service_with_forge(held: &'static str, skip: usize, api: Router
     .await;
     service.host = host.with_quiet_fixture_processes();
     service.set_fixture_acp_provider("fixture-acp");
+    service.volume.check = HELD_CALL;
+    service.volume.change = HELD_CALL;
     let held_git = home.path().join("held-git");
     std::fs::create_dir(&held_git).unwrap();
     let gate = git_gate::install_after(held_git.clone(), skip);
