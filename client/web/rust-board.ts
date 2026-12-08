@@ -681,6 +681,9 @@ export async function listenForRustChanges(
         once: true,
       });
     });
+    // The race below settles first on a transport that ignores its signal, so
+    // keep the rejection observed even when the attempt fails before racing it.
+    stopped.catch(() => {});
     const stop = () => attempt.abort();
     const resetDeadline = () => {
       clearTimeout(timer);
@@ -700,9 +703,14 @@ export async function listenForRustChanges(
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let pending = "";
+      // Abort settles the pending read by cancelling the stream once. Racing
+      // every chunk against a shared rejecting promise retains one reaction on
+      // that promise per chunk, which grows with the life of the stream.
+      const cancelRead = () => void reader.cancel().catch(() => {});
+      attempt.signal.addEventListener("abort", cancelRead, { once: true });
       try {
-        while (!signal.aborted) {
-          const { value, done } = await Promise.race([reader.read(), stopped]);
+        while (!attempt.signal.aborted) {
+          const { value, done } = await reader.read();
           if (done) break;
           const read = readLiveFrames(pending + decoder.decode(value, { stream: true }));
           pending = read.rest;
@@ -720,7 +728,8 @@ export async function listenForRustChanges(
           }
         }
       } finally {
-        if (attempt.signal.aborted) void reader.cancel().catch(() => {});
+        attempt.signal.removeEventListener("abort", cancelRead);
+        cancelRead();
         reader.releaseLock();
       }
     } catch {
