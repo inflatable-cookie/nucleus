@@ -1320,6 +1320,165 @@ async fn a_pending_rollup_needs_complete_evidence_of_optional_pending() {
     }
 }
 
+async fn assert_merge_withheld(
+    rollup_state: &str,
+    merge_state: &str,
+    nodes: Value,
+    incomplete: bool,
+    expected: CheckState,
+) {
+    let target = branches().target(PR_URL).expect("target");
+    let mut response = checks('a', rollup_state);
+    let wire = &mut response["data"]["repository"]["pullRequest"];
+    wire["mergeStateStatus"] = json!(merge_state);
+    wire["statusCheckRollup"]["contexts"] = if nodes.is_null() {
+        Value::Null
+    } else {
+        json!({"pageInfo": {"hasNextPage": incomplete, "endCursor": null}, "nodes": nodes})
+    };
+    let (forge, calls) = server(vec![Some(pull('a', false)), Some(response)]);
+    let attempt = forge
+        .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+        .await
+        .expect("withhold merge on unexplained failing rollup");
+    assert_eq!(
+        attempt.write,
+        MergeWrite::Skipped,
+        "{rollup_state}/{merge_state}"
+    );
+    assert!(
+        matches!(&attempt.observed, Ok(Forge::Open { checks, .. }) if *checks == expected),
+        "{rollup_state}/{merge_state}: expected {expected:?}, got {:?}",
+        attempt.observed
+    );
+    let requests = calls.join().expect("forge reads");
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests
+            .iter()
+            .all(|r| !r.method_and_path.starts_with("PUT "))
+    );
+}
+
+#[tokio::test]
+async fn a_failing_rollup_needs_complete_evidence_of_optional_failure() {
+    let ci_req =
+        json!({"__typename":"CheckRun","name":"CI","conclusion":"SUCCESS","isRequired":true});
+    let ci_opt =
+        json!({"__typename":"CheckRun","name":"CI","conclusion":"SUCCESS","isRequired":false});
+    let opt = |name, conclusion| json!({"__typename":"CheckRun","name":name,"conclusion":conclusion,"isRequired":false});
+    let opt_fail = opt("optional-lint", "FAILURE");
+    let opt_pending = json!({"__typename":"StatusContext","context":"Preview","state":"PENDING","isRequired":false});
+    let cases = [
+        // Contradictory: failing aggregate with empty named checks.
+        ("FAILURE", "CLEAN", json!([]), false, CheckState::Blocked),
+        ("FAILURE", "UNSTABLE", json!([]), false, CheckState::Blocked),
+        ("ERROR", "UNSTABLE", json!([]), false, CheckState::Blocked),
+        // Contradictory: failing aggregate when every named check succeeded.
+        (
+            "FAILURE",
+            "CLEAN",
+            json!([ci_req]),
+            false,
+            CheckState::Blocked,
+        ),
+        (
+            "FAILURE",
+            "UNSTABLE",
+            json!([ci_req]),
+            false,
+            CheckState::Blocked,
+        ),
+        (
+            "ERROR",
+            "UNSTABLE",
+            json!([ci_opt]),
+            false,
+            CheckState::Blocked,
+        ),
+        // Contradictory: optional check is pending, not failing.
+        (
+            "FAILURE",
+            "UNSTABLE",
+            json!([ci_req, opt_pending]),
+            false,
+            CheckState::Blocked,
+        ),
+        // Incomplete/unrecognized optional check alongside a failing optional check.
+        (
+            "FAILURE",
+            "UNSTABLE",
+            json!([ci_req, opt_fail, opt("advisory", "UNKNOWN")]),
+            false,
+            CheckState::Blocked,
+        ),
+        // Blank check name on the failing optional check.
+        (
+            "FAILURE",
+            "UNSTABLE",
+            json!([ci_req, opt("   ", "FAILURE")]),
+            false,
+            CheckState::Blocked,
+        ),
+        // Missing or incomplete contexts.
+        (
+            "FAILURE",
+            "UNSTABLE",
+            Value::Null,
+            false,
+            CheckState::Unknown,
+        ),
+        (
+            "FAILURE",
+            "UNSTABLE",
+            json!([ci_req, opt_fail]),
+            true,
+            CheckState::Unknown,
+        ),
+        (
+            "FAILURE",
+            "UNSTABLE",
+            json!([ci_req, opt_fail, null]),
+            false,
+            CheckState::Unknown,
+        ),
+    ];
+    for (rollup_state, merge_state, nodes, incomplete, expected) in cases {
+        assert_merge_withheld(rollup_state, merge_state, nodes, incomplete, expected).await;
+    }
+}
+
+#[tokio::test]
+async fn a_genuine_optional_error_status_merges_when_required_checks_pass() {
+    let target = branches().target(PR_URL).expect("target");
+    let mut optional_error = checks('a', "ERROR");
+    let wire = &mut optional_error["data"]["repository"]["pullRequest"];
+    wire["mergeStateStatus"] = json!("UNSTABLE");
+    wire["statusCheckRollup"]["contexts"] = json!({
+        "pageInfo": {"hasNextPage": false, "endCursor": null},
+        "nodes": [
+            {"__typename": "CheckRun", "name": "CI", "conclusion": "SUCCESS", "isRequired": true},
+            {"__typename": "StatusContext", "context": "deploy-preview", "state": "ERROR", "isRequired": false}
+        ],
+    });
+    let (forge, calls) = server(vec![
+        Some(pull('a', false)),
+        Some(optional_error.clone()),
+        Some(pull('a', false)),
+        Some(optional_error),
+        Some(json!({"merged": true, "sha": sha('f')})),
+        Some(pull('a', true)),
+    ]);
+    let attempt = forge
+        .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+        .await
+        .expect("merge with genuine optional error");
+    assert_eq!(attempt.write, MergeWrite::Merged { commit: sha('f') });
+    assert!(matches!(attempt.observed, Ok(Forge::Merged { .. })));
+    let requests = calls.join().expect("forge reads");
+    assert!(requests[4].method_and_path.starts_with("PUT "));
+}
+
 fn check_page(head: char, base: char, cursor: Option<&str>, nodes: &Value) -> Value {
     let mut reply = checks(head, "SUCCESS");
     let pr = &mut reply["data"]["repository"]["pullRequest"];

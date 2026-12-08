@@ -87,22 +87,36 @@ struct Rollup {
 
 impl Rollup {
     // Called after the named gating checks have been confirmed ready.
-    fn pending_is_optional(&self) -> bool {
+    fn optional_explains(&self, expected: CheckResult) -> bool {
         let Some(contexts) = &self.contexts else {
             return false;
         };
+        if contexts.page_info.has_next_page || contexts.nodes.iter().any(Option::is_none) {
+            return false;
+        }
         let mut required = false;
-        let mut optional_pending = false;
+        let mut optional_match = false;
         for check in contexts.nodes.iter().flatten() {
             let (name, result) = check.result();
             if name.trim().is_empty() || result == CheckResult::Unknown {
                 return false;
             }
             let is_required = check.is_required();
+            if is_required && result != CheckResult::Passed {
+                return false;
+            }
             required |= is_required;
-            optional_pending |= !is_required && result == CheckResult::Pending;
+            optional_match |= !is_required && result == expected;
         }
-        required && optional_pending
+        required && optional_match
+    }
+
+    fn pending_is_optional(&self) -> bool {
+        self.optional_explains(CheckResult::Pending)
+    }
+
+    fn failure_is_optional(&self) -> bool {
+        self.optional_explains(CheckResult::Failed)
     }
 }
 
@@ -442,7 +456,7 @@ impl Checks {
                 "CLEAN" | "UNSTABLE",
                 None | Some("APPROVED"),
                 Some("ERROR" | "FAILURE"),
-            ) if named => CheckState::Ready,
+            ) if named && rollup.is_some_and(Rollup::failure_is_optional) => CheckState::Ready,
             (_, _, _, Some("ERROR" | "FAILURE"))
             | (_, "BEHIND" | "BLOCKED" | "DRAFT" | "UNSTABLE", _, _) => CheckState::Blocked,
             _ => CheckState::Unknown,
