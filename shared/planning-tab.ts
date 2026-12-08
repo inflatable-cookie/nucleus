@@ -1,8 +1,14 @@
 import type { LaneView } from "./schema/lanes";
 import type { Project } from "./schema/projects";
 import type { ProjectPlan } from "./schema/plans";
-import type { TaskSummary } from "./schema/task-view";
 import type { LeadListFacts } from "./schema/leads";
+
+export type PlanningTask = {
+  id?: string;
+  phase: string;
+  repoPath: string;
+  repository?: string | null;
+};
 export type PlanEntry = ProjectPlan["entries"][number];
 /** Whether the open lane shows: on a board without a detail pane, 'lane' opens it in a modal. */
 export type PlanningStep = "plan" | "lane";
@@ -112,7 +118,7 @@ export function rebaseDraft(draft: readonly PlanEntry[], base: readonly PlanEntr
 
 export function projectPlanningCounts(
   project: Project,
-  tasks: TaskSummary[],
+  tasks: readonly PlanningTask[],
   leads: readonly LeadListFacts[],
 ) {
   const owns = (origin: string | null | undefined, path: string) =>

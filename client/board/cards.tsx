@@ -1,4 +1,3 @@
-import type { TaskActivity } from "../../shared/schema/task-activity";
 import { useTaskQuestions } from "../native-questions";
 import { formatAgentId } from "../../shared/agent-identity";
 import { blockingHold, dispatchWaitFence, taskStateLabel } from "../../shared/task-state";
@@ -11,9 +10,6 @@ import {
   hostKindOf,
   type DecisionView,
   taskNumberLabel,
-  type HoldKind,
-  type Task,
-  type TaskSummary,
 } from "../../shared/board-contracts";
 import { waitStateLabels } from "../../shared/wait-state";
 import { recordedStopIsHeld, recordedStopIsWait } from "../../shared/task-stop";
@@ -27,6 +23,10 @@ import {
   type ProjectBadge,
 } from "../../shared/t3/project-badge";
 import {
+  type BoardTaskSummary,
+  type CardTaskActivity,
+  type HoldKind,
+  type TaskPhase,
   projectName,
   plainCardText,
   phaseLabel,
@@ -183,7 +183,7 @@ export function CardProject({
   );
 }
 
-const activityTone: Record<TaskActivity["state"], CardTone> = {
+const activityTone: Record<CardTaskActivity["state"], CardTone> = {
   active: "accent",
   nucleus: "muted",
   recovering: "accent",
@@ -192,7 +192,7 @@ const activityTone: Record<TaskActivity["state"], CardTone> = {
   unclassified: "warning",
 };
 
-export function activityStatus(activity: TaskActivity): CardStatus {
+export function activityStatus(activity: CardTaskActivity): CardStatus {
   return { tone: activityTone[activity.state], state: activity.detail };
 }
 
@@ -568,7 +568,7 @@ export function ProjectBadgeMark({ badge, c }: { badge: ProjectBadge; c: Colors 
 }
 
 /** The phase in a row's plain words (the shared short labels serve tight chips and titles). */
-const ROW_PHASE_WORDS: Record<Task["phase"], string> = {
+const ROW_PHASE_WORDS: Record<TaskPhase, string> = {
   queued: "Queued",
   dispatching: "Dispatching",
   working: "Working",
@@ -586,12 +586,12 @@ const ROW_PHASE_WORDS: Record<Task["phase"], string> = {
   closing: "Closing",
   done: "Done",
 };
-export function rowPhaseWords(task: Pick<TaskSummary, "phase" | "disposition">) {
+export function rowPhaseWords(task: Pick<BoardTaskSummary, "phase" | "disposition">) {
   if (task.disposition && task.disposition.status !== "complete") return "Cancelling";
   if (task.phase === "cancelled" && task.disposition?.kind === "supersede") return "Superseded";
   return ROW_PHASE_WORDS[task.phase];
 }
-export function phaseTone(task: Pick<TaskSummary, "phase">): CardTone {
+export function phaseTone(task: Pick<BoardTaskSummary, "phase">): CardTone {
   if (task.phase === "done") return "success";
   if (task.phase === "error") return "danger";
   if (phaseNeedsAttention(task.phase)) return "warning";
@@ -604,13 +604,13 @@ export function phaseTone(task: Pick<TaskSummary, "phase">): CardTone {
  * else its phase, with the latest report (or the stored reason) as the detail.
  */
 /** The fences a task is blocked on now, as hold kinds. */
-function blockingHoldKinds(task: TaskSummary): HoldKind[] {
+function blockingHoldKinds(task: BoardTaskSummary): HoldKind[] {
   const blocking = blockingHold(task);
   if (blocking === "both") return ["dispatch", "merge"];
   if (blocking === "dispatch" || blocking === "merge") return [blocking];
   return blocking === "held" ? presentHoldKinds(task) : [];
 }
-function taskFallbackStatus(task: TaskSummary, cardAttention: boolean): CardStatus {
+function taskFallbackStatus(task: BoardTaskSummary, cardAttention: boolean): CardStatus {
   // A declared wait (Spec 043 (a)) names its state, with its next action as the detail;
   // its owner rides the accessible label.
   if (task.waitState)
@@ -651,7 +651,7 @@ export const TaskCard = React.memo(function TaskCard({
   projectBadge = null,
   projectLabel,
 }: {
-  task: TaskSummary;
+  task: BoardTaskSummary;
   selected: boolean;
   onPress: () => void;
   prState?: "OPEN" | "CLOSED" | "MERGED";
@@ -1040,7 +1040,7 @@ export const HoldPromptCard = React.memo(function HoldPromptCard({
   projectBadge = null,
   projectLabel,
 }: {
-  task: TaskSummary;
+  task: BoardTaskSummary;
   selected: boolean;
   onPress: () => void;
   c: Colors;

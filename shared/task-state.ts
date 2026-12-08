@@ -1,9 +1,26 @@
-import { blockingHoldKind } from "./holds";
-import type { Task } from "./schema/tasks";
-import type { HoldKind } from "./schema/task-primitives";
-import { isOperatorOwner, taskStateHolds } from "./holds";
+import { blockingHoldKind, isOperatorOwner, taskStateHolds } from "./holds";
 
-const labels: Record<Task["phase"], string> = {
+export type HoldKind = "dispatch" | "merge";
+
+export type TaskPhase =
+  | "queued"
+  | "dispatching"
+  | "working"
+  | "awaiting_review"
+  | "report_ready"
+  | "blocked"
+  | "error"
+  | "needs_attention"
+  | "cancelled"
+  | "reviewing"
+  | "changes_requested"
+  | "verifying"
+  | "merging"
+  | "syncing"
+  | "closing"
+  | "done";
+
+const labels: Record<TaskPhase, string> = {
   queued: "Queued",
   dispatching: "Dispatching",
   working: "Working",
@@ -21,20 +38,20 @@ const labels: Record<Task["phase"], string> = {
   closing: "Closing",
   done: "Done",
 };
-export const isTaskPhase = (phase: string): phase is Task["phase"] => phase in labels;
+export const isTaskPhase = (phase: string): phase is TaskPhase => phase in labels;
 
 /** The phases a finished task stands in: `done` and `cancelled`. */
-export const TERMINAL_PHASES: ReadonlyArray<Task["phase"]> = ["done", "cancelled"];
+export const TERMINAL_PHASES: ReadonlyArray<TaskPhase> = ["done", "cancelled"];
 
 /**
  * Whether the task has finished. One owner for the pair of terminal phases: the
  * board, the task detail and the cleanup records all read this same set.
  */
-export const isTerminalPhase = (phase: Task["phase"]): boolean => TERMINAL_PHASES.includes(phase);
+export const isTerminalPhase = (phase: TaskPhase): boolean => TERMINAL_PHASES.includes(phase);
 
 type StateTask = {
   held: boolean;
-  phase: Task["phase"];
+  phase: TaskPhase;
   holdKind?: HoldKind;
   holds?: { dispatch?: unknown; merge?: unknown };
   hold?: { owner?: string; reason?: string };

@@ -1,4 +1,4 @@
-import { taskPhaseSchema } from "./schema/task-primitives";
+import { isTaskPhase } from "./task-state";
 import { phaseNeedsAttention } from "./pipeline-board";
 
 /**
@@ -40,8 +40,7 @@ export function phaseBadgeTone(task: {
   disposition?: { status: string } | null;
 }): BadgeTone {
   if (task.disposition && task.disposition.status !== "complete") return "danger";
-  const phase = taskPhaseSchema.safeParse(task.phase);
-  if (phase.success && phaseNeedsAttention(phase.data)) return "danger";
+  if (isTaskPhase(task.phase) && phaseNeedsAttention(task.phase)) return "danger";
   if (task.phase === "changes_requested") return "warning";
   if (["dispatching", "working"].includes(task.phase)) return "accent";
   if (

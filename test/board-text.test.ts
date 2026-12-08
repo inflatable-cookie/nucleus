@@ -1,4 +1,4 @@
-import type { TaskSummary } from "../shared/schema/task-view";
+import type { DisplayTask } from "../client/board/text";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { attention, prerequisiteLine } from "../client/board/text";
@@ -9,7 +9,7 @@ test("board attention delegates its phase rule and retains explicit origin and r
       phase,
       resolution: { attention: false },
       ...extra,
-    }) as unknown as TaskSummary;
+    }) as unknown as DisplayTask;
   assert.equal(attention(task("blocked")), true);
   assert.equal(attention(task("working")), false);
   assert.equal(attention(task("working", { originError: "unreadable" })), true);
@@ -22,6 +22,6 @@ test("prerequisite card text uses the wait-state decoder for generated entries",
     waitingOn: "task-17",
     reason:
       "Waiting for prerequisites: Build (01234567-89ab-cdef-0123-456789abcdef): working; Test (11234567-89ab-cdef-0123-456789abcdef): done",
-  } as unknown as TaskSummary;
+  } as unknown as DisplayTask;
   assert.equal(prerequisiteLine(task), "After task-17 · Build · Working · +1 more");
 });

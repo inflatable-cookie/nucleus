@@ -1,0 +1,1 @@
+Removed the retired TypeScript task-dialog view derivations from `shared/task-detail-view.ts` (keeping only `DetailTone` and `ProgressStep` for the Rust task dialog), moved live board, card and planning readers off the legacy task, run, hold and activity schemas, and tightened Knip entry roots.

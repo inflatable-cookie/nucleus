@@ -1,10 +1,17 @@
 import type { LaneView } from "./schema/lanes";
 import type { Project } from "./schema/projects";
 import type { ProjectPlan } from "./schema/plans";
-import type { TaskSummary } from "./schema/task-view";
-import { projectLanes, projectPlanningCounts } from "./planning-tab";
+import { projectLanes, projectPlanningCounts, type PlanningTask } from "./planning-tab";
 import { hiddenQueuedByProject } from "./queued-more";
 import { projectDormantByActivity, type ProjectActivity } from "./project-activity";
+
+export type PlanningActivityTask = PlanningTask & {
+  updatedAt?: string;
+};
+
+export type PlanningStatusTask = PlanningTask & {
+  id: string;
+};
 
 /**
  * Spec 026 Planning read view (nucleus#1531): the words and groupings the project list,
@@ -50,7 +57,7 @@ export function projectLastActivity(input: {
     LaneView,
     "repositories" | "project" | "createdAt" | "updatedAt" | "closedAt" | "keep"
   >[];
-  tasks: readonly Pick<TaskSummary, "repoPath" | "repository" | "updatedAt" | "phase">[];
+  tasks: readonly PlanningActivityTask[];
   plan?: Pick<ProjectPlan, "createdAt">;
 }): string | null {
   const owns = (origin: string | null | undefined, path: string) =>
@@ -159,7 +166,7 @@ export type ProjectStatus = {
 export function projectStatus(input: {
   project: Project;
   plan?: Pick<ProjectPlan, "entries">;
-  tasks: TaskSummary[];
+  tasks: readonly PlanningStatusTask[];
   queuedCounts?: readonly { repoPath: string; count: number }[];
 }): ProjectStatus {
   const { project, tasks } = input;

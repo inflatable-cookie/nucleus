@@ -2,7 +2,7 @@ import type { LaneView } from "../shared/schema/lanes";
 import type { LeadListFacts } from "../shared/schema/leads";
 import type { Project } from "../shared/schema/projects";
 import type { ProjectPlan } from "../shared/schema/plans";
-import type { TaskSummary } from "../shared/schema/task-view";
+import type { PlanningActivityTask, PlanningStatusTask } from "../shared/planning-read";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useState } from "react";
@@ -82,7 +82,7 @@ const liveTask = (id: string, phase: string, laneKeys: string[]) =>
     lanes: laneKeys,
     repoPath: "/alpha",
     repository: "owner/alpha",
-  }) as unknown as TaskSummary;
+  }) as unknown as PlanningStatusTask & PlanningActivityTask;
 
 type MountOver = {
   sections?: PlanSection[];
@@ -95,7 +95,7 @@ type MountOver = {
   lanes?: LaneView[];
   leads?: LeadListFacts[];
   projectActivity?: ProjectActivity[];
-  tasks?: TaskSummary[];
+  tasks?: readonly (PlanningStatusTask & PlanningActivityTask)[];
   readPlanVersion?: (project: string, version: number) => Promise<ProjectPlan>;
 };
 

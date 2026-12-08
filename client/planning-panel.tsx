@@ -6,7 +6,6 @@ import type {
   Project,
   ProjectPlan,
   ProjectPlanWithMilestones,
-  TaskSummary,
 } from "../shared/board-contracts";
 import {
   laneFinderCount,
@@ -52,6 +51,8 @@ import {
   projectLastActivity,
   projectStatus,
   projectStatusParts,
+  type PlanningActivityTask,
+  type PlanningStatusTask,
 } from "../shared/planning-read";
 import type { ProjectBadge } from "../shared/t3/project-badge";
 import {
@@ -978,7 +979,7 @@ export function PlanningTab({
   /** Project badges by repository path, for the list rows and the roadmap header. */
   repositoryBadges?: Readonly<Record<string, ProjectBadge>>;
   /** The board's live tasks and its held-back queued counts: a project row counts each task once (Spec 019). */
-  tasks?: TaskSummary[];
+  tasks?: readonly (PlanningStatusTask & PlanningActivityTask)[];
   queuedCounts?: readonly { repoPath: string; count: number }[];
   taskCounts?: ReadonlyMap<string, { live: number; attention: number }>;
   /** Reads one saved version of a project's plan (`plan.get`), for History. */

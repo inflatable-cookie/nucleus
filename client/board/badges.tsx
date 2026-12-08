@@ -3,16 +3,17 @@ import { Icon } from "../shell";
 import React, { useState } from "react";
 import { FocusRing, StateWash, muted, noOutline, type Colors } from "../controls";
 import { useFocusVisible } from "../focus-modality";
-import type { HoldKind, TaskSummary } from "../../shared/board-contracts";
-import { holdBadgeTone, type BadgeTone } from "../../shared/badge-tones";
 import {
   plainCardText,
+  type BudgetDisplay,
   type DisplayTask,
+  type HoldKind,
   attention,
   holdKindLabel,
   budgetFields,
   budgetSummary,
 } from "./text";
+import { holdBadgeTone, type BadgeTone } from "../../shared/badge-tones";
 import {
   pullRequestBadge,
   pullRequestBadgeLabel,
@@ -231,7 +232,7 @@ export function Badge({
     </View>
   );
 }
-export function BudgetBadge({ task, c }: { task: Pick<TaskSummary, "budget">; c: Colors }) {
+export function BudgetBadge({ task, c }: { task: { budget?: BudgetDisplay }; c: Colors }) {
   if (!task.budget) return null;
   const exhausted = budgetFields(task.budget).exhausted;
   const label = `Budget ${budgetSummary(task.budget)}`;

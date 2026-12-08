@@ -1,12 +1,10 @@
 import { isRecord } from "./record";
 import type { LeadListFacts } from "./schema/leads";
 import type { Project } from "./schema/projects";
-import type { TaskSummary } from "./schema/task-view";
 import { normalizeRepositoryOrigin } from "./lanes";
 import { projectNameSchema } from "./schema/projects";
 import { readMigratedValue, type KeyValueStorage } from "./storage-migration";
-
-import { projectPlanningCounts } from "./planning-tab";
+import { projectPlanningCounts, type PlanningTask } from "./planning-tab";
 import { hiddenQueuedByProject } from "./queued-more";
 import { projectDormantByActivity, type ProjectActivity } from "./project-activity";
 
@@ -151,7 +149,7 @@ export function projectSelectorRows(
   projects: Project[],
   selection: readonly string[],
   search: string,
-  tasks: TaskSummary[],
+  tasks: readonly PlanningTask[],
   leads: readonly LeadListFacts[],
   queuedCounts: readonly { repoPath: string; count: number }[] = [],
   activity: readonly ProjectActivity[] = [],

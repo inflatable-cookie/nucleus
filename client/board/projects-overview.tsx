@@ -8,9 +8,8 @@ import type {
   Project,
   ProjectPlanWithMilestones,
   LaneView,
-  TaskSummary,
 } from "../../shared/board-contracts";
-import { roadmapView, type RoadmapStep } from "../../shared/planning-tab";
+import { roadmapView, type PlanningTask, type RoadmapStep } from "../../shared/planning-tab";
 import { PLAN_HORIZONS, horizonTitle, laneAttention } from "../../shared/planning-read";
 import type { ProjectActivity } from "../../shared/project-activity";
 import { projectHasRepository, projectSelectorRows } from "../../shared/project-scope";
@@ -64,7 +63,7 @@ const activeStages: ReadonlySet<RustBoardView> = new Set([
 
 /** The project selector's inputs. The overview orders its columns with the same call. */
 export type ProjectSelectorInputs = {
-  tasks: TaskSummary[];
+  tasks: readonly PlanningTask[];
   leads: readonly LeadListFacts[];
   queuedCounts: readonly { repoPath: string; count: number }[];
   projectActivity: readonly ProjectActivity[];

@@ -1,6 +1,6 @@
 import { laneViewSchema } from "../shared/schema/lanes";
 import { projectSchema } from "../shared/schema/projects";
-import type { TaskSummary } from "../shared/schema/task-view";
+import type { PlanningActivityTask, PlanningStatusTask } from "../shared/planning-read";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
@@ -33,7 +33,7 @@ test("1531 a project row's last activity is its own work however old", () => {
       updatedAt: "2026-11-20T10:00:00.000Z",
       phase: "working",
     },
-  ] as Pick<TaskSummary, "repoPath" | "repository" | "updatedAt" | "phase">[];
+  ] as PlanningActivityTask[];
   assert.equal(projectLastActivity({ project, activity, tasks }), "2026-09-05T10:00:00.000Z");
   assert.equal(
     projectLastActivity({
@@ -106,7 +106,7 @@ test("1531 a project row counts a task in two lanes once, and adds the queued ta
       lanes,
       repoPath: "/fixture/app",
       repository: "fixture/app",
-    }) as unknown as TaskSummary;
+    }) as unknown as PlanningStatusTask;
   const tasks = [
     task("t1", "working", ["a", "b"]),
     task("t2", "blocked", ["a", "b"]),

@@ -1,4 +1,4 @@
-import type { TaskSummary } from "../shared/schema/task-view";
+import type { DisplayTask } from "../client/board/text";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -94,7 +94,7 @@ test("the board badge draws the standard icon and #39 in the state colour with n
     resumePrNumber: 39,
     held: false,
     resolution: { mergedCommit: null },
-  } as unknown as TaskSummary;
+  } as unknown as DisplayTask;
   const ui = mount(h(PullRequestBadge, { task, state: "OPEN", c }));
   const label = ui.get("Pull request #39, open");
   assert.equal(iconOf(label), "GitPullRequest");
@@ -102,7 +102,7 @@ test("the board badge draws the standard icon and #39 in the state colour with n
 
   const merged = mount(
     h(PullRequestBadge, {
-      task: { ...task, resolution: { mergedCommit: "a".repeat(40) } } as unknown as TaskSummary,
+      task: { ...task, resolution: { mergedCommit: "a".repeat(40) } } as unknown as DisplayTask,
       state: "MERGED",
       c,
     }),

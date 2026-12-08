@@ -614,6 +614,45 @@ test("026-15a inbox rows open their detail, and only a queued task offers the pr
   assert.deepEqual(commands, ["task-001"], "the queued task sends its priority command");
 });
 
+void test("2005 mounted Rust-wire regression: RustListRows renders BoardCard and ProgressStrip from captured Rust wire", async (t) => {
+  await load();
+  const { readFileSync } = await import("node:fs");
+  const { createRustBoardTransport } = await import("../client/web/rust-board");
+  const raw: unknown = JSON.parse(
+    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
+  );
+  const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
+    new AbortController().signal,
+  );
+  const queueRows = rows.filter((task) => task.phase === "queued");
+  assert.ok(queueRows.length >= 2);
+  const picked: string[] = [];
+  const tree = mountList(t, [
+    React.createElement(RustListRows, {
+      key: "rust-queue",
+      c,
+      view: "queue",
+      column: "queue",
+      rust: {
+        tasks: queueRows,
+        error: undefined,
+        retry: () => {},
+        selected: null,
+        onSelect: (id: string) => picked.push(id),
+        project: () => ({ name: "Board fixture", key: "board-fixture", badge: null }),
+        busy: false,
+      },
+    }),
+  ]);
+  assert.match(tree.text(), /Needs task/);
+  assert.match(tree.text(), /Queued · permission/);
+  assert.match(tree.text(), /Held queued task/);
+  assert.match(tree.text(), /Promoted/);
+  assert.ok(tree.query(/Progress: Queued/), "ProgressStrip renders Rust lifecycle steps");
+  tree.press("#1, Needs task");
+  assert.deepEqual(picked, ["captured-needs"]);
+});
+
 test("032 a linked promoted lead outside the card set places its decision through link facts alone", () => {
   const promoted = { id: "promoted-1", lanes: ["first"], repositories: [repo] };
   const view = board({

@@ -13,6 +13,8 @@
     "!shared/schema/state.ts",
     // Task-control and operation payload schemas were retired in nucleus#2004.
     "!shared/schema/operations.ts",
+    // The Rust task dialog reads Rust rows and imports only DetailTone and ProgressStep from task-detail-view (nucleus#2005).
+    "!shared/task-detail-view.ts",
     "test/**/*.test.ts",
     // Bound as a module namespace through bindBoardShell(), so its hooks are used at run time.
     "test/support/board-shell.ts",

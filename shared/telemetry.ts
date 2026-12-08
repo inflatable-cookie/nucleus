@@ -1,4 +1,3 @@
-import type { Task } from "./schema/tasks";
 import { z } from "zod";
 import { incidentRoleSchema } from "./incident";
 
@@ -964,7 +963,12 @@ export const STAGE_META: Record<
 };
 
 /** Current mutually-exclusive lifecycle stage. Persist its changes as generic event facts. */
-export function telemetryStageForTask(task: Task): TelemetryStageKey {
+export function telemetryStageForTask(task: {
+  phase: string;
+  held: boolean;
+  reasonFact?: { code?: string } | null;
+  completion?: unknown;
+}): TelemetryStageKey {
   if (task.phase === "done") return "complete";
   if (task.phase === "cancelled") return "cancelled";
   if (task.held) return "held_wait";
