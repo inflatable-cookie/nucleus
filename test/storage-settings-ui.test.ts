@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
+import { z } from "zod";
 import { mount, required, useNativeStubs } from "./support/render";
 import {
   workStorageStateSchema,
@@ -66,6 +67,11 @@ async function panel(props: Record<string, unknown>) {
 }
 const textOf = (node: { children: Array<unknown> } | string): string =>
   typeof node === "string" ? node : node.children.map((child) => textOf(child as never)).join("");
+const jsonResponse = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { "content-type": "application/json" },
+  });
 
 test("Storage is its own page with one noun per path, its portable default, and the restart note", async () => {
   const ui = await panel({});
@@ -257,4 +263,119 @@ test("Storage renders database and configuration backup summaries with issue cou
     "Configuration backups: 3 verified · newest 2026-11-28T11:30:00Z · keeps the newest 8, up to 14 days old",
   );
   ui.update(h("View"));
+});
+
+void test("an unsaved storage draft survives a refresh and an unrelated save through the Rust adapter", async () => {
+  const { createRustAdapter } = await import("../client/web/rust-adapter");
+  const { createRustApi } = await import("../client/web/rust-api");
+  const contracts = await import("../shared/rpc/work-storage");
+  let revision = 1;
+  let stored = {
+    enabled: true,
+    workRoot: null as string | null,
+    scratchRoot: null as string | null,
+    logRoot: null as string | null,
+    buildsRoot: null as string | null,
+    placement: "internal" as string | null,
+    retention: { keepNewest: 5, maxAgeDays: null as number | null },
+  };
+  const writes: Array<{ revision: string; value: typeof stored }> = [];
+  const payload = () => ({
+    settings: { value: stored, revision: String(revision), configured: true },
+    active: {
+      databaseRoot: "/e/db",
+      workRoot: "/e/work",
+      backupRoot: "/e/backups",
+      scratchRoot: "/e/scratch",
+      logRoot: "/e/logs",
+      buildsRoot: "/e/builds",
+      placement: "internal",
+    },
+    backups: { complete: true, issues: 0, verified: [] },
+    configBackups: { complete: true, issues: 0, verified: [] },
+  });
+  const writeBody = z.object({
+    revision: z.string(),
+    value: z.object({
+      enabled: z.boolean(),
+      workRoot: z.string().nullable(),
+      scratchRoot: z.string().nullable(),
+      logRoot: z.string().nullable(),
+      buildsRoot: z.string().nullable(),
+      placement: z.string().nullable(),
+      retention: z.object({
+        keepNewest: z.number(),
+        maxAgeDays: z.number().nullable(),
+      }),
+    }),
+  });
+  const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input).replace("/api/engine", "");
+    if (path === "/settings/storage" && (init?.method ?? "GET") === "GET")
+      return jsonResponse(payload());
+    if (path === "/settings/storage" && init?.method === "PUT") {
+      const body = writeBody.parse(JSON.parse(String(init.body)));
+      assert.equal(body.revision, String(revision));
+      writes.push(body);
+      stored = body.value;
+      revision++;
+      return jsonResponse(payload());
+    }
+    return jsonResponse({ error: `unexpected ${path}` }, 404);
+  }) as typeof fetch;
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const save = (input: WorkStorageInput) => adapter.rpc(contracts.saveWorkStorage, input);
+  const { StoragePanel } = await import("../client/storage-settings");
+  let current = await adapter.rpc(contracts.workStorage, {});
+  const render = () =>
+    h(StoragePanel, {
+      c: dark,
+      state: current,
+      loading: false,
+      loadError: null,
+      inset: 16,
+      save,
+    });
+  const ui = mount(render());
+  try {
+    const draft = "/e/work/custom/runs";
+    ui.type("Run scratch", draft);
+    await tick();
+    // A refresh re-reads the same stored values under a new identity.
+    current = await adapter.rpc(contracts.workStorage, {});
+    ui.update(render());
+    assert.equal(ui.get("Run scratch").props.value, draft, "the draft survives a refresh");
+    assert.equal(ui.query("Save paths")?.props.disabled, false, "still dirty after the refresh");
+    // Another writer saved a log path meanwhile: the untouched field adopts
+    // it, the scratch draft stays.
+    await save({ logRoot: "/e/work/custom/logs" });
+    current = await adapter.rpc(contracts.workStorage, {});
+    ui.update(render());
+    assert.equal(
+      ui.get("Logs").props.value,
+      "/e/work/custom/logs",
+      "an untouched field adopts the newly saved value",
+    );
+    assert.equal(ui.get("Run scratch").props.value, draft, "the draft is still kept");
+    // Changing placement saves immediately, but is not the path draft's save:
+    // the draft survives it too.
+    ui.press("Placement, Internal");
+    ui.press("Placement: Barge");
+    for (let i = 0; i < 20 && stored.placement !== "barge"; i++) await tick();
+    assert.equal(stored.placement, "barge");
+    assert.equal(ui.get("Run scratch").props.value, draft, "the draft survives a placement save");
+    // Saving writes the draft on the wire.
+    const writesBefore = writes.length;
+    ui.press("Save paths");
+    for (let i = 0; i < 20 && writes.length === writesBefore; i++) await tick();
+    assert.equal(writes.length, writesBefore + 1, "one storage write for the path save");
+    assert.equal(writes.at(-1)?.value.scratchRoot, draft, "the draft reached the wire");
+    assert.equal(writes.at(-1)?.value.logRoot, "/e/work/custom/logs");
+    current = await adapter.rpc(contracts.workStorage, {});
+    ui.update(render());
+    assert.equal(ui.get("Run scratch").props.value, draft, "the saved value is adopted");
+    assert.equal(ui.query("Save paths")?.props.disabled, true, "clean once saved");
+  } finally {
+    ui.update(h("View"));
+  }
 });

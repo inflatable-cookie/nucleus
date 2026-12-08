@@ -18,7 +18,9 @@ export const repositoryLabel = (repo: ProjectRepository) =>
 export function implicitRepositories(rows: readonly ProjectSettingsRow[]): ProjectRepository[] {
   const repositories: ProjectRepository[] = [];
   for (const entry of rows) {
-    if (!/^repo-[0-9a-f]{20}$/.test(entry.project.key)) continue;
+    // The TypeScript engine hashed 20 hex digits; the Rust engine writes the
+    // full SHA-256 of the origin. Both name an implicit project.
+    if (!/^repo-[0-9a-f]+$/.test(entry.project.key)) continue;
     const [repository] = entry.project.repositories;
     if (entry.project.repositories.length !== 1 || repository === undefined) continue;
     if (entry.project.name !== folderName(identityOf(repository))) continue;
@@ -52,8 +54,6 @@ export function withoutHostPaths(text: string): string {
     (path) => folderName(path),
   );
 }
-
-export const OWNER_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 
 /**
  * One command field to `argv`, split like a shell: whitespace separates words,

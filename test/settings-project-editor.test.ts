@@ -279,15 +279,24 @@ test("the empty name is held back with its reason and never sent; a repository c
     ui.press("Not saved help");
     assert.match(ui.text(), /Name is empty/);
     ui.press("Add repository, +");
+    // Only registered repositories are offered, and picking one moves it; an
+    // upsert can never add a repository the engine does not know.
+    assert.equal(
+      ui.query("Add repository: Other…"),
+      undefined,
+      "no unregistered choice is offered",
+    );
     ui.press("Add repository: acme/book");
-    await settle(() => app.calls.length === 1, "add");
+    ui.press("Move acme/book into Nucleus");
+    await settle(() => app.calls.length === 1, "move");
     assert.deepEqual(app.calls[0], [
-      "project.upsert",
+      "project.merge",
       {
-        key: "nucleus",
-        name: "Nucleus",
-        repositories: [repo("acme/nucleus"), repo("acme/book")],
-        primary: repo("acme/nucleus"),
+        source: implicit("acme/book").project.key,
+        target: "nucleus",
+        versions: { source: 3, target: 3 },
+        repository: "acme/book",
+        reason: "Added to Nucleus in Settings",
       },
     ]);
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -303,6 +312,7 @@ test("the empty name is held back with its reason and never sent; a repository c
     await settle(() => app.calls.length === 2, "valid name");
     const savedCall = required(app.calls[1], "the valid-name save");
     assert.equal(savedCall[1].name, "Nucleus core");
+    assert.deepEqual(savedCall[1].repositories, [repo("acme/nucleus"), repo("acme/book")]);
     await settle(
       () => ui.query("Nucleus save status")?.children.join("") === "Saved",
       "saved once the name is valid",
@@ -623,7 +633,7 @@ test("a project keeps test temp on RAM or the scratch drive and says which it sa
   }
 });
 
-test("Settings → Projects drives the Rust adapter for premerge edits, planner clear, rejection feedback and repository move without merge-check", async () => {
+test("Settings → Projects drives the Rust adapter for premerge edits, planner clear and repository moves without merge-check", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
   const contracts = {
@@ -671,6 +681,13 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
           base: "trunk",
         },
       ],
+    },
+    // The Rust engine's implicit project for a first-sighted repository: a
+    // `repo-<sha256>` key holding only it, still named after it.
+    [`repo-${"0123456789abcdef".repeat(4)}`]: {
+      name: "gamma",
+      archived: false,
+      repositories: [{ origin: "acme/gamma", path: "/workspace/user/Dev/gamma", base: "main" }],
     },
   };
 
@@ -950,19 +967,34 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     ui.press("Clear claimed planner");
     await settle(() => ui.text().includes("Unclaimed"), "planner cleared");
 
-    // Adding an unregistered repository shows the server rejection feedback.
+    // Add repository offers only repositories the engine already knows, each
+    // as a move. Gamma still sits in its implicit project; moving it into
+    // Alpha lands through the adapter's reassign, never by upserting an
+    // unregistered repository the adapter would refuse.
+    const upsertsBefore = rpcCalls.filter((method) => method === "project.upsert").length;
     ui.press("Add repository, +");
-    ui.press("Add repository: Other…");
-    ui.type("Other repository (owner/name)", "acme/unregistered");
-    ui.press("Add other repository");
-    await settle(
-      () => ui.query("Alpha save status")?.children.join("") === "Not saved",
-      "rejection status shown",
+    assert.equal(
+      ui.query("Add repository: Other…"),
+      undefined,
+      "no unregistered choice is offered",
     );
-    ui.press("Not saved help");
+    ui.press("Add repository: acme/gamma");
+    await settle(() => Boolean(ui.query("Move acme/gamma into Alpha")), "gamma move confirm shown");
+    ui.press("Move acme/gamma into Alpha");
     await settle(
-      () => /Repositories register on a planner's first dispatch/.test(ui.text()),
-      "rejection detail shown in help popover",
+      () =>
+        alphaProject().repositories.some((candidate) => candidate.origin === "acme/gamma") &&
+        Boolean(ui.query("acme/gamma")),
+      "gamma moved into Alpha through the Rust adapter",
+    );
+    assert.equal(
+      rpcCalls.filter((method) => method === "project.upsert").length,
+      upsertsBefore,
+      "the move added no repository by upsert",
+    );
+    assert.ok(
+      requests.some((req) => req.method === "POST" && req.path === "/settings/projects/reassign"),
+      "the move reassigned on the wire",
     );
 
     // Moving a repository from Beta reassigns directly without project.merge-check.
