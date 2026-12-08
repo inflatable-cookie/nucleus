@@ -1409,8 +1409,9 @@ async fn a_reserved_reviewer_without_a_native_thread_allows_the_capacity_snooze(
     fixture.child(worker, true);
     fixture.sync().await;
     assert_eq!(fixture.commands(), ["thread.snooze", "thread.unsnooze"]);
-    fixture.elapse_visibility_ms(HANDOVER_MS);
     fixture.child(worker, false);
+    fixture.native.lock().unwrap().child.as_mut().unwrap()["latestRunCompletedAt"] =
+        json!(native_timestamp(fixture.service.visibility_now()));
     fixture.sync().await;
     assert!(fixture.sync().await.is_empty());
     assert_eq!(

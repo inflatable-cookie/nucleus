@@ -301,8 +301,8 @@ Later decisions carry their own attribution.
     - Rust CLI task commands and task API paths accept `repo#N` wherever they took only an internal task ID. The engine uses its assigned numbers across active projects. Bare `#N` (also `N` in the CLI) requires a project with exactly one repository. When a slug matches multiple visible tasks, use `owner/repo#N`. Internal IDs remain valid.
     - The Inbox title shows decisions first. Its running count follows visible,
       unfinished Working rows with a child holding an active turn or positively observed
-      background work, or a two-minute handover after the child ends,
-      using the held shell. With neither decisions nor Working rows it reads “All quiet”.
+      background work, using the held shell. With neither decisions nor Working rows it
+      reads “All quiet”.
     - Tom, 2026-11-25, on finished tasks reading "Starting" while closing: "it's pretty confusing. Can we improve the labels?" The label leads with the phase: Queued, Working, Reviewing, Changes, Merging, Closing, Done or Cancelled. Starting means only that a worker or reviewer launch is in flight. A hold that does not block adds `*` to the phase. Done and Cancelled take precedence over waits.
     - Keep row labels short. Queued labels retain a short cause; other waiting labels name the hold, prerequisite, slot, paused group or start. Status details and Next show the task’s wait reason. T3 displays the snooze deadline on its row. A matching Nucleus receipt owns its horizon until the shell observes the clear.
     - Retitling is a scheduler presentation effect. A new desired title gets a durable receipt and a fresh native command ID. Retries keep the same ID and back off from five seconds to five minutes. The title write uses the existing synchronized shell proof, never gates task progress or archival, and confirms only when synchronized shell readback shows the desired title. A confirmed generation whose held shell still displays older wording is reopened under its existing command ID while preserving any newer generation, and an idle tick with matching or absent shell readback makes no native call.
