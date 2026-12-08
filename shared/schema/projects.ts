@@ -3,7 +3,6 @@ import { laneDrainSchema, projectCloseoutSchema } from "./lanes";
 import { projectValidationSchema } from "./validation";
 import { projectQaSchema } from "./qa-config";
 import { RETIRED_VALIDATION_POLICY_FIELD } from "./repository-identity";
-import { PROJECT_OWNER_CANDIDATE_KINDS } from "../owner-candidate-kind";
 import { hostKindSchema } from "../host-kind";
 import { workspaceProviderSchema } from "./workspace";
 
@@ -339,16 +338,5 @@ export const projectSetPlannerInputSchema = z
     setBy: z.string().trim().min(1).max(300).default("operator"),
     /** Optional reason, recorded beside the change in the project's event history. */
     note: z.string().trim().max(2000).optional(),
-  })
-  .strict();
-
-export const projectOwnerCandidateKindSchema = z.enum(PROJECT_OWNER_CANDIDATE_KINDS);
-
-export const projectOwnerCandidateSchema = z
-  .object({
-    id: z.string(),
-    title: z.string(),
-    workspaceId: z.string().nullable(),
-    kind: projectOwnerCandidateKindSchema,
   })
   .strict();

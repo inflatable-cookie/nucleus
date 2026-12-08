@@ -457,7 +457,7 @@ const stopFamilies: readonly StopFamily[] = [
     suggestedVerbs: [],
     matches: (detail) => /waiting with the (?:retained reviewer|planner|operator)/i.test(detail),
   },
-  // The one host wait (`shared/host-outage.ts`). Older text paths that restore a
+  // The host wait. Older text paths that restore a
   // reason never invent a different owner for a host that is away.
   {
     reason: "host_unavailable",

@@ -79,13 +79,13 @@ const labels: Record<TaskPhase, string> = {
 export const isTaskPhase = (phase: string): phase is TaskPhase => phase in labels;
 
 /** The phases a finished task stands in: `done` and `cancelled`. */
-export const TERMINAL_PHASES: ReadonlyArray<TaskPhase> = ["done", "cancelled"];
+const TERMINAL_PHASES: ReadonlySet<TaskPhase> = new Set(["done", "cancelled"]);
 
 /**
  * Whether the task has finished. One owner for the pair of terminal phases: the
  * board, the task detail and the cleanup records all read this same set.
  */
-export const isTerminalPhase = (phase: TaskPhase): boolean => TERMINAL_PHASES.includes(phase);
+export const isTerminalPhase = (phase: TaskPhase): boolean => TERMINAL_PHASES.has(phase);
 
 type StateTask = {
   held: boolean;

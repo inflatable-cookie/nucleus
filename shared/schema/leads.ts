@@ -1,6 +1,4 @@
 import { z } from "zod";
-import { hostSelectionSchema } from "../host-selection";
-import { papercutSchema } from "./papercuts";
 import { laneKeyListSchema, laneKeySchema } from "./lane-keys";
 import {
   REPOSITORY_IDENTITY_SHAPE,
@@ -13,7 +11,6 @@ import {
   gitBranchNameSchema,
   leadCheckSchema,
 } from "./briefs";
-import { operationAcceptanceSchema } from "../operations";
 import { leadParkSchema, leadRecheckSchema } from "./parking";
 
 /** Paseo agent and workspace titles accept at most 200 characters. */
@@ -44,14 +41,19 @@ export const leadClosureSchema = z
   })
   .strict();
 
-export const leadPapercutSchema = papercutSchema.pick({
-  area: true,
-  happened: true,
-  impact: true,
-  fix: true,
-  source: true,
-  draftId: true,
-});
+export const leadPapercutSchema = z
+  .object({
+    area: z.string().nullable(),
+    happened: z.string(),
+    impact: z.string(),
+    fix: z.string().nullable(),
+    source: z
+      .object({ file: z.string(), line: z.number().int().positive(), contentKey: z.string() })
+      .strict()
+      .nullable(),
+    draftId: z.string().nullable().default(null),
+  })
+  .strict();
 
 export const leadTargetSchema = z
   .object({
@@ -209,25 +211,6 @@ export const leadPageSchema = z
   .strict();
 
 export type LeadPage = z.infer<typeof leadPageSchema>;
-
-/**
- * A promotion's settled result names the task it created and the host selection
- * that task took at promotion time (the repository's `hostKind` unless the
- * caller named a host), so the reply says which host the task runs on.
- */
-export const sourcePromotionResultSchema = z
-  .object({
-    taskId: z.string(),
-    reference: z.string(),
-    hostId: z.string().optional(),
-    hostSelection: hostSelectionSchema.optional(),
-  })
-  .strict();
-
-export const sourcePromotionOutputSchema = z.union([
-  sourcePromotionResultSchema,
-  operationAcceptanceSchema,
-]);
 
 const leadImportLocationSchema = z
   .object({ file: z.string(), line: z.number().int().positive() })
