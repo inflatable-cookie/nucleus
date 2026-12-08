@@ -120,7 +120,6 @@ async function mountLane(over: Over = {}) {
       leads: props.leads ?? { items: [] },
       onOpenLead: (item: BoardLead) => log.opened.push(`lead:${item.id}`),
       onRetryLeads: () => {},
-      onSelectProject: () => {},
       onSetStatus: (status: string) => log.status.push(status),
       c,
     });
@@ -546,7 +545,6 @@ test("the header names the horizon, open state and other plans; Mark done asks f
       leads: { items: [] },
       onOpenLead: () => {},
       onSetStatus: (next: string) => status.push(next),
-      onSelectProject: (key: string) => status.push(`show:${key}`),
       c,
     }),
   );
@@ -560,7 +558,11 @@ test("the header names the horizon, open state and other plans; Mark done asks f
     /Copy pass in review\.[\s\S]*the planner · just now/,
   );
   assert.ok(ui.get("Alpha project: Now"));
-  ui.press("Show the Beta project plan, Later");
+  assert.equal(
+    ui.query("Show the Beta project plan, Later"),
+    undefined,
+    "another project's plan is not an action from this lane",
+  );
   assert.doesNotMatch(ui.text(), /step \d+ of|Shared by/);
   ui.press("Mark done Alpha lane");
   assert.ok(ui.get("Mark Alpha lane done"), "marking done asks first");
@@ -570,14 +572,14 @@ test("the header names the horizon, open state and other plans; Mark done asks f
   );
   assert.match(ui.text(), /Alpha project \(Now\).*Beta project \(Later\)/);
   assert.match(ui.text(), /1 live task/);
-  assert.deepEqual(status, ["show:beta"], "the confirmation writes nothing until it is confirmed");
+  assert.deepEqual(status, [], "the confirmation writes nothing until it is confirmed");
   ui.press("Cancel marking Alpha lane done");
   assert.equal(ui.query("Mark Alpha lane done"), undefined, "cancel closes the confirmation");
-  assert.deepEqual(status, ["show:beta"], "cancel writes nothing");
+  assert.deepEqual(status, [], "cancel writes nothing");
   ui.press("Mark done Alpha lane");
   ui.type("Closing note", "Landed.");
   ui.press("Mark Alpha lane done");
-  assert.deepEqual(status, ["show:beta", "done"]);
+  assert.deepEqual(status, ["done"]);
   ui.press("Edit the Alpha lane document");
   assert.equal(status.at(-1), "draft", "Edit lane starts a document draft");
   const closedStatus: string[] = [];
