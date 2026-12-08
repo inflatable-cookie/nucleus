@@ -302,7 +302,10 @@ pub(super) async fn get(
     let view = match domain {
         Domain::Profiles => profiles_view(&service, &read(file).await?),
         Domain::Dispatch => json!(read::<DispatchSettings>(file).await?),
-        Domain::Projects => project_view(&service, read(file).await?).await?,
+        Domain::Projects => {
+            let _projects = service.project_writes.read().await;
+            project_view(&service, read(file).await?).await?
+        }
         Domain::Hosts => host_view(&service, read(file).await?).await,
         Domain::Storage => {
             let settings = read(file).await?;
