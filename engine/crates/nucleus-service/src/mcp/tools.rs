@@ -457,11 +457,9 @@ async fn attention_list(service: &Service, actor: &McpActor, arguments: Value) -
         })
         .filter(|task| {
             let card = &task.summary.card;
-            !card.phase.is_terminal()
-                && (card.attention == TaskAttention::Attention
-                    || card.question.is_some()
-                    || card.hold.is_some()
-                    || card.wait.is_some())
+            card.attention == TaskAttention::Attention
+                || (!card.phase.is_terminal()
+                    && (card.question.is_some() || card.hold.is_some() || card.wait.is_some()))
         })
         .collect();
 

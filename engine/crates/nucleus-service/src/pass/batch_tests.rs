@@ -3416,6 +3416,35 @@ async fn legacy_archive_host(
     .await
 }
 
+async fn mcp_attention_tasks(service: &Service) -> Vec<serde_json::Value> {
+    let actor = crate::McpActor {
+        id: "fixture".into(),
+        name: "fixture".into(),
+    };
+    let response = crate::mcp::handle_message(
+        service,
+        &actor,
+        json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {
+                "name": "attention_list",
+                "arguments": {}
+            }
+        }),
+    )
+    .await
+    .unwrap();
+    let payload = serde_json::to_value(&response).unwrap();
+    let result = &payload["result"];
+    assert_eq!(result["isError"], false, "{payload}");
+    result["structuredContent"]["tasks"]
+        .as_array()
+        .unwrap()
+        .clone()
+}
+
 #[tokio::test]
 async fn cancelled_pre_per_shard_batch_shards_archive_and_settle_cleanly() {
     let (_home, mut service, ids) = fixture(2, 1, 2, false).await;
@@ -3506,6 +3535,13 @@ async fn cancelled_pre_per_shard_batch_shards_archive_and_settle_cleanly() {
             crate::attention::TaskAttention::Finished
         );
     }
+    let attention_tasks = mcp_attention_tasks(&service).await;
+    assert!(
+        attention_tasks
+            .iter()
+            .all(|task| task["identity"]["id"] != PARENT),
+        "cleanly settled terminal batch should not appear in attention_list: {attention_tasks:?}"
+    );
     server.abort();
     forge_server.abort();
 }
@@ -3597,4 +3633,15 @@ async fn terminal_shard_with_foreign_thread_binding_parks_once_without_retrying(
         capacity_waiters,
     );
     assert_eq!(schedule.due(&id), None);
+    drop(state);
+
+    let attention_tasks = mcp_attention_tasks(&service).await;
+    let listed = attention_tasks
+        .iter()
+        .find(|task| task["identity"]["id"] == PARENT)
+        .unwrap_or_else(|| {
+            panic!("blocked terminal batch should appear in attention_list: {attention_tasks:?}")
+        });
+    assert_eq!(listed["phase"], "cancelled");
+    assert_eq!(listed["attention"], "attention");
 }
