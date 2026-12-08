@@ -1,3 +1,5 @@
+#[path = "tests/shard_cases.rs"]
+mod shard_cases;
 #[path = "tests/snooze_cases.rs"]
 mod snooze_cases;
 #[path = "tests/visibility_cases.rs"]
@@ -118,16 +120,25 @@ struct Fixture {
 }
 
 impl Fixture {
+    async fn new(task: &Task) -> Self {
+        let (home, service) = fixture(GitHub::new("fixture").unwrap());
+        Self::attach(home, service, task).await
+    }
+
+    /// Attach the native row fixture to a task already stored in `service`.
     #[expect(
         clippy::too_many_lines,
         reason = "keep the native fixture protocol together"
     )]
-    async fn new(task: &Task) -> Self {
-        let (home, mut service) = fixture(GitHub::new("fixture").unwrap());
+    async fn attach(home: tempfile::TempDir, mut service: Service, task: &Task) -> Self {
         let binding = {
             let work = service.worktrees();
             let checkout = work
-                .checkout(&service.fixture().checkout, &task.identity().repository, ID)
+                .checkout(
+                    &service.fixture().checkout,
+                    &task.identity().repository,
+                    &task.identity().id,
+                )
                 .unwrap();
             checkout.allocate(&service.fixture().start).unwrap();
             service.binding(&checkout).unwrap()

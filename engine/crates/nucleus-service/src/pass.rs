@@ -2019,14 +2019,8 @@ impl Service {
         ) {
             return Ok(None);
         }
-        let title = match state.store.batch_execution(id)? {
-            Some(shard) => {
-                let reference = state.store.row(&shard.task)?.map_or_else(
-                    || task.identity().reference.clone(),
-                    |parent| parent.reference().into_owned(),
-                );
-                format!("{reference} · Shard {}", shard.index)
-            }
+        let title = match state.shard_thread_title(task)? {
+            Some(title) => title,
             None => task.identity().reference.clone(),
         };
         Ok(Some((

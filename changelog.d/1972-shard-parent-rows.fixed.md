@@ -1,0 +1,1 @@
+Shard parent threads in T3 now follow the task row rule. A shard waiting for capacity is snoozed instead of looking Done, a running shard shows Working, and a finished shard archives. Shard parent titles lead with the reference and shard number and then the batch title, so the shards of several batches can be told apart.

@@ -1358,7 +1358,6 @@ impl Store {
         Ok(self
             .list_rows(
                 "WHERE phase NOT IN ('done','cancelled')
-             AND id NOT IN (SELECT execution_id FROM batch_executions)
              AND NOT EXISTS (SELECT 1 FROM task_titles WHERE task_id = tasks.id)",
             )?
             .readable)

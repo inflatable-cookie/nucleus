@@ -2064,9 +2064,7 @@ impl Service {
             state.wake_capacity(now);
             self.wake.notify_one();
         }
-        if state.store.batch_execution(id)?.is_none() {
-            self.desire_title(&mut state, &row.task, row.number);
-        }
+        self.desire_title(&mut state, &row.task, row.number);
         if changed {
             self.title_wake.notify_one();
             self.publish(id, current.version);
@@ -2878,19 +2876,18 @@ impl Service {
         {
             let _ = state.enqueue_capacity(task);
         }
-        if !shard {
-            if titles::phase_label(&prior.task) != titles::phase_label(task)
-                || prior.task.brief() != task.brief()
-            {
-                self.desire_phase_title(state, task, prior.number);
-            } else {
-                self.desire_title(state, task, prior.number);
-            }
-            if let Ok(ids) = state.store.batch_execution_ids(id)
-                && !ids.is_empty()
-            {
-                let _ = self.wake_batch_executions(state, &ids);
-            }
+        if titles::phase_label(&prior.task) != titles::phase_label(task)
+            || prior.task.brief() != task.brief()
+        {
+            self.desire_phase_title(state, task, prior.number);
+        } else {
+            self.desire_title(state, task, prior.number);
+        }
+        if !shard
+            && let Ok(ids) = state.store.batch_execution_ids(id)
+            && !ids.is_empty()
+        {
+            let _ = self.wake_batch_executions(state, &ids);
         }
         state.schedule.reset_workspace(id);
         state.schedule.reset_failures(id);
