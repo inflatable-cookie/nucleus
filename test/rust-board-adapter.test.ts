@@ -139,6 +139,10 @@ import {
 } from "../client/rust-contracts";
 import { defineRpc } from "../shared/board-contracts";
 import { profileUsage } from "../client/settings-profile-helpers";
+import { activeGroupLimit } from "../shared/pool";
+import type { PoolEntry } from "../shared/schema/settings/pool";
+import type { UiQueueState } from "../shared/board-contracts";
+import type { Colors } from "../client/design";
 import { nightlyProviders } from "./support/pool-shapes";
 import { z } from "zod";
 import type { HostList } from "../client/hosts-settings";
@@ -2557,6 +2561,193 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
     );
   }
   assert.deepEqual(fake.planningReads(), []);
+});
+
+/** The board's theme colours as a test reads them: every role the same ink. */
+const testColors: Colors = {
+  surface0: "#fff",
+  surface1: "#fff",
+  surface2: "#fff",
+  border: "#000",
+  foreground: "#000",
+  foregroundMuted: "#666",
+  accent: "#00f",
+  accentForeground: "#fff",
+  statusSuccess: "#0a0",
+  statusWarning: "#aa0",
+  statusDanger: "#a00",
+};
+
+/** A Profiles panel on the real adapter: the shared screen, its RPCs, and the engine's wire. */
+async function mountProfilesPanel(
+  t: { after: (fn: () => void) => void },
+  adapter: ReturnType<typeof createRustAdapter>,
+  state: UiQueueState,
+  savePool: (entry: PoolEntry, groupChanged?: boolean) => Promise<void>,
+) {
+  const { ProfilesPanel } = await import("../client/settings-profiles");
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const h = React.createElement;
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h(PluginRpcProvider, {
+        invoke: async (method: string, input: unknown) => {
+          switch (method) {
+            case "profile.list":
+              return adapter.rpc(
+                contract_listNucleusProfiles,
+                contract_listNucleusProfiles.input.parse(input),
+              );
+            case "profile.compatibility":
+              return adapter.rpc(
+                contract_readProfileCompatibility,
+                contract_readProfileCompatibility.input.parse(input),
+              );
+            case "profile.vocabulary":
+              return adapter.rpc(
+                contract_readProfileVocabulary,
+                contract_readProfileVocabulary.input.parse(input),
+              );
+            default:
+              throw new Error(`Unexpected profile RPC ${method}`);
+          }
+        },
+        children: h((props) => props.children, {
+          children: h(ProfilesPanel, {
+            c: testColors,
+            compact: false,
+            inset: 0,
+            state,
+            busy: false,
+            savePool,
+            savePoolList: async () => true,
+            saveAvailability: async (input) => {
+              await adapter.rpc(contract_availabilityControl, input);
+            },
+          }),
+        }),
+      }),
+    }),
+  );
+  t.after(() => {
+    ui.update(h(React.Fragment));
+    client.clear();
+  });
+  return ui;
+}
+
+void test("a Settings pause keeps the operator's reason and retry time, and lifts at it", async (t) => {
+  const fake = engine();
+  fake.setProfiles(
+    [
+      {
+        name: "Worker",
+        group: "team",
+        selection: {
+          id: "w",
+          provider: "codex",
+          model: "m",
+          effort: "high",
+          capability: "worker",
+          weight: "default",
+        },
+      },
+    ],
+    [],
+  );
+  useNativeStubs();
+  const wire = z.object({ value: z.record(z.string(), z.unknown()) });
+  const writes: z.infer<typeof wire>[] = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).endsWith("/settings/profiles") && init?.method === "PUT")
+      writes.push(wire.parse(JSON.parse(String(init.body))));
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const board = await adapter.rpc(contract_uiSnapshot, {});
+  assert.ok(!("unchanged" in board));
+  const ui = await mountProfilesPanel(t, adapter, board, async () => {});
+  const deadline = Date.now() + 86_400_000;
+  ui.press("Pause team");
+  ui.type("Reason", "Waiting for the plan to renew");
+  ui.type("Retry at", new Date(deadline).toISOString());
+  ui.press("Mark team unavailable");
+  await waitFor(() => writes.length === 1);
+  assert.deepEqual(writes[0]?.value.pausedGroups, ["team"]);
+  assert.deepEqual(writes[0]?.value.pauseDetails, {
+    team: { reason: "Waiting for the plan to renew", retryAtMs: deadline },
+  });
+  const reread = await adapter.rpc(contract_uiSnapshot, {});
+  assert.ok(!("unchanged" in reread));
+  const row = reread.availability.find(({ group }) => group === "team");
+  assert.equal(row?.reason, "Waiting for the plan to renew");
+  assert.equal(row?.retryAt, new Date(deadline).toISOString());
+  assert.ok(activeGroupLimit(reread.availability, "team", deadline - 1));
+  assert.equal(
+    activeGroupLimit(reread.availability, "team", deadline + 1),
+    undefined,
+    "a timed pause lifts at its retry time",
+  );
+  await adapter.rpc(contract_availabilityControl, {
+    group: "team",
+    unavailable: false,
+    reason: "Reset by operator",
+    retryAt: null,
+  });
+  const resumed = await adapter.rust.storedProfiles();
+  assert.deepEqual(resumed.value.pausedGroups, []);
+  assert.equal(resumed.value.pauseDetails, undefined);
+});
+
+void test("pressing the active capability stop leaves the bracket as it is", async (t) => {
+  const fake = engine();
+  fake.setProfiles(
+    [
+      {
+        name: "Worker",
+        group: "team",
+        selection: {
+          id: "w",
+          provider: "codex",
+          model: "m",
+          effort: "high",
+          capability: "worker",
+          weight: "default",
+        },
+      },
+    ],
+    [],
+  );
+  useNativeStubs();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const board = await adapter.rpc(contract_uiSnapshot, {});
+  assert.ok(!("unchanged" in board));
+  // The engine keeps a stored bracket when a save asks for none, so the
+  // client can never confirm an unset one.
+  const entry = board.pool.find(({ profileId }) => profileId === "w");
+  assert.ok(entry);
+  const kept = await adapter.rpc(contract_configureProfile, { ...entry, capability: null });
+  assert.equal(kept.entry?.capability, "worker");
+  const saves: PoolEntry[] = [];
+  const ui = await mountProfilesPanel(t, adapter, board, async (pool) => {
+    saves.push(pool);
+  });
+  ui.press("Edit Worker");
+  const active = "Capability slider, Worker";
+  await waitFor(() => ui.get(active) !== undefined);
+  ui.press("Capability Worker");
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  assert.equal(saves.length, 0, "pressing the active stop asks for no save");
+  assert.equal(ui.get(active).props.accessibilityValue.text, "Worker");
+  assert.doesNotMatch(ui.text(), /Not saved/);
+  ui.press("Capability Heavyweight");
+  await waitFor(() => saves.length === 1);
+  assert.equal(saves[0]?.capability, "heavyweight");
 });
 
 test("Rust board loads scoped collections on entry and shares them across views", async (t) => {

@@ -191,7 +191,8 @@ fn select_profile(
         .as_ref()
         .ok_or(HostError::Configuration)?;
     let usage = usage(state);
-    let resets = state.store.active_provider_pauses(now_ms())?;
+    let now = now_ms();
+    let resets = state.store.active_provider_pauses(now)?;
     let mut offers = Vec::new();
     for profile in &profiles.profiles {
         if !profile.enabled || profile.selection.model.is_empty() {
@@ -204,16 +205,12 @@ fn select_profile(
             .store
             .rotation_counts(role, &profile.selection.id, &group);
         let efforts: Vec<_> = offer.efforts().collect();
-        let pause = if profiles.paused_groups.contains(&group) {
-            Some(GroupPause::Manual {
-                group: group.clone(),
-            })
-        } else {
+        let pause = settings_pause(profiles, &group, now).or_else(|| {
             resets.get(&group).map(|&reset| GroupPause::Until {
                 group: group.clone(),
                 reset,
             })
-        };
+        });
         offers.push((&profile.selection, offer, efforts, group, counts, pause));
     }
     let mut candidates: Vec<_> = offers
@@ -473,17 +470,34 @@ fn limit_pause(limit: &ProviderLimit) -> SubscriptionPause {
     }
 }
 
+/// The Settings pause on a group at `now`. A pause with a retry time lifts at
+/// it; one without stays until the operator resumes the group.
+fn settings_pause(profiles: &Profiles, group: &str, now: u64) -> Option<GroupPause> {
+    if !profiles.paused_groups.contains(group) {
+        return None;
+    }
+    let retry = profiles
+        .pause_details
+        .get(group)
+        .and_then(|detail| detail.retry_at_ms);
+    match retry {
+        Some(reset) if reset > now => Some(GroupPause::Until {
+            group: group.to_owned(),
+            reset,
+        }),
+        Some(_) => None,
+        None => Some(GroupPause::Manual {
+            group: group.to_owned(),
+        }),
+    }
+}
+
 impl State {
     fn group_pause(&self, group: &str, now: u64) -> Result<Option<GroupPause>, ServiceError> {
-        if self
-            .settings
-            .profiles
-            .as_ref()
-            .is_some_and(|profiles| profiles.paused_groups.contains(group))
+        if let Some(profiles) = self.settings.profiles.as_ref()
+            && let Some(pause) = settings_pause(profiles, group, now)
         {
-            return Ok(Some(GroupPause::Manual {
-                group: group.to_owned(),
-            }));
+            return Ok(Some(pause));
         }
         Ok(self
             .store

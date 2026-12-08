@@ -931,11 +931,12 @@ export function ProfileEditor({
               value={entry.capability ?? null}
               labelFor={(level) => BRACKET_LABELS[level]}
               stopLabel={(level) => `Capability ${BRACKET_LABELS[level]}`}
-              onChange={(level) =>
-                onChangePool({
-                  capability: entry.capability === level ? null : level,
-                })
-              }
+              onChange={(level) => {
+                // A stored profile always has a bracket, so pressing the active
+                // stop leaves it as it is instead of asking for an unset one.
+                if (level === entry.capability) return;
+                onChangePool({ capability: level });
+              }}
             />
           </View>
         </View>

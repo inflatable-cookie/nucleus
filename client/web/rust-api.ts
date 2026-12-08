@@ -50,10 +50,19 @@ export const namedProfile = z
     unrated: z.boolean().optional(),
   })
   .loose();
+// The operator's own note on a paused group: why it is paused and when it
+// returns. A detail never pauses a group by itself.
+const pauseDetail = z
+  .object({
+    reason: z.string(),
+    retryAtMs: integer.nullable().optional(),
+  })
+  .loose();
 const profiles = z
   .object({
     profiles: z.array(namedProfile),
     pausedGroups: z.array(z.string()).optional(),
+    pauseDetails: z.record(z.string(), pauseDetail).optional(),
   })
   .loose();
 const dispatch = z

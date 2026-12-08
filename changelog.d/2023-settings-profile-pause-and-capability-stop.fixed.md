@@ -1,0 +1,1 @@
+A profile pause set in Settings now keeps its reason and retry time, so a timed pause lifts at that time and shows why it was paused. Pressing a Capability stop that is already active leaves the profile as it is instead of reporting a failed save.

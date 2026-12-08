@@ -25,6 +25,8 @@ import {
 } from "./rust-api";
 
 type RustProfilesValue = z.infer<typeof profilesSnapshot>["value"];
+/** The operator's reason and retry time for a paused group, as Settings stores it. */
+export type PauseDetails = NonNullable<RustProfilesValue["pauseDetails"]>;
 type Handler = (input: unknown) => Promise<unknown>;
 
 // The pool editor requires a nonempty group field even while a model has no offer.
@@ -107,19 +109,33 @@ export function boardSubscriptionAvailability(
   paused: readonly string[],
   limited: Record<string, number>,
   fallbackGroups: readonly string[] = [],
+  details: PauseDetails = {},
 ): api.UiQueueState["availability"] {
   const groups = new Set([...paused, ...Object.keys(limited)]);
   return [...groups].map((group) => {
     const manual = paused.includes(group);
     const until = limited[group];
+    // A group's own pause keeps the operator's reason and retry time, so a
+    // timed pause reads as available again once its time passes.
+    const detail = details[group];
+    const retry = detail?.retryAtMs ?? (manual ? null : until);
     return {
       group,
       unavailable: true,
       ...(!manual && fallbackGroups.includes(group) ? { resetUnknown: true as const } : {}),
-      reason: manual ? "Paused in Settings" : "Provider usage limit",
-      retryAt: manual || until === undefined ? null : new Date(until).toISOString(),
+      reason: manual ? (detail?.reason ?? "Paused in Settings") : "Provider usage limit",
+      retryAt: retry === null || retry === undefined ? null : new Date(retry).toISOString(),
     };
   });
+}
+
+/** A Settings pause's retry time, in the engine's milliseconds. */
+function retryDeadline(retryAt: string | null) {
+  if (!retryAt) return null;
+  const deadline = Date.parse(retryAt);
+  if (!Number.isFinite(deadline))
+    throw new Error("Retry time must be an ISO date and time with timezone");
+  return deadline;
 }
 
 export function createRustProfiles(rust: RustApi) {
@@ -327,9 +343,7 @@ export function createRustProfiles(rust: RustApi) {
     "queue.availability": route(
       api.availabilityControl.input,
       async (
-        input:
-          | { group: string; unavailable?: boolean; retryAt?: string | null; resetUnknown?: true }
-          | { action: "remove"; group: string },
+        input: api.UiQueueState["availability"][number] | { action: "remove"; group: string },
       ) => {
         if (!("action" in input) && input.unavailable === false && input.resetUnknown) {
           if (!input.retryAt) throw new Error("Refresh Profiles to read the current pause.");
@@ -338,9 +352,25 @@ export function createRustProfiles(rust: RustApi) {
         const pause = !("action" in input) && input.unavailable !== false;
         await editProfiles((value) => {
           const groups = new Set(value.pausedGroups ?? []);
-          if (pause) groups.add(input.group);
-          else groups.delete(input.group);
-          return { ...value, pausedGroups: [...groups].sort() };
+          const details: PauseDetails = { ...value.pauseDetails };
+          if (pause) {
+            groups.add(input.group);
+            details[input.group] = {
+              reason: input.reason.trim() || "Paused in Settings",
+              retryAtMs: retryDeadline(input.retryAt),
+            };
+          } else {
+            groups.delete(input.group);
+            delete details[input.group];
+          }
+          const next: RustProfilesValue = {
+            ...value,
+            pausedGroups: [...groups].sort(),
+          };
+          // The stored value keeps no empty detail map, as the engine writes it.
+          if (Object.keys(details).length) next.pauseDetails = details;
+          else delete next.pauseDetails;
+          return next;
         });
         return { ok: true };
       },

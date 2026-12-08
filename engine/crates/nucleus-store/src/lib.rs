@@ -65,9 +65,9 @@ pub use settings::{
     SettingsFile, SettingsSnapshot, SettingsValue, StorageError, StoragePlacement, VerifiedBackup,
 };
 pub use settings_domains::{
-    DispatchMode, DispatchSettings, Hosts, NamedProfile, PlannerClaim, PlannerModel, Profiles,
-    ProjectSettings, Projects, RemovedProject, RemovedRepository, RepositorySettings, T3Settings,
-    TestTempPlacement,
+    DispatchMode, DispatchSettings, Hosts, NamedProfile, PauseDetail, PlannerClaim, PlannerModel,
+    Profiles, ProjectSettings, Projects, RemovedProject, RemovedRepository, RepositorySettings,
+    T3Settings, TestTempPlacement,
 };
 pub use task_rows::{RowSnooze, SnoozeOutcome, StoredDeliverySnooze};
 pub use tells::{
