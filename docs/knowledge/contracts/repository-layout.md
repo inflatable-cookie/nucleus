@@ -40,7 +40,7 @@ readers. Keep the native host client and controller credentials in Rust.
 
 When moving code, preserve method shapes, task identity, callback authentication,
 frozen delivery intent and UI behaviour. Update affected paths, entrypoints and
-instructions together. Run the publication check on tracked sources. Private
+instructions together. The publication check scans the Git index, including staged content and symlink targets. Private
 task evidence, runtime state, credentials and local paths stay outside Git.
 
 The last unified pre-retirement source is available at `737246d22`, for

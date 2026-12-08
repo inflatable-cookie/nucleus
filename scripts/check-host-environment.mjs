@@ -66,10 +66,28 @@ export function hostEnvironmentViolations(root) {
 }
 
 /** Exact occurrence counts ratchet down; a resolved exception must be removed. */
-export function checkHostEnvironment(root) {
+export function checkHostEnvironment(root, indexed) {
   const path = resolve(root, "scripts/host-environment-exceptions.json");
-  const known = existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : [];
-  const actual = hostEnvironmentViolations(root);
+  const exceptionBytes = indexed?.get("scripts/host-environment-exceptions.json");
+  const known = indexed
+    ? exceptionBytes
+      ? JSON.parse(exceptionBytes.toString("utf8"))
+      : []
+    : existsSync(path)
+      ? JSON.parse(readFileSync(path, "utf8"))
+      : [];
+  const actual = indexed
+    ? [...indexed]
+        .flatMap(([file, bytes]) => {
+          if (!roots.some((root) => file.startsWith(`${root}/`)) || !extension.test(file))
+            return [];
+          const counts = new Map();
+          for (const name of hostEnvironmentNames(file, bytes.toString("utf8")))
+            counts.set(name, (counts.get(name) ?? 0) + 1);
+          return [...counts].map(([name, count]) => ({ path: file, name, count }));
+        })
+        .sort((a, b) => a.path.localeCompare(b.path) || a.name.localeCompare(b.name))
+    : hostEnvironmentViolations(root);
   const failures = actual
     .filter(
       (row) =>
