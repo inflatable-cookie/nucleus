@@ -74,7 +74,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 32;
+const SCHEMA_VERSION: i32 = 33;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -85,6 +85,51 @@ const ARCHIVE_DUE: &str = "SELECT id FROM tasks WHERE id > ?1 AND archive_settle
     WHERE n.task_id > ?1 AND n.retry IS NOT NULL AND t.phase IN ('done','cancelled') AND t.run IS NULL
     AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = 'project_removed')
     ORDER BY 1 LIMIT ?2";
+const ACTIVE_DUE: &str = "WITH cursor AS (SELECT coalesce((SELECT rowid FROM tasks WHERE id = ?2), 0) AS seq),
+    due AS (
+        SELECT rowid AS admitted, id FROM tasks INDEXED BY active_backstop_tasks
+        WHERE (phase NOT IN ('done','cancelled') OR run IS NOT NULL) = 1
+          AND (run IS NOT NULL OR phase NOT IN ('report_ready','blocked','error')
+               OR phase = 'report_ready' AND coalesce(json_extract(report_task, '$.notice_attempted'), 0) = 0)
+          AND (run IS NOT NULL OR coalesce(json_extract(question, '$.operator_decline'), '') != 'notified')
+          AND NOT (phase IN ('done','cancelled') AND EXISTS
+               (SELECT 1 FROM events e WHERE e.task_id = tasks.id AND e.kind = 'project_removed'))
+          AND rowid > (SELECT seq FROM cursor)
+        UNION SELECT t.rowid, n.task_id FROM task_prerequisite_notices n INDEXED BY pending_prerequisite_notices
+        CROSS JOIN tasks t ON t.id = n.task_id
+        WHERE t.rowid > (SELECT seq FROM cursor) AND n.attempted_at_ms IS NULL AND t.phase NOT IN ('done','cancelled')
+        UNION SELECT t.rowid, w.task_id FROM task_prerequisite_waits w INDEXED BY pending_prerequisite_waits
+        CROSS JOIN tasks t ON t.id = w.task_id
+        WHERE t.rowid > (SELECT seq FROM cursor) AND w.released_at_ms IS NULL
+          AND t.phase NOT IN ('done','cancelled')
+          AND NOT EXISTS (
+             SELECT 1 FROM task_dependencies d
+             LEFT JOIN tasks p ON p.id = d.prerequisite_id
+             WHERE d.task_id = w.task_id AND d.after_dispatch = 1
+               AND coalesce(p.phase, '') != 'done'
+          )
+        ORDER BY admitted LIMIT ?1
+    )
+    SELECT due.id, CASE WHEN t.phase IN ('queued', 'working') AND t.entry = 'brief' AND t.run IS NULL
+      AND json_extract(t.threads, '$.worker') IS NULL AND json_extract(t.threads, '$.reviewer') IS NULL
+      AND t.id NOT IN (SELECT task_id FROM batch_configs)
+      THEN 32 * coalesce(parent.rowid,t.rowid) + coalesce(e.shard_index,0) END,
+      t.phase IN ('closing', 'done', 'cancelled'), t.queue_priority,
+      CASE WHEN t.phase IN ('queued', 'working') AND t.run IS NULL
+        AND json_type(t.brief, '$.text') = 'text'
+      THEN json_extract(t.brief, '$.text') END
+    FROM due CROSS JOIN tasks t ON t.id = due.id
+    LEFT JOIN batch_executions e ON e.execution_id=t.id
+    LEFT JOIN tasks parent ON parent.id=e.task_id ORDER BY due.admitted";
+const SLOT_CANDIDATES: &str = "SELECT t.id, 32 * coalesce(parent.rowid,t.rowid) + coalesce(e.shard_index,0), 0, t.queue_priority,
+    CASE WHEN json_type(t.brief, '$.text') = 'text' THEN json_extract(t.brief, '$.text') END
+    FROM tasks t INDEXED BY slot_candidate_tasks
+    LEFT JOIN batch_executions e ON e.execution_id=t.id
+    LEFT JOIN tasks parent ON parent.id=e.task_id
+    WHERE t.phase IN ('queued', 'working', 'reviewing') AND t.hold IS NULL AND t.question IS NULL
+      AND (t.run IS NULL OR json_extract(t.run, '$.last_send_at_ms') IS NULL)
+      AND t.id NOT IN (SELECT task_id FROM batch_configs)
+    ORDER BY 2";
 const DATABASE_FILE: &str = "engine.sqlite";
 const TASK_COLUMNS: &str = "id, reference, repository, base, entry, brief, phase, threads, run, pr, verdict, attempts, question, hold, origin_thread, report_task, work_continuation, queue_priority, merge_hold";
 const LEGACY_PROJECT_IMPORT_JOURNAL: &str = "
@@ -492,11 +537,13 @@ impl Store {
                 tx.execute_batch(numbers::SCHEMA)?;
                 tx.execute_batch(include_str!("parent_delivery.sql"))?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
-                tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
             }
             (APPLICATION_ID, SCHEMA_VERSION) => {}
             (APPLICATION_ID, OLDEST_UPGRADABLE_SCHEMA..SCHEMA_VERSION) => {
-                Self::upgrade_schema(tx, path, backup, version)?;
+                Self::backup_before_upgrade(path, backup, version)?;
+                if version < 32 {
+                    Self::upgrade_to_v32(tx, version)?;
+                }
             }
             (APPLICATION_ID, 1..OLDEST_UPGRADABLE_SCHEMA) => {
                 return Err(StoreError::SchemaTooOld { version });
@@ -576,16 +623,14 @@ impl Store {
                  END;",
             )?;
         }
+        if version < 33 {
+            tx.execute_batch(include_str!("scheduler_indexes.sql"))?;
+            tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
+        }
         Ok(())
     }
 
-    fn upgrade_schema(
-        tx: &Transaction<'_>,
-        path: &Path,
-        backup: &StorageDirectory,
-        version: i32,
-    ) -> Result<(), StoreError> {
-        Self::backup_before_upgrade(path, backup, version)?;
+    fn upgrade_to_v32(tx: &Transaction<'_>, version: i32) -> Result<(), StoreError> {
         // Schema 15 keys completion notices by recipient.
         if version < 15 {
             tx.execute_batch(
@@ -666,7 +711,6 @@ impl Store {
         )? {
             tx.execute("ALTER TABLE acp_sessions ADD COLUMN controller_thread TEXT", [])?;
         }
-        tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         Ok(())
     }
 
@@ -750,40 +794,7 @@ impl Store {
     /// # Errors
     /// Returns an error if the database cannot read the page.
     pub fn active_ids(&self, after: Option<&str>, limit: u32) -> Result<Vec<TaskSeed>, StoreError> {
-        let mut query = self.connection.prepare_cached(
-            "WITH cursor AS (SELECT coalesce((SELECT rowid FROM tasks WHERE id = ?2), 0) AS seq),
-             due AS (SELECT rowid AS admitted, id FROM tasks WHERE (phase NOT IN ('done','cancelled') OR run IS NOT NULL)
-             AND NOT (phase IN ('done','cancelled') AND EXISTS
-                  (SELECT 1 FROM events e WHERE e.task_id = tasks.id AND e.kind = 'project_removed'))
-             AND (run IS NOT NULL OR phase NOT IN ('report_ready','blocked','error')
-                  OR phase = 'report_ready' AND coalesce(json_extract(report_task, '$.notice_attempted'), 0) = 0)
-             AND (run IS NOT NULL OR coalesce(json_extract(question, '$.operator_decline'), '') != 'notified')
-             AND rowid > (SELECT seq FROM cursor)
-             UNION SELECT t.rowid, n.task_id FROM task_prerequisite_notices n JOIN tasks t ON t.id = n.task_id
-               WHERE t.rowid > (SELECT seq FROM cursor) AND n.attempted_at_ms IS NULL AND t.phase NOT IN ('done','cancelled')
-             UNION SELECT t.rowid, w.task_id FROM task_prerequisite_waits w
-               JOIN tasks t ON t.id = w.task_id
-               WHERE t.rowid > (SELECT seq FROM cursor) AND w.released_at_ms IS NULL
-                 AND t.phase NOT IN ('done','cancelled')
-                 AND NOT EXISTS (
-                    SELECT 1 FROM task_dependencies d
-                    LEFT JOIN tasks p ON p.id = d.prerequisite_id
-                    WHERE d.task_id = w.task_id AND d.after_dispatch = 1
-                      AND coalesce(p.phase, '') != 'done'
-                 )
-             ORDER BY admitted LIMIT ?1)
-             SELECT due.id, CASE WHEN t.phase IN ('queued', 'working') AND t.entry = 'brief' AND t.run IS NULL
-               AND json_extract(t.threads, '$.worker') IS NULL AND json_extract(t.threads, '$.reviewer') IS NULL
-               AND t.id NOT IN (SELECT task_id FROM batch_configs)
-               THEN 32 * coalesce(parent.rowid,t.rowid) + coalesce(e.shard_index,0) END,
-               t.phase IN ('closing', 'done', 'cancelled'), t.queue_priority,
-               CASE WHEN t.phase IN ('queued', 'working') AND t.run IS NULL
-                 AND json_type(t.brief, '$.text') = 'text'
-               THEN json_extract(t.brief, '$.text') END
-             FROM due JOIN tasks t ON t.id = due.id
-             LEFT JOIN batch_executions e ON e.execution_id=t.id
-             LEFT JOIN tasks parent ON parent.id=e.task_id ORDER BY due.admitted",
-        )?;
+        let mut query = self.connection.prepare_cached(ACTIVE_DUE)?;
         let ids = query.query_map(params![limit, after.unwrap_or_default()], read_seed)?;
         Ok(ids.collect::<Result<_, _>>()?)
     }
@@ -794,17 +805,7 @@ impl Store {
     /// # Errors
     /// Returns an error if the database cannot read the tasks.
     pub fn slot_candidates(&self) -> Result<Vec<TaskSeed>, StoreError> {
-        let mut query = self.connection.prepare_cached(
-            "SELECT t.id, 32 * coalesce(parent.rowid,t.rowid) + coalesce(e.shard_index,0), 0, t.queue_priority,
-                 CASE WHEN json_type(t.brief, '$.text') = 'text' THEN json_extract(t.brief, '$.text') END
-             FROM tasks t
-             LEFT JOIN batch_executions e ON e.execution_id=t.id
-             LEFT JOIN tasks parent ON parent.id=e.task_id
-             WHERE t.phase IN ('queued', 'working', 'reviewing') AND t.hold IS NULL AND t.question IS NULL
-               AND (t.run IS NULL OR json_extract(t.run, '$.last_send_at_ms') IS NULL)
-               AND t.id NOT IN (SELECT task_id FROM batch_configs)
-             ORDER BY 2",
-        )?;
+        let mut query = self.connection.prepare_cached(SLOT_CANDIDATES)?;
         let seeds = query.query_map([], read_seed)?;
         Ok(seeds.collect::<Result<_, _>>()?)
     }
@@ -2285,10 +2286,25 @@ mod completion_notice_tests {
         save(store, &row, &settled, &event("settled"));
     }
 
+    fn vm_steps<T>(store: &Store, sql: &str, read: impl FnOnce() -> T) -> (T, i32) {
+        use rusqlite::StatementStatus::VmStep;
+
+        store
+            .connection
+            .prepare_cached(sql)
+            .unwrap()
+            .reset_status(VmStep);
+        let result = read();
+        let steps = store
+            .connection
+            .prepare_cached(sql)
+            .unwrap()
+            .get_status(VmStep);
+        (result, steps)
+    }
+
     #[test]
     fn archive_page_work_is_constant_across_settled_history() {
-        use rusqlite::StatementStatus;
-
         let (_home, mut store) = fixture();
         let finish = |store: &mut Store, id: &str, brief: &str| {
             store
@@ -2328,15 +2344,11 @@ mod completion_notice_tests {
         );
 
         let steps = |store: &Store| {
-            let statement = store.connection.prepare_cached(super::ARCHIVE_DUE).unwrap();
-            statement.reset_status(StatementStatus::VmStep);
-            drop(statement);
-            assert_eq!(
-                store.archive_due_ids(Some("notice-only"), 32).unwrap(),
-                ["outstanding", "reopened"]
-            );
-            let statement = store.connection.prepare_cached(super::ARCHIVE_DUE).unwrap();
-            statement.get_status(StatementStatus::VmStep)
+            let (ids, steps) = vm_steps(store, super::ARCHIVE_DUE, || {
+                store.archive_due_ids(Some("notice-only"), 32).unwrap()
+            });
+            assert_eq!(ids, ["outstanding", "reopened"]);
+            steps
         };
         let before = steps(&store);
         for number in 0..256 {
@@ -2356,6 +2368,125 @@ mod completion_notice_tests {
             store.archive_due_ids(None, 32).unwrap(),
             ["notice-only", "outstanding", "reopened"]
         );
+    }
+
+    #[test]
+    fn active_page_and_slot_candidate_work_are_constant_across_settled_history() {
+        let (_home, mut store) = fixture();
+        for id in ["z-first", "a-last"] {
+            store
+                .create_with_facts(
+                    &Task::new(identity(id), PLAIN.into(), None),
+                    &event("admitted"),
+                    TaskAdmissionFacts::default(),
+                )
+                .unwrap();
+        }
+        let active_steps = |after, expected: &[&str]| {
+            let (seeds, steps) = vm_steps(&store, super::ACTIVE_DUE, || {
+                store.active_ids(after, 32).unwrap()
+            });
+            assert_eq!(
+                seeds.into_iter().map(|seed| seed.id).collect::<Vec<_>>(),
+                expected
+            );
+            steps
+        };
+        let slot_steps = || {
+            let (seeds, steps) = vm_steps(&store, super::SLOT_CANDIDATES, || {
+                store.slot_candidates().unwrap()
+            });
+            assert_eq!(
+                seeds.into_iter().map(|seed| seed.id).collect::<Vec<_>>(),
+                ["z-first", "a-last"]
+            );
+            steps
+        };
+        let first_page = active_steps(None, &["z-first", "a-last"]);
+        let next_page = active_steps(Some("z-first"), &["a-last"]);
+        let slots = slot_steps();
+
+        store.connection.execute_batch(
+            "WITH RECURSIVE past(n) AS (VALUES(1) UNION ALL SELECT n + 1 FROM past WHERE n < 10000)
+             INSERT INTO tasks (id, reference, repository, base, entry, brief, phase, threads,
+                                report_task, question, archive_settled)
+             SELECT 'past-' || n, 'past-' || n, repository, base, entry, brief,
+                    CASE n % 6 WHEN 0 THEN 'done' WHEN 1 THEN 'cancelled' WHEN 2 THEN 'blocked'
+                        WHEN 3 THEN 'error' WHEN 4 THEN 'report_ready' ELSE 'reviewing' END,
+                    threads, CASE WHEN n % 6 = 4 THEN '{\"notice_attempted\":true}' END,
+                    CASE WHEN n % 6 = 5 THEN '{\"operator_decline\":\"notified\"}' END,
+                    n % 6 IN (0, 1)
+             FROM past CROSS JOIN tasks WHERE id = 'z-first';
+             INSERT INTO task_prerequisite_notices (task_id, release_version, detail, attempted_at_ms)
+             SELECT id, 1, '{}', 10 FROM tasks WHERE id LIKE 'past-%';
+             INSERT INTO task_prerequisite_waits (task_id, reason, released_at_ms)
+             SELECT id, 'released fixture wait', 10 FROM tasks WHERE id LIKE 'past-%';",
+        ).unwrap();
+
+        assert_eq!(
+            active_steps(None, &["z-first", "a-last"]),
+            first_page,
+            "first page VM steps"
+        );
+        assert_eq!(
+            active_steps(Some("z-first"), &["a-last"]),
+            next_page,
+            "cursor page VM steps"
+        );
+        assert_eq!(slot_steps(), slots, "slot candidate VM steps");
+    }
+
+    #[test]
+    fn upgrading_schema_32_preserves_active_page_order_and_prerequisites() {
+        let (home, mut store) = fixture();
+        for task in [
+            Task::new(identity("z-active"), PLAIN.into(), None),
+            Task::new_report_only(identity("m-wait"), PLAIN.into(), "fixture".into(), None),
+            Task::new_report_only(identity("a-notice"), PLAIN.into(), "fixture".into(), None),
+            Task::new(identity("prerequisite"), PLAIN.into(), None),
+        ] {
+            store
+                .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
+                .unwrap();
+        }
+        settle(&mut store, "m-wait", "blocked");
+        settle(&mut store, "a-notice", "error");
+        settle(&mut store, "prerequisite", "done");
+        store
+            .connection
+            .execute_batch(
+                "DROP INDEX active_backstop_tasks;
+             DROP INDEX slot_candidate_tasks;
+             DROP INDEX pending_prerequisite_waits;
+             INSERT INTO task_dependencies VALUES ('m-wait', 'prerequisite', 1);
+             INSERT INTO task_prerequisite_waits VALUES ('m-wait', 'fixture wait', NULL);
+             INSERT INTO task_prerequisite_notices (task_id, release_version, detail)
+             VALUES ('a-notice', 2, '{}'), ('z-active', 1, '{}');
+             PRAGMA user_version = 32;",
+            )
+            .unwrap();
+        drop(store);
+
+        let reopened = test_store(&home.path().canonicalize().unwrap().join("engine"));
+        assert_eq!(
+            reopened
+                .connection
+                .pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
+                .unwrap(),
+            33
+        );
+        let ids = |after, limit| {
+            reopened
+                .active_ids(after, limit)
+                .unwrap()
+                .into_iter()
+                .map(|seed| seed.id)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(ids(None, 2), ["z-active", "m-wait"]);
+        assert_eq!(ids(Some("m-wait"), 2), ["a-notice"]);
+        assert!(ids(Some("a-notice"), 2).is_empty());
+        assert_eq!(reopened.slot_candidates().unwrap()[0].id, "z-active");
     }
 
     #[test]
