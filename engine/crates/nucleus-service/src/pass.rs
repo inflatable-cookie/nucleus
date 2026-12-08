@@ -17,7 +17,7 @@ use nucleus_forge::{Branches, ForgeError, MergeAttempt, MergeWrite, PullTarget};
 use nucleus_hosts::{
     Binding, ControlDispatch, DoneArchive, FrozenParentWrite, HoldCheckpoint, HostError,
     LaunchRequest, NoticeAuthorization, ParentRun, ParentShell, ParentTurn, QuietCheckout,
-    RoleLeftover, RoleStop, SendOutcome, StopProgress, T3, TaskHost, launch_diagnostic,
+    RoleLeftover, RoleStop, SendOutcome, StopMode, StopProgress, T3, TaskHost, launch_diagnostic,
 };
 use nucleus_store::{
     CheckoutObject, CriticalReviewFallback, DispatchMode, EventDraft, MergeAnswer, MergeBinding,
@@ -689,6 +689,14 @@ impl Service {
         }
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
+        if task.phase() == Phase::Cancelled && task.run().is_some() {
+            let observation = Observation {
+                host: Observed::Unknown,
+                forge: Observed::Unknown,
+                workspace: Observed::Unknown,
+            };
+            return Box::pin(self.stop_run(row, &checkout, observation, host)).await;
+        }
         if let Some(shard) = &shard {
             if shard.phase.wave_worker()
                 && let Some(run) = task.run().filter(|run| !run.revoked())
@@ -2732,6 +2740,9 @@ impl Service {
                         (self.observe_checkout(checkout).await? != Workspace::Absent)
                             .then_some(false)
                     }
+                } else if task.phase() == Phase::Cancelled {
+                    // The stop targets the exact native run, even if the worktree is gone.
+                    Some(false)
                 } else if self.state.lock().await.store.is_batch(&identity.id)? {
                     self.checkout_job(
                         checkout,
@@ -2844,8 +2855,7 @@ impl Service {
         host: &impl TaskHost,
         cause: StopCause,
     ) -> Result<Action, ServiceError> {
-        let stopped;
-        let row = if row.task.run().is_some_and(|run| !run.revoked()) {
+        let stopped = if row.task.run().is_some_and(|run| !run.revoked()) {
             let mut task = row.task.clone();
             let audit = match cause {
                 StopCause::Ordinary => {
@@ -2857,15 +2867,20 @@ impl Service {
                     "run_preparing_stalled"
                 }
             };
-            stopped = self.save(row, task, &event(audit)).await?;
-            &stopped
+            Some(self.save(row, task, &event(audit)).await?)
         } else {
-            row
+            None
         };
+        let row = stopped.as_ref().unwrap_or(row);
         let task = &row.task;
         let run = task.run().ok_or(ServiceError::Input)?;
         let head = run.launch().review_head.as_ref();
-        let archive = superseded(head, &observation.forge);
+        let mode = match task.phase() {
+            Phase::Cancelled => StopMode::Cancel,
+            _ => StopMode::Reconcile {
+                archive: superseded(head, &observation.forge),
+            },
+        };
         let stopping = Action::Wait(WaitReason::Stopping);
         let binding = self.project_for(task.identity()).await?.binding(checkout)?;
         if matches!(observation.forge, Observed::Known(Forge::Merged { .. }))
@@ -2881,7 +2896,7 @@ impl Service {
                 .apply_stopped_run(row, checkout, observation, current(task, RunState::Gone)?)
                 .await;
         }
-        let progress = host.stop(run, &binding, now_ms(), archive).await?;
+        let progress = host.stop(run, &binding, now_ms(), mode).await?;
         match progress {
             StopProgress::Waiting => Ok(stopping),
             StopProgress::Write(dispatch) => self.write_stop(row, checkout, host, dispatch).await,
@@ -2889,7 +2904,8 @@ impl Service {
                 self.write_stalled_stop(row, checkout, host, dispatch).await
             }
             StopProgress::Settled(host) => {
-                if head.is_some()
+                if mode != StopMode::Cancel
+                    && head.is_some()
                     && run.last_send_at_ms().is_some()
                     && !run.rejected_awaiting_archive()
                     && observation.forge == Observed::Unknown
@@ -2899,6 +2915,7 @@ impl Service {
                 self.apply_stopped_run(row, checkout, observation, host)
                     .await
             }
+            StopProgress::ReplayDue if mode == StopMode::Cancel => Ok(stopping),
             StopProgress::ReplayDue => {
                 if head.is_some() {
                     observation.forge = Observed::Known(self.read_forge(task, checkout).await?.0);
@@ -2918,7 +2935,8 @@ impl Service {
                 let observed = if outcome == SendOutcome::Rejected && !archive {
                     StopProgress::Settled(current(&sent.task, RunState::Rejected)?)
                 } else {
-                    host.stop(run, &binding, now_ms(), archive).await?
+                    host.stop(run, &binding, now_ms(), StopMode::Reconcile { archive })
+                        .await?
                 };
                 match observed {
                     StopProgress::Write(dispatch) => {
@@ -2946,7 +2964,8 @@ impl Service {
         host: Host,
     ) -> Result<Action, ServiceError> {
         let task = &row.task;
-        if let Host::Current { instance, state } = &host
+        if !task.phase().is_terminal()
+            && let Host::Current { instance, state } = &host
             && task
                 .run()
                 .is_some_and(|run| *instance == run.launch().instance)

@@ -2,7 +2,7 @@ use std::{fs::Permissions, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
 use crate::{
     Binding, Dispatch, HostError, PruneOutcome, RoleProfile, RunRequest, SendOutcome, SnoozeUpdate,
-    StopProgress, T3, T3Pass, TaskHost,
+    StopMode, StopProgress, T3, T3Pass, TaskHost,
     thread_snapshots::{ShellDelta, ThreadSnapshots},
 };
 use futures_util::{SinkExt, StreamExt};
@@ -1437,15 +1437,15 @@ fn native_child_lineage_binds_the_exact_parent_without_another_read() {
     assert!(!parse(child).belongs_to_parent(&parent, false));
 }
 
-fn revoke(task: &mut Task, observation: &Observation) {
+fn revoke(task: &mut Task, observation: &Observation, command: Command) {
     task.command(
-        Command::Cancel,
+        command,
         &Authority::Operator {
             actor: "fixture".into(),
         },
         observation,
     )
-    .expect("cancel");
+    .expect("revoke");
 }
 
 async fn send(pass: &impl TaskHost, task: &mut Task) -> Result<SendOutcome, HostError> {
@@ -1528,7 +1528,10 @@ async fn stop(
     now: u64,
     archive: bool,
 ) -> Result<StopProgress, HostError> {
-    match pass.stop(run, binding, now, archive).await? {
+    match pass
+        .stop(run, binding, now, StopMode::Reconcile { archive })
+        .await?
+    {
         StopProgress::Write(dispatch) => {
             pass.write_control(dispatch).await?;
             Ok(StopProgress::Waiting)
@@ -1843,11 +1846,11 @@ async fn an_unsent_revoked_reservation_clears_without_contacting_t3() {
     let checkout = checkout_fixture();
     let binding = binding(checkout.path());
     let (mut task, observation, instance) = reserve(binding.clone());
-    revoke(&mut task, &observation);
+    revoke(&mut task, &observation, Command::Cancel);
     let client = T3::new("http://127.0.0.1:9", "fixture-key").expect("client");
     assert_eq!(
         quiet_pass(&client)
-            .stop(task.run().expect("run"), &binding, 2, true)
+            .stop(task.run().expect("run"), &binding, 2, StopMode::Cancel)
             .await
             .expect("unsent settled"),
         StopProgress::Settled(Host::Current {
@@ -1855,6 +1858,82 @@ async fn an_unsent_revoked_reservation_clears_without_contacting_t3() {
             state: RunState::ReadyToSend
         })
     );
+}
+
+#[tokio::test]
+async fn cancellation_stops_a_late_preparing_turn_at_its_exact_native_id() {
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let (mut task, observation, instance) = reserve(binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    revoke(&mut task, &observation, Command::Cancel);
+    let run = task.run().unwrap();
+    let interrupted = snapshot(&binding, &instance, "interrupted", false);
+    let probe = "orchestration.subscribeThread";
+    let (client, calls) = server(vec![
+        (probe, absent()),
+        (
+            probe,
+            Response::Snapshot(snapshot(&binding, &instance, "preparing", false)),
+        ),
+        ("orchestration.dispatchCommand", Response::Success),
+        (probe, Response::Snapshot(interrupted.clone())),
+    ])
+    .await;
+    let pass = quiet_pass(&client);
+    assert_eq!(
+        pass.stop(run, &binding, LATE_REPLY_MS, StopMode::Cancel)
+            .await
+            .unwrap(),
+        StopProgress::Waiting
+    );
+    let StopProgress::Write(interrupt) = pass
+        .stop(run, &binding, LATE_REPLY_MS + 1, StopMode::Cancel)
+        .await
+        .unwrap()
+    else {
+        panic!("expected an interrupt for the preparing turn");
+    };
+    assert_eq!(interrupt.payload["type"], "run.interrupt");
+    assert_eq!(interrupt.payload["runId"], NATIVE_RUN);
+    pass.write_control(interrupt).await.unwrap();
+    hold_shell(&client, &interrupted);
+    assert_eq!(
+        pass.stop(run, &binding, LATE_REPLY_MS + 2, StopMode::Cancel)
+            .await
+            .unwrap(),
+        StopProgress::Settled(Host::Current {
+            instance,
+            state: RunState::Ended
+        })
+    );
+    assert_eq!(calls.await.unwrap().len(), 4);
+}
+
+#[tokio::test]
+async fn cancellation_settles_a_proven_absent_delivery_without_replay() {
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let (mut task, observation, instance) = reserve(binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    revoke(&mut task, &observation, Command::Cancel);
+    let (client, calls) = server(vec![("orchestration.subscribeThread", absent())]).await;
+    assert_eq!(
+        quiet_pass(&client)
+            .stop(
+                task.run().unwrap(),
+                &binding,
+                LATE_REPLY_MS + 1,
+                StopMode::Cancel
+            )
+            .await
+            .unwrap(),
+        StopProgress::Settled(Host::Current {
+            instance,
+            state: RunState::Gone
+        })
+    );
+    assert_eq!(calls.await.unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -1869,7 +1948,7 @@ async fn superseded_review_replay_archives_after_exact_stop() {
 
 fn retained_reviewer(binding: Binding) -> (Task, Observation, String) {
     let (mut task, mut observation, previous) = reserve(binding);
-    revoke(&mut task, &observation);
+    revoke(&mut task, &observation, Command::Cancel);
     observation.host = Observed::Known(Host::Current {
         instance: previous.clone(),
         state: RunState::Ended,
@@ -2289,6 +2368,7 @@ fn replay_script(
 }
 
 async fn revoked_replay(archive: bool) {
+    let mode = StopMode::Reconcile { archive };
     let checkout = checkout_fixture();
     let binding = binding(checkout.path());
     let (mut task, observation, instance) = reserve(binding.clone());
@@ -2310,14 +2390,14 @@ async fn revoked_replay(archive: bool) {
             .await,
         Err(HostError::Uncertain)
     ));
-    revoke(&mut task, &observation);
+    revoke(&mut task, &observation, Command::Move(Phase::Reviewing));
     assert_eq!(
         quiet_pass(&client)
             .stop(
                 task.run().expect("run"),
                 &binding,
                 sent_at + LATE_REPLY_MS - 1,
-                archive
+                mode,
             )
             .await
             .expect("late reply window"),
@@ -2327,10 +2407,9 @@ async fn revoked_replay(archive: bool) {
     let mut stored = serde_json::to_value(&task).expect("persist task");
     stored["run"]["last_send_at_ms"] = json!(sent_at - LATE_REPLY_MS);
     let mut task: Task = serde_json::from_value(stored).expect("restore task");
-    let expired = sent_at;
     assert_eq!(
         quiet_pass(&client)
-            .stop(task.run().expect("run"), &binding, expired, archive)
+            .stop(task.run().expect("run"), &binding, sent_at, mode)
             .await
             .expect("expired window"),
         StopProgress::ReplayDue
@@ -2342,7 +2421,7 @@ async fn revoked_replay(archive: bool) {
     );
     let run = task.run().expect("run");
     assert_eq!(
-        stop(&pass, run, &binding, expired, archive)
+        stop(&pass, run, &binding, sent_at, archive)
             .await
             .expect("interrupt"),
         StopProgress::Waiting
@@ -2353,7 +2432,7 @@ async fn revoked_replay(archive: bool) {
     );
     if archive {
         assert_eq!(
-            stop(&quiet_pass(&client), run, &binding, expired, true)
+            stop(&quiet_pass(&client), run, &binding, sent_at, true)
                 .await
                 .expect("archive"),
             StopProgress::Waiting
@@ -2364,7 +2443,7 @@ async fn revoked_replay(archive: bool) {
     }
     assert_eq!(
         quiet_pass(&client)
-            .stop(run, &binding, expired, archive)
+            .stop(run, &binding, sent_at, mode)
             .await
             .expect("settled"),
         StopProgress::Settled(Host::Current {
@@ -2398,7 +2477,7 @@ async fn a_rejected_superseded_replay_keeps_custody_until_archive_readback() {
     let binding = binding(checkout.path());
     let (mut task, observation, instance) = reserve(binding.clone());
     task.record_send(&instance, 1).expect("possible send");
-    revoke(&mut task, &observation);
+    revoke(&mut task, &observation, Command::Move(Phase::Reviewing));
     task.record_rejected_stop(&instance)
         .expect("durable rejection");
     let probe = "orchestration.subscribeThread";
@@ -2436,7 +2515,7 @@ async fn a_rejected_superseded_replay_keeps_custody_until_archive_readback() {
         Err(HostError::Uncertain)
     ));
     assert!(matches!(
-        pass.stop(run, &binding, late, true)
+        pass.stop(run, &binding, late, StopMode::Reconcile { archive: true })
             .await
             .expect("stale archive readback"),
         StopProgress::Write(_)
@@ -2445,7 +2524,7 @@ async fn a_rejected_superseded_replay_keeps_custody_until_archive_readback() {
         &json!({"kind":"thread.removed","sequence":17,"location":"active","threadId":THREAD}),
     );
     assert_eq!(
-        pass.stop(run, &binding, late, true)
+        pass.stop(run, &binding, late, StopMode::Reconcile { archive: true })
             .await
             .expect("archive confirmed"),
         StopProgress::Settled(Host::Current {
@@ -3373,7 +3452,7 @@ async fn preparing_run_stalls_past_bound_and_interrupts_on_stop() {
             task.run().unwrap(),
             &binding,
             sent + crate::PREPARING_STALL_MS,
-            false,
+            StopMode::Reconcile { archive: false },
         )
         .await
         .unwrap()
@@ -3391,7 +3470,7 @@ async fn preparing_run_stalls_past_bound_and_interrupts_on_stop() {
             task.run().unwrap(),
             &binding,
             sent + crate::PREPARING_STALL_MS + 1_000,
-            false,
+            StopMode::Reconcile { archive: false },
         )
         .await
         .unwrap(),

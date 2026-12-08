@@ -185,6 +185,12 @@ pub enum StopProgress {
     Settled(Host),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopMode {
+    Reconcile { archive: bool },
+    Cancel,
+}
+
 /// A control command bound to the destination read by native reconciliation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ControlDispatch {
@@ -349,15 +355,14 @@ pub trait TaskHost: Send + Sync {
         dispatch: ControlDispatch,
     ) -> impl Future<Output = Result<(), HostError>> + Send;
 
-    /// Reconcile the revoked run. Request archival for a replay at a superseded
-    /// review head. This read-only method proposes any necessary native write
-    /// for the service to authorize at its destination gate.
+    /// Observe the revoked run and propose any native write for the service to
+    /// authorize. Cancellation only stops or settles delivery already made.
     fn stop(
         &self,
         run: &Run,
         expected: &Binding,
         now_ms: u64,
-        archive: bool,
+        mode: StopMode,
     ) -> impl Future<Output = Result<StopProgress, HostError>> + Send;
 }
 
@@ -849,6 +854,7 @@ impl T3 {
         run: &Run,
         wire: &Wire,
         policy: ThreadRead<'_>,
+        missing: MissingReceipt,
     ) -> Result<(Option<Projection>, RunState), HostError> {
         let launch = run.launch();
         let thread = self
@@ -870,11 +876,9 @@ impl T3 {
                 // This only permits unarchiving. A send still needs a live exact read.
                 RunState::ReadyToSend
             }
-            Some(thread) => thread.run(
-                &wire.message_id(&launch.instance),
-                missing_receipt(run, wire),
-                || self.terminal_role_quiet(wire, &launch.thread, thread.sequence()),
-            )?,
+            Some(thread) => thread.run(&wire.message_id(&launch.instance), missing, || {
+                self.terminal_role_quiet(wire, &launch.thread, thread.sequence())
+            })?,
             None if wire.method == Method::Continue => RunState::Gone,
             None => RunState::ReadyToSend,
         };
@@ -1272,7 +1276,10 @@ impl TaskHost for T3Pass<'_> {
         } else {
             ThreadRead::Observation
         };
-        let (thread, state) = self.host.delivery(run, &wire, policy).await?;
+        let (thread, state) = self
+            .host
+            .delivery(run, &wire, policy, missing_receipt(run, &wire))
+            .await?;
         if thread.is_none() && self.closed_delegation(run, &wire).await? {
             return Ok(RunObservation {
                 host: current(run, RunState::ParentEnded),
@@ -1389,7 +1396,10 @@ impl TaskHost for T3Pass<'_> {
         } else {
             ThreadRead::Exact
         };
-        let (thread, state) = self.host.delivery(run, &wire, policy).await?;
+        let (thread, state) = self
+            .host
+            .delivery(run, &wire, policy, missing_receipt(run, &wire))
+            .await?;
         if continuation
             && ((!worker && run.launch().profile().is_some())
                 || run.report_reminder_for().is_some())
@@ -1534,7 +1544,7 @@ impl TaskHost for T3Pass<'_> {
         run: &Run,
         expected: &Binding,
         now_ms: u64,
-        archive: bool,
+        mode: StopMode,
     ) -> Result<StopProgress, HostError> {
         if !run.revoked() {
             return Err(HostError::Binding);
@@ -1550,13 +1560,23 @@ impl TaskHost for T3Pass<'_> {
         if run.rejected_awaiting_archive() {
             return self.observe_rejected_archive(run, &wire).await;
         }
-        let (thread, state) = self.host.delivery(run, &wire, ThreadRead::Exact).await?;
+        let missing = match mode {
+            // A bounded read can omit an existing delivery. Cancellation can
+            // settle absence only from complete history or an absent thread.
+            StopMode::Cancel => MissingReceipt::Fresh,
+            StopMode::Reconcile { .. } => missing_receipt(run, &wire),
+        };
+        let (thread, state) = self
+            .host
+            .delivery(run, &wire, ThreadRead::Exact, missing)
+            .await?;
         let message = wire.message_id(&launch.instance);
         if let Some((command, target)) = thread
             .as_ref()
             .and_then(|thread| thread.stop_command(&message))
         {
-            let stalled = is_preparing_stalled(run, thread.as_ref(), &message, now_ms);
+            let stalled = mode != StopMode::Cancel
+                && is_preparing_stalled(run, thread.as_ref(), &message, now_ms);
             let dispatch = ControlDispatch {
                 binding: wire.binding,
                 fence: None,
@@ -1574,6 +1594,17 @@ impl TaskHost for T3Pass<'_> {
             return Ok(StopProgress::Settled(current(run, RunState::ParentEnded)));
         }
         match state {
+            RunState::ReadyToSend if mode == StopMode::Cancel => {
+                if role_reply_wait(run, now_ms).is_none()
+                    && self
+                        .quiet(&wire.binding, &launch.thread, thread.as_ref())
+                        .await?
+                {
+                    Ok(StopProgress::Settled(current(run, RunState::Gone)))
+                } else {
+                    Ok(StopProgress::Waiting)
+                }
+            }
             RunState::ReadyToSend if worker_continuation(run, &wire) => Ok(StopProgress::Waiting),
             RunState::ReadyToSend if role_reply_wait(run, now_ms).is_none() => {
                 Ok(StopProgress::ReplayDue)
@@ -1583,7 +1614,7 @@ impl TaskHost for T3Pass<'_> {
                     .quiet(&wire.binding, &launch.thread, thread.as_ref())
                     .await? =>
             {
-                if archive
+                if matches!(mode, StopMode::Reconcile { archive: true })
                     && state == RunState::Ended
                     && thread.is_some_and(|thread| !thread.archived())
                 {
@@ -1611,7 +1642,10 @@ impl T3Pass<'_> {
         }
         // Observe the exact child again after proving its parent can no longer launch it.
         // With no send intent, discarding the reservation cannot abandon child work.
-        let (child, state) = self.host.delivery(run, wire, ThreadRead::Exact).await?;
+        let (child, state) = self
+            .host
+            .delivery(run, wire, ThreadRead::Exact, missing_receipt(run, wire))
+            .await?;
         Ok(child.is_none()
             && state == RunState::ReadyToSend
             && (run.last_send_at_ms().is_none()

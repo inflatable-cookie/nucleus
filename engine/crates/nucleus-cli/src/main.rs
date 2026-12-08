@@ -1434,6 +1434,9 @@ fn segment(value: &str) -> Result<&str> {
 
 fn task_segment(value: &str) -> Result<Cow<'_, str>> {
     if !value.contains('#') {
+        if !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Ok(Cow::Owned(format!("%23{value}")));
+        }
         return segment(value).map(Cow::Borrowed);
     }
     if !value.bytes().all(|byte| {
@@ -1742,6 +1745,32 @@ mod tests {
             "brief is 65542 UTF-8 bytes and exceeds the 65536-byte limit"
         );
     }
+
+    #[test]
+    fn cancel_and_answer_use_the_same_task_references() {
+        use super::{Action, Cli};
+        use clap::Parser;
+
+        for (reference, segment) in [
+            ("t-fixture", "t-fixture"),
+            ("334", "%23334"),
+            ("#334", "%23334"),
+            ("fixture#334", "fixture%23334"),
+            ("owner/fixture#334", "owner%2Ffixture%23334"),
+        ] {
+            for args in [
+                vec!["nucleus", "cancel", reference],
+                vec!["nucleus", "answer", reference, "retry"],
+            ] {
+                let Action::TaskControl(command) = Cli::try_parse_from(args).unwrap().action else {
+                    panic!("expected a task command");
+                };
+                let (_, path, _) = command.request().unwrap();
+                assert_eq!(path, format!("/v1/tasks/{segment}/commands"));
+            }
+        }
+    }
+
     #[test]
     fn shard_flags_parse_and_are_transmitted_for_all_three_commands() {
         use super::{Action, Cli, TaskControlAction, TaskUpdateAction, shard_command_path};

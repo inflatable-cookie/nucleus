@@ -1751,9 +1751,9 @@ impl TaskHost for DisconnectingPass<'_> {
         run: &Run,
         expected: &Binding,
         now_ms: u64,
-        archive: bool,
+        mode: StopMode,
     ) -> Result<StopProgress, HostError> {
-        self.pass.stop(run, expected, now_ms, archive).await
+        self.pass.stop(run, expected, now_ms, mode).await
     }
 }
 
@@ -1902,6 +1902,64 @@ async fn unconfigured_profiles_hold_admission_and_refuse_a_later_launch() {
     assert_eq!(service.task("unprofiled").await.unwrap(), working);
     assert!(!checkout.path().exists());
     assert!(service.host.host_calls().is_empty());
+}
+
+#[tokio::test]
+async fn a_cancelled_startup_stall_settles_without_a_work_report() {
+    let (_home, service) = fixture(GitHub::new("unused-fixture").expect("forge"));
+    let id = "cancelled-stall";
+    let (mut task, credential, _) = reservation(id, Entry::Brief, &service.fixture().start);
+    let instance = task.run().unwrap().launch().instance.clone();
+    task.record_send(&instance, 1).unwrap();
+    task.revoke_stalled_run();
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(
+            &task,
+            &event("fixture"),
+            nucleus_store::TaskAdmissionFacts::default(),
+        )
+        .unwrap();
+
+    let operator = Authority::Operator {
+        actor: "fixture".into(),
+    };
+    let cancelled = service
+        .command(id, &operator, Command::Cancel)
+        .await
+        .unwrap();
+    let callback = service
+        .report(
+            id,
+            &instance,
+            credential.as_bytes(),
+            Report::Question {
+                prompt: "Should work continue?".into(),
+                options: vec!["Continue".into(), "Stop".into()],
+            },
+        )
+        .await;
+    assert!(matches!(
+        callback,
+        Err(ServiceError::Core(
+            nucleus_core::CommandError::InvalidReportCredential
+        ))
+    ));
+
+    let ended = Due(AtomicUsize::new(0), Some(RunState::Ended));
+    assert_eq!(
+        service.advance(&cancelled, &ended).await.unwrap(),
+        Action::Advance(Phase::Cancelled)
+    );
+    let row = service.task(id).await.unwrap();
+    assert_eq!(row.task.phase(), Phase::Cancelled);
+    assert!(row.task.run().is_none());
+    assert!(row.task.question().is_none());
+    assert!(row.task.pull_request().is_none());
+    assert_eq!(ended.0.load(Ordering::Relaxed), 0);
 }
 
 #[tokio::test]

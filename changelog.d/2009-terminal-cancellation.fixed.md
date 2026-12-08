@@ -1,0 +1,1 @@
+Cancelling a task stops its live run and settles without a worker report or pull request. Late answers cannot reopen it. The CLI accepts the same task references for `cancel` and `answer`, including bare numbers in single-repository projects.

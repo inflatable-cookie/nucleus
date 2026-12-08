@@ -298,7 +298,7 @@ Later decisions carry their own attribution.
     - Finished task threads archive independently of workspace cleanup. A retained checkout stays visible on the board and in Next.
     - Tom, 2026-11-24: "We'll need the generated project badge icons that match T3 (the screenshot shows a card from rust version and a card from TS version) along with task numbers". Each repository gets its own durable allocator. Seed it from the fenced TypeScript allocator before admitting into a migrated repository and backfill the three pilot tasks in admission order.
     - The task row shows `<State>: #N <brief title>`. Worker children use `#N: <brief title>` and reviewer children use `#N review: <brief title>`. T3 already shows the project. Use the assigned number without padding, and omit the number until it is assigned. Strip a trailing `worker` and fit the title to the host's limit at a word boundary. Update existing live task rows through the title receipt. Already-launched child titles keep their frozen value. A shard parent thread reads `<reference> · Shard N · <batch title>`, so waves of one batch sort together. Only the batch title is cut to fit the host's limit.
-    - Rust CLI task commands and task API paths accept `repo#N` wherever they took only an internal task ID. The engine uses its assigned numbers across active projects. Bare `#N` requires a project with exactly one repository. When a slug matches multiple visible tasks, use `owner/repo#N`. Internal IDs remain valid.
+    - Rust CLI task commands and task API paths accept `repo#N` wherever they took only an internal task ID. The engine uses its assigned numbers across active projects. Bare `#N` (also `N` in the CLI) requires a project with exactly one repository. When a slug matches multiple visible tasks, use `owner/repo#N`. Internal IDs remain valid.
     - The Inbox title shows decisions first. Its running count follows visible,
       unfinished Working rows with a child holding an active turn or positively observed
       background work, or a two-minute handover after the child ends,
@@ -939,6 +939,7 @@ Every action is idempotent:
   the same phase and head after `move` uses new native command and message IDs.
   Only the current reservation can be replayed. An unrevoked replay can start
   work. A revoked replay only reconciles uncertain delivery and stops the turn.
+  A cancelled task checks delivery through readback and never replays a launch.
 - Before any send, the engine reads the exact native thread and message identity.
   It records the possible send before writing. If a reply remains unknown, it
   waits out the host's late-reply window and replays the identical request under
@@ -1041,7 +1042,7 @@ warning once per name. It validates the readiness of each recognized command.
 | `done REF --version V --lane KEY --artifact-version N --digest DIGEST --reason TEXT` | Accepts the exact delivered report for a lane-backed task. |
 | `done REF --reason TEXT` | The task planner or operator closes ordinary work without code to merge under ruling 71. |
 | `answer` | Answers the open question. Work guidance becomes a new brief version, retry clears the capped count, and authorized acceptance binds to the exact observed head. |
-| `cancel` | Ends any live run and sets `cancelled`. Leaves the worktree if it is dirty. |
+| `cancel REF` | Sets `cancelled`, revokes the live run and clears the open question. Late answers are refused. Closeout waits for the exact run to settle and requires no worker report or PR. Dirty worktrees are retained. |
 | `amend` | Replaces the brief and records the new version; rejects changes to delivery policy or `queue.priority`. |
 | `hold` / `release` | Pause or unpause one task. |
 | `promote` / `demote` | Move a queued or capacity-waiting task between `promoted` and `normal` order. |

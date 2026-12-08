@@ -882,14 +882,7 @@ async fn prepared_and_revoked_reviews_recheck_the_actual_forge_and_checkout() {
         let instance = task.run().expect("run").launch().instance.clone();
         if revoked {
             task.record_send(&instance, 1).expect("prior delivery");
-            task.command(
-                Command::Cancel,
-                &Authority::Operator {
-                    actor: "fixture".into(),
-                },
-                &cached,
-            )
-            .expect("revoke");
+            task.revoke_run();
         } else {
             cached.host = Observed::Known(Host::Current {
                 instance,

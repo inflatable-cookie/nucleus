@@ -812,11 +812,7 @@ impl Task {
         self.merge_hold.clone_from(&parent.merge_hold);
         self.hold.clone_from(&parent.hold);
         if parent.phase == Phase::Cancelled && !self.phase.is_terminal() {
-            if let Some(run) = &mut self.run {
-                run.revoked = true;
-            }
-            self.phase = Phase::Cancelled;
-            self.question = None;
+            self.move_to(Phase::Cancelled);
         }
     }
 
@@ -962,8 +958,12 @@ impl Task {
     /// on a replay used to settle a revoked run. Times are Unix milliseconds.
     ///
     /// # Errors
-    /// Returns an error if the run was replaced or the timestamp went backwards.
+    /// Returns an error if the task was cancelled, the run was replaced or the
+    /// timestamp went backwards.
     pub fn record_send(&mut self, instance: &str, now_ms: u64) -> Result<(), CommandError> {
+        if self.phase == Phase::Cancelled {
+            return Err(CommandError::LaunchNoLongerApplies);
+        }
         let run = self
             .run
             .as_mut()
@@ -1559,7 +1559,7 @@ impl Task {
         authority: &Authority,
         observation: &Observation,
     ) -> Result<(), CommandError> {
-        if observation.supersedes_question(self) {
+        if self.phase.is_terminal() || observation.supersedes_question(self) {
             return Err(CommandError::AnswerDoesNotMatch);
         }
         let question = self
