@@ -41,29 +41,3 @@ export const poolSchema = z
   .strict();
 
 export type PoolEntry = z.infer<typeof poolSchema>;
-
-/** The threads a completion notification may reach, as recorded task history. */
-export const completionAgentIdsSchema = z
-  .array(z.string().trim().min(1).max(240))
-  .max(32)
-  .transform((ids) => [...new Set(ids)].sort());
-
-export const completionRecipientSchema = z
-  .object({
-    agentId: z.string().min(1).max(240),
-    workspaceId: z.string().min(1),
-  })
-  .strict();
-
-export const completionSubscriptionSchema = completionRecipientSchema
-  .extend({ subscribed: z.boolean() })
-  .strict();
-
-export const completionCohortMemberSchema = completionRecipientSchema
-  .extend({
-    sources: z.array(z.enum(["origin", "creator", "self"])).min(1),
-    originEntry: z.boolean(),
-  })
-  .strict();
-
-export type CompletionMembership = z.infer<typeof completionCohortMemberSchema>;

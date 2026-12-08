@@ -155,7 +155,6 @@ test("Settings override removal stays locked across tab switches, distinguishes 
           threadRetentionDays: 3,
           threadRetentionIntervalHours: 12,
         },
-        changes: [],
       };
     }
     if (method === "project.settings") return projectSettingsPayload();

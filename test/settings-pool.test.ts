@@ -85,19 +85,11 @@ const CAPACITY_VALUES = {
 };
 interface CapacityView {
   effective: typeof CAPACITY_VALUES;
-  changes: {
-    version: number;
-    at: string;
-    surface: string;
-    before: typeof CAPACITY_VALUES;
-    after: typeof CAPACITY_VALUES;
-  }[];
 }
 const capacityAuthorityState = (overrides: Record<string, unknown> = {}): CapacityView =>
   ({
     effective: { ...CAPACITY_VALUES, heavySlots: 5, totalSlots: 32 },
     revision: "limits-0",
-    changes: [],
     ...overrides,
   }) as CapacityView;
 const usageOf = (state: Record<string, unknown>) => ({
@@ -615,7 +607,7 @@ async function mountRevisionedLimits() {
   const invoke = async (method: string, input: unknown) => {
     if (method === "rust.profile-usage") return usageOf(board());
     if (method === "queue.ui-snapshot") return board();
-    if (method === "queue.capacity-state") return { revision: revision(), effective, changes: [] };
+    if (method === "queue.capacity-state") return { revision: revision(), effective };
     if (method === "queue.capacity") {
       const patch = capacitySchema.parse(input);
       assert.ok("revision" in patch);

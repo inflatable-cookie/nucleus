@@ -1,26 +1,12 @@
 import { z } from "zod";
 import { projectSchema } from "./projects";
 import { projectActivitySchema } from "../project-activity";
-import {
-  capacityStateFields,
-  poolSchema,
-  profileSchema,
-  projectDispatchLimitOverridesSchema,
-  usageViewSchema,
-} from "./settings";
+import { capacityStateFields, projectDispatchLimitOverridesSchema } from "./settings/capacity";
+import { poolSchema, profileSchema } from "./settings/pool";
+import { usageViewSchema } from "./settings/usage";
 import { backupHealthSchema } from "./backup";
 import { laneViewSchema } from "./lanes";
 import { projectBadgeMapSchema, repositoryBadgeMapSchema } from "../t3/project-badge";
-
-export const eventSchema = z
-  .object({
-    id: z.number(),
-    taskId: z.string(),
-    at: z.string(),
-    kind: z.string(),
-    detail: z.string(),
-  })
-  .strict();
 
 /** A subscription group's availability. A set/reset payload keeps its historical tolerance: unknown keys are stripped (contract, see `availabilityMarkSchema`). */
 export const availabilitySchema = z.object({

@@ -13,7 +13,6 @@ import {
   capacityState as contract_capacityState,
   configureCapacity as contract_configureCapacity,
   configureProjectDispatchLimit as contract_configureProjectDispatchLimit,
-  refreshCatalog as contract_refreshCatalog,
   createNucleusProfile as contract_createNucleusProfile,
   updateNucleusProfile as contract_updateNucleusProfile,
   listNucleusProfiles as contract_listNucleusProfiles,
@@ -32,7 +31,6 @@ import {
   projects as contract_projects,
   projectSetPlanner as contract_projectSetPlanner,
   projectUpsert as contract_projectUpsert,
-  repositorySet as contract_repositorySet,
   projectGet as contract_projectGet,
   repositories as contract_repositories,
 } from "../shared/rpc/projects";
@@ -64,7 +62,6 @@ import {
 import {
   projectManagementPreview as contract_projectManagementPreview,
   projectManage as contract_projectManage,
-  projectMergeCheck as contract_projectMergeCheck,
   projectMerge as contract_projectMerge,
 } from "../shared/rpc/project-management";
 import {
@@ -106,21 +103,18 @@ import {
 import { milestoneSchema as contract_milestoneSchema } from "../shared/schema/milestones";
 import { projectSchema as contract_projectSchema } from "../shared/schema/projects";
 import {
-  DEFAULT_PROFILE_WEIGHT as contract_DEFAULT_PROFILE_WEIGHT,
   capabilityLevelSchema as contract_capabilityLevelSchema,
   profileCapabilityLevels as contract_profileCapabilityLevels,
   profileWeightLevels as contract_profileWeightLevels,
   profileWeightSchema as contract_profileWeightSchema,
   usageLevels as contract_usageLevels,
 } from "../shared/schema/settings/capability";
-import { poolRecordFromLegacy as contract_poolRecordFromLegacy } from "../shared/schema/settings/legacy";
 import {
   poolSchema as contract_poolSchema,
   profileSchema as contract_profileSchema,
 } from "../shared/schema/settings/pool";
 import {
   availabilitySchema as contract_availabilitySchema,
-  eventSchema as contract_eventSchema,
   isUnchangedBoard as contract_isUnchangedBoard,
 } from "../shared/schema/state";
 import { createHash } from "node:crypto";
@@ -1313,14 +1307,12 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_projectManage,
       contract_projectManagementPreview,
       contract_projectMerge,
-      contract_projectMergeCheck,
       contract_projectSettings,
       contract_projectGet,
       contract_projectSetPlanner,
       contract_projectUpsert,
       contract_projects,
       contract_repositories,
-      contract_repositorySet,
       contract_availabilityControl,
       contract_capacityState,
       contract_configureCapacity,
@@ -1333,7 +1325,6 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_queueControl,
       contract_readProfileCompatibility,
       contract_readProfileVocabulary,
-      contract_refreshCatalog,
       contract_removeNucleusProfile,
       contract_stopThreads,
       contract_updateNucleusProfile,
@@ -1354,7 +1345,6 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_planEntrySchema,
       contract_planningPlanSnapshotSchema,
       contract_projectSchema,
-      contract_DEFAULT_PROFILE_WEIGHT,
       contract_capabilityLevelSchema,
       contract_profileCapabilityLevels,
       contract_profileWeightLevels,
@@ -1367,11 +1357,9 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_capacityBounds,
       contract_capacitySchema,
       contract_capacityStateFields,
-      contract_poolRecordFromLegacy,
       contract_poolSchema,
       contract_profileSchema,
       contract_availabilitySchema,
-      contract_eventSchema,
       contract_isUnchangedBoard,
       contract_taskNumberLabel,
     }).find(
@@ -1611,7 +1599,12 @@ test("two Limits tabs preserve untouched slots and refuse an edit against an old
 
 test("retired machinery is refused by name instead of guessed", async () => {
   const adapter = createRustAdapter(createRustApi(engine().fetcher));
-  await assert.rejects(adapter.rpc(contract_refreshCatalog, {}), RustUnsupported);
+  const retiredRefreshCatalog = defineRpc({
+    name: "queue.refresh",
+    input: z.object({}).strict(),
+    output: z.object({}).strict(),
+  });
+  await assert.rejects(adapter.rpc(retiredRefreshCatalog, {}), RustUnsupported);
 });
 
 test("project keys round-trip independent of the registry, including the encoding prefix", () => {
@@ -2238,14 +2231,24 @@ test("moving a repository in the shared Projects editor reassigns it in the engi
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   await adapter.rpc(contract_uiSnapshot, {});
+  const retiredProjectMergeCheck = defineRpc({
+    name: "project.merge-check",
+    input: z.object({ source: z.string() }),
+    output: z.object({}).strict(),
+  });
+  const retiredRepositorySet = defineRpc({
+    name: "repository.set",
+    input: z.object({ repository: z.string() }),
+    output: z.object({}).strict(),
+  });
   await assert.rejects(
-    adapter.rpc(contract_projectMergeCheck, {
+    adapter.rpc(retiredProjectMergeCheck, {
       source: projectKey("Orbit_Main"),
     }),
     RustUnsupported,
   );
   await assert.rejects(
-    adapter.rpc(contract_repositorySet, { repository: "example/orbit" }),
+    adapter.rpc(retiredRepositorySet, { repository: "example/orbit" }),
     RustUnsupported,
   );
   const moved = await adapter.rpc(contract_projectMerge, {
@@ -5821,5 +5824,208 @@ test("a failed or malformed milestone read leaves a cold plan visible and report
     assert.deepEqual(plan.milestones, []);
     assert.ok(issues.some((issue) => issue.includes("Orbit_Main milestones")));
     stop();
+  }
+});
+
+void test("mounted Settings renders every section from captured Rust wire and saves capacity without changes", async () => {
+  useNativeStubs();
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const capacity = await adapter.rpc(contract_capacityState, {});
+  assert.equal("changes" in capacity, false);
+  const invoke = async (method: string, input: unknown) => {
+    switch (method) {
+      case contract_uiSnapshot.name:
+        return adapter.rpc(contract_uiSnapshot, contract_uiSnapshot.input.parse(input));
+      case contract_capacityState.name:
+        return adapter.rpc(contract_capacityState, contract_capacityState.input.parse(input));
+      case contract_configureCapacity.name:
+        return adapter.rpc(
+          contract_configureCapacity,
+          contract_configureCapacity.input.parse(input),
+        );
+      case contract_configureProjectDispatchLimit.name:
+        return adapter.rpc(
+          contract_configureProjectDispatchLimit,
+          contract_configureProjectDispatchLimit.input.parse(input),
+        );
+      case contract_configureUsage.name:
+        return adapter.rpc(contract_configureUsage, contract_configureUsage.input.parse(input));
+      case contract_queueControl.name:
+        return adapter.rpc(contract_queueControl, contract_queueControl.input.parse(input));
+      case contract_stopThreads.name:
+        return adapter.rpc(contract_stopThreads, contract_stopThreads.input.parse(input));
+      case contract_configureProfile.name:
+        return adapter.rpc(contract_configureProfile, contract_configureProfile.input.parse(input));
+      case contract_configurePool.name:
+        return adapter.rpc(contract_configurePool, contract_configurePool.input.parse(input));
+      case contract_availabilityControl.name:
+        return adapter.rpc(
+          contract_availabilityControl,
+          contract_availabilityControl.input.parse(input),
+        );
+      case contract_createNucleusProfile.name:
+        return adapter.rpc(
+          contract_createNucleusProfile,
+          contract_createNucleusProfile.input.parse(input),
+        );
+      case contract_updateNucleusProfile.name:
+        return adapter.rpc(
+          contract_updateNucleusProfile,
+          contract_updateNucleusProfile.input.parse(input),
+        );
+      case contract_removeNucleusProfile.name:
+        return adapter.rpc(
+          contract_removeNucleusProfile,
+          contract_removeNucleusProfile.input.parse(input),
+        );
+      case contract_listNucleusProfiles.name:
+        return adapter.rpc(
+          contract_listNucleusProfiles,
+          contract_listNucleusProfiles.input.parse(input),
+        );
+      case contract_readProfileVocabulary.name:
+        return adapter.rpc(
+          contract_readProfileVocabulary,
+          contract_readProfileVocabulary.input.parse(input),
+        );
+      case contract_readProfileCompatibility.name:
+        return adapter.rpc(
+          contract_readProfileCompatibility,
+          contract_readProfileCompatibility.input.parse(input),
+        );
+      case contract_hostList.name:
+        return adapter.rpc(contract_hostList, contract_hostList.input.parse(input));
+      case contract_hostRemove.name:
+        return adapter.rpc(contract_hostRemove, contract_hostRemove.input.parse(input));
+      case contract_projectSettings.name:
+        return adapter.rpc(contract_projectSettings, contract_projectSettings.input.parse(input));
+      case contract_projects.name:
+        return adapter.rpc(contract_projects, contract_projects.input.parse(input));
+      case contract_repositories.name:
+        return adapter.rpc(contract_repositories, contract_repositories.input.parse(input));
+      case contract_projectGet.name:
+        return adapter.rpc(contract_projectGet, contract_projectGet.input.parse(input));
+      case contract_projectUpsert.name:
+        return adapter.rpc(contract_projectUpsert, contract_projectUpsert.input.parse(input));
+      case contract_projectSetPlanner.name:
+        return adapter.rpc(
+          contract_projectSetPlanner,
+          contract_projectSetPlanner.input.parse(input),
+        );
+      case contract_projectManagementPreview.name:
+        return adapter.rpc(
+          contract_projectManagementPreview,
+          contract_projectManagementPreview.input.parse(input),
+        );
+      case contract_projectManage.name:
+        return adapter.rpc(contract_projectManage, contract_projectManage.input.parse(input));
+      case contract_projectMerge.name:
+        return adapter.rpc(contract_projectMerge, contract_projectMerge.input.parse(input));
+      case contract_workStorage.name:
+        return adapter.rpc(contract_workStorage, contract_workStorage.input.parse(input));
+      case contract_saveWorkStorage.name:
+        return adapter.rpc(contract_saveWorkStorage, contract_saveWorkStorage.input.parse(input));
+      case rustProfileUsage.name:
+        return adapter.rpc(rustProfileUsage, rustProfileUsage.input.parse(input));
+      case rustProjectArchive.name:
+        return adapter.rpc(rustProjectArchive, rustProjectArchive.input.parse(input));
+      default:
+        throw new Error(`unexpected Settings RPC ${method}`);
+    }
+  };
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const h = React.createElement;
+  const { QueueSettingsScreen } = await import("../client/settings-screen");
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h(PluginRpcProvider, {
+        invoke,
+        children: h(QueueSettingsScreen, {
+          theme: {
+            colors: {
+              surface0: "#0d1117",
+              surface1: "#161b22",
+              surface2: "#30363d",
+              border: "#30363d",
+              foreground: "#f0f6fc",
+              foregroundMuted: "#8b949e",
+              accent: "#1f6feb",
+              accentForeground: "#ffffff",
+              statusSuccess: "#3fb950",
+              statusWarning: "#f0883e",
+              statusDanger: "#f85149",
+            },
+          },
+          layout: { compact: false },
+        }),
+      }),
+    }),
+  );
+  try {
+    await waitFor(
+      () =>
+        Boolean(ui.query("Usage level")) &&
+        Boolean(ui.query("Total dispatch limit (slots, 2–4294967295)")),
+      HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+      "Dispatch limits load from captured Rust wire",
+    );
+    assert.equal(ui.get("Heavy dispatch limit (slots, 0–4)").props.value, "2");
+    assert.equal(ui.get("Total dispatch limit (slots, 2–4294967295)").props.value, "4");
+
+    ui.type("Total dispatch limit (slots, 2–4294967295)", "6");
+    await waitFor(
+      () => fake.writes.some((write) => write.domain === "dispatch"),
+      HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+      "Capacity write commits to /settings/dispatch",
+    );
+    const savedDispatch = fake.writes.find((write) => write.domain === "dispatch");
+    assert.ok(savedDispatch);
+    const savedValue = savedDispatch.body.value;
+    assert.equal(
+      typeof savedValue === "object" && savedValue !== null && "totalSlots" in savedValue
+        ? savedValue.totalSlots
+        : undefined,
+      6,
+    );
+    assert.equal(
+      typeof savedValue === "object" && savedValue !== null && "changes" in savedValue,
+      false,
+    );
+
+    ui.press("Profiles");
+    await waitFor(
+      () => ui.text().includes("Worker"),
+      HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+      "Profiles tab renders captured Rust profile",
+    );
+    assert.match(ui.text(), /Worker/);
+
+    ui.press("Projects");
+    await waitFor(
+      () => ui.text().includes("Orbit") && ui.text().includes("Lantern"),
+      HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+      "Projects tab renders captured Rust projects",
+    );
+
+    ui.press("Hosts");
+    await waitFor(
+      () => ui.text().includes("http://127.0.0.1:3773/"),
+      HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+      "Hosts tab renders captured Rust host settings",
+    );
+
+    ui.press("Storage");
+    await waitFor(
+      () => ui.text().includes("/e/work") && ui.text().includes("/e/backups"),
+      HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+      "Storage tab renders captured Rust work and backup roots",
+    );
+  } finally {
+    ui.update(React.createElement(React.Fragment));
+    client.clear();
   }
 });

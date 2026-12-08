@@ -12,9 +12,8 @@ import { hostKindSchema } from "../host-kind";
  */
 
 /** What still uses a host. Every kind but `repository` refuses `host.remove`. */
-export const hostDependencyKindSchema = z.enum(["task", "run", "effect", "repository"]);
-export type HostDependencyKind = z.infer<typeof hostDependencyKindSchema>;
-export const hostDependencySchema = z
+const hostDependencyKindSchema = z.enum(["task", "run", "effect", "repository"]);
+const hostDependencySchema = z
   .object({
     kind: hostDependencyKindSchema,
     /** Singular noun the confirm and the details count with ("live task"). */
@@ -24,9 +23,9 @@ export const hostDependencySchema = z
   .strict();
 export type HostDependency = z.infer<typeof hostDependencySchema>;
 
-export const hostVersionSchema = z.object({ label: z.string(), value: z.string() }).strict();
+const hostVersionSchema = z.object({ label: z.string(), value: z.string() }).strict();
 
-export const hostViewSchema = z
+const hostViewSchema = z
   .object({
     id: z.string(),
     kind: hostKindSchema,
@@ -56,7 +55,7 @@ export const hostViewSchema = z
 export type HostView = z.infer<typeof hostViewSchema>;
 
 /** One applied removal: what was forgotten, when, and from which surface. */
-export const hostRemovalRecordSchema = z
+const hostRemovalRecordSchema = z
   .object({
     at: z.string(),
     hostId: z.string(),
@@ -64,7 +63,6 @@ export const hostRemovalRecordSchema = z
     surface: z.string(),
   })
   .strict();
-export type HostRemovalRecord = z.infer<typeof hostRemovalRecordSchema>;
 
 export const hostList = defineRpc({
   name: "host.list",

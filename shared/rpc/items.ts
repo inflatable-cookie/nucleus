@@ -9,7 +9,7 @@ import { capabilityLevelSchema } from "../schema/settings/capability";
  */
 const itemDisposition = z.enum(["completed", "deprecated"]);
 
-export const itemHistoryEntrySchema = z.object({
+const itemHistoryEntrySchema = z.object({
   actor: z.string(),
   actorLabel: z.string().optional(),
   atMs: z.number().int(),
@@ -26,7 +26,7 @@ export const itemHistoryEntrySchema = z.object({
   send: z.number().int().nullable().default(null),
 });
 
-export const itemDetailSchema = z.object({
+const itemDetailSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(["lead", "papercut"]),
   projectKey: z.string().min(1),
@@ -61,7 +61,7 @@ const address = { id: z.string().min(1), project: z.string().min(1) };
  * view reads the item and its history with `item.get` as a separate step, so a failed
  * read never makes an applied write look refused or invites it to be sent again.
  */
-export const itemAckSchema = z.object({
+const itemAckSchema = z.object({
   id: z.string().min(1),
   projectKey: z.string().min(1),
 });
@@ -127,7 +127,7 @@ export const itemAssess = defineRpc({
 });
 
 /** A promoted or dropped item, for the Leads and Papercuts lists' Closed filter. */
-export const closedItemSchema = z.object({
+const closedItemSchema = z.object({
   id: z.string().min(1),
   kind: z.enum(["lead", "papercut"]),
   projectKey: z.string().min(1),

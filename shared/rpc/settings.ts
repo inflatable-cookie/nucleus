@@ -1,14 +1,9 @@
 import { defineRpc } from "../rpc";
-import { telemetryFilterSchema, telemetrySnapshotSchema } from "../telemetry";
 import { z } from "zod";
-import {
-  capacityAuthorityStateSchema,
-  capacitySchema,
-  poolRecordFromLegacy,
-  poolSchema,
-  usageLevelSchema,
-  usageViewSchema,
-} from "../schema/settings";
+import { usageLevelSchema } from "../schema/settings/capability";
+import { capacityAuthorityStateSchema, capacitySchema } from "../schema/settings/capacity";
+import { poolSchema } from "../schema/settings/pool";
+import { usageViewSchema } from "../schema/settings/usage";
 import {
   nucleusProfileInputSchema,
   nucleusProfileSchema,
@@ -19,16 +14,10 @@ import { hostKindSchema } from "../host-kind";
 import { availabilityMarkSchema } from "../schema/state";
 import { projectDispatchLimitSchema } from "../schema/capacity";
 
-export const telemetry = defineRpc({
-  name: "queue.telemetry",
-  input: telemetryFilterSchema,
-  output: telemetrySnapshotSchema,
-});
-
 export const configurePool = defineRpc({
   name: "queue.pool",
   input: z.object({
-    entries: z.array(z.preprocess((raw) => poolRecordFromLegacy(raw), poolSchema)),
+    entries: z.array(poolSchema),
   }),
   output: z.object({ ok: z.literal(true) }),
 });
@@ -61,22 +50,13 @@ export const removeNucleusProfile = defineRpc({
   output: z.object({ removed: z.boolean() }),
 });
 
-/** The host catalog: every provider it reports, with models, thinking options, modes and features. */
-export const readHostCatalog = defineRpc({
-  name: "host.catalog",
-  input: z
-    .object({ cwd: z.string().min(1).max(4000).optional(), refresh: z.boolean().optional() })
-    .strict(),
-  output: storedHostCatalogSchema,
-});
-
 /**
  * Settings' profile form choices (task 1158): every registered host's catalog in
  * Nucleus's canonical vocabulary, merged, so each dropdown offers what at least
  * one host can run. Providers, thinking levels and modes are canonical; models are
  * the provider's own ids; features are the provider's own options, less those a
  * host's table uses to carry thinking or a mode. `cwd` and `refresh` read the
- * primary host as `host.catalog` does.
+ * primary host.
  */
 export const readProfileVocabulary = defineRpc({
   name: "profile.vocabulary",
@@ -94,7 +74,7 @@ export const readProfileVocabulary = defineRpc({
  * so it follows a catalog change and a Settings edit at once. A host whose
  * catalog was never read answers `unknown`.
  */
-export const profileCompatibilityRowSchema = z
+const profileCompatibilityRowSchema = z
   .object({
     profileId: z.string(),
     hostId: z.string(),
@@ -114,7 +94,7 @@ export const profileCompatibilityRowSchema = z
   })
   .strict();
 export type ProfileCompatibilityRow = z.infer<typeof profileCompatibilityRowSchema>;
-export const profileCompatibilityHostSchema = z
+const profileCompatibilityHostSchema = z
   .object({
     hostId: z.string(),
     kind: hostKindSchema,
@@ -137,12 +117,9 @@ export const readProfileCompatibility = defineRpc({
 
 export const configureProfile = defineRpc({
   name: "queue.profile",
-  input: z.preprocess(
-    (raw) => poolRecordFromLegacy(raw),
-    poolSchema.extend({
-      groupChanged: z.boolean().optional(),
-    }),
-  ),
+  input: poolSchema.extend({
+    groupChanged: z.boolean().optional(),
+  }),
   // An older service can still answer ok. Settings needs the stored entry to confirm a save.
   output: z.object({ ok: z.literal(true), entry: poolSchema.optional() }),
 });
@@ -191,12 +168,6 @@ export const availabilityControl = defineRpc({
     availabilityMarkSchema,
     z.object({ action: z.literal("remove"), group: z.string().trim().min(1) }).strict(),
   ]),
-  output: z.object({ ok: z.literal(true) }),
-});
-
-export const refreshCatalog = defineRpc({
-  name: "queue.refresh",
-  input: z.object({}),
   output: z.object({ ok: z.literal(true) }),
 });
 

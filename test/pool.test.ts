@@ -1,4 +1,3 @@
-import { poolRecordFromLegacy } from "../shared/schema/settings/legacy";
 import { poolSchema } from "../shared/schema/settings/pool";
 import type { ProfileWeight } from "../shared/schema/settings/capability";
 import { test } from "node:test";
@@ -51,28 +50,6 @@ test("a brand-new profile saves at the Default weight and only the five stops ar
     () => poolSchema.parse({ ...entry("a"), cost: "low" }),
     "the retired Cost field is not part of the contract",
   );
-});
-test("legacy records map the old integer weight and drop Cost at the read boundary only", () => {
-  const legacy = (weight: unknown, extra: Record<string, unknown> = {}) =>
-    poolSchema.parse(
-      poolRecordFromLegacy({ profileId: "p", enabled: true, group: "g", weight, ...extra }),
-    );
-  assert.equal(legacy(1).weight, "default");
-  assert.equal(legacy(2).weight, "more");
-  for (const n of [3, 4, 7, 10]) assert.equal(legacy(n).weight, "most", `legacy ${n}`);
-  for (const bad of [0, 11, 1.5, "2", null])
-    assert.throws(() => legacy(bad), `legacy ${String(bad)} still fails validation`);
-  const rated = legacy(1, { cost: "very_low", capability: "worker", group: "kept" });
-  assert.equal("cost" in rated, false);
-  assert.equal(rated.capability, "worker");
-  assert.equal(
-    legacy(1, { cost: "very_high" }).weight,
-    legacy(1, { cost: null }).weight,
-    "cost never changes the migrated weight",
-  );
-  const raw = { profileId: "p", enabled: true, group: "g", weight: 2, cost: "low" };
-  poolRecordFromLegacy(raw);
-  assert.deepEqual(raw.weight, 2, "the stored record is never mutated");
 });
 test("a stale entry for a profile gone from Paseo does not block other pool saves, but a new or changed one is refused", () => {
   const stale = { ...entry("gone", "opencode-go"), enabled: false };
