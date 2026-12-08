@@ -748,7 +748,6 @@ async fn create_visibility_row(fixture: &Fixture, task: &Task) -> TaskRow {
 
 async fn assert_terminal_forgets_snooze(fixture: &Fixture) {
     let service = &fixture.service;
-    fixture.elapse_visibility_ms(HANDOVER_MS);
     let row = service.task(ID).await.unwrap();
     fixture.record_capacity_wait(&row).await;
     fixture.sync().await;

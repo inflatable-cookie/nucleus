@@ -13,7 +13,6 @@ use crate::{Service, ServiceError, State, now_ms, pass::DispatchTarget};
 
 const HORIZON_MS: u64 = 48 * 60 * 60 * 1_000;
 const RENEW_BEFORE_MS: u64 = HORIZON_MS / 2;
-const HANDOVER_MS: u64 = 120_000;
 const RECHECK_MS: u64 = 15_000;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -239,17 +238,8 @@ impl Service {
         now_ms()
     }
 
-    pub(super) fn role_window(&self, parent: &str, task: &Task) -> (RowChildren, u64, Option<u64>) {
-        self.child_window(parent, &visibility_roles(task))
-    }
-
-    fn child_window(&self, parent: &str, roles: &[&str]) -> (RowChildren, u64, Option<u64>) {
-        let (activity, ended) = self.host.row_children(parent, roles);
-        let until = ended.saturating_add(HANDOVER_MS);
-        let handover =
-            (activity == RowChildren::Quiet && ended != 0 && self.visibility_now() < until)
-                .then_some(until);
-        (activity, ended, handover)
+    pub(super) fn role_children(&self, parent: &str, task: &Task) -> (RowChildren, u64) {
+        self.host.row_children(parent, &visibility_roles(task))
     }
 
     pub(super) fn working_row_count(&self, state: &State) -> Result<usize, ServiceError> {
@@ -267,8 +257,7 @@ impl Service {
                     return false;
                 }
                 let roles = roles.iter().map(String::as_str).collect::<Vec<_>>();
-                let (activity, _, handover) = self.child_window(parent, &roles);
-                in_working_group(activity, handover)
+                self.host.row_children(parent, &roles).0 == RowChildren::Active
             })
             .count())
     }
@@ -384,16 +373,16 @@ impl Service {
         thread: &str,
         visibility: RowVisibility,
         prior: Option<RowSnooze>,
-    ) -> Result<(Plan, u64, Option<u64>), ServiceError> {
-        let (activity, ended, handover) = self.role_window(thread, &row.task);
+    ) -> Result<(Plan, u64), ServiceError> {
+        let (activity, ended) = self.role_children(thread, &row.task);
         let question = row_question(state, &row.task)?;
         if self.desire_title(state, &row.task, row.number) {
             self.publish_detail(&row.task.identity().id, row.version);
         }
         if activity == RowChildren::Unknown && !question {
-            return Ok((Plan::Idle(None), ended, None));
+            return Ok((Plan::Idle(None), ended));
         }
-        let visible = question || in_working_group(activity, handover);
+        let visible = question || activity == RowChildren::Active;
         Ok((
             plan_row(
                 visible,
@@ -403,7 +392,6 @@ impl Service {
                 self.host.row_message_at(thread),
             ),
             ended,
-            handover,
         ))
     }
 
@@ -421,7 +409,7 @@ impl Service {
         let Some(visibility) = self.host.row_visibility_hint(thread) else {
             return Ok(None);
         };
-        let (row, prior, plan, ended, deadline) = {
+        let (row, prior, plan, ended) = {
             let mut state = self.state.lock().await;
             let row = self.lookup(&state, id)?;
             if row.task.phase().is_terminal() {
@@ -432,12 +420,12 @@ impl Service {
                 return Ok(None);
             }
             let prior = state.store.row_snooze(id, thread)?;
-            let (plan, ended, handover) =
+            let (plan, ended) =
                 self.row_plan(&mut state, &row, thread, visibility, prior.clone())?;
-            (row, prior, plan, ended, handover)
+            (row, prior, plan, ended)
         };
         if let Plan::Idle(next) = plan {
-            return Ok(earliest(next, deadline));
+            return Ok(next);
         }
         let task = &row.task;
         let identity = task.identity();
@@ -471,9 +459,9 @@ impl Service {
             }
             Plan::Forget => {
                 self.restore_row_snooze(id, thread, None).await?;
-                return Ok(deadline);
+                return Ok(None);
             }
-            Plan::Idle(next) => return Ok(earliest(deadline, next)),
+            Plan::Idle(next) => return Ok(next),
         };
         {
             let state = self.state.lock().await;
@@ -506,10 +494,7 @@ impl Service {
         };
         self.finish_visibility_write(id, thread, change, outcome, receipt)
             .await?;
-        Ok(earliest(
-            deadline,
-            retry.filter(|_| change != RowChange::Unsnooze),
-        ))
+        Ok(retry.filter(|_| change != RowChange::Unsnooze))
     }
 
     async fn reconcile_terminal_row(
@@ -583,10 +568,6 @@ impl Service {
         }
         Ok(())
     }
-}
-
-fn in_working_group(activity: RowChildren, handover: Option<u64>) -> bool {
-    activity == RowChildren::Active || handover.is_some()
 }
 
 pub(super) fn visibility_roles(task: &Task) -> Vec<&str> {

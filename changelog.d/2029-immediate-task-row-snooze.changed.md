@@ -1,0 +1,1 @@
+Task rows and shard parent rows now snooze as soon as no worker or reviewer child is running and no person question or decision is open, removing the two-minute handover window and its `Waiting` title label.
