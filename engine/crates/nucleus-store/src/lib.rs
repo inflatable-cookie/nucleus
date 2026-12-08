@@ -74,7 +74,7 @@ pub use usage::{ProfileUsage, SubscriptionPause, UsageWindow};
 pub use volume::StorageDirectory;
 
 const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-const SCHEMA_VERSION: i32 = 33;
+const SCHEMA_VERSION: i32 = 34;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -625,6 +625,9 @@ impl Store {
         }
         if version < 33 {
             tx.execute_batch(include_str!("scheduler_indexes.sql"))?;
+        }
+        if version < 34 {
+            tx.execute_batch(include_str!("dispatch_recency.sql"))?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         Ok(())
@@ -895,32 +898,20 @@ impl Store {
         Ok(occupancy)
     }
 
-    /// Seed per-repository `(last_dispatched_at_ms, sequence)` from durable
-    /// `host_send`/`run_reserved` events and any active task runs, plus the
-    /// highest recorded event sequence.
+    /// Seed per-repository `(last_dispatched_at_ms, sequence)` from the
+    /// dispatch summary and active task runs, plus the highest event sequence.
     ///
     /// # Errors
-    /// Returns an error if dispatch history cannot be read.
+    /// Returns an error if the seed cannot be read.
     pub fn latest_dispatches_by_repository(&self) -> Result<DispatchSeed, StoreError> {
         let mut repositories: BTreeMap<String, (u64, u64)> = BTreeMap::new();
-        let mut query = self.connection.prepare_cached(
-            "SELECT t.repository, e.at, e.sequence
-             FROM events e
-             JOIN tasks t ON t.id = e.task_id
-             WHERE e.kind IN ('host_send', 'run_reserved')",
-        )?;
+        let mut query = self
+            .connection
+            .prepare_cached("SELECT origin, at, sequence FROM dispatch_recency")?;
         let mut rows = query.query([])?;
         while let Some(row) = rows.next()? {
-            let origin = row.get::<_, String>(0)?.to_ascii_lowercase();
-            let candidate = (non_negative_ms(row, 1)?, non_negative_ms(row, 2)?);
-            repositories
-                .entry(origin)
-                .and_modify(|current| {
-                    if candidate > *current {
-                        *current = candidate;
-                    }
-                })
-                .or_insert(candidate);
+            let origin = row.get(0)?;
+            repositories.insert(origin, (non_negative_ms(row, 1)?, non_negative_ms(row, 2)?));
         }
         let max_event_sequence = self
             .connection
@@ -2458,6 +2449,8 @@ mod completion_notice_tests {
                 "DROP INDEX active_backstop_tasks;
              DROP INDEX slot_candidate_tasks;
              DROP INDEX pending_prerequisite_waits;
+             DROP TRIGGER dispatch_recency_event;
+             DROP TABLE dispatch_recency;
              INSERT INTO task_dependencies VALUES ('m-wait', 'prerequisite', 1);
              INSERT INTO task_prerequisite_waits VALUES ('m-wait', 'fixture wait', NULL);
              INSERT INTO task_prerequisite_notices (task_id, release_version, detail)
@@ -2473,7 +2466,7 @@ mod completion_notice_tests {
                 .connection
                 .pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
                 .unwrap(),
-            33
+            super::SCHEMA_VERSION
         );
         let ids = |after, limit| {
             reopened

@@ -1982,3 +1982,79 @@ fn slot_occupancy_tracks_running_active_in_flight_and_last_dispatched() {
     assert_eq!(seed.repositories.get("example/beta"), Some(&(4_000, 0)));
     assert!(!seed.repositories.contains_key("example/gamma"));
 }
+
+#[test]
+fn dispatch_seed_backfills_and_updates_by_timestamp_then_sequence() {
+    use std::collections::BTreeMap;
+
+    let root = tempfile::tempdir().expect("scratch directory");
+    let storage = fixture_storage(root.path());
+    let mut store = Store::open(&storage).expect("open");
+    for (id, origin) in [
+        ("old", "Example/Alpha"),
+        ("new", "example/ALPHA"),
+        ("other", "example/beta"),
+    ] {
+        let task = occupancy_task(id, origin, "normal", Some("done"));
+        store
+            .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
+            .unwrap();
+    }
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.execute_batch(
+        "DROP TRIGGER dispatch_recency_event;
+         DROP TABLE dispatch_recency;
+         PRAGMA user_version = 33;",
+    )
+    .unwrap();
+
+    let record = |store: &mut Store, id: &str, kind: &str, at| {
+        store
+            .record_task_effect(
+                id,
+                &EventDraft {
+                    at,
+                    kind: kind.into(),
+                    detail: "{}".into(),
+                },
+            )
+            .unwrap();
+        u64::try_from(store.history(id, None, 1).unwrap()[0].sequence).unwrap()
+    };
+    record(&mut store, "old", "run_reserved", 20);
+    let tied = record(&mut store, "new", "host_send", 20);
+    record(&mut store, "old", "host_send", 10);
+    let other = record(&mut store, "other", "run_reserved", 15);
+    let last = record(&mut store, "new", "reported", 30);
+    drop(store);
+
+    let mut store = Store::open(&storage).expect("upgrade schema 33");
+    assert_eq!(stored_version(&db), current_schema_version());
+    let seed = store.latest_dispatches_by_repository().unwrap();
+    assert_eq!(
+        seed.repositories,
+        BTreeMap::from([
+            ("example/alpha".into(), (20, tied)),
+            ("example/beta".into(), (15, other)),
+        ])
+    );
+    assert_eq!(seed.max_event_sequence, last);
+
+    let tied = record(&mut store, "old", "run_reserved", 20);
+    let seed = store.latest_dispatches_by_repository().unwrap();
+    assert_eq!(seed.repositories["example/alpha"], (20, tied));
+    let newer = record(&mut store, "new", "host_send", 25);
+    let last = record(&mut store, "old", "host_send", 20);
+    drop(store);
+
+    let reopened = Store::open(&storage).expect("reopen the upgraded store");
+    let seed = reopened.latest_dispatches_by_repository().unwrap();
+    assert_eq!(
+        seed.repositories,
+        BTreeMap::from([
+            ("example/alpha".into(), (25, newer)),
+            ("example/beta".into(), (15, other)),
+        ])
+    );
+    assert_eq!(seed.max_event_sequence, last);
+}
