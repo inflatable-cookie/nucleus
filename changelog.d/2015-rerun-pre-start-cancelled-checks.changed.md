@@ -1,0 +1,1 @@
+The merge watcher now automatically reruns failed jobs in GitHub Actions workflow runs (up to three times per PR head) when a gating check ends `cancelled` with zero steps run (a pre-start runner-acquisition failure), waking the worker only on real failures, refusals, or repeated exhaustion.

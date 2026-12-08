@@ -1,8 +1,8 @@
 use nucleus_core::{
     Action, Answer, Authority, CallbackCredential, CheckState, CloseWorkspace, Command,
     CommandError, Entry, Forge, Head, Host, Identity, Launch, LaunchInputs, Observation, Observed,
-    Phase, PullRequest, Question, QueuePriority, Repair, Report, RetainedThread, Review, Role,
-    RunState, Task, Verdict, WaitReason, Workspace, decide,
+    Phase, PreStartCancelled, PullRequest, Question, QueuePriority, Repair, Report, RetainedThread,
+    Review, Role, RunState, Task, Verdict, WaitReason, WorkflowRunRef, Workspace, decide,
 };
 
 const SEED: [u8; 32] = [7; 32];
@@ -1992,4 +1992,47 @@ fn stalled_preparing_runs_bound_retries_and_ask_planner() {
         task.question(),
         Some(&Question::Retry { role: Role::Worker })
     );
+}
+
+#[test]
+fn pre_start_cancelled_checks_request_rerun_without_waking_worker() {
+    let mut task = ready_for_merge();
+    let runs = vec![WorkflowRunRef {
+        run_id: 42_000_000_001,
+        run_attempt: 1,
+    }];
+    let payload = Box::new(PreStartCancelled {
+        checks: vec!["macOS (arm64)".into()],
+        workflow_runs: runs,
+    });
+    let cancelled = open('a', CheckState::PreStartCancelled(payload.clone()));
+    assert_eq!(
+        decide(&task, &cancelled),
+        Action::RerunChecks {
+            head: sha('a'),
+            cancelled: payload.clone(),
+        }
+    );
+    assert_eq!(task.phase(), Phase::Merging);
+
+    // An unapproved head still returns to Reviewing even if its checks cancelled pre-start.
+    let unapproved = open('b', CheckState::PreStartCancelled(payload));
+    assert_eq!(
+        decide(&task, &unapproved),
+        Action::Advance(Phase::Reviewing)
+    );
+
+    // Without a workflow run ID, pre-start cancelled checks fall back to waking the worker.
+    let without_runs = open(
+        'a',
+        CheckState::PreStartCancelled(Box::new(PreStartCancelled {
+            checks: vec!["macOS (arm64)".into()],
+            workflow_runs: Vec::new(),
+        })),
+    );
+    assert_eq!(
+        task.reconcile(&without_runs),
+        Action::Advance(Phase::Working)
+    );
+    assert!(task.awaits_check_rerun());
 }

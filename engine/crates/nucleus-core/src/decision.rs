@@ -106,6 +106,23 @@ impl Forge {
     }
 }
 
+/// Identifies one GitHub Actions workflow run attempt for a pre-start cancelled check.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowRunRef {
+    pub run_id: u64,
+    pub run_attempt: u64,
+}
+
+/// Gating GitHub Actions checks that ended `cancelled` with zero steps run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreStartCancelled {
+    pub checks: Vec<String>,
+    pub workflow_runs: Vec<WorkflowRunRef>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum CheckState {
     Unknown,
@@ -114,6 +131,9 @@ pub enum CheckState {
     Conflict,
     BaseMoved,
     FailedRequired(Vec<String>),
+    /// Required GitHub Actions checks ended `cancelled` with zero steps run
+    /// (pre-start runner-acquisition failure) and can be rerun by workflow run.
+    PreStartCancelled(Box<PreStartCancelled>),
     Ready,
 }
 
@@ -208,6 +228,10 @@ pub enum Action {
     Merge {
         head: Head,
     },
+    RerunChecks {
+        head: Head,
+        cancelled: Box<PreStartCancelled>,
+    },
     Close {
         commit: Head,
         workspace: CloseWorkspace,
@@ -294,6 +318,10 @@ enum Signal {
     NeedsReview,
     MergeConfirmed,
     RecoverMerge(MergeRecovery),
+    RerunChecks {
+        head: Head,
+        cancelled: Box<PreStartCancelled>,
+    },
     ReadyToMerge(Head),
     ReadyToClose(Head, CloseWorkspace),
     Question(Question),
@@ -334,6 +362,7 @@ pub(crate) fn decision(task: &Task, observation: &Observation) -> Decision {
         Signal::Failed(_) if task.report_task().is_some() => Action::Advance(Phase::Blocked),
         Signal::Failed(role) => Action::Ask(Question::Retry { role }),
         Signal::RemindReport => Action::RemindReport,
+        Signal::RerunChecks { head, cancelled } => Action::RerunChecks { head, cancelled },
         Signal::ReadyToMerge(head) => Action::Merge { head },
         Signal::ReadyToClose(commit, workspace) => Action::Close { commit, workspace },
         Signal::Question(question) => Action::Ask(question),
@@ -734,6 +763,13 @@ fn merge_signal(task: &Task, observation: &Observation) -> Signal {
             ..
         }) => Signal::Wait(WaitReason::ChecksPending),
         Observed::Known(Forge::Open {
+            pr,
+            checks: CheckState::PreStartCancelled(cancelled),
+        }) if !cancelled.workflow_runs.is_empty() => Signal::RerunChecks {
+            head: pr.head.clone(),
+            cancelled: cancelled.clone(),
+        },
+        Observed::Known(Forge::Open {
             checks: CheckState::Ready,
             ..
         }) if task.merge_hold().is_some() => Signal::Wait(WaitReason::MergeHold),
@@ -806,6 +842,9 @@ impl Observation {
             CheckState::Conflict => MergeObstruction::Conflict,
             CheckState::BaseMoved => MergeObstruction::BaseMoved,
             CheckState::FailedRequired(names) => MergeObstruction::FailedRequired(names.clone()),
+            CheckState::PreStartCancelled(cancelled) => {
+                MergeObstruction::FailedRequired(cancelled.checks.clone())
+            }
             _ => return None,
         };
         Some(MergeRecovery {

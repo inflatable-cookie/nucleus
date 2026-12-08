@@ -2118,3 +2118,155 @@ fn dispatch_seed_backfills_and_updates_by_timestamp_then_sequence() {
     );
     assert_eq!(seed.max_event_sequence, last);
 }
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "tests spacing, deferral rollback, exhaustion, and head-scoped budget reset"
+)]
+fn check_reruns_enforce_spacing_limit_head_scope_and_defer_rollback() {
+    use nucleus_core::{Head, WorkflowRunRef};
+    use nucleus_store::{
+        CheckRerunBinding, CheckRerunBlock, CheckRerunClaim, MAX_PRE_START_RERUNS, RERUN_SPACING_MS,
+    };
+
+    let home = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(home.path());
+    let mut store = Store::open(&storage).expect("open store");
+    let task = occupancy_task("rerun-budget", "example/alpha", "normal", None);
+    store
+        .create_with_facts(&task, &event("created"), TaskAdmissionFacts::default())
+        .unwrap();
+
+    let head_a: Head = "a".repeat(40).parse().unwrap();
+    let head_b: Head = "b".repeat(40).parse().unwrap();
+    let binding = CheckRerunBinding {
+        pull_url: "https://github.com/Example/Alpha/pull/666".into(),
+        head: head_a.clone(),
+    };
+    let checks = vec!["macOS (arm64)".into()];
+    let run = |attempt| {
+        vec![WorkflowRunRef {
+            run_id: 42_000_000_001,
+            run_attempt: attempt,
+        }]
+    };
+
+    // Claim attempt 1; same run_attempt within spacing waits without claiming again.
+    let first = match store
+        .claim_check_rerun(
+            "rerun-budget",
+            binding.clone(),
+            checks.clone(),
+            run(1),
+            1_000,
+        )
+        .unwrap()
+    {
+        CheckRerunClaim::Claimed(record) => record,
+        other @ CheckRerunClaim::Blocked(_) => panic!("expected first claim, got {other:?}"),
+    };
+    assert_eq!(first.attempts, 1);
+    assert_eq!(
+        store
+            .claim_check_rerun(
+                "rerun-budget",
+                binding.clone(),
+                checks.clone(),
+                run(1),
+                1_000 + RERUN_SPACING_MS - 1,
+            )
+            .unwrap(),
+        CheckRerunClaim::Blocked(CheckRerunBlock::Waiting)
+    );
+
+    // Deferring rolls back the claimed attempt so rate limits do not burn budget.
+    store
+        .defer_check_rerun("rerun-budget", &first, 2_000)
+        .unwrap();
+    assert_eq!(
+        store
+            .check_reruns(
+                "rerun-budget",
+                "https://github.com/example/alpha/pull/666",
+                &head_a,
+            )
+            .unwrap()
+            .unwrap()
+            .attempts,
+        0
+    );
+
+    // Claim all MAX_PRE_START_RERUNS attempts across successive run_attempts.
+    for attempt in 1..=MAX_PRE_START_RERUNS {
+        let claimed = match store
+            .claim_check_rerun(
+                "rerun-budget",
+                binding.clone(),
+                checks.clone(),
+                run(u64::from(attempt)),
+                10_000 + u64::from(attempt) * 1_000,
+            )
+            .unwrap()
+        {
+            CheckRerunClaim::Claimed(record) => record,
+            other @ CheckRerunClaim::Blocked(_) => {
+                panic!("expected claim {attempt}, got {other:?}")
+            }
+        };
+        assert_eq!(claimed.attempts, attempt);
+    }
+
+    // Immediately after the final rerun, seeing the same run_attempt still waits.
+    let final_ts = 10_000 + u64::from(MAX_PRE_START_RERUNS) * 1_000;
+    assert_eq!(
+        store
+            .claim_check_rerun(
+                "rerun-budget",
+                binding.clone(),
+                checks.clone(),
+                run(u64::from(MAX_PRE_START_RERUNS)),
+                final_ts + 15_000,
+            )
+            .unwrap(),
+        CheckRerunClaim::Blocked(CheckRerunBlock::Waiting)
+    );
+
+    // Once the next run_attempt also cancels pre-start (or spacing elapses), it exhausts.
+    assert_eq!(
+        store
+            .claim_check_rerun(
+                "rerun-budget",
+                binding.clone(),
+                checks.clone(),
+                run(u64::from(MAX_PRE_START_RERUNS) + 1),
+                final_ts + 20_000,
+            )
+            .unwrap(),
+        CheckRerunClaim::Blocked(CheckRerunBlock::Exhausted)
+    );
+    assert_eq!(
+        store
+            .claim_check_rerun(
+                "rerun-budget",
+                binding,
+                checks.clone(),
+                run(u64::from(MAX_PRE_START_RERUNS)),
+                final_ts + RERUN_SPACING_MS,
+            )
+            .unwrap(),
+        CheckRerunClaim::Blocked(CheckRerunBlock::Exhausted)
+    );
+
+    // A new head starts with a fresh budget.
+    let new_head = CheckRerunBinding {
+        pull_url: "https://github.com/example/alpha/pull/666".into(),
+        head: head_b,
+    };
+    assert!(matches!(
+        store
+            .claim_check_rerun("rerun-budget", new_head, checks, run(1), final_ts + 90_000)
+            .unwrap(),
+        CheckRerunClaim::Claimed(record) if record.attempts == 1
+    ));
+}

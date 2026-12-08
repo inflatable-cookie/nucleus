@@ -3036,3 +3036,197 @@ async fn a_paced_merge_serializes_post_pacing_checks_and_put_in_one_account_turn
     assert!(turn[2].starts_with("POST /graphql "));
     assert!(turn[3].starts_with(&format!("PUT {PR_PATH}/merge ")));
 }
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "table-driven coverage of five pre-start check classification cases"
+)]
+async fn pre_start_cancelled_required_checks_are_classified_distinctly_from_real_failures() {
+    let target = branches().target(PR_URL).expect("target");
+    let pre_start = |name: &str, required: bool, run_id: u64, run_attempt: u64| {
+        json!({
+            "__typename": "CheckRun",
+            "name": name,
+            "conclusion": "CANCELLED",
+            "isRequired": required,
+            "steps": { "totalCount": 0 },
+            "checkSuite": {
+                "workflowRun": { "databaseId": run_id, "runAttempt": run_attempt }
+            }
+        })
+    };
+    let cancelled_after_start = json!({
+        "__typename": "CheckRun",
+        "name": "macOS (arm64)",
+        "conclusion": "CANCELLED",
+        "isRequired": true,
+        "steps": { "totalCount": 2 },
+        "checkSuite": {
+            "workflowRun": { "databaseId": 9_000_000_001_u64, "runAttempt": 1 }
+        }
+    });
+    let passing = json!({
+        "__typename": "CheckRun",
+        "name": "Linux",
+        "conclusion": "SUCCESS",
+        "isRequired": true,
+        "steps": { "totalCount": 5 },
+        "checkSuite": {
+            "workflowRun": { "databaseId": 9_000_000_001_u64, "runAttempt": 1 }
+        }
+    });
+    let failing = json!({
+        "__typename": "CheckRun",
+        "name": "Linux",
+        "conclusion": "FAILURE",
+        "isRequired": true,
+        "steps": { "totalCount": 5 },
+        "checkSuite": {
+            "workflowRun": { "databaseId": 9_000_000_001_u64, "runAttempt": 1 }
+        }
+    });
+    let optional_pending_same_run = json!({
+        "__typename": "CheckRun",
+        "name": "optional-bench",
+        "conclusion": null,
+        "isRequired": false,
+        "steps": { "totalCount": 1 },
+        "checkSuite": {
+            "workflowRun": { "databaseId": 9_000_000_001_u64, "runAttempt": 1 }
+        }
+    });
+
+    let cases = [
+        (
+            "required pre-start cancelled with all other required checks passing",
+            "BLOCKED",
+            "FAILURE",
+            vec![
+                passing.clone(),
+                pre_start("macOS (arm64)", true, 9_000_000_001, 1),
+            ],
+            CheckState::PreStartCancelled(Box::new(nucleus_core::PreStartCancelled {
+                checks: vec!["macOS (arm64)".into()],
+                workflow_runs: vec![nucleus_core::WorkflowRunRef {
+                    run_id: 9_000_000_001,
+                    run_attempt: 1,
+                }],
+            })),
+        ),
+        (
+            "cancelled after steps ran is a real failure",
+            "BLOCKED",
+            "FAILURE",
+            vec![passing.clone(), cancelled_after_start],
+            CheckState::FailedRequired(vec!["macOS (arm64)".into()]),
+        ),
+        (
+            "pre-start cancelled alongside a real required failure wakes worker",
+            "BLOCKED",
+            "FAILURE",
+            vec![failing, pre_start("macOS (arm64)", true, 9_000_000_001, 1)],
+            CheckState::FailedRequired(vec!["Linux".into(), "macOS (arm64)".into()]),
+        ),
+        (
+            "pre-start cancelled while another job in the same workflow run is still pending waits",
+            "BLOCKED",
+            "PENDING",
+            vec![
+                passing.clone(),
+                pre_start("macOS (arm64)", true, 9_000_000_001, 1),
+                optional_pending_same_run,
+            ],
+            CheckState::Pending,
+        ),
+        (
+            "optional pre-start cancelled check does not block merge",
+            "UNSTABLE",
+            "FAILURE",
+            vec![
+                passing,
+                pre_start("optional-macos", false, 9_000_000_002, 1),
+            ],
+            CheckState::Ready,
+        ),
+    ];
+
+    for (label, merge_state, rollup_state, nodes, expected) in cases {
+        let mut graph = checks('a', rollup_state);
+        let pr = &mut graph["data"]["repository"]["pullRequest"];
+        pr["mergeStateStatus"] = json!(merge_state);
+        pr["statusCheckRollup"]["contexts"]["nodes"] = json!(nodes);
+        let (forge, _) = scripted(vec![
+            Some(FixtureReply::ok(pull('a', false))),
+            Some(FixtureReply::ok(graph)),
+        ]);
+        let observed = forge.observe_for_merge(&target).await.expect(label);
+        assert_eq!(
+            observed,
+            Forge::Open {
+                pr: PullRequest {
+                    url: PR_URL.into(),
+                    head: sha('a'),
+                },
+                checks: expected,
+            },
+            "{label}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn rerun_failed_jobs_posts_to_actions_endpoint_and_classifies_outcomes() {
+    let target = branches().target(PR_URL).expect("target");
+    let run_id = 47_837_171_931_u64;
+    let (forge, calls) = scripted(vec![
+        Some(FixtureReply {
+            status: 201,
+            headers: "",
+            body: json!({}),
+        }),
+        Some(FixtureReply {
+            status: 403,
+            headers: "",
+            body: json!({"message": "Resource not accessible by integration"}),
+        }),
+        Some(FixtureReply {
+            status: 500,
+            headers: "",
+            body: json!({"message": "oops"}),
+        }),
+    ]);
+
+    assert_eq!(
+        forge.rerun_failed_jobs(&target, run_id, admitted).await,
+        RerunWrite::Queued
+    );
+    assert_eq!(
+        forge.rerun_failed_jobs(&target, run_id, admitted).await,
+        RerunWrite::Refused {
+            status: StatusCode::FORBIDDEN
+        }
+    );
+    assert_eq!(
+        forge.rerun_failed_jobs(&target, run_id, admitted).await,
+        RerunWrite::Unknown
+    );
+    assert_eq!(
+        forge
+            .rerun_failed_jobs(&target, run_id, || std::future::ready(false))
+            .await,
+        RerunWrite::Withheld
+    );
+
+    let calls = calls.join().expect("HTTP requests");
+    assert_eq!(calls.len(), 3);
+    for call in &calls {
+        assert!(
+            call.method_and_path.starts_with(&format!(
+                "POST /repos/example/fixture/actions/runs/{run_id}/rerun-failed-jobs "
+            )),
+            "unexpected path: {}",
+            call.method_and_path
+        );
+    }
+}

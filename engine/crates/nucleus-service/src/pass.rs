@@ -10,18 +10,20 @@ use std::{
 use longhorn_redact::{RedactionRules, Redactor};
 use nucleus_core::{
     Action, AuthorDeclaration, CallbackCredential, CheckState, CloseWorkspace, Forge, Head, Host,
-    Launch, LaunchInputs, Observation, Observed, Phase, Question, Repair, Report, Role, Run,
-    RunState, Task, Verdict, WaitReason, Workspace, decide, profiles::trailer_models,
+    Launch, LaunchInputs, Observation, Observed, Phase, PreStartCancelled, Question, Repair,
+    Report, Role, Run, RunState, Task, Verdict, WaitReason, WorkflowRunRef, Workspace, decide,
+    profiles::trailer_models,
 };
-use nucleus_forge::{Branches, ForgeError, MergeAttempt, MergeWrite, PullTarget};
+use nucleus_forge::{Branches, ForgeError, MergeAttempt, MergeWrite, PullTarget, RerunWrite};
 use nucleus_hosts::{
     Binding, ControlDispatch, DoneArchive, FrozenParentWrite, HoldCheckpoint, HostError,
     LaunchRequest, NoticeAuthorization, ParentRun, ParentShell, ParentTurn, QuietCheckout,
     RoleLeftover, RoleStop, SendOutcome, StopMode, StopProgress, T3, TaskHost, launch_diagnostic,
 };
 use nucleus_store::{
-    CheckoutObject, CriticalReviewFallback, DispatchMode, EventDraft, MergeAnswer, MergeBinding,
-    MergeBlock, MergeClaim, ParentDelivery, ParentResult, StoreError, TaskRow, TestTempPlacement,
+    CheckRerunBinding, CheckRerunBlock, CheckRerunClaim, CheckRerunRecord, CheckoutObject,
+    CriticalReviewFallback, DispatchMode, EventDraft, MergeAnswer, MergeBinding, MergeBlock,
+    MergeClaim, ParentDelivery, ParentResult, StoreError, TaskRow, TestTempPlacement,
 };
 use nucleus_work::{
     Checkout, CheckoutEntry, CommitGraph, Retirement, RetirementStep, TerminalWorkspace, WorkError,
@@ -292,6 +294,11 @@ pub(super) enum DispatchTarget<'a> {
 pub(super) struct DispatchPermit<'a> {
     _projects: RwLockReadGuard<'a, ()>,
     superseded: bool,
+}
+
+enum RerunBatch {
+    Exhausted,
+    AllRefused,
 }
 
 impl Service {
@@ -1036,6 +1043,10 @@ impl Service {
             }
             Action::Merge { head } if let Some(target) = target.as_ref() => {
                 self.merge(row, target, observation, ControlFlow::Continue(&head))
+                    .await
+            }
+            Action::RerunChecks { head, cancelled } if let Some(target) = target.as_ref() => {
+                self.rerun_pre_start_checks(row, target, observation, &head, *cancelled)
                     .await
             }
             Action::Close { workspace, .. } if let Some(target) = target.as_ref() => {
@@ -3134,12 +3145,226 @@ impl Service {
         {
             return self.hand_over_merge(row, &observation.forge, block).await;
         }
+        if let Action::RerunChecks { head, cancelled } = next {
+            return self
+                .rerun_pre_start_checks_fenced(row, target, observation, &head, *cancelled)
+                .await;
+        }
         if matches!(next, Action::Merge { .. })
             || (matches!(write, MergeWrite::Unknown | MergeWrite::Merged { .. })
                 && !matches!(observation.forge, Observed::Known(Forge::Merged { .. })))
         {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
         }
+        self.apply(row, &observation, next).await
+    }
+
+    async fn rerun_pre_start_checks(
+        &self,
+        row: &TaskRow,
+        target: &PullTarget,
+        observation: Observation,
+        head: &Head,
+        cancelled: PreStartCancelled,
+    ) -> Result<Action, ServiceError> {
+        let _fence = self.effect(row).await?;
+        self.rerun_pre_start_checks_fenced(row, target, observation, head, cancelled)
+            .await
+    }
+
+    async fn rerun_pre_start_checks_fenced(
+        &self,
+        row: &TaskRow,
+        target: &PullTarget,
+        mut observation: Observation,
+        head: &Head,
+        cancelled: PreStartCancelled,
+    ) -> Result<Action, ServiceError> {
+        let PreStartCancelled {
+            checks,
+            workflow_runs,
+        } = cancelled;
+        let task = &row.task;
+        let id = &task.identity().id;
+        let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
+        let earlier = self.state.lock().await.store.check_reruns(id, url, head)?;
+        if let Some(block) =
+            earlier.and_then(|record| record.block(&workflow_runs, self.merge_now()))
+        {
+            return match block {
+                CheckRerunBlock::Waiting => Ok(Action::Wait(WaitReason::ChecksPending)),
+                CheckRerunBlock::Exhausted => {
+                    self.fall_back_from_pre_start_cancellation(row, observation, checks)
+                        .await
+                }
+            };
+        }
+        if self.dispatch_mode().await == DispatchMode::Stopped {
+            return Ok(Action::Wait(WaitReason::DispatchPaused));
+        }
+        let outcome = self
+            .send_check_reruns(target, id, url, head, &checks, &workflow_runs)
+            .await?;
+        match outcome {
+            ControlFlow::Break(action) => Ok(action),
+            ControlFlow::Continue(RerunBatch::Exhausted) => {
+                self.fall_back_from_pre_start_cancellation(row, observation, checks)
+                    .await
+            }
+            ControlFlow::Continue(RerunBatch::AllRefused) => {
+                // Every rerun POST was refused by GitHub (e.g. missing actions:write
+                // or the workflow run is already in progress). Re-read once before
+                // waking the worker so a concurrent manual rerun or transient read
+                // error does not trigger work.
+                match capture_forge(self, self.forge.observe_merge_with_base(target).await) {
+                    Ok((
+                        fresh @ Forge::Open {
+                            checks: CheckState::PreStartCancelled(_),
+                            ..
+                        },
+                        _,
+                    )) => {
+                        observation.forge = Observed::Known(fresh);
+                        self.fall_back_from_pre_start_cancellation(row, observation, checks)
+                            .await
+                    }
+                    Ok((fresh, _)) => {
+                        observation.forge = Observed::Known(fresh);
+                        let next = decide(task, &observation);
+                        match next {
+                            Action::Merge { .. } => Ok(Action::Wait(WaitReason::ChecksPending)),
+                            _ => self.apply(row, &observation, next).await,
+                        }
+                    }
+                    Err(_) => Ok(Action::Wait(WaitReason::ForgeUnknown)),
+                }
+            }
+        }
+    }
+
+    async fn send_check_reruns(
+        &self,
+        target: &PullTarget,
+        id: &str,
+        url: &str,
+        head: &Head,
+        checks: &[String],
+        workflow_runs: &[WorkflowRunRef],
+    ) -> Result<ControlFlow<Action, RerunBatch>, ServiceError> {
+        let _operation = self
+            .volume
+            .background
+            .start("rerunning pre-start cancelled GitHub checks");
+        let run_ids = workflow_runs
+            .iter()
+            .map(|run| run.run_id)
+            .collect::<BTreeSet<_>>();
+        let mut claimed: Option<CheckRerunRecord> = None;
+        let mut any_queued = false;
+        let mut any_unknown = false;
+        let mut deferred_until: Option<SystemTime> = None;
+        let mut withheld = false;
+        for run_id in run_ids {
+            let mut claim_result: Result<Option<CheckRerunClaim>, ServiceError> = Ok(None);
+            let slot = &mut claim_result;
+            let already_claimed = claimed.is_some();
+            let write = self
+                .forge
+                .rerun_failed_jobs(target, run_id, || async {
+                    if already_claimed {
+                        return self.dispatch_mode().await != DispatchMode::Stopped;
+                    }
+                    let binding = CheckRerunBinding {
+                        pull_url: url.to_owned(),
+                        head: head.clone(),
+                    };
+                    *slot = self
+                        .claim_check_rerun(id, binding, checks.to_vec(), workflow_runs.to_vec())
+                        .await;
+                    matches!(slot, Ok(Some(CheckRerunClaim::Claimed(_))))
+                })
+                .await;
+            if !already_claimed {
+                match claim_result? {
+                    Some(CheckRerunClaim::Blocked(CheckRerunBlock::Waiting)) => {
+                        return Ok(ControlFlow::Break(Action::Wait(WaitReason::ChecksPending)));
+                    }
+                    Some(CheckRerunClaim::Blocked(CheckRerunBlock::Exhausted)) => {
+                        return Ok(ControlFlow::Continue(RerunBatch::Exhausted));
+                    }
+                    Some(CheckRerunClaim::Claimed(record)) => claimed = Some(record),
+                    None => {}
+                }
+            }
+            match write {
+                RerunWrite::Queued => any_queued = true,
+                RerunWrite::Unknown => any_unknown = true,
+                RerunWrite::Refused { .. } => {}
+                RerunWrite::Deferred { until } => {
+                    deferred_until = Some(deferred_until.map_or(until, |prev| prev.max(until)));
+                    break;
+                }
+                RerunWrite::Withheld => {
+                    withheld = true;
+                    break;
+                }
+            }
+        }
+        if let Some(until) = deferred_until {
+            if !any_queued
+                && !any_unknown
+                && let Some(record) = claimed.as_ref()
+            {
+                let mut state = self.state.lock().await;
+                state
+                    .store
+                    .defer_check_rerun(id, record, self.merge_now())?;
+            }
+            let error = ForgeError::Deferred { until };
+            record_forge_failure(self, &error);
+            return Err(error.into());
+        }
+        if withheld && !any_queued && !any_unknown {
+            return Ok(ControlFlow::Break(Action::Wait(WaitReason::DispatchPaused)));
+        }
+        if any_queued || any_unknown {
+            return Ok(ControlFlow::Break(Action::Wait(WaitReason::ChecksPending)));
+        }
+        Ok(ControlFlow::Continue(RerunBatch::AllRefused))
+    }
+
+    async fn claim_check_rerun(
+        &self,
+        task: &str,
+        binding: CheckRerunBinding,
+        checks: Vec<String>,
+        workflow_runs: Vec<WorkflowRunRef>,
+    ) -> Result<Option<CheckRerunClaim>, ServiceError> {
+        let mut state = self.state.lock().await;
+        if state.dispatch_mode() == DispatchMode::Stopped {
+            return Ok(None);
+        }
+        self.storage.database().verify()?;
+        let at = self.merge_now();
+        Ok(Some(state.store.claim_check_rerun(
+            task,
+            binding,
+            checks,
+            workflow_runs,
+            at,
+        )?))
+    }
+
+    async fn fall_back_from_pre_start_cancellation(
+        &self,
+        row: &TaskRow,
+        mut observation: Observation,
+        checks: Vec<String>,
+    ) -> Result<Action, ServiceError> {
+        if let Observed::Known(Forge::Open { checks: state, .. }) = &mut observation.forge {
+            *state = CheckState::FailedRequired(checks);
+        }
+        let next = decide(&row.task, &observation);
         self.apply(row, &observation, next).await
     }
 

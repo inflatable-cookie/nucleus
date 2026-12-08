@@ -1,6 +1,6 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
-use nucleus_core::{CheckState, Forge, Head, PullRequest};
+use nucleus_core::{CheckState, Forge, Head, PreStartCancelled, PullRequest, WorkflowRunRef};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -106,7 +106,13 @@ impl Rollup {
                 return false;
             }
             required |= is_required;
-            optional_match |= !is_required && result == expected;
+            let matched = match expected {
+                CheckResult::Failed => {
+                    matches!(result, CheckResult::Failed | CheckResult::PreStartCancelled)
+                }
+                other => result == other,
+            };
+            optional_match |= !is_required && matched;
         }
         required && optional_match
     }
@@ -136,14 +142,41 @@ struct CheckPage {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckSteps {
+    total_count: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CheckSuite {
+    #[serde(default)]
+    workflow_run: Option<WorkflowRun>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WorkflowRun {
+    #[serde(default)]
+    database_id: Option<u64>,
+    #[serde(default)]
+    run_attempt: Option<u64>,
+}
+
+#[derive(Deserialize)]
 #[serde(tag = "__typename")]
 enum NamedCheck {
+    #[serde(rename_all = "camelCase")]
     CheckRun {
         name: String,
         #[serde(deserialize_with = "Deserialize::deserialize")]
         conclusion: Option<String>,
         #[serde(rename = "isRequired")]
         required: bool,
+        #[serde(default)]
+        steps: Option<CheckSteps>,
+        #[serde(default)]
+        check_suite: Option<CheckSuite>,
     },
     StatusContext {
         context: String,
@@ -160,21 +193,54 @@ impl NamedCheck {
         }
     }
 
+    fn workflow_run(&self) -> Option<WorkflowRunRef> {
+        let Self::CheckRun { check_suite, .. } = self else {
+            return None;
+        };
+        let run = check_suite.as_ref()?.workflow_run.as_ref()?;
+        let run_id = run.database_id.filter(|id| *id > 0)?;
+        let run_attempt = run.run_attempt.filter(|attempt| *attempt > 0)?;
+        Some(WorkflowRunRef {
+            run_id,
+            run_attempt,
+        })
+    }
+
+    fn pre_start_workflow_run(&self) -> Option<WorkflowRunRef> {
+        let Self::CheckRun {
+            conclusion, steps, ..
+        } = self
+        else {
+            return None;
+        };
+        if conclusion.as_deref() != Some("CANCELLED") {
+            return None;
+        }
+        if steps.as_ref().map(|steps| steps.total_count) != Some(0) {
+            return None;
+        }
+        self.workflow_run()
+    }
+
     fn result(&self) -> (&str, CheckResult) {
-        use CheckResult::{Failed, Passed, Pending, Unknown};
+        use CheckResult::{Failed, Passed, Pending, PreStartCancelled, Unknown};
         match self {
             Self::CheckRun {
                 name, conclusion, ..
             } => (
                 name,
-                match conclusion.as_deref() {
-                    Some("SUCCESS" | "NEUTRAL" | "SKIPPED") => Passed,
-                    Some(
-                        "ACTION_REQUIRED" | "CANCELLED" | "FAILURE" | "STALE" | "STARTUP_FAILURE"
-                        | "TIMED_OUT",
-                    ) => Failed,
-                    None => Pending,
-                    Some(_) => Unknown,
+                if self.pre_start_workflow_run().is_some() {
+                    PreStartCancelled
+                } else {
+                    match conclusion.as_deref() {
+                        Some("SUCCESS" | "NEUTRAL" | "SKIPPED") => Passed,
+                        Some(
+                            "ACTION_REQUIRED" | "CANCELLED" | "FAILURE" | "STALE"
+                            | "STARTUP_FAILURE" | "TIMED_OUT",
+                        ) => Failed,
+                        None => Pending,
+                        Some(_) => Unknown,
+                    }
                 },
             ),
             Self::StatusContext { context, state, .. } => (
@@ -193,6 +259,7 @@ impl NamedCheck {
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum CheckResult {
     Passed,
+    PreStartCancelled,
     Pending,
     Unknown,
     Failed,
@@ -378,27 +445,36 @@ impl Checks {
             return CheckState::Unknown;
         }
         let mut results = BTreeMap::new();
-        for (name, result) in contexts
+        let mut pre_start_runs: BTreeMap<&str, BTreeSet<WorkflowRunRef>> = BTreeMap::new();
+        for check in contexts
             .nodes
             .iter()
             .flatten()
             .filter(|check| !any_required || check.is_required())
-            .map(NamedCheck::result)
         {
+            let (name, result) = check.result();
             if name.trim().is_empty() {
                 return CheckState::Unknown;
+            }
+            if let Some(run) = check.pre_start_workflow_run() {
+                pre_start_runs.entry(name).or_default().insert(run);
             }
             results
                 .entry(name)
                 .and_modify(|prior: &mut CheckResult| *prior = (*prior).max(result))
                 .or_insert(result);
         }
-        let failures = results
-            .iter()
-            .filter(|(_, result)| **result == CheckResult::Failed)
-            .map(|(name, _)| (*name).to_owned())
-            .collect::<Vec<_>>();
-        if !failures.is_empty() {
+        if results
+            .values()
+            .any(|result| *result == CheckResult::Failed)
+        {
+            let failures = results
+                .iter()
+                .filter(|(_, result)| {
+                    matches!(result, CheckResult::Failed | CheckResult::PreStartCancelled)
+                })
+                .map(|(name, _)| (*name).to_owned())
+                .collect::<Vec<_>>();
             return CheckState::FailedRequired(failures);
         }
         if incomplete
@@ -413,6 +489,19 @@ impl Checks {
             .any(|result| *result == CheckResult::Pending)
         {
             return CheckState::Pending;
+        }
+        let cancelled_checks = results
+            .iter()
+            .filter(|(_, result)| **result == CheckResult::PreStartCancelled)
+            .map(|(name, _)| (*name).to_owned())
+            .collect::<Vec<_>>();
+        if !cancelled_checks.is_empty() {
+            return pre_start_cancelled_state(
+                contexts,
+                &results,
+                &pre_start_runs,
+                cancelled_checks,
+            );
         }
         CheckState::Ready
     }
@@ -461,5 +550,45 @@ impl Checks {
             | (_, "BEHIND" | "BLOCKED" | "DRAFT" | "UNSTABLE", _, _) => CheckState::Blocked,
             _ => CheckState::Unknown,
         }
+    }
+}
+
+fn pre_start_cancelled_state(
+    contexts: &CheckContexts,
+    results: &BTreeMap<&str, CheckResult>,
+    pre_start_runs: &BTreeMap<&str, BTreeSet<WorkflowRunRef>>,
+    cancelled_checks: Vec<String>,
+) -> CheckState {
+    let workflow_runs = results
+        .iter()
+        .filter(|(_, result)| **result == CheckResult::PreStartCancelled)
+        .flat_map(|(name, _)| pre_start_runs.get(name).into_iter().flatten().copied())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect::<Vec<_>>();
+    let pending_runs = contexts
+        .nodes
+        .iter()
+        .flatten()
+        .filter_map(|check| {
+            let (_, result) = check.result();
+            (result == CheckResult::Pending)
+                .then(|| check.workflow_run().map(|run| run.run_id))
+                .flatten()
+        })
+        .collect::<BTreeSet<_>>();
+    if workflow_runs
+        .iter()
+        .any(|run| pending_runs.contains(&run.run_id))
+    {
+        return CheckState::Pending;
+    }
+    if workflow_runs.is_empty() {
+        CheckState::FailedRequired(cancelled_checks)
+    } else {
+        CheckState::PreStartCancelled(Box::new(PreStartCancelled {
+            checks: cancelled_checks,
+            workflow_runs,
+        }))
     }
 }

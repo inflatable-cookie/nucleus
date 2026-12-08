@@ -286,7 +286,7 @@ fn read(
     Ok(effective)
 }
 
-fn canonical_pull_url(value: &str) -> String {
+pub(crate) fn canonical_pull_url(value: &str) -> String {
     let trimmed = value.trim();
     let Ok(url) = Url::parse(trimmed) else {
         return trimmed.to_owned();
