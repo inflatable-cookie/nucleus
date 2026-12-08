@@ -5,7 +5,7 @@ import {
   projectSchema,
   projectTombstoneSchema,
 } from "./projects";
-import { taskPhaseSchema } from "./task-primitives";
+import { taskPhaseSchema } from "./task-phase";
 
 /**
  * Spec 040 (Tom, 2026-10-26): change the owner of open tasks in one write each -

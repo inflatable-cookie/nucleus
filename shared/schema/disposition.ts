@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { dispositionStatusSchema } from "../schema/task-primitives";
+
+export const dispositionStatusSchema = z.enum([
+  "intent",
+  "draining",
+  "preserving",
+  "archiving",
+  "complete",
+  "needs_attention",
+]);
 
 export const workDispositionSchema = z.enum([
   "preserve",

@@ -1,24 +1,62 @@
-import { blockingHoldKind, isOperatorOwner, taskStateHolds } from "./holds";
+import type { TaskPhase } from "./schema/task-phase";
+
+export type { TaskPhase };
 
 export type HoldKind = "dispatch" | "merge";
 
-export type TaskPhase =
-  | "queued"
-  | "dispatching"
-  | "working"
-  | "awaiting_review"
-  | "report_ready"
-  | "blocked"
-  | "error"
-  | "needs_attention"
-  | "cancelled"
-  | "reviewing"
-  | "changes_requested"
-  | "verifying"
-  | "merging"
-  | "syncing"
-  | "closing"
-  | "done";
+/** The operator's own identities, as the board and a host row record them. */
+const OPERATOR_IDENTITIES: ReadonlySet<string> = new Set(["operator", "operator (board)"]);
+
+/** Display-only owner text may contain one of the operator identities. */
+const OPERATOR_OWNER_IDENTITIES = new Set(
+  [...OPERATOR_IDENTITIES, "tom"].map((identity) => identity.toLowerCase()),
+);
+function isOperatorOwner(owner: string | null | undefined): boolean {
+  return Boolean(owner && OPERATOR_OWNER_IDENTITIES.has(owner.trim().toLowerCase()));
+}
+
+/** Phases a dispatch fence blocks: the task has not started. */
+const DISPATCH_BLOCKED_PHASES: ReadonlySet<TaskPhase> = new Set(["queued", "dispatching"]);
+
+/** Phases a merge fence blocks: the task is ready to merge. */
+const MERGE_BLOCKED_PHASES: ReadonlySet<TaskPhase> = new Set(["verifying", "merging"]);
+
+/** The board's one hold reading: parked tasks wait on their live fence, dispatch first. */
+export function blockingHoldKind(
+  phase: TaskPhase,
+  dispatch: boolean,
+  merge: boolean,
+): HoldKind | null {
+  const parked = phase === "blocked" || phase === "needs_attention";
+  if (dispatch && (parked || DISPATCH_BLOCKED_PHASES.has(phase))) return "dispatch";
+  if (merge && (parked || MERGE_BLOCKED_PHASES.has(phase))) return "merge";
+  return null;
+}
+
+/** Hold facts accepted by the presentation, including the old single-kind view. */
+function taskStateHolds(task: {
+  held: boolean;
+  holdKind?: HoldKind;
+  holds?: { dispatch?: unknown; merge?: unknown };
+}) {
+  const dispatch = Boolean(task.holds?.dispatch) || task.holdKind === "dispatch";
+  const merge = Boolean(task.holds?.merge) || task.holdKind === "merge";
+  return { dispatch, merge, any: task.held || dispatch || merge };
+}
+
+/** Task numbers are shown zero-filled to at least three digits (004, 049, 1631); storage stays an integer. */
+const formatTaskNumber = (number: number) => String(number).padStart(3, "0");
+
+/** The board's reference for a task: its repository-scoped reference, else its own number. */
+export const taskNumberLabel = (
+  task: { number: number | null; reference?: string | null },
+  repositoryNeeded: boolean,
+) =>
+  task.number
+    ? repositoryNeeded
+      ? (task.reference ?? `#${formatTaskNumber(task.number)}`)
+      : `#${formatTaskNumber(task.number)}`
+    : "";
 
 const labels: Record<TaskPhase, string> = {
   queued: "Queued",
@@ -142,17 +180,5 @@ export function taskStateLabel(task: StateTask) {
   const phase = phaseStateLabel(task);
   return taskStateHolds(task).any && !["done", "cancelled"].includes(task.phase)
     ? `${phase} · ${holdNames(task)}`
-    : phase;
-}
-/** The compact state for a Paseo workspace title, including an explicit wait owner or target. */
-export function taskTitleStateLabel(task: StateTask) {
-  if (task.phase === "done" || task.phase === "cancelled") return phaseStateLabel(task);
-  const blocking = blockingHold(task);
-  if (blocking) return heldLabel(task, blocking);
-  const wait = waitLabel(task);
-  if (wait) return wait;
-  const phase = phaseStateLabel(task);
-  return taskStateHolds(task).any && !["done", "cancelled"].includes(task.phase)
-    ? `${phase}*`
     : phase;
 }

@@ -15,7 +15,7 @@ import { waitStateLabels } from "../../shared/wait-state";
 import { recordedStopIsHeld, recordedStopIsWait } from "../../shared/task-stop";
 import { decisionAge, phaseNeedsAttention } from "../../shared/pipeline-board";
 import { UNKNOWN_ASKER_LABEL, decisionProjectLabel } from "../../shared/decision-project";
-import { taskWaitCardLabel, waitOwnerLabel } from "../../shared/task-detail-summary";
+import { taskWaitCardLabel, waitOwnerLabel } from "../../shared/wait-state";
 import {
   generatedProjectBadge,
   isDarkSurface,

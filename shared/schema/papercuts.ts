@@ -1,6 +1,6 @@
 import { leadParkSchema, leadRecheckSchema } from "./parking";
 import { z } from "zod";
-import { laneKeyListSchema } from "../schema/task-primitives";
+import { laneKeyListSchema } from "./lane-keys";
 import { papercutRepositorySchema, repositoryIdentityInputSchema } from "./repository-identity";
 
 export const papercutStateSchema = z.enum(["open", "promoted", "closed"]);

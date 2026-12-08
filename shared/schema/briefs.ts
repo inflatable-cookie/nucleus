@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { mediaTypeSchema } from "../hooks";
-import { laneKeySchema } from "../schema/task-primitives";
+import { laneKeySchema } from "./lane-keys";
 
 /** Spec 020: the existing 128 KB instruction limit applies to a Queue-held brief. */
 export const BRIEF_MAX_LENGTH = 128000;

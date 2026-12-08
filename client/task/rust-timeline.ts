@@ -5,7 +5,7 @@
  * (`activeSinceMs`), never from a card's start; times the engine did not record stay
  * unknown, and a cancelled task's timeline stops where it was cancelled.
  */
-import { formatSpan } from "../../shared/task-detail-summary";
+import { formatSpan } from "../../shared/date-time";
 import type {
   RustLifecycle,
   RustPhase,

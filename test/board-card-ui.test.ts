@@ -1,10 +1,7 @@
 import { LEAD_PREVIEW_MAX } from "../shared/schema/leads";
-import { projectSchema } from "../shared/schema/projects";
-import { summarizeTask, visibleTaskSummaries } from "../shared/task-view";
-import { syncHoldProjection } from "../shared/holds";
 import type { ProjectPlan } from "../shared/schema/plans";
-import type { TaskSummary } from "../shared/schema/task-view";
-import { boardTasks } from "./support/board-tasks";
+import type { BoardTaskSummary } from "../client/board/text";
+import { boardRows } from "./support/board-rows";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { recentProjectActivity } from "./support/project-activity";
@@ -53,9 +50,7 @@ const DISPATCH = "Dispatch held by operator: planning owes a ruling on the clear
 const fence = (reason: string) => ({
   owner: "operator",
   reason,
-  at,
-  generation: 1,
-  until: null,
+  since: at,
 });
 
 const repo = { origin: "owner/app", path: "/app" };
@@ -83,10 +78,7 @@ async function settle(probe: () => boolean) {
   }
   assert.fail("the surface did not settle");
 }
-const board = (
-  tasks: TaskSummary[],
-  queuedCounts: Array<{ repoPath: string; count: number }> = [],
-) => ({
+const board = () => ({
   revision: 1,
   connected: true,
   hostId: "host",
@@ -98,8 +90,7 @@ const board = (
   occupiedSlots: 0,
   globalLimit: 32,
   projectLimit: 5,
-  tasks,
-  queuedCounts,
+  queuedCounts: [] as Array<{ repoPath: string; count: number }>,
   profiles: [workerProfile],
   pool: [
     {
@@ -197,8 +188,8 @@ function pagingObserver(t: { after(fn: () => void): void }) {
   };
 }
 
-/** Board fixtures: one card per state the card renders, from checked task data and board summaries. */
-function fixtures(makeTask: ReturnType<typeof boardTasks>) {
+/** Board fixtures: one card per state the card renders, as the board's own rows carry them. */
+function fixtures(makeTask: ReturnType<typeof boardRows>) {
   const long = makeTask("long-title", {
     title: LONG_TITLE,
     phase: "working",
@@ -207,11 +198,17 @@ function fixtures(makeTask: ReturnType<typeof boardTasks>) {
   const held = makeTask("both-holds", {
     phase: "queued",
     reason: "Waiting for dispatch",
-    ...syncHoldProjection({ dispatch: fence(DISPATCH), merge: fence(MERGE) }),
+    held: true,
+    holds: { dispatch: fence(DISPATCH), merge: fence(MERGE) },
   });
   const closing = makeTask("archive-failed", {
     phase: "closing",
     reason: "Closing the workspace",
+    resolution: {
+      attention: false,
+      mergedCommit: null,
+      archiveRetry: { error: "EBUSY: resource busy" },
+    },
   });
   const stopped = makeTask("stopped", {
     phase: "needs_attention",
@@ -230,23 +227,12 @@ function fixtures(makeTask: ReturnType<typeof boardTasks>) {
     reason: "",
   });
   return {
-    long: summarizeTask(long),
-    held: summarizeTask(held),
+    long,
+    held,
     // The archive failure is attention: the card shows the error, not the attempt count or retry time.
-    closing: {
-      ...summarizeTask(closing),
-      resolution: {
-        ...summarizeTask(closing).resolution,
-        archiveRetry: {
-          workspaceId: "ws-1",
-          attempts: 3,
-          error: "EBUSY: resource busy",
-          nextAttemptAt: at,
-        },
-      },
-    },
+    closing,
     stopped: {
-      ...summarizeTask(stopped),
+      ...stopped,
       stop: "attention" as const,
       stopRecord: {
         reason: "operator_needed" as const,
@@ -256,7 +242,7 @@ function fixtures(makeTask: ReturnType<typeof boardTasks>) {
       },
     },
     heavy: {
-      ...summarizeTask(queued),
+      ...queued,
       heavyRun: {
         selector: "npm test",
         state: "queued" as const,
@@ -267,16 +253,16 @@ function fixtures(makeTask: ReturnType<typeof boardTasks>) {
       },
     },
     reporting: {
-      ...summarizeTask(reporting),
+      ...reporting,
       headline: "Parser written; tests are next",
     },
     // An attention stop with no reason, no report and no next action: the chips row must not render empty.
     empty: {
-      ...summarizeTask(empty),
+      ...empty,
       stop: "attention" as const,
       waitState: undefined,
     },
-    queued: summarizeTask(queued),
+    queued,
   };
 }
 
@@ -315,7 +301,7 @@ function invokeWith(
 
 test("a T3Code task row names the host in its accessible label, not on the row", async () => {
   await load();
-  const makeTask = boardTasks();
+  const makeTask = boardRows();
   const { queued } = fixtures(makeTask);
   const pendingUi = mount(
     h(queue.TaskCard as never, {
@@ -370,7 +356,7 @@ test("a T3Code task row names the host in its accessible label, not on the row",
 
 test("a queued hold shows its state and keeps the complete reason accessible", async () => {
   await load();
-  const makeTask = boardTasks();
+  const makeTask = boardRows();
   const { held } = fixtures(makeTask);
   const fullReason =
     "The planner needs to record the source ruling. The task can start after that decision.";
@@ -408,7 +394,7 @@ test("a queued hold shows its state and keeps the complete reason accessible", a
 
 test("every task and decision card keeps stored IDs and hashes out of visible and accessible text", async () => {
   await load();
-  const makeTask = boardTasks();
+  const makeTask = boardRows();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
     const uuid = "7a3c4bc4-e0db-48bb-9071-4ae6f3a09222";
@@ -435,24 +421,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         reason: `Working on ${uuid}; ref ${digest}`,
       }),
     ];
-    const plannerProject = projectSchema.parse({
-      ...project,
-      planner: { agentId: uuid, setBy: "operator", setAt: at },
-    });
-    const escalation = required(rows[1], "the second card summary");
-    rows[1] = {
-      ...escalation,
-      resolution: {
-        ...escalation.resolution,
-        stop: {
-          reason: "escalated",
-          detail: `Waiting with the planner or task owner ${uuid}: blocker escalation ${digest}`,
-          since: at,
-          suggestedVerbs: [],
-        },
-      },
-    };
-    const base = visibleTaskSummaries(rows, [plannerProject]);
+    const base = rows;
     const reasonBase = required(base[4], "the reason card summary");
     const decision = {
       id: "decision-card",
@@ -512,7 +481,6 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       },
       {
         ...required(base[3], "the held-attention summary"),
-        holdEscalated: true,
         hold: { owner: uuid, reason: `receipt ${uuid} ${digest}`, since: at },
       },
       { ...required(base[4], "the working summary"), reason: `Working on ${uuid}; ref ${digest}` },
@@ -538,7 +506,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
     } finally {
       decisionTree.update(h("View", null));
     }
-    const assertPlainCard = (task: TaskSummary) => {
+    const assertPlainCard = (task: BoardTaskSummary) => {
       const card = mount(
         h(queue.TaskCard as never, {
           task,
@@ -619,7 +587,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
 
 test("the card drops the repository and phase chips: its meta line is the short number and the hold reason", async () => {
   await load();
-  const makeTask = boardTasks();
+  const makeTask = boardRows();
   const { held } = fixtures(makeTask);
   const ui = mount(
     h(queue.TaskCard as never, {
@@ -681,7 +649,7 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
         check: { ok: true },
       }),
     ];
-    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
+    mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query(/Checked · awaiting approval/)));
     const text = tree.text();
@@ -745,7 +713,7 @@ test("Papercuts load the next page near the end and keep the real total", async 
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
     mounted = mountBoard(
-      invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), triagePapercuts(30)),
+      invokeWith(board(), async () => ({ tasks: [], hasMore: false }), triagePapercuts(30)),
     );
     const tree = mounted;
     await settle(() => Boolean(tree.query("Papercuts, 30")));
@@ -768,7 +736,7 @@ test("Leads load the next page near the end and keep the real total", async (t) 
     const leads = Array.from({ length: 30 }, (_, index) =>
       triageLead(`idea-${index}`, `Idea ${index}`, { tags: ["idea"] }),
     );
-    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
+    mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 30")));
     openView(tree, "Leads");
@@ -797,7 +765,7 @@ test("Leads fill a tall pane, and changing the tag or view resets the page", asy
         }),
       ),
     ];
-    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
+    mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 60")));
     openView(tree, "Leads");
@@ -836,7 +804,7 @@ test("switching views at a tall viewport fills a short list without a new layout
         triageLead(`idea-${index}`, `Idea ${index}`, { tags: ["idea"] }),
       ),
     ];
-    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
+    mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 30")));
     // A tall pane measured on Papercuts: the whole short list fits at once.
@@ -864,7 +832,7 @@ test("the Leads tag filter sits in the list header row, beside the title and the
       triageLead("idea-one", "Idea one", { tags: ["idea"] }),
       triageLead("idea-two", "Idea two", { tags: ["idea"] }),
     ];
-    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
+    mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 2")));
     openView(tree, "Leads");
@@ -908,7 +876,7 @@ test("the Leads tag filter narrows the list; papercuts have no filter and the me
       triageLead("idea-lead", "Idea lead", { tags: ["idea"] }),
       triageLead("plain-lead", "Plain lead", { tags: ["research"] }),
     ];
-    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
+    mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 2")));
     openView(tree, "Leads");
@@ -950,7 +918,7 @@ test("the Leads tag survives view changes while triage pages reset", async (t) =
       triageLead("idea-lead", "Idea lead", { tags: ["idea"] }),
       triageLead("plain-lead", "Plain lead", { tags: ["research"] }),
     ];
-    mounted = mountBoard(invokeWith(board([]), async () => ({}), leads));
+    mounted = mountBoard(invokeWith(board(), async () => ({}), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Papercuts, 10")));
     openView(tree, "Papercuts");
@@ -984,7 +952,7 @@ test("a Triage card names its project, not its repository, when the two are name
   try {
     // The project is "Board Surface"; its repository is owner/app, so the directory name "app" must not show.
     const named = { ...project, name: "Board Surface" };
-    const snapshot = { ...board([]), projects: [named] };
+    const snapshot = { ...board(), projects: [named] };
     mounted = mountBoard(
       invokeWith(snapshot, async () => ({ tasks: [], hasMore: false }), [
         triageLead("named-lead", "Named lead", { tags: ["idea"] }),
@@ -1049,7 +1017,7 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
       triageLead("idea-lead", "Idea lead", { tags: ["idea"] }),
       triageLead("tiny-cut", "Tiny papercut", { tags: ["papercut"] }),
     ];
-    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false }), leads));
+    mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query(/^Lead: Idea lead, Status: /)));
     openView(tree, "Leads");
@@ -1155,7 +1123,7 @@ test("lead-only and papercut-only repositories render T3 project badges on the b
         return { tasks: [], hasMore: false };
       };
     const t3Snapshot = {
-      ...board([]),
+      ...board(),
       projects: [named],
       repositoryBadges: {
         [repo.path]: { monogram: "BA", color: "fuchsia" as const },
@@ -1204,7 +1172,7 @@ test("lead-only and papercut-only repositories render T3 project badges on the b
     };
     assert.equal(cardFolderCount(t3Mounted), 0);
 
-    const plainSnapshot = { ...board([]), projects: [named] };
+    const plainSnapshot = { ...board(), projects: [named] };
     plainMounted = mountBoard(rpcFor(plainSnapshot));
     await settle(() =>
       Boolean(plainMounted?.query(/^(?:Lead|Papercut): Lead without tasks, Status: /)),
@@ -1271,7 +1239,7 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
     // Store-wide activity keeps two projects out of Planning's Dormant group; the
     // third has none and lists under it (nucleus#1511's gutter check).
     const snapshot = {
-      ...board([]),
+      ...board(),
       projects: [project, second, sleepy],
       projectActivity: recentProjectActivity([project, second]),
     };
@@ -1351,7 +1319,6 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
 
 test("lead and decision rows keep failed rechecks, project badges, and ages", async () => {
   await load();
-  const makeTask = boardTasks();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
     // Sixteen matched projects: line 1 draws two marks and a count, never sixteen.
@@ -1405,7 +1372,7 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
       projectKey: "app",
     };
     const snapshot = {
-      ...board([]),
+      ...board(),
       revision: 1516,
       repositoryBadges: {
         [repo.path]: { monogram: "AP", color: "fuchsia" as const },
@@ -1480,7 +1447,7 @@ test("the narrow header keeps the title, and its project selector becomes an ico
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
-    mounted = mountBoard(invokeWith(board([]), async () => ({ tasks: [], hasMore: false })));
+    mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false })));
     const tree = mounted;
     await settle(() => Boolean(tree.raw.query(/^Projects, /)));
     // The board measures its own pane; 390 points is below the 720-point breakpoint.

@@ -14,7 +14,7 @@ import {
   type Colors,
 } from "../controls";
 import { radius, roles, space, taskDetail, type as typeScale } from "../design";
-import { formatSpan } from "../../shared/task-detail-summary";
+import { formatSpan } from "../../shared/date-time";
 import { relativeAge } from "../../shared/pipeline-board";
 import {
   rustPhaseLabels,

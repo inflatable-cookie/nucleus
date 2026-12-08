@@ -1,4 +1,3 @@
-import { taskSummarySchema } from "../shared/schema/task-view";
 import { uiSnapshot } from "../shared/rpc/state";
 import type { UiBoard } from "../shared/schema/state";
 import { test } from "node:test";
@@ -63,30 +62,6 @@ const project = {
     note: "",
   },
 };
-const parkedTask = taskSummarySchema.parse({
-  id: "parked-task",
-  title: "Held verification",
-  repoPath: "/app",
-  version: 1,
-  number: null,
-  reference: null,
-  entrypoint: "worker",
-  phase: "verifying",
-  reason: "Waiting for a project slot…",
-  held: false,
-  parked: true,
-  dependsOn: [],
-  queuePriority: 0,
-  profile: null,
-  prUrl: null,
-  resumePrNumber: null,
-  completionPrNumber: null,
-  originError: "",
-  originLookupError: "",
-  lanes: [],
-  disposition: null,
-  resolution: { attention: false, mergedCommit: null },
-});
 const board = {
   revision: 1,
   connected: true,
@@ -99,7 +74,6 @@ const board = {
   occupiedSlots: 0,
   globalLimit: 32,
   projectLimit: 5,
-  tasks: [parkedTask],
   profiles: [],
   pool: [],
   availability: [],
@@ -438,13 +412,14 @@ test("an unavailable decision read stays visible on the board", async () => {
   }
 });
 
-function boardWithTask(revision: number, taskId: string, title: string, activeWorkers = 0) {
+/** A full projection whose per-domain planning revision marks which board it is. */
+function boardWithRevision(revision: number, leads: number, activeWorkers = 0) {
   return {
     ...board,
     revision,
     activeWorkers,
     occupiedSlots: activeWorkers,
-    tasks: [{ ...parkedTask, id: taskId, title }],
+    planning: { leads, decisions: 0, plans: 0 },
   };
 }
 
@@ -468,7 +443,7 @@ function boardAck(revision: number, activeWorkers: number) {
 
 test("board projection changes preserve matching counters and reject revisions out of order", () => {
   const projection = (revision: number, activeWorkers: number) =>
-    uiSnapshot.output.parse(boardWithTask(revision, "task", "Retained task", activeWorkers));
+    uiSnapshot.output.parse(boardWithRevision(revision, revision, activeWorkers));
   const retained = projection(7, 1);
   const matching = boardAck(7, 2);
   assert.deepEqual(nextBoardState(undefined, matching), matching);
@@ -476,7 +451,7 @@ test("board projection changes preserve matching counters and reject revisions o
   assert.equal(merged.revision, 7);
   assert.equal(merged.activeWorkers, 2);
   assert.ok(!("unchanged" in retained) && !("unchanged" in merged));
-  assert.deepEqual(merged.tasks, retained.tasks);
+  assert.deepEqual(merged.planning, retained.planning);
 
   assert.equal(nextBoardState(retained, boardAck(6, 9)), retained);
   assert.equal(nextBoardState(retained, boardAck(8, 9)), retained);
@@ -493,7 +468,7 @@ test("a bounded board read keeps the projection and a replacement can restart it
     defaultOptions: { queries: { retry: false } },
   });
   const requestedRevisions: Array<number | undefined> = [];
-  let response = uiSnapshot.output.parse(boardWithTask(6, "task-6", "Current board", 5));
+  let response = uiSnapshot.output.parse(boardWithRevision(6, 6, 5));
 
   const rpc = async (method: string, input: unknown) => {
     if (method === "queue.ui-snapshot") {
@@ -523,14 +498,14 @@ test("a bounded board read keeps the projection and a replacement can restart it
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.activeWorkers, 8);
     const retained = client.getQueryData<UiBoard>(BOARD_STATE_KEY);
     assert.ok(retained && !("unchanged" in retained));
-    assert.equal(retained.tasks[0]?.title, "Current board");
+    assert.equal(retained.planning?.leads, 6);
 
-    response = uiSnapshot.output.parse(boardWithTask(1, "task-r1", "Replaced board", 0));
+    response = uiSnapshot.output.parse(boardWithRevision(1, 1, 0));
     await client.refetchQueries({ queryKey: BOARD_STATE_KEY, exact: true });
     await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1);
     const replacement = client.getQueryData<UiBoard>(BOARD_STATE_KEY);
     assert.ok(replacement && !("unchanged" in replacement));
-    assert.equal(replacement.tasks[0]?.title, "Replaced board");
+    assert.equal(replacement.planning?.leads, 1);
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision, 1);
   } finally {
     ui.update(h("View", null));

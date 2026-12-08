@@ -2,7 +2,7 @@
 process.env.TZ = "Europe/London";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { withDay, withMinute } from "../shared/date-time";
+import { formatSpan, withDay, withMinute } from "../shared/date-time";
 
 test("choosing a minute keeps the repeated DST hour the picker is showing", () => {
   // 25 Oct 2026: London clocks go back at 02:00 BST, so 01:00–01:59 happens twice.
@@ -23,4 +23,12 @@ test("re-selecting the day shown keeps the repeated DST hour; another day keeps 
   assert.equal(withDay(second, 2026, 9, 25).toISOString(), "2026-10-25T01:30:00.000Z");
   const next = withDay(second, 2026, 9, 26);
   assert.deepEqual([next.getDate(), next.getHours(), next.getMinutes()], [26, 1, 30]);
+});
+
+void test("an elapsed span reads at a human scale", () => {
+  assert.equal(formatSpan(2_700_000), "45m");
+  assert.equal(formatSpan(8_040_000), "2h 14m");
+  assert.equal(formatSpan(100_800_000), "1d 4h");
+  assert.equal(formatSpan(0), "0m");
+  assert.equal(formatSpan(Number.NaN), "0m");
 });

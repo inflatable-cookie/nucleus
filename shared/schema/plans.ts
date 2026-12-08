@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { laneKeySchema } from "../schema/task-primitives";
+import { laneKeySchema } from "./lane-keys";
 import { planningTriageSchema } from "./triage";
 import { laneViewSchema } from "./lanes";
 import { milestoneSchema } from "./milestones";

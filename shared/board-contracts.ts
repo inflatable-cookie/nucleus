@@ -92,4 +92,5 @@ export type {
   UiQueueState,
   UnchangedBoard,
 } from "./schema/state";
-export { isUnchangedBoard, taskNumberLabel } from "./task-view";
+export { isUnchangedBoard } from "./schema/state";
+export { taskNumberLabel } from "./task-state";

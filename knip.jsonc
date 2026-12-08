@@ -13,6 +13,11 @@
     "!shared/schema/state.ts",
     // Task-control and operation payload schemas were retired in nucleus#2004.
     "!shared/schema/operations.ts",
+    // The legacy task and run schemas are gone (nucleus#2006): each module the
+    // board kept is an ordinary module, so every export there needs a consumer.
+    "!shared/schema/lane-keys.ts",
+    "!shared/schema/task-phase.ts",
+    "!shared/task-state.ts",
     // The Rust task dialog reads Rust rows and imports only DetailTone and ProgressStep from task-detail-view (nucleus#2005).
     "!shared/task-detail-view.ts",
     "test/**/*.test.ts",

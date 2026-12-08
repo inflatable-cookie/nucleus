@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { hostSelectionSchema } from "../host-selection";
 import { papercutSchema } from "./papercuts";
-import { laneKeyListSchema, laneKeySchema } from "../schema/task-primitives";
+import { laneKeyListSchema, laneKeySchema } from "./lane-keys";
 import {
   REPOSITORY_IDENTITY_SHAPE,
   papercutRepositorySchema,
@@ -13,9 +13,11 @@ import {
   gitBranchNameSchema,
   leadCheckSchema,
 } from "./briefs";
-import { MAX_TITLE_LENGTH } from "./task-common";
 import { operationAcceptanceSchema } from "../operations";
 import { leadParkSchema, leadRecheckSchema } from "./parking";
+
+/** Paseo agent and workspace titles accept at most 200 characters. */
+const MAX_TITLE_LENGTH = 200;
 
 /** Spec 026: a triage lead body is long-form Markdown, up to 1 MB. */
 export const LEAD_BODY_MAX = 1_000_000;

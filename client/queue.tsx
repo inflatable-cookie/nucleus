@@ -251,8 +251,10 @@ export function MainSurface({
     ],
   );
   // The header's project select and the Projects overview order projects from the same inputs.
+  // The board projection carries no task list (the Rust task read is the only one), so the
+  // selector's task input is empty here.
   const selectorInputs: ProjectSelectorInputs = {
-    tasks: state?.tasks ?? [],
+    tasks: [],
     leads: boardLeads,
     queuedCounts: selectorCounts,
     projectActivity,
@@ -302,7 +304,6 @@ export function MainSurface({
     [
       view,
       state?.projects,
-      state?.tasks,
       boardLeads,
       leadsQuery.data,
       selectorCounts,
@@ -829,7 +830,7 @@ export function MainSurface({
                 }}
                 onCancel={dropPlanEdit}
                 repositoryBadges={repositoryBadges}
-                tasks={state?.tasks ?? []}
+                tasks={[]}
                 taskCounts={taskCounts}
                 queuedCounts={state?.queuedCounts ?? []}
                 readPlanVersion={(project, version) => readPlan({ project, version })}

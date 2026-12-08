@@ -85,7 +85,6 @@
   "test/t3-project-badge-web.test.ts",
   "test/t3-project-badge.test.ts",
   "test/task-attention.test.ts",
-  "test/task-detail-summary.test.ts",
   "test/task-events.test.ts",
   "test/task-stop-owner.test.ts",
   "test/test-affected.test.ts",

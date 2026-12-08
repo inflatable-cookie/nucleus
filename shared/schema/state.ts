@@ -9,7 +9,6 @@ import {
   usageViewSchema,
 } from "./settings";
 import { backupHealthSchema } from "./backup";
-import { taskSummarySchema } from "../schema/task-view";
 import { laneViewSchema } from "./lanes";
 import { projectBadgeMapSchema, repositoryBadgeMapSchema } from "../t3/project-badge";
 
@@ -125,7 +124,6 @@ export const uiStateSchema = stateSchema.extend({
       }),
     )
     .default([]),
-  tasks: z.array(taskSummarySchema),
   lanes: z.array(laneViewSchema).default([]),
   projects: z.array(projectSchema).default([]),
   projectActivity: z.array(projectActivitySchema).default([]),
@@ -157,6 +155,13 @@ const boardAckSchema = z
   .strict();
 
 export type UnchangedBoard = z.infer<typeof boardAckSchema>;
+
+/** The bounded acknowledgement, told apart from a full projection by its `unchanged` mark. */
+export function isUnchangedBoard(value: unknown): value is UnchangedBoard {
+  return (
+    typeof value === "object" && value !== null && "unchanged" in value && value.unchanged === true
+  );
+}
 
 /**
  * Per-domain read keys for the board's planning lists (task 1030). Each moves only when its
