@@ -1742,6 +1742,130 @@ async fn batch_projection_counts_states_from_stored_shards() {
     );
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the real pass admits, launches and reads back in one test"
+)]
+#[tokio::test]
+async fn batch_projection_reads_capacity_from_live_slot_accounting() {
+    let (_home, service, ids) = fixture(3, 1, 3, false).await;
+    {
+        let mut state = service.state.lock().await;
+        state.settings.dispatch = Some(DispatchSettings {
+            total_slots: 8,
+            heavy_slots: 8,
+            project_default_slots: 1,
+            ..DispatchSettings::default()
+        });
+    }
+    let project = service.fixture();
+    let worktrees = service.worktrees();
+    let mut checkouts = Vec::new();
+    for id in &ids {
+        let checkout = worktrees
+            .checkout(&project.checkout, REPOSITORY, id)
+            .unwrap();
+        checkout.allocate(&project.start).unwrap();
+        checkouts.push(checkout);
+    }
+    // The real pass: admit and launch the first shard, filling the project slot.
+    reserve_wave(&service, &ids[0], &checkouts[0], true).await;
+    // The remaining shards no longer fit; the pass turns them away at the slot gate.
+    for id in &ids[1..] {
+        let row = service.task(id).await.unwrap();
+        assert_eq!(
+            Box::pin(service.advance(&row, &host(RunState::Gone)))
+                .await
+                .unwrap(),
+            Action::Wait(WaitReason::Capacity)
+        );
+    }
+    // The pass records no stored wait for the turned-away shards, so the
+    // projection must read the live slot accounting instead.
+    {
+        let state = service.state.lock().await;
+        for id in &ids[1..] {
+            assert_eq!(
+                state
+                    .effective_wait(&state.store.row(id).unwrap().unwrap().task)
+                    .unwrap(),
+                None
+            );
+        }
+    }
+    let read_next = || async {
+        serde_json::to_value(
+            crate::web::task_next_for(
+                &service,
+                PARENT,
+                &crate::web::ControllerScope::default(),
+                &nucleus_core::Authority::Operator {
+                    actor: "fixture".into(),
+                },
+            )
+            .await
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let next = read_next().await;
+    assert_eq!(
+        next["batch"]["shardStates"],
+        json!({
+            "running": 1,
+            "waitingCapacity": 2,
+            "queued": 0,
+            "inReview": 0,
+            "done": 0,
+            "blockedOrError": 0,
+        })
+    );
+    assert_eq!(next["shards"][1]["waitReason"], "capacity");
+    assert_eq!(next["shards"][2]["waitReason"], "capacity");
+    // Freeing project room admits the next shard without launching it: it is
+    // working with no active role, between launches, so it reads as starting
+    // and still counts as running instead of queued.
+    service
+        .state
+        .lock()
+        .await
+        .settings
+        .dispatch
+        .as_mut()
+        .unwrap()
+        .project_default_slots = 3;
+    let row = service.task(&ids[1]).await.unwrap();
+    assert_eq!(
+        Box::pin(service.advance(&row, &host(RunState::Gone)))
+            .await
+            .unwrap(),
+        Action::Advance(Phase::Working)
+    );
+    {
+        let state = service.state.lock().await;
+        assert_eq!(
+            state
+                .effective_wait(&state.store.row(&ids[1]).unwrap().unwrap().task)
+                .unwrap(),
+            None
+        );
+    }
+    let next = read_next().await;
+    assert_eq!(
+        next["batch"]["shardStates"],
+        json!({
+            "running": 2,
+            "waitingCapacity": 0,
+            "queued": 1,
+            "inReview": 0,
+            "done": 0,
+            "blockedOrError": 0,
+        })
+    );
+    assert_eq!(next["shards"][1]["waitReason"], "starting");
+    assert!(next["shards"][2]["waitReason"].is_null());
+}
+
 #[tokio::test]
 async fn shard_selection_reports_ambiguity_and_invalid_indices() {
     let (_home, service, ids) = fixture(2, 1, 2, false).await;
