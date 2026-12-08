@@ -779,7 +779,7 @@ impl Service {
         let limits = slot_limits(state);
         #[cfg(test)]
         state.schedule.ranking_reads.update(|reads| reads + 1);
-        let occupancy = state.store.slot_occupancy()?;
+        let occupancy = state.slot_occupancy_with_reservations()?;
         if occupancy.slots.total >= limits.total {
             return Ok(None);
         }

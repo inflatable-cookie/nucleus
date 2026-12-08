@@ -2848,3 +2848,323 @@ async fn repeated_preparing_stalls_on_partly_settled_wave_hit_attempt_bound() {
     }
     server.abort();
 }
+
+async fn settle_batch_passes(service: &Service) {
+    for _ in 0..32 {
+        if service.state.lock().await.schedule.next() > tokio::time::Instant::now() {
+            break;
+        }
+        let outcomes = service.pass().await.unwrap();
+        crate::profiles::tests::publish_parent_shell(service).await;
+        let now = tokio::time::Instant::now();
+        let mut state = service.state.lock().await;
+        for outcome in &outcomes {
+            if matches!(outcome.result, Ok(Action::Wait(WaitReason::Starting)))
+                && state.store.row(&outcome.task).unwrap().is_some_and(|row| {
+                    row.task
+                        .run()
+                        .and_then(nucleus_core::Run::last_send_at_ms)
+                        .is_none()
+                })
+            {
+                state
+                    .schedule
+                    .wake(&outcome.task, now, crate::schedule::Priority::Effect);
+            }
+        }
+    }
+}
+
+async fn finish_shard_for_slot_test(service: &Service, id: &str) {
+    let row = service.task(id).await.unwrap();
+    let mut done = serde_json::to_value(&row.task).unwrap();
+    done["phase"] = json!("done");
+    done["run"] = serde_json::Value::Null;
+    let done: nucleus_core::Task = serde_json::from_value(done).unwrap();
+    service
+        .save(&row, done, &event("fixture_shard_done"))
+        .await
+        .unwrap();
+}
+
+fn worker_profiles() -> std::sync::Arc<nucleus_store::Profiles> {
+    std::sync::Arc::new(
+        serde_json::from_value(json!({
+            "profiles": [
+                {"name":"Worker","selection":{"id":"worker","provider":"codex","model":"first","capability":"mechanical"}}
+            ]
+        }))
+        .unwrap(),
+    )
+}
+
+async fn assert_shard_launched(
+    service: &Service,
+    id: &str,
+    checkout: &Path,
+    touched_threads: &std::sync::Mutex<BTreeSet<String>>,
+    parent_thread: &str,
+) {
+    let row = service.task(id).await.unwrap();
+    assert_eq!(row.task.phase(), Phase::Working, "{id} started");
+    assert!(
+        row.task
+            .run()
+            .and_then(nucleus_core::Run::last_send_at_ms)
+            .is_some(),
+        "{id} sent"
+    );
+    assert!(checkout.exists(), "{id} checkout exists");
+    assert!(
+        touched_threads.lock().unwrap().contains(parent_thread),
+        "{id} parent thread created"
+    );
+}
+
+async fn assert_shard_waiting_for_slot(
+    service: &Service,
+    id: &str,
+    checkout: &Path,
+    touched_threads: &std::sync::Mutex<BTreeSet<String>>,
+    parent_thread: &str,
+) {
+    let row = service.task(id).await.unwrap();
+    assert_eq!(row.task.phase(), Phase::Queued, "{id} stays queued");
+    assert!(row.task.run().is_none(), "{id} has no run");
+    assert_eq!(
+        service.batch_execution(id).await.unwrap().unwrap().phase,
+        ShardPhase::Queued
+    );
+    assert!(
+        !checkout.exists(),
+        "{id} must not allocate checkout while waiting for a slot"
+    );
+    assert!(
+        !touched_threads.lock().unwrap().contains(parent_thread),
+        "{id} must not request a T3 parent thread while waiting for a slot"
+    );
+    let state = service.state.lock().await;
+    assert_eq!(
+        state.effective_wait(&row.task).unwrap(),
+        Some(WaitReason::Capacity)
+    );
+}
+
+async fn slot_test_host(
+    root: std::path::PathBuf,
+    touched_threads: std::sync::Arc<std::sync::Mutex<BTreeSet<String>>>,
+) -> (nucleus_hosts::T3, tokio::task::JoinHandle<()>) {
+    let runs = std::sync::Arc::new(std::sync::Mutex::new(
+        crate::profiles::tests::NativeRuns::default(),
+    ));
+    crate::tests::native_fixture_with_traffic(
+        move |request| {
+            let payload = &request["payload"];
+            if request["tag"] == "orchestration.getArchivedShellSnapshot" {
+                return json!({
+                    "_tag": "Exit",
+                    "requestId": request["id"],
+                    "exit": {"_tag": "Success", "value": {"threads": []}}
+                });
+            }
+            if matches!(
+                request["tag"].as_str(),
+                Some("orchestration.launchThread" | "orchestration.dispatchCommand")
+            ) {
+                for key in ["threadId", "parentThreadId"] {
+                    if let Some(thread) = payload[key].as_str() {
+                        touched_threads.lock().unwrap().insert(thread.to_owned());
+                    }
+                }
+            }
+            crate::profiles::tests::native_response(request, &root, &mut runs.lock().unwrap())
+        },
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn shards_beyond_the_slot_cap_stay_queued_without_threads_or_checkouts_until_a_slot_frees() {
+    use std::sync::{Arc, Mutex};
+
+    let (_home, mut service, ids) = fixture(4, 1, 4, false).await;
+    let touched_threads = Arc::new(Mutex::new(BTreeSet::<String>::new()));
+    let (host, server) = slot_test_host(
+        service.fixture().checkout.clone(),
+        Arc::clone(&touched_threads),
+    )
+    .await;
+    service.host = host;
+    {
+        let mut state = service.state.lock().await;
+        state.settings.dispatch = Some(DispatchSettings {
+            total_slots: 2,
+            heavy_slots: 2,
+            project_default_slots: 2,
+            ..DispatchSettings::default()
+        });
+        state.settings.profiles = Some(worker_profiles());
+        service.wake_batch_executions(&mut state, &ids).unwrap();
+    }
+    crate::profiles::tests::publish_parent_shell(&service).await;
+
+    let checkout_paths: Vec<_> = ids
+        .iter()
+        .map(|id| nucleus_work::checkout_path(service.storage.work().path(), REPOSITORY, id))
+        .collect();
+    let parent_threads: Vec<_> = checkout_paths
+        .iter()
+        .map(|path| nucleus_hosts::parent_thread(path))
+        .collect();
+
+    settle_batch_passes(&service).await;
+    for index in 0..2 {
+        assert_shard_launched(
+            &service,
+            &ids[index],
+            &checkout_paths[index],
+            &touched_threads,
+            &parent_threads[index],
+        )
+        .await;
+    }
+    for index in 2..4 {
+        assert_shard_waiting_for_slot(
+            &service,
+            &ids[index],
+            &checkout_paths[index],
+            &touched_threads,
+            &parent_threads[index],
+        )
+        .await;
+    }
+
+    finish_shard_for_slot_test(&service, &ids[0]).await;
+    settle_batch_passes(&service).await;
+    assert_shard_launched(
+        &service,
+        &ids[2],
+        &checkout_paths[2],
+        &touched_threads,
+        &parent_threads[2],
+    )
+    .await;
+    assert_shard_waiting_for_slot(
+        &service,
+        &ids[3],
+        &checkout_paths[3],
+        &touched_threads,
+        &parent_threads[3],
+    )
+    .await;
+
+    finish_shard_for_slot_test(&service, &ids[1]).await;
+    settle_batch_passes(&service).await;
+    assert_shard_launched(
+        &service,
+        &ids[3],
+        &checkout_paths[3],
+        &touched_threads,
+        &parent_threads[3],
+    )
+    .await;
+    server.abort();
+}
+
+#[tokio::test]
+async fn newly_launched_shard_reports_starting_before_first_host_observation() {
+    use std::sync::{Arc, Mutex};
+
+    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = ids[0].clone();
+    let root = service.fixture().checkout.clone();
+    let runs = Arc::new(Mutex::new(crate::profiles::tests::NativeRuns::default()));
+    let (host, server) = crate::tests::native_fixture_with_traffic(
+        {
+            let root = root.clone();
+            let runs = Arc::clone(&runs);
+            move |request| {
+                let payload = &request["payload"];
+                if request["tag"] == "orchestration.subscribeThread"
+                    && let Some(thread) = payload["threadId"].as_str()
+                    && thread.starts_with("thread:delegated-task:")
+                {
+                    return json!({
+                        "_tag": "Exit",
+                        "requestId": request["id"],
+                        "exit": {"_tag": "Failure", "cause": [{
+                            "_tag": "Fail",
+                            "error": {
+                                "_tag": "OrchestrationV2GetThreadProjectionError",
+                                "threadId": thread,
+                                "cause": {
+                                    "name": "ProjectionStoreThreadNotFoundError",
+                                    "message": format!("No orchestration projection exists for thread {thread}.")
+                                }
+                            }
+                        }]}
+                    });
+                }
+                crate::profiles::tests::native_response(request, &root, &mut runs.lock().unwrap())
+            }
+        },
+        None,
+    )
+    .await;
+    service.host = host;
+    {
+        let mut state = service.state.lock().await;
+        state.settings.profiles = Some(worker_profiles());
+        service.wake_batch_executions(&mut state, &ids).unwrap();
+    }
+    crate::profiles::tests::publish_parent_shell(&service).await;
+    settle_batch_passes(&service).await;
+
+    let row = service.task(&id).await.unwrap();
+    assert_eq!(row.task.phase(), Phase::Working);
+    assert!(
+        row.task
+            .run()
+            .and_then(nucleus_core::Run::last_send_at_ms)
+            .is_some()
+    );
+    {
+        let state = service.state.lock().await;
+        assert_eq!(
+            state.effective_wait(&row.task).unwrap(),
+            Some(WaitReason::Starting)
+        );
+        let shards = crate::batch::shards(&state, PARENT).unwrap();
+        assert_eq!(shards.len(), 1);
+        assert_eq!(
+            serde_json::to_value(&shards[0]).unwrap()["waitReason"],
+            "starting"
+        );
+        let parent = service.lookup(&state, PARENT).unwrap();
+        assert_eq!(
+            state.task_attention(&parent).unwrap(),
+            crate::attention::TaskAttention::Active
+        );
+    }
+
+    // A genuine host outage on a sent run still reports host_unknown.
+    service
+        .schedule_result(
+            &row,
+            &Err(ServiceError::Host(nucleus_hosts::HostError::Unavailable)),
+            crate::schedule::Priority::Effect,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        service
+            .state
+            .lock()
+            .await
+            .effective_wait(&row.task)
+            .unwrap(),
+        Some(WaitReason::HostUnknown)
+    );
+    server.abort();
+}

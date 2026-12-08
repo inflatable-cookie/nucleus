@@ -421,6 +421,9 @@ struct State {
     role_observations: BTreeMap<String, (String, nucleus_core::RunState)>,
     quiet_roles: BTreeMap<String, String>,
     capacity_waiters: schedule::CapacityWaiters,
+    /// In-memory dispatch slot reservations for tasks admitted to launch before
+    /// their first durable send timestamp commits.
+    slot_reservations: BTreeMap<String, SlotReservation>,
     group_waits: BTreeMap<String, profiles::GroupPause>,
     observed_forge: BTreeMap<String, (i64, Forge)>,
     forge_requested: BTreeSet<String>,
@@ -436,6 +439,12 @@ struct State {
     /// Most recent dispatch `(timestamp_ms, dispatch_seq)` per lowercase repository origin.
     last_dispatched: BTreeMap<String, (u64, u64)>,
     dispatch_seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SlotReservation {
+    repository: String,
+    weight: nucleus_core::profiles::TaskWeight,
 }
 
 #[derive(Default)]
@@ -591,6 +600,7 @@ impl Service {
                 role_observations: BTreeMap::new(),
                 quiet_roles: BTreeMap::new(),
                 capacity_waiters: BTreeSet::new(),
+                slot_reservations: BTreeMap::new(),
                 group_waits: BTreeMap::new(),
                 observed_forge: BTreeMap::new(),
                 forge_requested: BTreeSet::new(),
@@ -1254,7 +1264,8 @@ impl Service {
         if let Some(limit) = route.slots {
             let running = state
                 .store
-                .occupied_project_slots(&identity.id, &route.repositories)?;
+                .occupied_project_slots(&identity.id, &route.repositories)?
+                .saturating_add(state.reserved_project_slots(&identity.id, &route.repositories));
             if running >= limit {
                 return blocked("project", running, limit);
             }
@@ -1262,7 +1273,12 @@ impl Service {
             return Ok(Some((WaitReason::ProjectArchived, None)));
         }
         let limits = slot_limits(state);
-        let occupied = state.store.occupied_slots(&identity.id)?;
+        let mut occupied = state.store.occupied_slots(&identity.id)?;
+        for (id, reservation) in &state.slot_reservations {
+            if id != &identity.id {
+                occupied.add(reservation.weight);
+            }
+        }
         match limits.blocks(occupied, task.weight()) {
             Some(SlotBlock::Total) => blocked("total", occupied.total, limits.total),
             Some(SlotBlock::Heavy { running, limit }) => blocked("heavy", running, limit),
@@ -1874,6 +1890,9 @@ impl Service {
                 && !active(&current.task)
                 && !state.forge_requested.contains(id)
         {
+            if state.release_slot(id) {
+                state.wake_capacity(Instant::now());
+            }
             if state.observe_wait(&current.task, None)? {
                 self.title_wake.notify_one();
                 self.publish(id, current.version);
@@ -1899,12 +1918,17 @@ impl Service {
         // Another pass can free the slot while this one still reports it taken.
         let mut freed = false;
         if wait == Some(WaitReason::Capacity) {
+            if state.release_slot(id) {
+                state.wake_capacity(Instant::now());
+            }
             let recovery = current.task.run().is_some_and(nucleus_core::Run::revoked);
             let current_wait = self.launch_wait_in(&state, &current.task, recovery)?;
             freed = current_wait.is_none();
             let (current_wait, current_detail) =
                 current_wait.unwrap_or((WaitReason::Starting, None));
             (wait, detail) = (Some(current_wait), current_detail);
+        } else if !keeps_slot_reservation(result, wait) && state.release_slot(id) {
+            state.wake_capacity(Instant::now());
         }
         if wait == Some(WaitReason::Capacity)
             && current.task.phase() == Phase::Working
@@ -2857,13 +2881,7 @@ impl Service {
             self.merges.landed(task.identity().clone(), commit);
         }
         self.track(state, task);
-        if task.run().is_none_or(nucleus_core::Run::revoked)
-            || task.run().map(|run| &run.launch().instance)
-                != prior.task.run().map(|run| &run.launch().instance)
-        {
-            state.role_observations.remove(id);
-            state.quiet_roles.remove(id);
-        }
+        state.clear_stale_role_observation(&prior.task, task);
         let shard = self.publish_batch_progress(state, id).unwrap_or(false);
         if shard
             && task.run().is_none()
@@ -2895,6 +2913,7 @@ impl Service {
         state.forge_requested.remove(id);
         state.activity.remove(id);
         let reweighed = prior.task.brief() != task.brief() && prior.task.weight() != task.weight();
+        state.reconcile_slot_reservation(task, reweighed);
         if (prior.task.queue_priority() != task.queue_priority() || reweighed)
             && state.remove_capacity_waiter(id)
         {
@@ -3300,12 +3319,17 @@ fn task_wait(
 }
 
 fn host_wait(row: &TaskRow, error: &HostError) -> (Option<WaitReason>, Option<WaitDetail>) {
+    if matches!(error, HostError::RoleReplyPending { .. }) {
+        return (
+            Some(WaitReason::Starting),
+            Some(WaitDetail::Observation(
+                "Waiting for T3 to confirm the role assignment.",
+            )),
+        );
+    }
     let cause = match error {
         HostError::Unavailable => Some("Couldn’t reach T3. Checking again."),
         HostError::Timeout => Some("T3 didn’t respond in time. Checking again."),
-        HostError::RoleReplyPending { .. } => {
-            Some("Waiting for T3 to confirm the role assignment.")
-        }
         HostError::ProcessCoverage(failure) => Some(process_check_detail(*failure)),
         _ => None,
     };
@@ -3315,6 +3339,17 @@ fn host_wait(row: &TaskRow, error: &HostError) -> (Option<WaitReason>, Option<Wa
         WaitDetail::Observation(cause.unwrap_or("Waiting for T3."))
     };
     (Some(WaitReason::HostUnknown), Some(detail))
+}
+
+fn keeps_slot_reservation(result: &Result<Action, ServiceError>, wait: Option<WaitReason>) -> bool {
+    wait == Some(WaitReason::Starting)
+        || matches!(
+            result,
+            Ok(Action::Advance(Phase::Working) | Action::Launch { .. })
+                | Err(ServiceError::Store(StoreError::StaleTask)
+                    | ServiceError::EffectInProgress
+                    | ServiceError::ParentRetry { .. })
+        )
 }
 
 /// An error with no more specific wait still names its cause, except where a
@@ -3491,6 +3526,9 @@ impl State {
 
     fn enqueue_capacity(&mut self, task: &Task) -> Result<(), StoreError> {
         let id = &task.identity().id;
+        if self.slot_reservations.contains_key(id) {
+            return Ok(());
+        }
         if !self
             .capacity_waiters
             .iter()
@@ -3504,6 +3542,90 @@ impl State {
             ));
         }
         Ok(())
+    }
+
+    fn reserve_slot(&mut self, task: &Task) {
+        if occupied_slot(task) {
+            return;
+        }
+        let id = &task.identity().id;
+        self.remove_capacity_waiter(id);
+        self.slot_reservations.insert(
+            id.clone(),
+            SlotReservation {
+                repository: task.identity().repository.to_ascii_lowercase(),
+                weight: task.weight(),
+            },
+        );
+    }
+
+    fn release_slot(&mut self, id: &str) -> bool {
+        self.slot_reservations.remove(id).is_some()
+    }
+
+    fn clear_stale_role_observation(&mut self, prior: &Task, task: &Task) {
+        let id = &task.identity().id;
+        let sent_now = prior
+            .run()
+            .and_then(nucleus_core::Run::last_send_at_ms)
+            .is_none()
+            && task
+                .run()
+                .and_then(nucleus_core::Run::last_send_at_ms)
+                .is_some();
+        if task.run().is_none_or(nucleus_core::Run::revoked)
+            || task.run().map(|run| &run.launch().instance)
+                != prior.run().map(|run| &run.launch().instance)
+            || sent_now
+        {
+            self.role_observations.remove(id);
+            self.quiet_roles.remove(id);
+        }
+    }
+
+    fn reconcile_slot_reservation(&mut self, task: &Task, reweighed: bool) {
+        let id = &task.identity().id;
+        if occupied_slot(task) {
+            self.slot_reservations.remove(id);
+        } else if task.phase().is_terminal()
+            || task.phase() == Phase::Queued
+            || task.hold().is_some()
+            || task.question().is_some()
+        {
+            if self.release_slot(id) {
+                self.wake_capacity(Instant::now());
+            }
+        } else if reweighed && let Some(reservation) = self.slot_reservations.get_mut(id) {
+            reservation.weight = task.weight();
+            self.wake_capacity(Instant::now());
+        }
+    }
+
+    fn slot_occupancy_with_reservations(&self) -> Result<nucleus_store::SlotOccupancy, StoreError> {
+        let mut occupancy = self.store.slot_occupancy()?;
+        for reservation in self.slot_reservations.values() {
+            occupancy.slots.add(reservation.weight);
+            let entry = occupancy
+                .repositories
+                .entry(reservation.repository.clone())
+                .or_default();
+            entry.running = entry.running.saturating_add(1);
+        }
+        Ok(occupancy)
+    }
+
+    fn reserved_project_slots(&self, except: &str, repositories: &[String]) -> u32 {
+        self.slot_reservations
+            .iter()
+            .filter(|(id, reservation)| {
+                id.as_str() != except
+                    && repositories
+                        .iter()
+                        .any(|repo| repo.eq_ignore_ascii_case(&reservation.repository))
+            })
+            .count()
+            .try_into()
+            .unwrap_or(u32::MAX)
     }
 
     fn remove_capacity_waiter(&mut self, id: &str) -> bool {

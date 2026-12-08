@@ -1,0 +1,1 @@
+Batch shards and queued tasks now reserve a dispatch slot before moving to `working`, creating a T3 parent thread, or allocating a checkout. Shards beyond the slot cap stay `queued` with no T3 or disk side effects until a slot frees, and newly launched runs waiting for their first host observation report `starting` instead of `host_unknown`.
