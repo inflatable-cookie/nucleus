@@ -1600,7 +1600,7 @@ test("two Limits tabs preserve untouched slots and refuse an edit against an old
 test("retired machinery is refused by name instead of guessed", async () => {
   const adapter = createRustAdapter(createRustApi(engine().fetcher));
   const retiredRefreshCatalog = defineRpc({
-    name: "queue.refresh-catalog",
+    name: "queue.refresh",
     input: z.object({}).strict(),
     output: z.object({}).strict(),
   });
