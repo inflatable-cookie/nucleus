@@ -363,6 +363,10 @@ version, and the scheduler checks the exact merged head before using the
 answer. The scheduler observes and settles native requests and re-enters an
 idle Inbox when decisions are pending.
 
+The confirmation for a typed command is a receipt held in memory for its native
+run. Reading it keeps it, so a client that lost the response reads the same one
+again. The client shows it once and acknowledges its id, which removes it.
+
 ## Not in this spec
 
 Parenting role threads as ACP children of this session, and registering the

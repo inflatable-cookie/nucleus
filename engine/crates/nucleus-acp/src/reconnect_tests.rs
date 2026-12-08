@@ -12,10 +12,11 @@ use std::{
 use axum::{
     Json, Router,
     extract::State,
+    http::StatusCode,
     response::sse::{Event, Sse},
-    routing::get,
+    routing::{get, post},
 };
-use futures_util::{Stream, stream};
+use futures_util::{Stream, StreamExt, stream};
 use nucleus_core::acp::{Binding, InboxBinding, SessionBinding};
 use serde_json::json;
 use tokio::{
@@ -236,4 +237,75 @@ async fn a_successor_prompt_releases_the_matching_hold() {
 #[tokio::test]
 async fn inbox_reconnects_without_spinning() {
     run_reconnect(true).await;
+}
+
+#[tokio::test]
+async fn lost_reply_and_acknowledgement_show_one_confirmation() {
+    #[derive(Clone, Default)]
+    struct Receipts {
+        reads: Arc<AtomicUsize>,
+        acks: Arc<AtomicUsize>,
+    }
+    let receipts = Receipts::default();
+    let app = Router::new()
+        .route(
+            "/v1/acp/inbox",
+            get(async |State(f): State<Receipts>| {
+                let ready = f.acks.load(Ordering::SeqCst) < 2;
+                Json(json!({"pending":[], "repliesReady":ready, "replyRun":"turn"}))
+            }),
+        )
+        .route(
+            "/v1/acp/inbox/events",
+            get(async || {
+                Sse::new(
+                    stream::once(async {
+                        Ok::<_, io::Error>(Event::default().event("refresh").data("{}"))
+                    })
+                    .chain(stream::pending()),
+                )
+            }),
+        )
+        .route(
+            "/v1/acp/inbox/replies",
+            post(async |State(f): State<Receipts>| {
+                if f.reads.fetch_add(1, Ordering::SeqCst) == 0 {
+                    return Err(StatusCode::SERVICE_UNAVAILABLE);
+                }
+                Ok(Json(json!([{"id":"message", "text":"Board opened"}])))
+            }),
+        )
+        .route(
+            "/v1/acp/inbox/replies/ack",
+            post(
+                async |State(f): State<Receipts>, Json(ids): Json<Vec<String>>| {
+                    assert_eq!(ids, ["message"]);
+                    if f.acks.fetch_add(1, Ordering::SeqCst) == 0 {
+                        StatusCode::SERVICE_UNAVAILABLE
+                    } else {
+                        StatusCode::NO_CONTENT
+                    }
+                },
+            ),
+        )
+        .with_state(receipts.clone());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let client = ServiceClient::new(&binding(listener.local_addr().unwrap(), true), None).unwrap();
+    let server_task = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (output, mut frames) = mpsc::unbounded_channel();
+    let (replies, receive) = inbox::Replies::channel();
+    // A UI wait keeps the turn open until the confirmation arrives.
+    let until = tokio::time::Instant::now() + Duration::from_secs(30);
+    tokio::time::timeout(
+        Duration::from_secs(10),
+        inbox::follow(&client, &output, "fixture", &replies, receive, Some(until)),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let frame = frames.try_recv().unwrap();
+    assert!(frame.to_string().contains("Board opened"));
+    assert!(frames.try_recv().is_err(), "the confirmation was repeated");
+    assert_eq!(receipts.acks.load(Ordering::SeqCst), 2);
+    server_task.abort();
 }
