@@ -37,8 +37,10 @@ once.
 Authority changes during verification require a fresh proof. A completed proof
 can carry forward when its thread and exact route still match. Failed checks
 have a five-second cooldown. A host reopen event clears a cached closure so
-the thread can prove its route again. Checkout cleanup shares verification for
-saved planner routes, including those in archived projects.
+the thread can prove its route again. If a reopen arrives during verification,
+the older attempt cannot grant authority and verification starts again without
+a cooldown. A later closure still refuses enrollment. Checkout cleanup shares
+verification for saved planner routes, including those in archived projects.
 
 A verified thread may work across projects under [Spec 070, ruling 65](../specs/070-small-engine.md#rulings).
 The caller names the target when it differs from the thread's project or the
