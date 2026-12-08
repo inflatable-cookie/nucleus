@@ -4,6 +4,15 @@ The current engine rules live in [Spec 070](specs/070-small-engine.md) and the
 [service boundary](contracts/service-boundary.md). Dated TypeScript rulings
 below are retained for their historical context.
 
+## Who owns sibling `[sources]` materialization?
+
+Owner: operator. [Spec 070 ruling 33](specs/070-small-engine.md#rulings)
+specifies materializing task worktree sibling sources at the revisions pinned
+in `effigy.toml` `[sources]`, one copy per commit, instead of linking local
+checkouts. The Rust engine currently has no code implementing `[sources]`
+materialization. Open: whether Nucleus still owns building this materialization
+or whether Effigy or repository setup owns it.
+
 ## May a planner with no project take operator actions?
 
 Owner: operator. [Planner actions](contracts/service-boundary.md#planner-actions)
