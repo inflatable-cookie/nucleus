@@ -80,8 +80,7 @@ summary doesn't count as that declaration. A conflict or moved base still needs
 a new head. On other resumes that only add proof or correct the PR description,
 report the unchanged head. Describe every unchanged head's update in the
 summary. If sent a read-only identity check, report the observed identity from
-that branch and PR. Push finished authorized work before reporting a blocker
-when possible. Nucleus owns review routing, merge and cleanup.
+that branch and PR. Nucleus owns review routing, merge and cleanup.
 
 For report-only work, keep the checkout clean and deliver without a commit or
 PR. Without a delivery lane, send `report_ready` with a headline and summary of
@@ -122,7 +121,14 @@ report only your own same-head findings and the checks you actually performed.
 ";
 
 const WORKER_QUESTION: &str = "Ask the planner only about a failure you cannot resolve, missing access, or a scope decision, not to retry or reassign.";
-const FOREGROUND_RULE: &str = "Run checks and long commands in the foreground and wait for them. Don't end your turn while a background command is still running. Push and report before you stop.";
+const FOREGROUND_RULE: &str = "Run checks and long commands in the foreground and wait for them. Don't end your turn while a background command is still running. Report before you stop.";
+/// Only a code worker changes the task branch. A review leaves it untouched and
+/// a report-only delivery has no branch to push.
+const PUSH_RULE: &str = "Push finished authorized work before you report, including a blocker.";
+/// A turn keeps going until the assignment is done. The task's own budget is a
+/// separate allowance: it refuses new runs and leaves a running turn to finish
+/// (Spec 058).
+const TURN_ALLOWANCE: &str = "This turn has no time limit: keep working until the assignment is done. A spent task budget refuses new runs rather than ending the one that is working.";
 
 #[derive(Default)]
 pub(super) struct LaneContext {
@@ -397,6 +403,12 @@ impl<'a> LaunchTarget<'a> {
         }
     }
 
+    /// Whether this assignment changes and pushes the task branch. `worker`
+    /// builds `Worker` only for a task that is not report-only.
+    fn pushes(&self) -> bool {
+        matches!(self, Self::Worker { .. })
+    }
+
     fn role(&self) -> Role {
         match self {
             Self::Worker { .. } | Self::ReportOnly { .. } => Role::Worker,
@@ -476,6 +488,10 @@ impl Prompt<'_> {
                 text.push_str("\nKeep the Nucleus-held brief unchanged. Stay on the assigned branch. Never push to another branch or repository. Report only through this run's binding.\n");
                 text.push_str(FOREGROUND_RULE);
                 text.push('\n');
+                if self.target.pushes() {
+                    text.push_str(PUSH_RULE);
+                    text.push('\n');
+                }
             })
             .section("report", |text| self.write_report(text))
             .section("roleInstructions", |text| {
@@ -730,10 +746,7 @@ impl Prompt<'_> {
                     text.push_str("After a review requests changes or a gating check fails, report a new pushed head. If the revision needed no code change, report the unchanged head with \"code_changed\":false inside \"work\"; never send false after changing code. This includes a no-code-defect review and a check rerun, which a bound continuation instruction must allow. On other resumes that only add proof or correct the PR description, report the unchanged head and describe the update in the summary.\n");
                 }
                 write_work_shape(text, pr.map(|pr| pr.url.as_str()));
-                let _ = writeln!(
-                    text,
-                    "There is no run or time limit. Keep working until the assignment is done. {WORKER_QUESTION}"
-                );
+                let _ = writeln!(text, "{TURN_ALLOWANCE} {WORKER_QUESTION}");
             }
             LaunchTarget::PrReview { pr, base } => {
                 let _ = writeln!(
@@ -900,15 +913,15 @@ mod tests {
             "'/bin/nucleus engine' report --ticket '/scratch/a quote'\\''s ticket'",
             "'/bin/nucleus engine' papercut --ticket '/scratch/a quote'\\''s ticket' TITLE",
             FOREGROUND_RULE,
+            PUSH_RULE,
+            TURN_ALLOWANCE,
             "### Worker",
             "### Reporting and contact",
         ] {
             assert!(text.contains(fact), "missing {fact}");
         }
         let before_question = text.split_once("Planner question:").unwrap().0;
-        assert!(before_question.ends_with(&format!(
-            "There is no run or time limit. Keep working until the assignment is done. {WORKER_QUESTION}\n"
-        )));
+        assert!(before_question.ends_with(&format!("{TURN_ALLOWANCE} {WORKER_QUESTION}\n")));
         assert!(!text.contains("### Reviewer"));
         assert_eq!(text.matches("papercut --ticket").count(), 1);
         assert!(matches!(
@@ -931,6 +944,8 @@ mod tests {
         assert!(text.contains(&format!("Base: origin/trunk at {BASE}\n")));
         assert!(text.contains(&format!("`git diff {BASE}...{HEAD}`")));
         assert!(text.contains(FOREGROUND_RULE));
+        assert!(!text.contains(PUSH_RULE));
+        assert!(!text.contains(TURN_ALLOWANCE));
         assert!(text.contains("Never read the worker's private transcript."));
         assert!(!text.contains("### Worker"));
         assert!(!text.contains("Ready for review:"));
@@ -951,6 +966,37 @@ mod tests {
                 Report::Review { head, decision, .. } if head == pr.head && decision == expected,
             ));
         }
+    }
+
+    /// Each role's own instructions sit beside the example it must send. Only a
+    /// code worker pushes; a review and a report-only delivery leave the branch
+    /// alone, and neither reads the task-budget sentence about a running turn.
+    #[test]
+    fn each_role_carries_its_own_instructions() {
+        let row = fixture();
+        let code_worker = assignment(&row, Role::Worker).render().text;
+        assert!(code_worker.contains(FOREGROUND_RULE));
+        assert!(code_worker.contains(PUSH_RULE));
+        assert!(code_worker.contains("### Worker"));
+        assert!(!code_worker.contains("### Reviewer"));
+
+        let reviewer = assignment(&row, Role::Reviewer).render().text;
+        assert!(reviewer.contains(FOREGROUND_RULE));
+        assert!(reviewer.contains("### Reviewer"));
+        assert!(!reviewer.contains(PUSH_RULE));
+        assert!(!reviewer.contains(TURN_ALLOWANCE));
+
+        let mut report = fixture();
+        report.task = Task::new_report_only(
+            report.task.identity().clone(),
+            report.task.brief().text.clone(),
+            "fixture".into(),
+            Some(("qa".into(), HEAD.parse().unwrap())),
+        );
+        let report_only = assignment(&report, Role::Worker).render().text;
+        assert!(report_only.contains(FOREGROUND_RULE));
+        assert!(!report_only.contains(PUSH_RULE));
+        assert!(!report_only.contains(TURN_ALLOWANCE));
     }
 
     #[test]

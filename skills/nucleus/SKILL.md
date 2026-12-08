@@ -89,9 +89,10 @@ much of the host the task takes. Other supported keys are `priority: promoted`,
 `profileRequests`, `mergeHold` with `mergeHoldReason`, and `laneDocuments`.
 `reportOnly: true` sends findings as text; `reportLane: qa` delivers them to a
 lane and implies it. A run ticket reads only that delivery lane with `lane.get`.
-`task.add --planning-commit HEAD` pins the published commit. For review entry,
-pass `--review PR_URL HEAD` with the exact full head. Declare author models
-yourself with `--author-declaration FILE` at submission, or
+`task.add --planning-commit HEAD` pins the published commit, and admission
+accepts it only for a lane-backed report-only task such as milestone QA. For
+review entry, pass `--review PR_URL HEAD` with the exact full head. Declare
+author models yourself with `--author-declaration FILE` at submission, or
 `declare-author-models` while the entry is unlaunched. A highly repetitive sweep
 across one repository uses one batch task admitted with `task.add --manifest`;
 see [batch tasks](batch.md).
