@@ -1,4 +1,4 @@
-import { plans as contract_plans, planSet as contract_planSet } from "../shared/rpc/plans";
+import { plans as contract_plans, planSet as contract_planSet } from "../shared/board-contracts";
 import { planEntriesSchema as contract_planEntriesSchema } from "../shared/schema/plans";
 import assert from "node:assert/strict";
 import { test } from "node:test";

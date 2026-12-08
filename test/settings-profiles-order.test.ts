@@ -152,7 +152,6 @@ test("Settings Profiles displays real stored profiles in capability-bracket orde
           repositories: [],
           busy: false,
           savePool: async () => {},
-          savePoolList: async () => true,
           saveAvailability: async () => {},
         }),
       }),

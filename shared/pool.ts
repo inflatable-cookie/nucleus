@@ -93,25 +93,6 @@ export function checkPoolEntries(
   }
 }
 
-/**
- * Entries whose profile is gone from Paseo's catalog. An empty catalog (none
- * named, or the daemon disconnected so none are loaded) marks nothing stale:
- * a daemon outage must never offer to drop the whole pool.
- */
-export function stalePoolEntries(
-  pool: readonly PoolEntry[],
-  profiles: readonly { id: string }[],
-): PoolEntry[] {
-  if (!profiles.length) return [];
-  const known = new Set(profiles.map((p) => p.id));
-  return pool.filter((entry) => !known.has(entry.profileId));
-}
-
-/** Drop one entry. Every other entry is the same object, so a save stays byte-identical for them. */
-export function removePoolEntry(pool: readonly PoolEntry[], profileId: string): PoolEntry[] {
-  return pool.filter((entry) => entry.profileId !== profileId);
-}
-
 function groupIsUnavailable(
   state: { unavailable: boolean; retryAt: string | null },
   at = Date.now(),

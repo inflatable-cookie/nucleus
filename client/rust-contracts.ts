@@ -1,6 +1,6 @@
 import { laneRunwaySchema } from "../shared/schema/lanes";
 import { z } from "zod";
-import { defineRpc } from "../shared/rpc";
+import { defineRpc } from "../shared/board-contracts";
 import { uiStateSchema } from "../shared/schema/state";
 
 /**

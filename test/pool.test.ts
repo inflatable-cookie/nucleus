@@ -3,12 +3,7 @@ import type { ProfileWeight } from "../shared/schema/settings/capability";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import {
-  checkPoolEntries,
-  removePoolEntry,
-  saveProfileSettings,
-  stalePoolEntries,
-} from "../shared/pool";
+import { checkPoolEntries, saveProfileSettings } from "../shared/pool";
 const entry = (profileId: string, group = "subscription", weight: ProfileWeight = "default") =>
   poolSchema.parse({ profileId, group, weight, enabled: true });
 test("profiles in one subscription may carry different weights and a save preserves its own", () => {
@@ -77,23 +72,4 @@ test("a stale entry for a profile gone from Paseo does not block other pool save
     /Duplicate pool profile/,
   );
   assert.throws(() => checkPoolEntries([entry("b", "profile:x")], known, stored), /reserved/);
-});
-
-test("a pool with one stale entry is marked; removing it saves exactly the other entries", () => {
-  const live = entry("a"),
-    stale = { ...entry("gone", "opencode-go"), enabled: false };
-  const stored = [live, stale];
-  const marked = stalePoolEntries(stored, [{ id: "a" }, { id: "b" }]);
-  assert.deepEqual(marked, [stale]);
-  assert.equal(marked[0], stale, "the stale row is the stored entry, not a copy");
-  const remaining = removePoolEntry(stored, "gone");
-  assert.deepEqual(remaining, [live]);
-  assert.equal(remaining[0], live, "every other entry stays the same object");
-  assert.doesNotThrow(() => checkPoolEntries(remaining, new Set(["a", "b"]), stored));
-});
-
-test("an empty or unloaded catalog marks nothing stale", () => {
-  const stored = [entry("a"), { ...entry("gone", "opencode-go"), enabled: false }];
-  assert.deepEqual(stalePoolEntries(stored, []), []);
-  assert.deepEqual(stalePoolEntries([], [{ id: "a" }]), []);
 });
