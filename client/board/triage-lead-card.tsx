@@ -185,6 +185,7 @@ export function TriageLeadCard({
       title={lead.title}
       status={status}
       selected={selected}
+      dispatched={Boolean(lead.dispatchedTask)}
       parked={Boolean(lead.parked)}
       onPress={() => (kind === "papercut" ? onSelectPapercut(lead.id) : onSelectLead(lead.id))}
     />

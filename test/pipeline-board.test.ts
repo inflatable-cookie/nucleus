@@ -649,3 +649,79 @@ test("Triage cards: one state line per lead or papercut, operator order, and pag
     "a short column has no overflow card",
   );
 });
+
+type BoardLeadFixture = Parameters<typeof triageStatus>[0];
+const fullLead = (patch: Partial<BoardLeadFixture>): BoardLeadFixture => ({
+  id: "lead",
+  title: "lead",
+  preview: "",
+  repositories: [repo],
+  lanes: [],
+  tags: ["idea"],
+  papercutArea: null,
+  state: "open",
+  version: 1,
+  check: null,
+  approved: false,
+  targets: [],
+  parked: null,
+  recheck: null,
+  dispatchedTask: null,
+  ...patch,
+});
+const dispatchedLead = (id: string, reference: string, tags: string[]): BoardLeadFixture =>
+  fullLead({
+    id,
+    title: id,
+    tags,
+    state: "promoted",
+    dispatchedTask: { reference, phaseLabel: "Working" },
+  });
+
+void test("2031 a dispatched item names its live task, sorts last in each list, and leaves when unstamped", () => {
+  const openLead = fullLead({ id: "open-lead", title: "open-lead" });
+  const parkedLead = fullLead({
+    id: "parked-lead",
+    title: "parked-lead",
+    parked: { reason: "later", revisitAt: null },
+  });
+  const liveLead = dispatchedLead("live-lead", "#2019", ["idea"]);
+  const liveCut = dispatchedLead("live-cut", "#2020", ["papercut"]);
+  const openCut = fullLead({
+    id: "open-cut",
+    title: "open-cut",
+    tags: ["papercut"],
+    papercutArea: "board",
+  });
+  const parkedCut = fullLead({
+    id: "parked-cut",
+    title: "parked-cut",
+    tags: ["papercut"],
+    parked: { reason: "later", revisitAt: null },
+  });
+  const shuffled = [liveLead, openCut, openLead, liveCut, parkedLead, parkedCut];
+  const triage = board({ leads: shuffled }).cards.Triage;
+  assert.deepEqual(
+    triage.map((item) => item.id),
+    ["open-lead", "parked-lead", "open-cut", "parked-cut", "live-lead", "live-cut"],
+    "dispatched items follow open and parked ones, keeping their board order",
+  );
+  const status = triageStatus(liveLead);
+  assert.equal(status.tone, "muted");
+  assert.equal(`${status.state}${status.detail ? ` · ${status.detail}` : ""}`, "#2019 · Working");
+  assert.equal(triageStatus(liveCut).state, "#2020 · Working");
+  // Without a live task stamp the promoted card keeps today's Promoted line, and a
+  // fully promoted lead with no other repository to act on leaves the Triage cards.
+  const finished = fullLead({
+    id: "finished-lead",
+    title: "finished-lead",
+    state: "promoted",
+    targets: [{ kind: "task", repository: repo.origin }],
+  });
+  assert.equal(triageStatus(finished).state, "Promoted");
+  assert.deepEqual(
+    board({ leads: [finished] }).cards.Triage.map((item) => item.id),
+    [],
+    "a promoted lead whose repositories all carry its task leaves the list",
+  );
+});

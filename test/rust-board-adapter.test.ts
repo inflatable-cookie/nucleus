@@ -4162,6 +4162,102 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
   );
 });
 
+void test("2031 lead.board keeps a promoted item as dispatched only while its task is live", async () => {
+  const fake = engine();
+  let livePhase: "working" | "done" = "working";
+  const fetcher: typeof fetch = async (url, init) => {
+    const path = String(url);
+    if (path === "/api/engine/tasks") {
+      return Response.json([
+        {
+          ...rustTaskCard("task-live", livePhase, "lantern#2019", "example/lantern"),
+          number: 2019,
+        },
+        { ...rustTaskCard("task-done", "done", "lantern#2020", "example/lantern"), number: 2020 },
+      ]);
+    }
+    if (path === "/api/engine/planning/lantern/items") {
+      return Response.json([
+        {
+          id: "open-1",
+          kind: "lead",
+          author: "planner",
+          title: "Open idea",
+          body: "An open idea",
+          lanes: [],
+          state: "open",
+          version: 1,
+          createdAtMs: 10,
+          updatedAtMs: 10,
+        },
+        {
+          id: "cut-live",
+          kind: "papercut",
+          author: "planner",
+          title: "Live cut",
+          body: "Being fixed",
+          lanes: [],
+          state: "promoted",
+          taskId: "task-live",
+          version: 4,
+          createdAtMs: 20,
+          updatedAtMs: 200,
+        },
+        {
+          id: "cut-done",
+          kind: "papercut",
+          author: "planner",
+          title: "Done cut",
+          body: "Fixed",
+          lanes: [],
+          state: "promoted",
+          taskId: "task-done",
+          version: 5,
+          createdAtMs: 30,
+          updatedAtMs: 300,
+        },
+      ]);
+    }
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const lanternCards = async () =>
+    (await adapter.rpc(contract_leadBoard, {})).cards.filter(
+      (card) => card.projectKey === "lantern",
+    );
+  const live = await lanternCards();
+  assert.deepEqual(
+    live.map((card) => [card.id, card.state, card.dispatchedTask]),
+    [
+      ["open-1", "open", null],
+      ["cut-live", "promoted", { reference: "#2019", phaseLabel: "Working" }],
+    ],
+    "the working task's item stays as a dispatched card; the finished task's item leaves",
+  );
+  const closedLive = (await adapter.rpc(contract_itemClosed, { kind: "papercut" })).filter(
+    (item) => item.projectKey === "lantern",
+  );
+  assert.deepEqual(
+    closedLive.map((item) => item.id),
+    ["cut-done"],
+    "Closed keeps the finished promoted item, not the dispatched one",
+  );
+  livePhase = "done";
+  assert.deepEqual(
+    (await lanternCards()).map((card) => card.id),
+    ["open-1"],
+    "once the task finishes, the dispatched card leaves the default list",
+  );
+  const closedDone = (await adapter.rpc(contract_itemClosed, { kind: "papercut" })).filter(
+    (item) => item.projectKey === "lantern",
+  );
+  assert.deepEqual(
+    closedDone.map((item) => item.id).sort(),
+    ["cut-done", "cut-live"],
+    "the finished item joins Closed as promoted items did before",
+  );
+});
+
 test("the mounted Rust board counts parked leads and papercuts like their All lists", async (t) => {
   const fake = engine();
   const openLead = {

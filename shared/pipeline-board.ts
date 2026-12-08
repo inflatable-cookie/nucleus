@@ -68,6 +68,13 @@ export type TriageStatus = {
   detail: string | null;
 };
 export function triageStatus(lead: BoardLead): TriageStatus {
+  // Nucleus#2031: a dispatched item names its live task instead of the Promoted state.
+  if (lead.dispatchedTask)
+    return {
+      tone: "muted",
+      state: `${lead.dispatchedTask.reference} · ${lead.dispatchedTask.phaseLabel}`,
+      detail: null,
+    };
   if (lead.state === "promoted") return { tone: "success", state: "Promoted", detail: null };
   // A parked card keeps its reason in the status hint and detail.
   if (lead.parked)
@@ -102,6 +109,8 @@ export function triageStatus(lead: BoardLead): TriageStatus {
  * The sort is stable, so the board's newest-first order holds within a rank.
  */
 function triageRank(lead: BoardLead): number {
+  // Nucleus#2031: dispatched items follow open and parked ones in each list.
+  if (lead.dispatchedTask) return 4;
   if (triageKind(lead) === "papercut") return 3;
   if (lead.approved) return 2;
   return lead.check?.ok ? 0 : 1;
@@ -180,6 +189,8 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
     .filter(
       (lead) =>
         (lead.state === "open" ||
+          // Nucleus#2031: a promoted item whose task has not finished stays as a dispatched card.
+          Boolean(lead.dispatchedTask) ||
           lead.targets.some((target) => target.kind === "draft" || target.kind === "task")) &&
         lead.repositories.some(
           (repo) =>

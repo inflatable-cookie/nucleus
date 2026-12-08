@@ -90,10 +90,21 @@ function setNativeTitle(node: unknown, title: string | null | undefined) {
   else node.removeAttribute("title");
 }
 
-/** The kind tile: one icon per kind on its tone at low alpha. Decorative; the row's label names the kind. */
-export function KindTile({ kind, c }: { kind: CardKind; c: Colors }) {
+/**
+ * The kind tile: one icon per kind on its tone at low alpha. Decorative; the row's label names the kind.
+ * A dispatched lead or papercut (nucleus#2031) swaps the kind icon for the muted Play icon.
+ */
+export function KindTile({
+  kind,
+  dispatched = false,
+  c,
+}: {
+  kind: CardKind;
+  dispatched?: boolean;
+  c: Colors;
+}) {
   const tile = KIND_TILES[kind];
-  const color = toneColor(tile.tone, c);
+  const color = toneColor(dispatched ? "muted" : tile.tone, c);
   return (
     <View
       accessibilityElementsHidden
@@ -108,7 +119,7 @@ export function KindTile({ kind, c }: { kind: CardKind; c: Colors }) {
         flexShrink: 0,
       }}
     >
-      <Icon name={tile.icon} size={cardRow.tileIcon} color={color} />
+      <Icon name={dispatched ? "Play" : tile.icon} size={cardRow.tileIcon} color={color} />
     </View>
   );
 }
@@ -224,6 +235,7 @@ export const BoardCard = React.memo(function BoardCard({
   onPress,
   selected,
   parked = false,
+  dispatched = false,
   c,
   board = true,
   kind,
@@ -245,6 +257,8 @@ export const BoardCard = React.memo(function BoardCard({
   onPress: () => void;
   selected: boolean;
   parked?: boolean;
+  /** Nucleus#2031: a dispatched lead or papercut reads muted (title and kind tile). */
+  dispatched?: boolean;
   c: Colors;
   board?: boolean;
   /** The kind tile; the list's own loading and retry rows have none. */
@@ -334,7 +348,7 @@ export const BoardCard = React.memo(function BoardCard({
         numberOfLines={1}
         ellipsizeMode="tail"
         style={{
-          color: cardTitleColor(c, selected),
+          color: dispatched ? cardLabelColor(c) : cardTitleColor(c, selected),
           fontWeight: "400",
           fontSize: typeScale.body.fontSize,
           lineHeight: typeScale.body.lineHeight,
@@ -362,7 +376,7 @@ export const BoardCard = React.memo(function BoardCard({
         ...(parked ? { filter: "grayscale(1)", opacity: 0.75 } : {}),
       }}
     >
-      {kind ? <KindTile kind={kind} c={c} /> : null}
+      {kind ? <KindTile kind={kind} dispatched={dispatched} c={c} /> : null}
       {content}
     </View>
   );
