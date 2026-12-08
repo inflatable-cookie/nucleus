@@ -1924,11 +1924,7 @@ test("built board blocks project removal until checkout cleanup settles and the 
   const fake = engine();
   const output = await mkdtemp(join(process.env.TMPDIR!, "checkout-removal-board-"));
   t.after(() => rm(output, { recursive: true, force: true }));
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
     runScripts: "dangerously",
@@ -2915,11 +2911,7 @@ test("built board recovers a failed project plan", async (t) => {
   const fake = engine();
   let failed = true;
   const output = join(process.env.TMPDIR!, "planning-read-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
     runScripts: "dangerously",
@@ -3149,11 +3141,7 @@ test("built board keeps a project's last plan through a delayed, then failed, re
   let release: (() => void) | undefined;
   let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
   const output = join(process.env.TMPDIR!, "planning-stale-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
     runScripts: "dangerously",
@@ -3324,11 +3312,7 @@ test("built board shows a healthy project's plan while another project's first p
   let release: (() => void) | undefined;
   let frames: ReadableStreamDefaultController<Uint8Array> | undefined;
   const output = join(process.env.TMPDIR!, "planning-cold-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
     runScripts: "dangerously",
@@ -4356,7 +4340,161 @@ test("item assessment sends the version seen to the selected project", async () 
   assert.deepEqual(sent, [{ version: 1 }]);
 });
 
-test("a project refusal settles lists until the paired session changes", async () => {
+// Builds the same web bundle the engine serves, for mounting in JSDOM.
+async function buildBoardBundle(output: string) {
+  const { buildEngineBoard } = await (new Function(
+    "return import('../scripts/build-web.mjs')",
+  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
+  await buildEngineBoard(output);
+  return readFile(join(output, "app.js"), "utf8");
+}
+
+// The mounted board keeps the previous pairing out of view until the engine confirms the
+// narrower session, and recovery from a failed confirmation retries instead of showing it.
+async function mountedNarrowerRepairing(
+  t: { after(fn: () => void): void },
+  fake: ReturnType<typeof engine>,
+) {
+  fake.setSession({ id: "operator-session", canEditSettings: true, planningProjects: null });
+  const output = join(process.env.TMPDIR!, "repairing-board");
+  const bundle = await buildBoardBundle(output);
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1:4319/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  let expired = false;
+  let stream: { close(): void } | undefined;
+  let gate: Promise<void> | null = null;
+  let gated = false;
+  let failConfirmation = false;
+  let confirmations = 0;
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input);
+    if (path === "/api/engine/events") {
+      if (expired) return Response.json({ error: "expired" }, { status: 401 });
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            let open = true;
+            const close = () => {
+              if (!open) return;
+              open = false;
+              controller.close();
+            };
+            stream = { close };
+            controller.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
+            init?.signal?.addEventListener("abort", close, { once: true });
+          },
+        }),
+      );
+    }
+    if (path === "/api/engine/theme") return Response.json({ theme: null });
+    if (path === "/api/engine/pair/redeem") {
+      expired = false;
+      return new Response(null, { status: 204 });
+    }
+    if (path.endsWith("/session")) {
+      confirmations++;
+      if (gate) {
+        gated = true;
+        await gate;
+        if (failConfirmation) {
+          failConfirmation = false;
+          return Response.json({ error: "unavailable" }, { status: 503 });
+        }
+      }
+    }
+    return fake.fetcher(input, init);
+  };
+  Object.assign(dom.window, {
+    innerWidth: 1280,
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+    fetch: fetcher,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
+  });
+  Object.defineProperty(dom.window, "crypto", { value: webcrypto });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
+    value: () => ({ fillStyle: "" }),
+  });
+  const document = dom.window.document;
+  const buttonNamed = (text: string) =>
+    [...document.querySelectorAll<HTMLElement>('[role="button"], button')].find(
+      (element) => element.textContent?.trim() === text,
+    );
+  const connecting = () => document.body.textContent?.includes("Connecting to the Nucleus engine");
+  dom.window.eval(`(() => { ${bundle} })()`);
+  await waitFor(
+    () => Boolean(document.querySelector('[aria-label^="Planning,"]')),
+    10000,
+    "broad board ready",
+  );
+  document.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
+  await waitFor(
+    () => Boolean(document.querySelector('[aria-label^="Status for Orbit:"]')),
+    10000,
+    "broad board shows Orbit",
+  );
+  assert.ok(document.querySelector('[aria-label^="Status for Lantern:"]'));
+
+  // The engine closes the pairing. The stream's reconnect is refused, and recovery names nucleus ui.
+  expired = true;
+  stream?.close();
+  await waitFor(
+    () => Boolean(document.querySelector("[data-live-error]")?.textContent?.includes("nucleus ui")),
+    15000,
+    "expired link recovery",
+  );
+  assert.match(document.querySelector("[data-live-error]")?.textContent ?? "", /Run nucleus ui/);
+  assert.ok(document.querySelector('[aria-label="Pair this device"]'));
+
+  // A narrower pairing: its first confirmation is held, then fails once before it succeeds.
+  fake.setSession({ id: "narrow-session", canEditSettings: false, planningProjects: ["lantern"] });
+  const readsBefore = fake.reads.length;
+  const input = document.querySelector<HTMLInputElement>('input[placeholder="XXXX-XXXX"]');
+  assert.ok(input);
+  Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, "value")?.set?.call(
+    input,
+    "K7QM-3XRD",
+  );
+  input.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  let release!: () => void;
+  gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  failConfirmation = true;
+  gated = false;
+  buttonNamed("Pair")?.click();
+  await waitFor(() => gated, 10000, "narrower session confirmation held");
+  assert.ok(connecting(), "the new pairing waits in Connecting");
+  assert.equal(document.querySelector('[aria-label^="Status for Orbit:"]'), null);
+  assert.equal(document.querySelector('[aria-label^="Status for Lantern:"]'), null);
+
+  gate = null;
+  release();
+  await waitFor(() => confirmations >= 2, 10000, "confirmation retried after a failure");
+  await waitFor(
+    () => Boolean(document.querySelector('[aria-label^="Planning,"]')),
+    10000,
+    "narrower board ready",
+  );
+  document.querySelector<HTMLElement>('[aria-label^="Planning,"]')?.click();
+  await waitFor(
+    () => Boolean(document.querySelector('[aria-label^="Status for Lantern:"]')),
+    10000,
+    "narrower board shows Lantern",
+  );
+  assert.equal(document.querySelector('[aria-label^="Status for Orbit:"]'), null);
+  assert.equal(
+    fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")),
+    false,
+  );
+}
+
+test("a project refusal settles lists until the paired session changes, and a narrower re-pairing shows only its projects", async (t) => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   fake.denied.add("lantern");
@@ -4423,6 +4561,7 @@ test("a project refusal settles lists until the paired session changes", async (
     fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")),
     false,
   );
+  await mountedNarrowerRepairing(t, fake);
 });
 
 test("the selected item's project scopes detail, drop, reopen and assessment", async () => {
@@ -4698,11 +4837,7 @@ test("reassigning the final repository leaves its source project and lanes reada
 
 test("built board acknowledges the committed plan independently of refresh and refusal", async (t) => {
   const output = join(process.env.TMPDIR!, "plan-save-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   for (const scenario of [
     "failed refresh",
     "later writer",
@@ -5001,11 +5136,7 @@ test("a newer read during a plan write stays displayed while the write acknowled
 
 test("built board keeps a lane closed during editing in Finished after the save", async (t) => {
   const output = join(process.env.TMPDIR!, "closed-plan-save-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const fake = engine();
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
@@ -5123,11 +5254,7 @@ test("built board keeps a lane closed during editing in Finished after the save"
 test("built board refreshes and saves one project while another plan read is held", async (t) => {
   const fake = engine();
   const output = join(process.env.TMPDIR!, "planning-isolation-board");
-  const { buildEngineBoard } = await (new Function(
-    "return import('../scripts/build-web.mjs')",
-  )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
-  const bundle = await readFile(join(output, "app.js"), "utf8");
+  const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
     url: "http://127.0.0.1:4319/",
     runScripts: "dangerously",
