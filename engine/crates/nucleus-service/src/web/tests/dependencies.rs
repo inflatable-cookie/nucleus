@@ -122,6 +122,47 @@ async fn an_unreadable_task_has_a_scoped_error_card_and_does_not_block_its_sibli
 }
 
 #[tokio::test]
+async fn a_scoped_listing_still_reports_a_prerequisite_outside_its_projects() {
+    let (_home, service, _planner_host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    add(&service, "distant", ADMIT).await;
+    add(
+        &service,
+        "dependent",
+        "---\nqueue:\n  complexity: medium\n  dependsOn: [inflatable-cookie/nucleus-fixture#1]\n---\n\n# Dependent",
+    )
+    .await;
+    // The prerequisite keeps its row but loses the project the planner's scope
+    // covers, so the listing must not offer it while its facts stay useful.
+    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .unwrap();
+    db.execute(
+        "UPDATE tasks SET repository='example/foreign', phase='cancelled' WHERE id='distant'",
+        [],
+    )
+    .unwrap();
+    let cards = json_body(get_as(&api, "/v1/tasks", &PLANNER_KEY).await).await;
+    let cards = cards.as_array().unwrap();
+    assert!(cards.iter().all(|row| row["identity"]["id"] != "distant"));
+    let dependent = cards
+        .iter()
+        .find(|row| row["identity"]["id"] == "dependent")
+        .expect("dependent card");
+    assert_eq!(
+        dependent["dependencyStatus"]["dependencies"][0],
+        json!({
+            "taskId": "", "reference": "", "title": null,
+            "phase": null, "status": "cancelled",
+        }),
+        "a hidden prerequisite keeps its state without its details"
+    );
+}
+
+#[tokio::test]
 async fn dependencies_admit_resolve_and_edit_without_host_reads() {
     let (_home, service, _planner_host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let service = Arc::new(service);
