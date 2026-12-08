@@ -297,9 +297,7 @@ now judges prose acceptance, and a needed mechanical hold uses `mergeHold`.
   `brief_merge_hold_changed` event.
 - **Planning practice changes, not intake.** No submission is newly refused for
   a prose-only brief. Required proof is named in prose for reviewer judgment;
-  owner-gated proof can use a merge hold. The planning guidance in
-  [the Nucleus skill](../../../skills/nucleus/SKILL.md#required-proof)
-  says so.
+  owner-gated proof can use a merge hold. The [selected rule](#selected-rule) records this guidance.
 
 ## Refusal implications
 

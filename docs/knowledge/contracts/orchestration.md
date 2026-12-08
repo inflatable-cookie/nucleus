@@ -64,7 +64,7 @@ its repository, immutable identity, public per-repository reference and brief
 version. A task may enter at review with a named external PR and exact head.
 Check prerequisite identities before dispatch. A later brief edit creates a
 new version through an authorized command. Lane evidence and history remain
-available without expanding what the task may do. The [planning model](../specs/070-small-engine.md#planning-model-milestone-3)
+available without expanding what the task may do. The [planning model](../specs/070-small-engine.md#planning-model)
 sets the scope of plans and item promotion.
 
 ### Runs and callbacks

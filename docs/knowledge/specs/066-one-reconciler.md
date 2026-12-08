@@ -260,7 +260,7 @@ Inclusive and self times overlap. Batch 10 addresses the synchronous process
 and publication paths. The starting points are
 [`startLine`](https://github.com/inflatable-cookie/nucleus/blob/f095419fbf8273b42c7a40085b49934c3e4c1c1d/core/machine/process-host-reads.ts),
 [`protectedRunInfrastructure`](https://github.com/inflatable-cookie/nucleus/blob/f095419fbf8273b42c7a40085b49934c3e4c1c1d/core/machine/run-process-hosts.ts),
-and [`publishSnapshot`](../../../service/executor/executor-worker.ts).
+and [`publishSnapshot`](https://github.com/inflatable-cookie/nucleus/blob/d36c6ce86a4cde226e156aaf04c6d2cc576e2f63/service/executor/executor-worker.ts).
 
 ## Holding records
 

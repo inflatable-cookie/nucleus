@@ -396,7 +396,7 @@ own root selection.
 
 The historical TypeScript database remains an offline read-only backup. The
 Rust profile is the active data authority. Existing decisions and past outcomes
-remain evidence. See the [migration decisions](../specs/070-small-engine.md#migration)
+remain evidence. See the [migration decisions](../specs/070-small-engine.md#rulings)
 and the [pre-cutover service contract](https://github.com/inflatable-cookie/nucleus/blob/737246d22bcb7590e5819da41449d28131ed1b3d/docs/knowledge/contracts/service-boundary.md).
 
 ## Responsiveness
