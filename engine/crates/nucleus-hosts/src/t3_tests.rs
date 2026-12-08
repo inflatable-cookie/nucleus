@@ -3,6 +3,7 @@ use std::{fs::Permissions, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 use crate::{
     Binding, Dispatch, HostError, PruneOutcome, RoleProfile, RunRequest, SendOutcome, SnoozeUpdate,
     StopProgress, T3, T3Pass, TaskHost,
+    thread_snapshots::{ShellDelta, ThreadSnapshots},
 };
 use futures_util::{SinkExt, StreamExt};
 use nucleus_core::{
@@ -79,7 +80,7 @@ enum Response {
     Snapshot(Value),
     ParentSnapshot(Value),
     ShellSnapshot(Value),
-    ConfigStream(Vec<Value>),
+    Chunk(Vec<Value>),
     Success,
     Value(Value),
     GatedValue(
@@ -158,7 +159,7 @@ async fn server(steps: Vec<(&'static str, Response)>) -> (T3, JoinHandle<Vec<Req
             assert_eq!(request.tag, tag);
             let id = &request.id;
             let shell = matches!(&response, Response::ShellSnapshot(_));
-            let config = matches!(&response, Response::ConfigStream(_));
+            let chunk = matches!(&response, Response::Chunk(_));
             let thread = match &response {
                 Response::Snapshot(_) => Some(THREAD.to_owned()),
                 Response::ParentSnapshot(value) => Some(
@@ -190,7 +191,7 @@ async fn server(steps: Vec<(&'static str, Response)>) -> (T3, JoinHandle<Vec<Req
                 Response::Failure(cause) => {
                     json!({"_tag":"Exit","requestId":id,"exit":{"_tag":"Failure","cause":cause}})
                 }
-                Response::ConfigStream(values) => {
+                Response::Chunk(values) => {
                     json!({"_tag":"Chunk","requestId":id,"values":values})
                 }
             };
@@ -198,7 +199,7 @@ async fn server(steps: Vec<(&'static str, Response)>) -> (T3, JoinHandle<Vec<Req
                 .send(Message::Text(reply.to_string().into()))
                 .await
                 .expect("write reply");
-            if config {
+            if chunk {
                 let frame = socket.next().await.expect("ack").expect("ack frame");
                 let value: Value =
                     serde_json::from_str(frame.to_text().expect("ack text")).expect("ack envelope");
@@ -233,6 +234,107 @@ fn assert_thread_subscription(request: &Request, thread: &str) {
         json!({"threadId":thread,"requestCompletionMarker":true,"acceptBoundedSnapshot":true,
             "acceptCompactTurnItems":true,"acceptDedupedBodies":true})
     );
+}
+
+#[test]
+fn shell_deltas_preserve_sequence_and_location_for_replayed_and_valid_events() {
+    let mut shell = ThreadSnapshots::read(&json!({"kind":"snapshot","snapshot":{
+        "snapshotSequence":16,"projects":[],"threads":[]
+    }}))
+    .expect("initial shell");
+    let apply = |shell: &mut ThreadSnapshots, item: Value| {
+        shell.update(ShellDelta::read(&item).expect("valid delta"), Some(THREAD))
+    };
+    let project =
+        json!({"id":"fixture-project","title":"Project","workspaceRoot":"/synthetic/project"});
+    let project_update = json!({"kind":"project.updated","sequence":17,"project":project});
+    assert!(apply(&mut shell, project_update));
+    assert!(shell.project("fixture-project").is_some());
+    let mut row = json!({"id":THREAD,"projectId":"fixture-project","title":"Worker",
+        "status":"idle","activeRunId":null,"pendingRuntimeRequest":null,
+        "pendingBackgroundTasks":[],"archivedAt":null,"deletedAt":null});
+    let update = json!({"kind":"thread.updated","sequence":17,"location":"active","thread":row});
+    assert!(apply(&mut shell, update.clone()));
+    assert!(!apply(&mut shell, update));
+    assert!(!apply(
+        &mut shell,
+        json!({"kind":"thread.removed","sequence":16,"location":"active","threadId":THREAD}),
+    ));
+    assert_eq!(shell.revision(), Some(17));
+    assert_eq!(shell.marker(THREAD).as_deref(), Some(&row));
+
+    row["archivedAt"] = json!("2026-11-23T16:00:00Z");
+    assert!(apply(
+        &mut shell,
+        json!({"kind":"thread.updated","sequence":18,"location":"archive","thread":row}),
+    ));
+    assert!(!apply(
+        &mut shell,
+        json!({"kind":"thread.removed","sequence":18,"location":"active","threadId":THREAD}),
+    ));
+    assert_eq!(shell.marker(THREAD).as_deref(), Some(&row));
+    assert!(apply(
+        &mut shell,
+        json!({"kind":"thread.removed","sequence":19,"location":"archive","threadId":THREAD}),
+    ));
+    assert!(shell.marker(THREAD).is_none());
+    assert!(apply(
+        &mut shell,
+        json!({"kind":"project.removed","sequence":19,"projectId":"fixture-project"}),
+    ));
+    assert!(shell.project("fixture-project").is_none());
+    assert_eq!(shell.revision(), Some(19));
+}
+
+#[tokio::test]
+async fn malformed_shell_deltas_end_the_subscription_and_clear_held_custody() {
+    let row = json!({"id":THREAD,"projectId":"fixture-project","title":"Worker",
+        "status":"running","activeRunId":NATIVE_RUN,"pendingRuntimeRequest":null,
+        "pendingBackgroundTasks":[],"archivedAt":null,"deletedAt":null});
+    let initial = json!({"kind":"snapshot","snapshot":{
+        "snapshotSequence":16,"threads":[row],
+        "projects":[{"id":"fixture-project","title":"Project","workspaceRoot":"/synthetic/project"}],
+    }});
+    let changed = json!({"kind":"thread.updated","sequence":17,"location":"active","thread":row});
+    for malformed in [
+        json!({"kind":"thread.updated","sequence":"18","location":"active","thread":row}),
+        json!({"kind":"thread.updated","sequence":18,"location":"active","thread":{"title":"Worker"}}),
+        json!({"kind":"thread.removed","sequence":18,"location":"active","threadId":null}),
+        json!({"kind":"thread.removed","sequence":18,"location":"archived","threadId":THREAD}),
+        json!({"kind":"project.updated","sequence":18,"project":[]}),
+        json!({"kind":"project.removed","sequence":15,"projectId":""}),
+    ] {
+        let (host, native) = server(vec![(
+            "orchestration.subscribeShell",
+            Response::Chunk(vec![
+                initial.clone(),
+                json!({"kind":"synchronized","throughSequence":16}),
+                changed.clone(),
+                malformed.clone(),
+            ]),
+        )])
+        .await;
+        host.use_held_shell();
+        let (hints, mut receiver) = tokio::sync::mpsc::channel(8);
+        assert!(
+            matches!(
+                host.watch_threads(&hints, None, None).await,
+                Err(HostError::Protocol)
+            ),
+            "{malformed}",
+        );
+        assert!(receiver.try_recv().unwrap().synchronized());
+        assert_eq!(receiver.try_recv().unwrap().thread, THREAD);
+        assert!(receiver.try_recv().is_err());
+        assert!(!host.projects_synchronized());
+        assert!(host.cached_thread_title(THREAD).is_none());
+        assert!(matches!(
+            host.cached_project("fixture-project"),
+            Err(HostError::Uncertain)
+        ));
+        assert_eq!(host.host_calls()["orchestration.subscribeShell"], 1);
+        assert_eq!(native.await.expect("one shell subscription").len(), 1);
+    }
 }
 
 #[tokio::test]
@@ -2577,7 +2679,7 @@ async fn held_config_updates_the_board_catalog_and_keeps_choices_after_disconnec
     let updated = json!({"type":"providerStatuses","payload":{"providers":newer}});
     let (host, native) = server(vec![(
         "subscribeServerConfig",
-        Response::ConfigStream(vec![first, updated]),
+        Response::Chunk(vec![first, updated]),
     )])
     .await;
     let (theme, _) = tokio::sync::watch::channel(None);
