@@ -254,6 +254,8 @@ impl WorkVolume {
         job: impl FnOnce(Arc<Custody>) -> T + Send + 'static,
     ) -> Pin<Box<impl Future<Output = Result<T, StorageError>>>> {
         Box::pin(async move {
+            #[cfg(test)]
+            let (deadline, started) = self.gates.deadline(owner, step, deadline);
             if let Some(refusal) = self.refusal(owner) {
                 return Err(refusal);
             }
@@ -298,6 +300,11 @@ impl WorkVolume {
                 self.gates
                     .pause(owner, "starting the volume deadline")
                     .await;
+            }
+            // A tightened deadline starts only once its call is held.
+            #[cfg(test)]
+            if let Some(entered) = started {
+                let _ = entered.await;
             }
             let Ok(done) = time::timeout(deadline, answered).await else {
                 service_log!(
@@ -408,12 +415,25 @@ pub(crate) mod gates {
     use std::{
         collections::BTreeMap,
         sync::{Arc, Mutex},
+        time::Duration,
     };
 
     use nucleus_work::Custody;
     use tokio::sync::oneshot;
 
-    type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
+    /// A test hold: the call reports that it reached the hold, then waits.
+    struct Gate {
+        entered: oneshot::Sender<()>,
+        release: oneshot::Receiver<()>,
+    }
+
+    /// A shorter deadline for one call, which starts once its hold is entered.
+    struct Tight {
+        deadline: Duration,
+        entered: oneshot::Receiver<()>,
+    }
+
+    type Key = (String, String);
 
     /// Occupy a real scheduler permit while driving arbitration in a fixture.
     pub(crate) fn occupy(volume: &super::WorkVolume, limit: super::Limit) -> impl Sized + '_ {
@@ -421,9 +441,47 @@ pub(crate) mod gates {
     }
 
     #[derive(Default)]
-    pub(crate) struct Gates(Mutex<BTreeMap<(String, String), Gate>>);
+    pub(crate) struct Gates {
+        holds: Mutex<BTreeMap<Key, Gate>>,
+        deadlines: Mutex<BTreeMap<Key, Tight>>,
+    }
 
     impl Gates {
+        /// Bound only the next call for this owner and step. Its deadline starts
+        /// when `entered` reports that the call reached its hold, so the bound
+        /// never runs against a call that has not yet begun.
+        pub(crate) fn tighten(
+            &self,
+            owner: &str,
+            step: &str,
+            deadline: Duration,
+            entered: oneshot::Receiver<()>,
+        ) {
+            self.deadlines
+                .lock()
+                .unwrap()
+                .insert((owner.into(), step.into()), Tight { deadline, entered });
+        }
+
+        /// The deadline for a call starting now, and the entry it waits for first.
+        pub(super) fn deadline(
+            &self,
+            owner: &str,
+            step: &str,
+            default: Duration,
+        ) -> (Duration, Option<oneshot::Receiver<()>>) {
+            match self
+                .deadlines
+                .lock()
+                .unwrap()
+                .remove(&(owner.into(), step.into()))
+            {
+                Some(tight) => (tight.deadline, Some(tight.entered)),
+                None => (default, None),
+            }
+        }
+
+        /// Hold the next call for this owner and step until its release is dropped.
         // Dropping the sender also releases the call if a test unwinds.
         pub(crate) fn install(
             &self,
@@ -433,23 +491,32 @@ pub(crate) mod gates {
             let (entered, waiting) = oneshot::channel();
             let (release, held) = oneshot::channel();
             assert!(
-                self.0
+                self.holds
                     .lock()
                     .unwrap()
-                    .insert((owner.into(), step.into()), (entered, held))
+                    .insert(
+                        (owner.into(), step.into()),
+                        Gate {
+                            entered,
+                            release: held,
+                        },
+                    )
                     .is_none()
             );
             (waiting, release)
         }
 
         fn take(&self, owner: &str, step: &str) -> Option<Gate> {
-            self.0.lock().unwrap().remove(&(owner.into(), step.into()))
+            self.holds
+                .lock()
+                .unwrap()
+                .remove(&(owner.into(), step.into()))
         }
 
         pub(crate) async fn pause(&self, owner: &str, step: &str) {
-            if let Some((entered, release)) = self.take(owner, step) {
-                let _ = entered.send(());
-                let _ = release.await;
+            if let Some(gate) = self.take(owner, step) {
+                let _ = gate.entered.send(());
+                let _ = gate.release.await;
             }
         }
 
@@ -461,9 +528,9 @@ pub(crate) mod gates {
         ) -> impl FnOnce(Arc<Custody>) -> T + use<T, Job> {
             let gate = self.take(owner, step);
             move |custody| {
-                if let Some((entered, release)) = gate {
-                    let _ = entered.send(());
-                    let _ = release.blocking_recv();
+                if let Some(gate) = gate {
+                    let _ = gate.entered.send(());
+                    let _ = gate.release.blocking_recv();
                 }
                 job(custody)
             }

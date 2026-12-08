@@ -346,6 +346,9 @@ pub struct Service {
     /// The environment's board theme inputs, cached from the host's config stream.
     theme: watch::Sender<Option<serde_json::Value>>,
     wake: Arc<Notify>,
+    /// Scheduler wait counts, read by tests to see that every pass has parked.
+    #[cfg(test)]
+    waits: schedule::WaitCounts,
     title_wake: Arc<Notify>,
     enrollment_git: Arc<tokio::sync::Semaphore>,
     /// Report saved settings edits as not confirmed durable.
@@ -629,6 +632,8 @@ impl Service {
             planning_changes: watch::channel(()).0,
             theme: watch::channel(None).0,
             wake,
+            #[cfg(test)]
+            waits: schedule::WaitCounts::default(),
             title_wake: Arc::default(),
             enrollment_git: Arc::new(tokio::sync::Semaphore::new(
                 enrollment::DISCOVERY_CONCURRENCY,
@@ -1844,10 +1849,14 @@ impl Service {
             if capacity_due {
                 return Ok(None);
             }
+            #[cfg(test)]
+            self.waits.parked.fetch_add(1, Ordering::SeqCst);
             tokio::select! {
                 () = self.wake.notified() => {},
                 () = tokio::time::sleep_until(next) => {},
             }
+            #[cfg(test)]
+            self.waits.woke.fetch_add(1, Ordering::SeqCst);
         }
     }
 
