@@ -787,13 +787,13 @@ impl EnrollmentAttempt {
             Some(Contact::Checking { observed, .. }) => observed,
             _ => None,
         };
-        // Reconciliation can advance the epoch itself. Surface the storage failure
-        // to the waiting request before a new proof can use the recovered registry.
+        let reopened = matches!(observed, Some(EnrollmentHint::Reopened));
+        // A reopen or an epoch change invalidates the proof. The waiting request
+        // still receives a storage failure before another request can verify again.
         let result = if matches!(observed, Some(EnrollmentHint::Closed)) {
             Err(EnrollmentFailure::Refused(CLOSED_THREAD))
-        } else if matches!(observed, Some(EnrollmentHint::Reopened))
-            || (state.planner_authority_epoch != epoch
-                && !matches!(&result, Err(ServiceError::Settings(_))))
+        } else if (reopened || state.planner_authority_epoch != epoch)
+            && !matches!(&result, Err(ServiceError::Settings(_)))
         {
             Err(EnrollmentFailure::AuthorityChanged)
         } else {
@@ -805,14 +805,16 @@ impl EnrollmentAttempt {
             if binding.is_some() && state.enrolled_planners.remove(&actor).is_some() {
                 self.wakes.routes_changed(&mut state);
             }
-            state.enrollment_cache.0.insert(
-                actor,
-                Contact::Failed {
-                    epoch,
-                    until: Instant::now() + RETRY_DELAY,
-                    failure,
-                },
-            );
+            if !reopened {
+                state.enrollment_cache.0.insert(
+                    actor,
+                    Contact::Failed {
+                        epoch,
+                        until: Instant::now() + RETRY_DELAY,
+                        failure,
+                    },
+                );
+            }
         }
         result
     }

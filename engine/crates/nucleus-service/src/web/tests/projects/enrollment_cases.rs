@@ -426,25 +426,26 @@ async fn unconfirmed_enrollment_publication_restores_the_prior_registry() {
     assert!(state.live_planner_project("beta-planner").is_some());
 }
 
+fn clear_beta_planner_on_disk(file: &SettingsFile) {
+    let published = file.read::<Projects>().unwrap();
+    file.edit::<Projects>(&published.revision, |projects| {
+        let beta = projects
+            .projects
+            .values_mut()
+            .flat_map(|project| &mut project.repositories)
+            .find(|repo| repo.origin == BETA_REPO)
+            .unwrap();
+        beta.planner_threads.clear();
+        Ok(())
+    })
+    .unwrap();
+}
+
 #[tokio::test]
 async fn enrollment_restore_conflict_reconciles_the_registry_and_invalidates_changed_proofs() {
     let registry = registry().await;
     registry.enroll("beta-planner").await;
-    fail_enrollment_publication(&registry, |file| {
-        let published = file.read::<Projects>().unwrap();
-        file.edit::<Projects>(&published.revision, |projects| {
-            let beta = projects
-                .projects
-                .values_mut()
-                .flat_map(|project| &mut project.repositories)
-                .find(|repo| repo.origin == BETA_REPO)
-                .unwrap();
-            beta.planner_threads.clear();
-            Ok(())
-        })
-        .unwrap();
-    })
-    .await;
+    fail_enrollment_publication(&registry, clear_beta_planner_on_disk).await;
     assert_enrollment_save_failed(&registry, "alpha-planner").await;
 
     let saved = registry.service.settings.read::<Projects>().unwrap();
@@ -463,6 +464,71 @@ async fn enrollment_restore_conflict_reconciles_the_registry_and_invalidates_cha
             .is_none()
     );
     assert!(state.enrolled_planners.is_empty());
+}
+
+#[tokio::test]
+async fn reopen_during_unconfirmed_write_preserves_the_storage_failure() {
+    let actor = "alpha-planner";
+    let beta = "beta-planner";
+    for restore_conflicts in [false, true] {
+        let registry = registry().await;
+        registry.enroll(beta).await;
+        let before = registry.service.settings.read::<Projects>().unwrap();
+        fail_enrollment_publication(&registry, move |file| {
+            if restore_conflicts {
+                clear_beta_planner_on_disk(file);
+            }
+        })
+        .await;
+        let (started, resume) = pause_enrollment_write(&registry).await;
+        let reopen = async {
+            wait_for_enrollment_write(started).await;
+            for closed in [true, false] {
+                let hint = nucleus_hosts::ThreadHint::fixture(&json!({
+                    "kind": "thread.updated",
+                    "thread": {
+                        "id": actor, "projectId": "alpha-native",
+                        "archivedAt": closed.then_some("2026-11-23T18:10:00Z"),
+                    }
+                }))
+                .unwrap();
+                tokio::time::timeout(
+                    Duration::from_secs(5),
+                    registry.service.wake_from_host(hint),
+                )
+                .await
+                .expect("the host hint is handled while settings are stalled");
+            }
+            resume.send(()).unwrap();
+        };
+        tokio::join!(assert_enrollment_save_failed(&registry, actor), reopen);
+
+        let saved = registry.service.settings.read::<Projects>().unwrap();
+        assert_eq!(saved.revision != before.revision, restore_conflicts);
+        {
+            let state = registry.service.state.lock().await;
+            assert_eq!(state.settings.projects.as_ref(), Some(&saved.value));
+            assert!(!state.enrolled_planners.contains_key(actor));
+            assert_eq!(
+                state.settings.registered_planner_route(actor).is_some(),
+                restore_conflicts
+            );
+            assert_eq!(
+                state.settings.registered_planner_route(beta).is_none(),
+                restore_conflicts
+            );
+            assert_eq!(
+                state.live_planner_project(beta).is_none(),
+                restore_conflicts
+            );
+        }
+
+        let reads = registry.reads.load(Ordering::Relaxed);
+        registry.enroll(actor).await;
+        assert_eq!(registry.reads.load(Ordering::Relaxed), reads + 1);
+        let state = registry.service.state.lock().await;
+        assert!(state.live_planner_project(actor).is_some());
+    }
 }
 
 #[tokio::test]
