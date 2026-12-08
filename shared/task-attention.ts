@@ -26,8 +26,6 @@ import { isSettledWaitProse } from "./task-stop";
  * task is attention for that hold generation (nucleus#1419).
  */
 
-export type TaskAttentionState = "finished" | "attention" | "waiting" | "active";
-
 export type TaskAttention =
   | { state: "finished" }
   | { state: "attention"; cause: string }
@@ -72,7 +70,7 @@ export interface TaskAttentionFacts {
 }
 
 /** The phases Queue's board parks on a person when nothing else says what the wait is. */
-export const ATTENTION_PHASES: ReadonlyArray<TaskPhase> = ["blocked", "error", "needs_attention"];
+const ATTENTION_PHASES: ReadonlySet<TaskPhase> = new Set(["blocked", "error", "needs_attention"]);
 
 const bounded = (text: string | undefined | null, fallback: string): string => {
   // Settled-wait prose names no cause, so a row never reads it as its reason (nucleus#1437).
@@ -154,7 +152,7 @@ export function taskAttention(facts: TaskAttentionFacts): TaskAttention {
   }
   if (facts.passiveWait && !blockingFence(facts))
     return { state: "waiting", cause: waitCause(facts, "Waiting") };
-  if (ATTENTION_PHASES.includes(facts.phase))
+  if (ATTENTION_PHASES.has(facts.phase))
     return {
       state: "attention",
       cause: bounded(facts.reason, "Needs attention"),

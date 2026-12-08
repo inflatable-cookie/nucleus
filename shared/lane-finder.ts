@@ -17,7 +17,7 @@ import type { ProjectPlan } from "./schema/plans";
 
 import { effectiveSelection } from "./project-scope";
 
-export type LaneHorizon = "now" | "next" | "later";
+type LaneHorizon = "now" | "next" | "later";
 
 /** A lane's place in one project's own plan. `horizon` is null when that project's plan does not list the lane. */
 export type LanePlace = {

@@ -24,7 +24,7 @@ export type InboxView = (typeof inboxViews)[number]["id"];
 
 export type InboxSection = { id: string; label: string; cards: PipelineCard[] };
 
-export const triageStates = ["All", "Open", "Parked"] as const;
+const triageStates = ["All", "Open", "Parked"] as const;
 /**
  * The Rust board adds Closed: promoted and dropped items, read on their own so
  * the default list and the menu counts keep the open-plus-parked set.
@@ -83,7 +83,7 @@ export function projectTriageCards(
  * general change time, so an attention task with no hold start sorts after the dated
  * cards (0). Milliseconds, so the sources sort together.
  */
-export function needsActionAt(card: PipelineCard): number {
+function needsActionAt(card: PipelineCard): number {
   const at =
     card.kind === "decision"
       ? card.value.createdAt
@@ -166,8 +166,8 @@ export function inboxCounts(board: PipelineBoard, hiddenQueued = 0) {
  * reports a compact layout is never wide.
  */
 export type InboxLayout = "wide" | "medium" | "narrow";
-export const inboxWideMin = 1100;
-export const inboxMediumMin = 720;
+const inboxWideMin = 1100;
+const inboxMediumMin = 720;
 export function inboxLayout(width: number, hostCompact = false): InboxLayout {
   if (width > 0 && width < inboxMediumMin) return "narrow";
   if (hostCompact || (width > 0 && width < inboxWideMin)) return "medium";

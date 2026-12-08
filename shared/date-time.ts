@@ -39,25 +39,6 @@ export function formatLocalDateTime(iso: string): string {
   return `${WEEKDAYS[(d.getDay() + 6) % 7]} ${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** One rounded span in its largest unit: "45s", "12m", "3h", "2d". */
-export function formatRelativeSpan(ms: number): string {
-  const abs = Math.abs(ms);
-  if (abs < 60_000) return `${Math.max(1, Math.round(abs / 1000))}s`;
-  if (abs < 3_600_000) return `${Math.round(abs / 60_000)}m`;
-  if (abs < DAY_MS) return `${Math.round(abs / 3_600_000)}h`;
-  return `${Math.round(abs / DAY_MS)}d`;
-}
-
-/** "in 45m" for a future instant, "5m ago" for a past one, "just now" within half a minute, or null when there is no readable instant. */
-export function formatRelativeTime(iso: string | null, now: number): string | null {
-  if (!iso) return null;
-  const at = Date.parse(iso);
-  if (!Number.isFinite(at)) return null;
-  const diff = at - now;
-  if (Math.abs(diff) < 30_000) return "just now";
-  return diff >= 0 ? `in ${formatRelativeSpan(diff)}` : `${formatRelativeSpan(diff)} ago`;
-}
-
 /** 45m, 2h 14m, 1d 3h — elapsed time at a human scale. */
 export function formatSpan(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "0m";

@@ -30,14 +30,6 @@ export function formatSchemaRefusal(error: unknown): string {
   return issues.map(formatSchemaIssue).join("; ");
 }
 
-export function parseContractValue<T>(schema: { parse(value: unknown): T }, value: unknown): T {
-  try {
-    return schema.parse(value);
-  } catch (error) {
-    throw new Error(formatSchemaRefusal(error), { cause: error });
-  }
-}
-
 function formatSchemaIssue(issue: SchemaIssue): string {
   if (issue.code === "unrecognized_keys" && issue.keys?.length)
     return issue.keys.map((key) => `${key}: unrecognized key`).join("; ");

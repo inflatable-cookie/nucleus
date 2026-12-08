@@ -1,28 +1,11 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
   // The board bundle, the repo scripts and the test files are the real entry points.
-  // `shared/` is the published contract surface for the board and tooling: its
-  // exports are kept until the retired TypeScript-engine modules get their own
-  // disposal ruling, so unused exports there are not reported as findings.
   "entry": [
     "client/web/engine-index.tsx",
     "scripts/**/*.{mjs,ts,mts}",
-    "shared/**/*.{mts,ts}",
-    // The state, RPC, and settings families are cleared (nucleus#1998, #2010):
-    // their modules are not entry points, so each export there needs a real consumer.
-    "!shared/rpc/*.ts",
-    "!shared/rpc.ts",
-    "!shared/schema/settings/*.ts",
-    "!shared/schema/state.ts",
-    "!shared/pool.ts",
-    "!shared/board-contracts.ts",
-    // The legacy task and run schemas are gone (nucleus#2006): each module the
-    // board kept is an ordinary module, so every export there needs a consumer.
-    "!shared/schema/lane-keys.ts",
-    "!shared/schema/task-phase.ts",
-    "!shared/task-state.ts",
-    // The Rust task dialog reads Rust rows and imports only DetailTone and ProgressStep from task-detail-view (nucleus#2005).
-    "!shared/task-detail-view.ts",
+    // TypeScript declaration companion for shared/scratch-root.mjs, imported by scripts and tests.
+    "shared/scratch-root.d.mts",
     "test/**/*.test.ts",
     // Bound as a module namespace through bindBoardShell(), so its hooks are used at run time.
     "test/support/board-shell.ts",

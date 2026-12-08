@@ -29,7 +29,7 @@ export const CANONICAL_PROVIDERS = [
 ] as const;
 export type CanonicalProvider = (typeof CANONICAL_PROVIDERS)[number];
 
-export const PROVIDER_LABELS: Record<CanonicalProvider, string> = {
+const PROVIDER_LABELS: Record<CanonicalProvider, string> = {
   codex: "Codex",
   claude: "Claude",
   pi: "Pi",
@@ -120,7 +120,7 @@ export const RUNTIME_MODE_LABELS: Record<RuntimeMode, { label: string; descripti
  * host stores every option that host offers, and its defaults must not make the
  * profile ineligible on a host that lacks the option.
  */
-export const CANONICAL_OPTIONS = ["speed", "plan-mode", "cyber-access", "ultracode"] as const;
+const CANONICAL_OPTIONS = ["speed", "plan-mode", "cyber-access", "ultracode"] as const;
 export type CanonicalOption = (typeof CANONICAL_OPTIONS)[number];
 
 export interface CanonicalOptionDefinition {
@@ -254,7 +254,7 @@ export type Translation =
   | { ok: false; reason: string; launch: LaunchValues };
 
 /** Option ids the table itself uses for one provider's thinking, mode or canonical options; a profile can't set them directly. */
-export function ownedOptions(vocabulary: HostVocabulary, entry: ProviderTranslation): Set<string> {
+function ownedOptions(vocabulary: HostVocabulary, entry: ProviderTranslation): Set<string> {
   const owned = new Set<string>(thinkingCarriers(vocabulary, entry));
   for (const mode of Object.values(entry.modes))
     if (mode && "featureValues" in mode)
@@ -419,59 +419,6 @@ export function canonicalThinkingValue(
   value: string,
 ): ThinkingLevel | null {
   return THINKING_LEVELS.find((candidate) => entry.thinking[candidate] === value) ?? null;
-}
-
-/**
- * The canonical level one host's launch values carry, read back through that
- * host's table: the level a routing snapshot or a host read spells its own way
- * (T3's claude `effort: ultrathink`, BB's `none`), for display. `null` when the
- * launch carries no level, or one the table has no level for.
- */
-export function launchThinkingLevel(
-  vocabulary: HostVocabulary,
-  launch: Pick<LaunchValues, "provider" | "thinkingOptionId" | "featureValues">,
-): ThinkingLevel | null {
-  const entry = Object.values(vocabulary.providers).find(
-    (candidate) => candidate?.key === launch.provider,
-  );
-  if (!entry)
-    return launch.thinkingOptionId && isThinkingLevel(launch.thinkingOptionId)
-      ? launch.thinkingOptionId
-      : null;
-  if (launch.thinkingOptionId) return canonicalThinkingValue(entry, launch.thinkingOptionId);
-  for (const carrier of thinkingCarriers(vocabulary, entry)) {
-    const value = launch.featureValues?.[carrier];
-    if (typeof value === "string") return canonicalThinkingValue(entry, value);
-  }
-  return null;
-}
-
-/**
- * The nearest level of one ordered scale (Tom, 2026-11-04/12: a host translates
- * the canonical vocabulary in code, so a level a model does not report is
- * settled here instead of at the send). Distance decides; a tie takes the lower
- * level. This thinking-scale rule is distinct from the pool capability-tier
- * rule and may choose a higher supported level when it is closer.
- * `null` when the scale is empty: nothing on this model can carry the level.
- */
-export function nearestThinkingLevel(
-  supported: readonly ThinkingLevel[],
-  level: ThinkingLevel,
-): ThinkingLevel | null {
-  if (supported.includes(level)) return level;
-  const want = THINKING_LEVELS.indexOf(level);
-  let best: ThinkingLevel | null = null;
-  for (const candidate of supported) {
-    const away = Math.abs(THINKING_LEVELS.indexOf(candidate) - want);
-    if (
-      best === null ||
-      away < Math.abs(THINKING_LEVELS.indexOf(best) - want) ||
-      (away === Math.abs(THINKING_LEVELS.indexOf(best) - want) &&
-        THINKING_LEVELS.indexOf(candidate) < THINKING_LEVELS.indexOf(best))
-    )
-      best = candidate;
-  }
-  return best;
 }
 
 /**
@@ -666,21 +613,3 @@ export function mergeCanonicalCatalogs(catalogs: readonly HostCatalog[]): HostCa
 /** Each canonical level spelled the same on the host. */
 export const sameLevels = (...levels: ThinkingLevel[]): Partial<Record<ThinkingLevel, string>> =>
   Object.fromEntries(levels.map((level) => [level, level]));
-
-/**
- * The table of a host that speaks the canonical vocabulary as it is. Only for an
- * adapter that carries no table of its own (test doubles); Paseo and T3Code each
- * own an explicit table.
- */
-export function canonicalVocabulary(kind: HostKind, label: string): HostVocabulary {
-  const entry = (key: string): ProviderTranslation => ({
-    key,
-    thinking: sameLevels(...THINKING_LEVELS),
-    modes: Object.fromEntries(RUNTIME_MODES.map((mode) => [mode, { modeId: mode }])),
-  });
-  return {
-    kind,
-    label,
-    providers: Object.fromEntries(CANONICAL_PROVIDERS.map((key) => [key, entry(key)])),
-  };
-}

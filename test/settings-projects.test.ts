@@ -73,7 +73,6 @@ function row(
     repositories: repos.map((repository, index) => ({
       repository,
       primary: index === 0,
-      settings: null,
     })),
     slots: { value: 4, override: null },
     plannerLive: null,

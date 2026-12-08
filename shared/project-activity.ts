@@ -14,7 +14,7 @@ import { z } from "zod";
 export const PROJECT_ACTIVITY_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 
 /** Distinct recent work items a project needs before it is active. */
-export const PROJECT_ACTIVE_ITEM_COUNT = 2;
+const PROJECT_ACTIVE_ITEM_COUNT = 2;
 
 /** Task phases that are doing work now. A task in one of these is recent whatever its event times. */
 export const EXECUTING_TASK_PHASES: readonly string[] = [
@@ -27,63 +27,11 @@ export const EXECUTING_TASK_PHASES: readonly string[] = [
   "closing",
 ];
 
-/** Event kinds that record observation, bookkeeping or background sweeps. They never add an item. */
-export const ROUTINE_EVENT_KINDS: readonly string[] = [
-  "agent_state",
-  "telemetry_stage",
-  "phase_latency",
-  "prompt_size",
-  "pre_merge_candidate_build_duration",
-  "pre_merge_hook_duration",
-  "check_policy_observation",
-  "initial_pr_lookup",
-  "initial_pr_lookup_empty",
-  "initial_pr_lookup_unavailable",
-  "runtime_scope_captured",
-  "load_guard_skipped",
-  "callback_reminder",
-  "callback_reminder_extended",
-  "callback_reminder_skipped",
-  "project_planner_set",
-  "project_planner_cleared",
-  "project_agent_registered",
-  "project_agent_unregistered",
-  "project_owner_retired",
-];
-
-/** Suffixes of routine kinds: routine observations, reconciliations, supersessions, expiries, deferrals and skips. */
-export const ROUTINE_EVENT_SUFFIXES: readonly string[] = [
-  "_observed",
-  "_observe_failed",
-  "_reconciled",
-  "_superseded",
-  "_expired",
-  "_deferred",
-  "_skipped",
-];
-
-/**
- * Task events whose detail names the lead they link to: a papercut promoted to a task, or a review
- * entry that claimed its source lead. They join the task and the lead into one item.
- */
-export const LEAD_LINK_EVENT_KINDS: readonly string[] = [
-  "papercut_linked",
-  "papercut_source_claimed",
-];
-
-/** Whether an event kind is real submission, work, lifecycle progress or completion. The store's SQL applies the same rule. */
-export function isSubstantiveEventKind(kind: string): boolean {
-  return (
-    !ROUTINE_EVENT_KINDS.includes(kind) &&
-    !ROUTINE_EVENT_SUFFIXES.some((suffix) => kind.endsWith(suffix))
-  );
-}
-
 /** A repository as an item names it. `origin` is null for a path-only repository. */
-export type ActivityRepository = { origin: string | null; path: string };
+type ActivityRepository = { origin: string | null; path: string };
 
 /** One work item the store found recent, or executing. Its repositories are the members' repositories. */
-export type ActivityItemFact = {
+type ActivityItemFact = {
   id: string;
   repositories: ActivityRepository[];
   at: string;
@@ -137,10 +85,7 @@ export function projectActivityRows(
 }
 
 /** Distinct work items that count as recent at `nowMs`: executing, or activity under the three-day window. */
-export function projectActiveItemCount(
-  activity: ProjectActivity | undefined,
-  nowMs: number,
-): number {
+function projectActiveItemCount(activity: ProjectActivity | undefined, nowMs: number): number {
   if (!activity) return 0;
   const recent = new Set<string>();
   for (const item of activity.items)

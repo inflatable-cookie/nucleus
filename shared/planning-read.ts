@@ -93,8 +93,6 @@ const ATTENTION_PHASES: readonly string[] = ["blocked", "error", "needs_attentio
 export const laneAttention = (lane: Pick<LaneView, "liveByPhase" | "attentionCount">) =>
   lane.attentionCount ??
   ATTENTION_PHASES.reduce((sum, phase) => sum + (lane.liveByPhase[phase] ?? 0), 0);
-export const laneLive = (lane: Pick<LaneView, "liveByPhase">) =>
-  Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0);
 
 /** A lane card's live work grouped into the bar's segments, in reading order. */
 export type PhaseGroup = "attention" | "changes" | "working" | "review" | "merging" | "queued";
@@ -211,11 +209,6 @@ export function projectStatusParts(
       status.live ? plural(status.live, "task live", "tasks live") : "no tasks live",
     ].join(" · "),
   };
-}
-
-export function projectStatusLine(group: ProjectGroup, status: ProjectStatus): string {
-  const parts = projectStatusParts(group, status);
-  return [parts.attention, parts.rest].filter(Boolean).join(" · ");
 }
 
 /**

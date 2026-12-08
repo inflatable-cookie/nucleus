@@ -15,7 +15,7 @@ const triageOutcomeSchema = z.object({
   diagnostic: z.string(),
 });
 
-export const triageRecordItemSchema = z.object({
+const triageRecordItemSchema = z.object({
   recordId: z.string(),
   kind: z.enum(["lead", "papercut"]),
   title: z.string(),
@@ -44,5 +44,3 @@ export const planningTriageSchema = z.object({
   current: planningTriageBatchSchema.nullable(),
   latest: planningTriageBatchSchema.nullable(),
 });
-
-export type PlanningTriage = z.infer<typeof planningTriageSchema>;

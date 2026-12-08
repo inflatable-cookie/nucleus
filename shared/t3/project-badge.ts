@@ -99,9 +99,6 @@ export const T3_PROJECT_BADGE_TEXT: Record<ProjectBadgeColor, { light: string; d
   rose: { light: "oklch(58.6% .253 17.585)", dark: "oklch(71.2% .194 13.428)" },
 };
 
-/** The renderer's subdued background: the text colour at 14% over transparent. */
-export const T3_PROJECT_BADGE_TINT = "color-mix(in srgb, currentColor 14%, transparent)";
-
 /** A badge as the board draws it: two code points at most, and one palette colour. */
 export interface ProjectBadge {
   readonly monogram: string;
@@ -218,7 +215,7 @@ export type ProjectBadgeMap = Record<string, Record<string, ProjectBadge>>;
 export type RepositoryBadgeMap = Record<string, ProjectBadge>;
 
 /** The board's wire shape for a badge map, validated wherever a board is parsed. */
-export const projectBadgeSchema = z
+const projectBadgeSchema = z
   .object({
     monogram: z.string().min(1).max(32),
     color: z.enum(T3_PROJECT_BADGE_COLORS),
@@ -385,7 +382,7 @@ export function projectBadgeWebForeground(badge: ProjectBadge, dark: boolean): s
 }
 
 /** The browser-safe tint for a badge: the same converted entry at 14% alpha. */
-export function projectBadgeWebTint(badge: ProjectBadge, dark: boolean): string {
+function projectBadgeWebTint(badge: ProjectBadge, dark: boolean): string {
   const { r, g, b } = oklchToRgbChannels(projectBadgeText(badge, dark));
   return `rgba(${r}, ${g}, ${b}, ${PROJECT_BADGE_TINT_ALPHA})`;
 }

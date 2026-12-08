@@ -20,7 +20,6 @@ import {
   type RustDispatch,
   type RustDispatchMode,
   type RustProjects,
-  type RustRepository,
 } from "./rust-api";
 import {
   boardProfile,
@@ -76,26 +75,6 @@ export function projectId(key: string) {
   if (!/^(?!\.{1,2}$)[a-zA-Z0-9._-]+$/.test(id) || projectKey(id) !== key)
     throw new Error("Invalid encoded project key.");
   return id;
-}
-
-/** The repository settings record the shared editor reads, from the Rust fields. */
-export function boardRepositorySettings(repo: RustRepository): api.RepositorySettings {
-  return {
-    repository: { origin: repo.origin, path: repo.path },
-    scratchNamespace: null,
-    closeout: null,
-    validation: null,
-    reviewer: null,
-    qa: null,
-    affectedTests: null,
-    checksPolicy: null,
-    hostKind: null,
-    workspaceProvider: null,
-    note: "",
-    updatedAt: "",
-    revision: 0,
-    base: repo.base,
-  };
 }
 
 function usageView(dispatch: RustDispatch, now = Date.now()) {
@@ -270,12 +249,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     revision += 1;
     return {
       revision,
-      prStates: {},
       canEditSettings: caller.canEditSettings,
       connected: all.hosts.active.status !== "unavailable",
-      hostId: "t3",
       ...modeFlags(dispatch.mode),
-      drained: false,
       error: [
         ...all.profileIssues,
         ...Array.from(all.projectIssues).flatMap(([id, issue]) =>
@@ -286,8 +262,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       activeWorkers: 0,
       unsettled: 0,
       stoppedThreads: 0,
-      resumedThreads: 0,
-      ...capacityValues(dispatch),
+      projectLimit: dispatch.projectDefaultSlots,
       usage: usageView(dispatch),
       projectLimitOverrides,
       projectCapacities: [],
@@ -353,7 +328,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           repositories: project.repositories.map((repo, index) => ({
             repository: { origin: repo.origin, path: repo.path },
             primary: index === 0,
-            settings: boardRepositorySettings(repo),
+            base: repo.base,
           })),
           slots: {
             value: all.dispatch.value.projectDefaultSlots,
@@ -498,12 +473,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       },
     ),
     ...profilesAdapter.handlers,
-    repositories: route(api.repositories.input, async () => {
-      const all = await settings();
-      return Object.values(all.projects.settings.value.projects).flatMap((project) =>
-        project.repositories.map(boardRepositorySettings),
-      );
-    }),
     "project.settings": route(api.projectSettings.input, projectSettings),
     "project.upsert": route(
       api.projectUpsert.input,

@@ -7,7 +7,7 @@ import { z } from "zod";
  * volume, with no symlinked component; the service refuses without falling back
  * to internal storage. A saved change applies the next time the service starts.
  */
-export const workStoragePathsSchema = z
+const workStoragePathsSchema = z
   .object({
     worktreesRoot: z.string().min(1),
     backupRoot: z.string().min(1),
@@ -24,7 +24,7 @@ export const workStoragePathsSchema = z
   .strict();
 
 /** The retired `<workRoot>/queue/...` locations an existing install still reads. */
-export const workStorageRetiredSchema = z
+const workStorageRetiredSchema = z
   .object({
     worktreesRoot: z.string().min(1).nullable(),
     backupRoot: z.string().min(1).nullable(),

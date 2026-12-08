@@ -10,7 +10,7 @@ import {
   repositoryLabel,
   type ProjectRepository,
 } from "../project-helpers";
-import type { Project, ProjectSettingsRow, RepositorySettings } from "../../shared/board-contracts";
+import type { Project, ProjectSettingsRow } from "../../shared/board-contracts";
 import { RepositoryFields } from "./repository-fields";
 
 const OTHER = "__other__";
@@ -152,7 +152,7 @@ export function RepositoryBlock({
   primary,
   single,
   open,
-  settings,
+  base,
   onToggle,
 }: {
   c: Colors;
@@ -160,7 +160,7 @@ export function RepositoryBlock({
   primary: boolean;
   single: boolean;
   open: boolean;
-  settings: RepositorySettings | null;
+  base: string | null | undefined;
   onToggle: () => void;
 }) {
   const r = roles(c);
@@ -227,7 +227,7 @@ export function RepositoryBlock({
           <Icon name={open ? "ChevronDown" : "ChevronRight"} size={16} color={r.muted} />
         </Pressable>
       )}
-      {open && <RepositoryFields c={c} label={label} settings={settings} />}
+      {open && <RepositoryFields c={c} label={label} base={base} />}
     </View>
   );
 }

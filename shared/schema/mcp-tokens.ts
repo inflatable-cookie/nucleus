@@ -17,8 +17,3 @@ export const createdMcpTokenSchema = mcpTokenSchema.extend({
   token: z.string().min(1),
 });
 export type CreatedMcpToken = z.infer<typeof createdMcpTokenSchema>;
-
-export const createMcpTokenInputSchema = z.strictObject({
-  name: z.string().trim().min(1),
-});
-export type CreateMcpTokenInput = z.infer<typeof createMcpTokenInputSchema>;

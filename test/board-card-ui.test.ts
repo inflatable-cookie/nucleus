@@ -1082,13 +1082,8 @@ test("a resumed-thread count never adds a header pill", async () => {
     quiet: true,
     dispatchHeld: false,
     stoppedThreads: 0,
-    resumedThreads: 3,
   };
-  assert.deepEqual(
-    headerStatePills(state as never),
-    [],
-    "the resumed count survives a restart with nothing to act on, so it earns no pill",
-  );
+  assert.deepEqual(headerStatePills(state as never), [], "an idle connected queue earns no pill");
   assert.deepEqual(
     headerStatePills({ ...state, stoppedThreads: 2 } as never).map((pill) => pill.label),
     ["2 waiting to resume"],

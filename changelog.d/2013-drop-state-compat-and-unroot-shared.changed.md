@@ -1,0 +1,1 @@
+Removed the remaining TypeScript-service compatibility fields from board state and repository settings, moved the repository base branch reader onto the Rust project settings row, and removed unused shared exports and entry roots.

@@ -62,9 +62,3 @@ export function phaseBadgeTone(task: {
 export function holdBadgeTone(kind: "dispatch" | "merge"): BadgeTone {
   return kind === "dispatch" ? "warning" : "accent";
 }
-/** Spec 050 stop badge: an incident is red, coordinator recovery keeps the Queue-raised accent, a stopped run is amber like a hold. */
-export function stopBadgeTone(
-  kind: "hold" | "incident" | "recovery" | "attention" | "wait" | "run",
-): BadgeTone {
-  return kind === "incident" ? "danger" : kind === "recovery" ? "accent" : "warning";
-}

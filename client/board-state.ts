@@ -6,21 +6,10 @@ import {
 } from "@tanstack/react-query";
 import { useRpc } from "./shell";
 import * as api from "../shared/board-contracts";
-import {
-  isUnchangedBoard,
-  type PlanningRevisions,
-  type UiBoard,
-  type UiQueueState,
-  type UnchangedBoard,
-} from "../shared/board-contracts";
+import type { UiBoard } from "../shared/board-contracts";
 
 /** The board projection shared by all observable surfaces. */
 export const BOARD_STATE_KEY = ["nucleus", "state"] as const;
-
-export type RetainedBoard = UiQueueState & {
-  revision: number;
-  planning?: PlanningRevisions;
-};
 
 export interface BoardTransitionOptions {
   /**
@@ -56,31 +45,9 @@ function cacheStateOf(queryClient: QueryClient): BoardCacheState {
   return state;
 }
 
-function mergeAckCounters(retained: RetainedBoard, ack: UnchangedBoard): RetainedBoard {
-  return {
-    ...retained,
-    connected: ack.connected,
-    paused: ack.paused,
-    dispatchHeld: ack.dispatchHeld,
-    drained: ack.drained ?? retained.drained,
-    quiet: ack.quiet,
-    activeWorkers: ack.activeWorkers,
-    unsettled: ack.unsettled,
-    occupiedSlots: ack.occupiedSlots ?? retained.occupiedSlots,
-    stoppedThreads: ack.stoppedThreads,
-    resumedThreads: ack.resumedThreads,
-    error: ack.error,
-  };
-}
-
 /**
- * One board read replaces or merges into the retained projection: a complete
- * projection replaces it when its revision is at least as new (or when server
- * replacement is explicitly allowed), while the bounded acknowledgement merges
- * its global counters only into a retained projection of the exact same
- * revision. The merge happens in query state, so every observing surface sees
- * it. The paused-stop counters ride the ack because an episode reset moves them
- * without a board revision (Queue #650).
+ * One board read replaces the retained projection when its revision is at least as
+ * new, or when server replacement is explicitly allowed.
  */
 export function nextBoardState(
   retained: UiBoard | undefined,
@@ -88,14 +55,6 @@ export function nextBoardState(
   options: BoardTransitionOptions = {},
 ): UiBoard {
   if (!retained) return response;
-  if (isUnchangedBoard(response)) {
-    if (isUnchangedBoard(retained)) {
-      return response.revision < retained.revision ? retained : response;
-    }
-    return response.revision === retained.revision
-      ? mergeAckCounters(retained, response)
-      : retained;
-  }
   return options.allowReplacement || response.revision >= retained.revision ? response : retained;
 }
 
@@ -105,16 +64,15 @@ export function nextBoardState(
  */
 function beginBoardRead(queryClient: QueryClient): BoardReadTicket {
   const cached = queryClient.getQueryData<UiBoard>(BOARD_STATE_KEY);
-  const retained = cached && !isUnchangedBoard(cached) ? cached : undefined;
   return {
-    revision: retained?.revision,
+    revision: cached?.revision,
     epoch: cacheStateOf(queryClient).commitEpoch,
   };
 }
 
 /**
  * Commit a completed RPC board response against the latest cache state rather
- * than the pre-await projection, enforcing revision and ack ordering rules.
+ * than the pre-await projection, enforcing revision ordering rules.
  */
 function commitBoardRead(
   queryClient: QueryClient,
@@ -131,10 +89,6 @@ function commitBoardRead(
     next = nextBoardState(current, response, { allowReplacement });
   } else if (!current) {
     next = response;
-  } else if (isUnchangedBoard(response)) {
-    next = isUnchangedBoard(current) && response.revision > current.revision ? response : current;
-  } else if (isUnchangedBoard(current)) {
-    next = response.revision >= current.revision ? response : current;
   } else {
     next = response.revision > current.revision ? response : current;
   }
@@ -150,13 +104,10 @@ function commitBoardRead(
 }
 
 /**
- * The revisioned board read (Contract 007), shared by every Queue surface: the
- * main surface, the workspace panel and the native settings screen all observe
- * one React Query entry. The retained projection and the last observed store
- * revision live in the query's own data — not in per-hook refs — so a surface
- * that mounts while another surface's fetch is in flight hydrates from the same
- * cached board immediately, and an unchanged four-second refresh transfers only
- * counters, never another complete board.
+ * The board read shared by every Queue surface: the main surface, the workspace
+ * panel and the native settings screen all observe one React Query entry, so a
+ * surface that mounts while another surface's fetch is in flight hydrates from
+ * the same cached board immediately.
  */
 export function useBoardState(enabled = true) {
   const fetchState = useRpc(api.uiSnapshot);
@@ -168,9 +119,7 @@ export function useBoardState(enabled = true) {
     staleTime: Infinity,
     queryFn: async (): Promise<UiBoard> => {
       const started = beginBoardRead(queryClient);
-      const response = await fetchState(
-        started.revision === undefined ? {} : { revision: started.revision },
-      );
+      const response = await fetchState({});
       return commitBoardRead(queryClient, response, started);
     },
     structuralSharing: (prevData, nextData) => {
@@ -183,23 +132,15 @@ export function useBoardState(enabled = true) {
           if (!previous.success) return replaceEqualDeep(prevData, guard.committed);
           const prevBoard = previous.data;
           const nextBoard = guard.committed;
-          const strictlyNewer =
-            !isUnchangedBoard(nextBoard) &&
-            (isUnchangedBoard(prevBoard) || nextBoard.revision > prevBoard.revision);
+          const strictlyNewer = nextBoard.revision > prevBoard.revision;
           return replaceEqualDeep(prevData, strictlyNewer ? nextBoard : prevBoard);
         }
       }
       return replaceEqualDeep(prevData, nextData);
     },
   });
-  const state = boardOf(stateQuery);
+  const state = stateQuery.data;
   return { stateQuery, state };
-}
-
-/** The full board projection a surface renders; the bounded ack never reaches a view. */
-function boardOf(stateQuery: { data?: UiBoard }): RetainedBoard | undefined {
-  const data = stateQuery.data;
-  return data && !isUnchangedBoard(data) ? data : undefined;
 }
 
 /**

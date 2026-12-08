@@ -32,7 +32,6 @@ import {
   projectSetPlanner as contract_projectSetPlanner,
   projectUpsert as contract_projectUpsert,
   projectGet as contract_projectGet,
-  repositories as contract_repositories,
 } from "../shared/rpc/projects";
 import { leadBoard as contract_leadBoard } from "../shared/rpc/leads";
 import {
@@ -52,7 +51,6 @@ import {
   capacityAuthorityValuesSchema as contract_capacityAuthorityValuesSchema,
   capacityBounds as contract_capacityBounds,
   capacitySchema as contract_capacitySchema,
-  capacityStateFields as contract_capacityStateFields,
 } from "../shared/schema/settings/capacity";
 import type { CapacityAuthorityValues as contract_CapacityAuthorityValues } from "../shared/schema/settings/capacity";
 import {
@@ -113,10 +111,7 @@ import {
   poolSchema as contract_poolSchema,
   profileSchema as contract_profileSchema,
 } from "../shared/schema/settings/pool";
-import {
-  availabilitySchema as contract_availabilitySchema,
-  isUnchangedBoard as contract_isUnchangedBoard,
-} from "../shared/schema/state";
+import { availabilitySchema as contract_availabilitySchema } from "../shared/schema/state";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -804,7 +799,7 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
   if ("unchanged" in board) return;
   assert.equal(board.paused, false);
   assert.equal(board.dispatchHeld, false);
-  assert.equal(board.globalLimit, 4);
+  assert.equal(board.projectLimit, 2);
   assert.deepEqual(
     board.projects.map((project) => [project.key, project.name]),
     [
@@ -1312,7 +1307,6 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_projectSetPlanner,
       contract_projectUpsert,
       contract_projects,
-      contract_repositories,
       contract_availabilityControl,
       contract_capacityState,
       contract_configureCapacity,
@@ -1356,11 +1350,9 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_capacityAuthorityValuesSchema,
       contract_capacityBounds,
       contract_capacitySchema,
-      contract_capacityStateFields,
       contract_poolSchema,
       contract_profileSchema,
       contract_availabilitySchema,
-      contract_isUnchangedBoard,
       contract_taskNumberLabel,
     }).find(
       (value) =>
@@ -1542,7 +1534,7 @@ test("shared Limits writes sparse project overrides and the two Dispatch default
     });
     const board = await adapter.rpc(contract_uiSnapshot, {});
     assert.ok(!("unchanged" in board));
-    assert.equal(board.globalLimit, 8);
+    assert.equal((await adapter.rpc(contract_capacityState, {})).effective.totalSlots, 8);
     assert.equal(board.projectLimit, 4);
     assert.deepEqual(
       board.projectLimitOverrides,
@@ -2582,7 +2574,6 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
               compact: false,
               inset: 0,
               state,
-              repositories: [],
               busy: false,
               savePool: async () => {},
               savePoolList: async () => true,
@@ -4773,7 +4764,6 @@ test("the paired Profiles panel adds, edits, and duplicates using the shared con
             compact: false,
             inset: 0,
             state,
-            repositories: [],
             busy: false,
             savePool: async () => {},
             savePoolList: async () => true,
@@ -5902,8 +5892,6 @@ void test("mounted Settings renders every section from captured Rust wire and sa
         return adapter.rpc(contract_projectSettings, contract_projectSettings.input.parse(input));
       case contract_projects.name:
         return adapter.rpc(contract_projects, contract_projects.input.parse(input));
-      case contract_repositories.name:
-        return adapter.rpc(contract_repositories, contract_repositories.input.parse(input));
       case contract_projectGet.name:
         return adapter.rpc(contract_projectGet, contract_projectGet.input.parse(input));
       case contract_projectUpsert.name:
@@ -6010,6 +5998,19 @@ void test("mounted Settings renders every section from captured Rust wire and sa
       HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
       "Projects tab renders captured Rust projects",
     );
+    ui.press("Orbit");
+    await waitFor(
+      () => Boolean(ui.query("example/orbit, primary")),
+      HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+      "Orbit editor renders repository row",
+    );
+    ui.press("example/orbit, primary");
+    await waitFor(
+      () => Boolean(ui.query("Base branch for example/orbit")),
+      HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+      "Orbit base branch renders from captured Rust repository row",
+    );
+    assert.equal(ui.get("Base branch for example/orbit").children.join(""), "main");
 
     ui.press("Hosts");
     await waitFor(

@@ -65,14 +65,11 @@ const project = {
 const board = {
   revision: 1,
   connected: true,
-  hostId: "host",
   paused: false,
   error: "",
   quiet: true,
   activeWorkers: 0,
   unsettled: 0,
-  occupiedSlots: 0,
-  globalLimit: 32,
   projectLimit: 5,
   profiles: [],
   pool: [],
@@ -82,29 +79,12 @@ const board = {
   lanes: [],
   projects: [project],
   projectActivity: recentProjectActivity([project]),
-  prStates: {},
 };
 
-let fullFetches = 0,
-  ackFetches = 0;
+let fullFetches = 0;
 let leadRows: unknown[] = [];
 const invoke = async (method: string, input: unknown) => {
   if (method === "queue.ui-snapshot") {
-    const revision = (input as { revision?: number }).revision;
-    if (revision !== undefined) {
-      ackFetches++;
-      return {
-        unchanged: true,
-        revision,
-        connected: true,
-        paused: false,
-        quiet: true,
-        activeWorkers: 0,
-        unsettled: 0,
-        occupiedSlots: 0,
-        error: "",
-      };
-    }
     fullFetches++;
     // Keep the first board fetch in flight across the second surface's mount.
     await new Promise((resolve) => setTimeout(resolve, 50));
@@ -175,13 +155,13 @@ test("026-14c both surfaces hydrate one board projection: a surface mounting aft
   await settle(() => Boolean(second.raw.query("Plan for App")));
   first.press(planningEntry);
   await settle(() => Boolean(first.raw.query("Plan for App")));
-  // An unchanged refresh merges the bounded counters into the shared projection.
+  // A board refresh preserves the shared projection on both surfaces.
   await client.refetchQueries({ queryKey: ["nucleus", "state"] });
-  assert.ok(ackFetches >= 1, "the refresh sent the observed revision");
-  assert.ok(Boolean(second.raw.query("Plan for App")), "planning survives the unchanged refresh");
+  assert.ok(fullFetches >= 2, "the refresh re-read the board snapshot");
+  assert.ok(Boolean(second.raw.query("Plan for App")), "planning survives the board refresh");
   assert.ok(
     Boolean(first.raw.query("Plan for App")) && Boolean(second.raw.query("Plan for App")),
-    "both surfaces keep the projection through an unchanged refresh",
+    "both surfaces keep the projection through a board refresh",
   );
   first.update(h("View", null));
   second.update(h("View", null));
@@ -305,19 +285,6 @@ function domainBoard() {
   const rpc = async (method: string, input: unknown) => {
     counts.set(method, (counts.get(method) ?? 0) + 1);
     if (method === "queue.ui-snapshot") {
-      if ((input as { revision?: number }).revision === revision)
-        return {
-          unchanged: true,
-          revision,
-          connected: true,
-          paused: false,
-          quiet: true,
-          activeWorkers: 0,
-          unsettled: 0,
-          error: "",
-          stoppedThreads: 0,
-          resumedThreads: 0,
-        };
       return { ...board, revision, planning: { ...planning } };
     }
     if (method === "lead.board" && leadRead) return leadRead();
@@ -418,61 +385,30 @@ function boardWithRevision(revision: number, leads: number, activeWorkers = 0) {
     ...board,
     revision,
     activeWorkers,
-    occupiedSlots: activeWorkers,
     planning: { leads, decisions: 0, plans: 0 },
   };
 }
 
-function boardAck(revision: number, activeWorkers: number) {
-  return {
-    unchanged: true as const,
-    revision,
-    connected: true,
-    paused: false,
-    dispatchHeld: false,
-    drained: false,
-    quiet: true,
-    activeWorkers,
-    unsettled: 0,
-    occupiedSlots: activeWorkers,
-    stoppedThreads: 0,
-    resumedThreads: 0,
-    error: "",
-  };
-}
-
-test("board projection changes preserve matching counters and reject revisions out of order", () => {
+test("board projection changes keep newer revisions and allow explicit replacement", () => {
   const projection = (revision: number, activeWorkers: number) =>
     uiSnapshot.output.parse(boardWithRevision(revision, revision, activeWorkers));
   const retained = projection(7, 1);
-  const matching = boardAck(7, 2);
-  assert.deepEqual(nextBoardState(undefined, matching), matching);
-  const merged = nextBoardState(retained, matching);
-  assert.equal(merged.revision, 7);
-  assert.equal(merged.activeWorkers, 2);
-  assert.ok(!("unchanged" in retained) && !("unchanged" in merged));
-  assert.deepEqual(merged.planning, retained.planning);
-
-  assert.equal(nextBoardState(retained, boardAck(6, 9)), retained);
-  assert.equal(nextBoardState(retained, boardAck(8, 9)), retained);
+  assert.equal(nextBoardState(undefined, retained), retained);
   assert.equal(nextBoardState(retained, projection(6, 9)), retained);
   assert.equal(nextBoardState(retained, projection(8, 4)).revision, 8);
   assert.equal(nextBoardState(retained, projection(7, 4)).activeWorkers, 4);
   assert.equal(nextBoardState(retained, projection(1, 0), { allowReplacement: true }).revision, 1);
-  assert.equal(nextBoardState(retained, boardAck(1, 9), { allowReplacement: true }), retained);
 });
 
-test("a bounded board read keeps the projection and a replacement can restart its revision", async () => {
+test("a board read keeps newer projections and a replacement can restart its revision", async () => {
   await load();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const requestedRevisions: Array<number | undefined> = [];
   let response = uiSnapshot.output.parse(boardWithRevision(6, 6, 5));
 
   const rpc = async (method: string, input: unknown) => {
     if (method === "queue.ui-snapshot") {
-      requestedRevisions.push((input as { revision?: number }).revision);
       return response;
     }
     return invoke(method, input);
@@ -489,23 +425,18 @@ test("a bounded board read keeps the projection and a replacement can restart it
 
   try {
     await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 6);
-    assert.deepEqual(requestedRevisions, [undefined]);
 
-    response = boardAck(6, 8);
+    response = uiSnapshot.output.parse(boardWithRevision(6, 6, 8));
     await client.refetchQueries({ queryKey: BOARD_STATE_KEY, exact: true });
-    assert.equal(requestedRevisions.at(-1), 6, "bounded read sends the retained revision");
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision, 6);
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.activeWorkers, 8);
-    const retained = client.getQueryData<UiBoard>(BOARD_STATE_KEY);
-    assert.ok(retained && !("unchanged" in retained));
-    assert.equal(retained.planning?.leads, 6);
+    assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.planning?.leads, 6);
 
     response = uiSnapshot.output.parse(boardWithRevision(1, 1, 0));
     await client.refetchQueries({ queryKey: BOARD_STATE_KEY, exact: true });
     await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1);
     const replacement = client.getQueryData<UiBoard>(BOARD_STATE_KEY);
-    assert.ok(replacement && !("unchanged" in replacement));
-    assert.equal(replacement.planning?.leads, 1);
+    assert.equal(replacement?.planning?.leads, 1);
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision, 1);
   } finally {
     ui.update(h("View", null));

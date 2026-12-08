@@ -1,4 +1,4 @@
-import type { Project, RepositorySettings } from "../shared/schema/projects";
+import type { Project } from "../shared/schema/projects";
 import type { ProjectSettings, ProjectSettingsRow } from "../shared/schema/project-settings";
 import { test } from "node:test";
 
@@ -53,35 +53,16 @@ const repo = (origin: string): Repo => ({
   origin,
   path: `/workspace/user/Dev/${origin.split("/")[1]}`,
 });
-const settingsRow = (
-  repository: Repo,
-  extra: Partial<RepositorySettings> = {},
-): RepositorySettings => ({
-  repository,
-  scratchNamespace: null,
-  closeout: null,
-  validation: null,
-  reviewer: null,
-  qa: null,
-  affectedTests: null,
-  checksPolicy: null,
-  hostKind: null,
-  workspaceProvider: null,
-  note: "",
-  updatedAt: "2026-11-08T00:00:00.000Z",
-  revision: 1,
-  ...extra,
-});
 function row(
   key: string,
   name: string,
   repos: Repo[],
   extra: Partial<ProjectSettingsRow> & {
-    settings?: Array<RepositorySettings | null>;
+    bases?: Array<string | undefined>;
     planner?: string;
   } = {},
 ): ProjectSettingsRow {
-  const { settings, planner, ...rest } = extra;
+  const { bases, planner, ...rest } = extra;
   return {
     project: {
       key,
@@ -104,7 +85,7 @@ function row(
     repositories: repos.map((repository, index) => ({
       repository,
       primary: index === 0,
-      settings: settings?.[index] ?? null,
+      base: bases?.[index],
     })),
     slots: { value: 4, override: null },
     plannerLive: planner ? true : null,
@@ -884,8 +865,6 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
         return adapter.rpc(contracts.projectSettings, contracts.projectSettings.input.parse(input));
       case contracts.projects.name:
         return adapter.rpc(contracts.projects, contracts.projects.input.parse(input));
-      case contracts.repositories.name:
-        return adapter.rpc(contracts.repositories, contracts.repositories.input.parse(input));
       case contracts.projectGet.name:
         return adapter.rpc(contracts.projectGet, contracts.projectGet.input.parse(input));
       case contracts.projectUpsert.name:
@@ -942,6 +921,20 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     ui.press("Alpha");
     await settle(() => Boolean(ui.query("Project name")), "opened project");
     assert.equal(textOf(ui.get("Base branch for acme/alpha")), "main");
+    ui.press("Back to Projects");
+    await settle(() => Boolean(ui.query("Beta")), "projects list after Alpha");
+    ui.press("Beta");
+    await settle(() => Boolean(ui.query("acme/beta-docs")), "opened Beta");
+    ui.press("acme/beta-docs");
+    await settle(
+      () => Boolean(ui.query("Base branch for acme/beta-docs")),
+      "Beta docs base branch",
+    );
+    assert.equal(textOf(ui.get("Base branch for acme/beta-docs")), "trunk");
+    ui.press("Back to Projects");
+    await settle(() => Boolean(ui.query("Alpha")), "projects list before returning to Alpha");
+    ui.press("Alpha");
+    await settle(() => Boolean(ui.query("Project name")), "reopened Alpha");
 
     // Premerge configuration saves and reads back from the adapter.
     ui.press("Up-to-date base");

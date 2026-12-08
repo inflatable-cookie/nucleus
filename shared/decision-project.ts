@@ -12,7 +12,3 @@ export function decisionProjectLabel(decision: Pick<DecisionView, "askedBy">): s
     project.path
   );
 }
-
-export function isGeneralDecision(decision: Pick<DecisionView, "askedBy">): boolean {
-  return decision.askedBy.project === null;
-}

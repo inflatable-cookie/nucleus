@@ -3,7 +3,6 @@ import {
   capacityAuthorityValuesSchema,
   capacityBounds,
   capacitySchema,
-  capacityStateFields,
   DEFAULT_HOST_CALL_LIMIT,
   MAX_HOST_CALL_LIMIT,
 } from "../shared/schema/settings/capacity";
@@ -33,9 +32,9 @@ test("the capacity catalogue is the only place a limit is bounded and defaulted"
   assert.throws(() => capacitySchema.parse({ revision: "v1" }));
   assert.throws(() => capacitySchema.parse({ revision: "v1", heavySlots: 2 ** 32 }));
   assert.throws(() => capacitySchema.parse({ revision: "v1", globalLimit: 2 }));
-  // An absent field keeps the catalogue's default, and the bound is the catalogue's.
-  assert.equal(capacityStateFields.hostCallLimit.parse(undefined), DEFAULT_HOST_CALL_LIMIT);
-  assert.equal(capacityStateFields.hostCallLimit.parse(MAX_HOST_CALL_LIMIT), MAX_HOST_CALL_LIMIT);
+  // The bounds catalogue is the single owner for limits and fallbacks.
+  assert.equal(capacityBounds.hostCallLimit.fallback, DEFAULT_HOST_CALL_LIMIT);
+  assert.equal(capacityBounds.hostCallLimit.max, MAX_HOST_CALL_LIMIT);
   assert.throws(() =>
     capacitySchema.parse({
       globalLimit: 1,
