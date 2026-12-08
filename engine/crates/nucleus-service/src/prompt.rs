@@ -198,10 +198,11 @@ fn write_scratch(text: &mut String, bindings: ScratchBindings<'_>) {
         "Run scratch: {}\nKeep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.",
         bindings.scratch.display()
     );
+    let test_temp = shell_path(bindings.test_temp);
     let _ = writeln!(
         text,
-        "Test temp: {}\nExport TMPDIR, TMP, TEMP and NUCLEUS_TEST_TMPDIR with this path before running tests.",
-        bindings.test_temp.display()
+        "Test temp: {}\nSet each variable in a separate shell statement before running tests:\nexport TMPDIR={test_temp}\nexport TMP={test_temp}\nexport TEMP={test_temp}\nexport NUCLEUS_TEST_TMPDIR={test_temp}",
+        bindings.test_temp.display(),
     );
 }
 
@@ -907,7 +908,7 @@ mod tests {
             "Base: origin/trunk\n",
             "Run scratch: /scratch/task-test-run-1",
             "Keep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.",
-            "Test temp: /fixture/test-temp",
+            "Test temp: /fixture/test-temp\nSet each variable in a separate shell statement before running tests:\nexport TMPDIR='/fixture/test-temp'\nexport TMP='/fixture/test-temp'\nexport TEMP='/fixture/test-temp'\nexport NUCLEUS_TEST_TMPDIR='/fixture/test-temp'",
             "PR title: 042: Repair delivery worker",
             "Deliver the exact result.",
             "'/bin/nucleus engine' report --ticket '/scratch/a quote'\\''s ticket'",
