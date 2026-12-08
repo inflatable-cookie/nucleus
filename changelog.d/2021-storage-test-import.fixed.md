@@ -1,0 +1,1 @@
+- The storage settings test imports its contracts from their current module again, so the suite runs on main.
