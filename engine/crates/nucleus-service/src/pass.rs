@@ -2668,6 +2668,40 @@ impl Service {
         Ok(())
     }
 
+    fn check_dispatch_target_binding(
+        &self,
+        task: &Task,
+        route: &ProjectRoute,
+        target: &DispatchTarget<'_>,
+    ) -> Result<(), ServiceError> {
+        let identity = task.identity();
+        let (frozen, expected) = match target {
+            DispatchTarget::Run {
+                frozen,
+                checkout,
+                launch,
+            } => {
+                let expected = if !*launch
+                    && task.phase() == Phase::Cancelled
+                    && let Some(run) = task.run().filter(|run| run.revoked())
+                {
+                    nucleus_hosts::launch_binding(run)?
+                } else {
+                    self.checkout_binding(identity, route, checkout)?
+                };
+                (*frozen, expected)
+            }
+            DispatchTarget::Presentation { frozen, checkout } => {
+                (*frozen, self.checkout_binding(identity, route, checkout)?)
+            }
+            DispatchTarget::Planner(_) => return Ok(()),
+        };
+        if *frozen != expected {
+            return Err(HostError::Binding.into());
+        }
+        Ok(())
+    }
+
     #[expect(
         clippy::redundant_closure_for_method_calls,
         reason = "the method path is not general over the checkout lifetime"
@@ -2679,17 +2713,7 @@ impl Service {
     ) -> Result<Option<DispatchPermit<'_>>, ServiceError> {
         let identity = task.identity();
         let route = self.ensure_project_route(identity).await?;
-        match &target {
-            DispatchTarget::Run {
-                frozen, checkout, ..
-            }
-            | DispatchTarget::Presentation { frozen, checkout }
-                if **frozen != self.checkout_binding(identity, &route, checkout)? =>
-            {
-                return Err(HostError::Binding.into());
-            }
-            _ => {}
-        }
+        self.check_dispatch_target_binding(task, &route, &target)?;
         if route.slots.is_none()
             && match &target {
                 DispatchTarget::Planner(_) => true,

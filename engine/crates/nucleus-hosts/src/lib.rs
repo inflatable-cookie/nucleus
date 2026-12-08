@@ -48,7 +48,7 @@ pub use inbox::{
     InboxWrite,
 };
 pub use launch::{
-    Binding, Dispatch, ModelOption, RoleProfile, RunRequest, child_origin_instance,
+    Binding, Dispatch, ModelOption, RoleProfile, RunRequest, child_origin_instance, launch_binding,
     launch_diagnostic, launch_provider_instance, retained_worker_continuation,
 };
 use launch::{Method, Wire, delegated_child, message_id};
@@ -1554,7 +1554,10 @@ impl TaskHost for T3Pass<'_> {
         }
         let launch = run.launch();
         let wire = Wire::read(run)?;
-        if wire.binding != *expected {
+        // A cancelled run's terminal stop judges threads against its launch-recorded
+        // bindings even if the repository later moved to another project. Live
+        // non-terminal stops still require the current project and checkout binding.
+        if mode != StopMode::Cancel && wire.binding != *expected {
             return Err(HostError::Binding);
         }
         if run.rejected_awaiting_archive() {
