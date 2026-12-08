@@ -1302,6 +1302,66 @@ fn restore_checks_the_digest_of_each_stored_brief() {
 }
 
 #[test]
+fn heads_read_the_board_before_any_snapshot_is_decoded() {
+    let home = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(home.path());
+    let mut store = Store::open(&storage).unwrap();
+    let healthy = task("healthy", "fixture#1");
+    for row in [&healthy, &task("damaged", "fixture#2")] {
+        store
+            .create_with_facts(row, &event("admitted"), TaskAdmissionFacts::default())
+            .unwrap();
+    }
+    drop(store);
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    db.execute(
+        "UPDATE tasks SET brief=json_set(brief, '$.text', 'Different text') WHERE id='damaged'",
+        [],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO task_board_state (task_id, since_ms) VALUES ('healthy', 1700000000000)
+         ON CONFLICT(task_id) DO UPDATE SET since_ms = excluded.since_ms",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    let reopened = Store::open(&storage).unwrap();
+    let heads = reopened.card_heads().unwrap();
+    assert_eq!(
+        heads
+            .iter()
+            .map(|head| head.identity.id.as_str())
+            .collect::<Vec<_>>(),
+        ["damaged", "healthy"],
+        "heads keep the board order and survive a damaged snapshot"
+    );
+    let healthy_head = &heads[1];
+    assert_eq!(healthy_head.version, 1);
+    assert_eq!(healthy_head.number, Some(1));
+    assert_eq!(healthy_head.papercut_title, None);
+    assert!(healthy_head.journal > 0);
+    assert_eq!(healthy_head.board_since, Some(1_700_000_000_000));
+    assert_ne!(heads[0].board_since, Some(1_700_000_000_000));
+
+    let listed = reopened
+        .listed_rows(&[healthy_head.identity.id.as_str()])
+        .unwrap();
+    assert_eq!(listed.readable.len(), 1);
+    assert_eq!(listed.readable[0].task, healthy);
+    assert!(
+        listed.unreadable.is_empty(),
+        "only the requested snapshot is decoded"
+    );
+    let damaged = reopened.listed_rows(&["damaged"]).unwrap();
+    assert!(damaged.readable.is_empty());
+    assert_eq!(damaged.unreadable[0].identity.id, "damaged");
+    let empty = reopened.listed_rows(&[]).unwrap();
+    assert!(empty.readable.is_empty() && empty.unreadable.is_empty());
+}
+
+#[test]
 fn configure_refuses_a_stale_revision_and_preserves_retention_on_retry() {
     let home = tempfile::tempdir().unwrap();
     let cli = SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();

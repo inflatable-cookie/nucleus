@@ -5,7 +5,7 @@ mod backups;
 mod barge;
 pub mod batch;
 mod board_state;
-pub use board_state::BoardTimes;
+pub use board_state::{BoardTimes, CardHead};
 mod checkout_cleanup;
 pub use checkout_cleanup::{
     CheckoutCleanup, CheckoutObject, CleanupDisposition, CleanupRecord, CleanupResolution,
@@ -86,6 +86,8 @@ const ARCHIVE_DUE: &str = "SELECT id FROM tasks WHERE id > ?1 AND archive_settle
     AND NOT EXISTS (SELECT 1 FROM events e WHERE e.task_id = t.id AND e.kind = 'project_removed')
     ORDER BY 1 LIMIT ?2";
 const DATABASE_FILE: &str = "engine.sqlite";
+/// Task ids per `listed_rows` statement, below `SQLite`'s bound-variable limit.
+const LISTED_ROWS_PER_QUERY: usize = 100;
 const TASK_COLUMNS: &str = "id, reference, repository, base, entry, brief, phase, threads, run, pr, verdict, attempts, question, hold, origin_thread, report_task, work_continuation, queue_priority, merge_hold";
 const LEGACY_PROJECT_IMPORT_JOURNAL: &str = "
 CREATE TABLE IF NOT EXISTS legacy_project_import (
@@ -1364,11 +1366,46 @@ impl Store {
     }
 
     fn list_rows(&self, clause: &str) -> Result<TaskList, StoreError> {
-        let mut query = self.connection.prepare_cached(&format!(
-            "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_LIFECYCLE} FROM tasks {clause}"
-        ))?;
+        self.decode_listed(
+            &format!(
+                "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_LIFECYCLE} FROM tasks {clause}"
+            ),
+            rusqlite::params_from_iter(std::iter::empty::<&str>()),
+        )
+    }
+
+    /// Decode the stored snapshot of each named task, keeping damaged rows with
+    /// the identity that still makes them addressable.
+    ///
+    /// # Errors
+    /// Returns an error if the rows cannot be read or decoded.
+    pub fn listed_rows(&self, ids: &[&str]) -> Result<TaskList, StoreError> {
         let mut tasks = TaskList::default();
-        for row in query.query_map([], decode_listed_row)? {
+        for chunk in ids.chunks(LISTED_ROWS_PER_QUERY) {
+            let values = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let decoded = self.decode_listed(
+                &format!(
+                    "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE}, {BATCH_LIFECYCLE}
+                     FROM tasks WHERE id IN ({values}) ORDER BY id"
+                ),
+                rusqlite::params_from_iter(chunk.iter().copied()),
+            )?;
+            tasks.readable.extend(decoded.readable);
+            tasks.unreadable.extend(decoded.unreadable);
+        }
+        Ok(tasks)
+    }
+
+    fn decode_listed(
+        &self,
+        sql: &str,
+        params: impl rusqlite::Params,
+    ) -> Result<TaskList, StoreError> {
+        let mut query = self.connection.prepare_cached(sql)?;
+        let mut tasks = TaskList::default();
+        for row in query.query_map(params, decode_listed_row)? {
             match row? {
                 Ok(row) => tasks.readable.push(row),
                 Err(damaged) => tasks.unreadable.push(*damaged),

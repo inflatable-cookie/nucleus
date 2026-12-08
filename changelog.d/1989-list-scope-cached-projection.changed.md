@@ -1,0 +1,1 @@
+The board's task list and the service task listing now share one presentation path: they read each task's revision before decoding its stored row, and reuse a cached card without decoding the row again. Responses are unchanged.

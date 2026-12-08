@@ -1,25 +1,55 @@
+use nucleus_core::Identity;
 use rusqlite::{Connection, params};
 
-use crate::{Store, StoreError};
+use crate::{PAPERCUT_TITLE, PUBLIC_NUMBER, Store, StoreError, TASK_COLUMNS};
 
 pub(super) const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS task_board_state (
     task_id TEXT PRIMARY KEY REFERENCES tasks(id),
     since_ms INTEGER NOT NULL CHECK (since_ms >= 0)
 ) STRICT";
 
+/// One board task's listing identity and revision, read before its snapshot is
+/// decoded.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CardHead {
+    pub identity: Identity,
+    pub version: i64,
+    pub number: Option<i64>,
+    pub papercut_title: Option<String>,
+    /// Latest journal sequence for the task.
+    pub journal: i64,
+    /// Board-state entry time, which changes without a journal event.
+    pub board_since: Option<i64>,
+}
+
 impl Store {
-    /// Read the journal and board-state revisions of task cards in one indexed pass.
+    /// Read every board task's identity and revision in one indexed pass.
+    ///
+    /// A caller can apply its own scope and reuse a card it already holds from
+    /// this head alone, so it decodes only the snapshots it still needs.
     ///
     /// # Errors
-    /// Returns an error if a revision cannot be read.
-    pub fn card_revisions(
-        &self,
-    ) -> Result<std::collections::HashMap<String, (i64, Option<i64>)>, StoreError> {
-        let mut query = self.connection.prepare_cached(
-            "SELECT t.id, coalesce((SELECT MAX(sequence) FROM events WHERE task_id = t.id), 0), b.since_ms
-             FROM tasks t LEFT JOIN task_board_state b ON b.task_id = t.id",
-        )?;
-        let rows = query.query_map([], |row| Ok((row.get(0)?, (row.get(1)?, row.get(2)?))))?;
+    /// Returns an error if a head cannot be read.
+    pub fn card_heads(&self) -> Result<Vec<CardHead>, StoreError> {
+        let mut query = self.connection.prepare_cached(&format!(
+            "SELECT {TASK_COLUMNS}, version, {PUBLIC_NUMBER}, {PAPERCUT_TITLE},
+                    coalesce((SELECT MAX(sequence) FROM events WHERE task_id = tasks.id), 0) AS journal,
+                    b.since_ms AS board_since
+             FROM tasks LEFT JOIN task_board_state b ON b.task_id = tasks.id
+             WHERE tasks.id NOT IN (SELECT execution_id FROM batch_executions)
+             ORDER BY tasks.id"
+        ))?;
+        let rows = query.query_map([], |row| {
+            Ok(CardHead {
+                identity: serde_json::from_value(crate::identity_columns(row)?)
+                    .map_err(|error| crate::decode_error(0, error))?,
+                version: row.get("version")?,
+                number: row.get("public_number")?,
+                papercut_title: row.get("papercut_title")?,
+                journal: row.get("journal")?,
+                board_since: row.get("board_since")?,
+            })
+        })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }
 

@@ -888,6 +888,22 @@ async fn mounted_lane_recently_finished_projects_retained_pr_and_no_pr_outcomes(
     // 3. Verify GET /api/engine/tasks serialized shape (twice to cover ListCard invalidation & cache reuse).
     for pass in 0..2 {
         let listed = json_body(board_call(Method::GET, "/api/engine/tasks", None).await).await;
+        // The controller route and the service listing share one presentation,
+        // so both must answer with exactly the same cards.
+        let service_list = crate::web::task_list::list_for_service(
+            &service,
+            &crate::web::ControllerScope::default(),
+            &Authority::Operator {
+                actor: "fixture".into(),
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            listed,
+            serde_json::to_value(&service_list).unwrap(),
+            "controller and board list parity, pass {pass}"
+        );
         let items = listed.as_array().expect("task list array");
         let merged = items
             .iter()
@@ -1065,6 +1081,61 @@ async fn operator_hold_keeps_its_state_entry_across_restart() {
     assert_eq!(after["stateLabel"], before["stateLabel"]);
     assert_eq!(after["stateSinceMs"], before["stateSinceMs"]);
     assert_eq!(after["latestEventAtMs"], before["latestEventAtMs"]);
+}
+
+#[tokio::test]
+async fn a_cached_card_serves_its_revision_before_decoding_the_row() {
+    let (home, service) = fixture(GitHub::new("unused-fixture-forge").unwrap());
+    let assets = home.path().join("board");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(assets.join("index.html"), "Fixture Board").unwrap();
+    std::fs::write(assets.join("app.js"), "").unwrap();
+    let service = Arc::new(service);
+    let api = router_with_board(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+        &assets,
+    )
+    .unwrap();
+    let cookie = pair_board(&api, &BOARD_KEY).await;
+    let admitted = json!({"repository":REPOSITORY, "id":"cached", "reference":"C1", "brief":"---\nqueue:\n  complexity: low\n---\n# Cached revision"});
+    let response = browser_request(
+        &api,
+        Method::POST,
+        "/api/engine/tasks",
+        Some(&cookie),
+        Some(&admitted),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let first = read_paired_task(&api, "/api/engine/tasks", &cookie).await;
+    assert_eq!(first[0]["title"], "Cached revision");
+
+    // Damage the stored snapshot without moving the head the cache keys on.
+    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .unwrap();
+    db.execute("UPDATE tasks SET question='[1]' WHERE id='cached'", [])
+        .unwrap();
+    let second = read_paired_task(&api, "/api/engine/tasks", &cookie).await;
+    assert_eq!(
+        second, first,
+        "an unchanged revision is served from the cached card, not decoded again"
+    );
+
+    // A version bump moves the head, so the row is decoded and reports the damage.
+    db.execute(
+        "UPDATE tasks SET version = version + 1 WHERE id='cached'",
+        [],
+    )
+    .unwrap();
+    let third = read_paired_task(&api, "/api/engine/tasks", &cookie).await;
+    assert_eq!(third[0]["phase"], "error");
+    assert_eq!(third[0]["title"], "Unreadable task");
 }
 
 #[tokio::test]
