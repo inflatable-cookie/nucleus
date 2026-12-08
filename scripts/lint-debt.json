@@ -153,7 +153,7 @@
   "client/web/theme.ts:typescript(no-import-type-side-effects)": 1,
   "client/web/theme.ts:unicorn(consistent-function-scoping)": 1,
   "hosts/t3code/board-theme.ts:quality(no-conditional-empty-object-spread)": 1,
-  "hosts/t3code/catalog.ts:quality(no-conditional-empty-object-spread)": 6,
+  "hosts/t3code/catalog.ts:quality(no-conditional-empty-object-spread)": 3,
   "hosts/t3code/catalog.ts:unicorn(consistent-function-scoping)": 1,
   "scripts/acceptance/t3code-heartbeat.mjs:eslint(no-console)": 2,
   "scripts/acceptance/t3code-read-sizes.mjs:eslint(no-console)": 1,

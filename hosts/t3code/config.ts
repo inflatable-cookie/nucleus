@@ -6,7 +6,6 @@ const id = z.string().min(1);
 const optionChoice = z.object({
   id,
   label: z.string(),
-  description: z.string().optional(),
   isDefault: z.boolean().optional(),
 });
 /**
@@ -19,7 +18,6 @@ export const optionDescriptor = z.discriminatedUnion("type", [
   z.object({
     id,
     label: z.string(),
-    description: z.string().optional(),
     type: z.literal("select"),
     options: z.array(optionChoice),
     currentValue: z.string().optional(),
@@ -28,7 +26,6 @@ export const optionDescriptor = z.discriminatedUnion("type", [
   z.object({
     id,
     label: z.string(),
-    description: z.string().optional(),
     type: z.literal("boolean"),
     currentValue: z.boolean().optional(),
   }),

@@ -1,7 +1,11 @@
-import type { z } from "zod";
 import type { HostCatalog } from "../../shared/host";
-import { runtimeModes, type optionDescriptor, type RuntimeMode } from "./config";
-import { modelDescriptors, t3ModelThinking, type ConfigProvider } from "./thinking";
+import { runtimeModes, type RuntimeMode } from "./config";
+import {
+  modelDescriptors,
+  t3ModelThinking,
+  type ConfigProvider,
+  type Descriptor,
+} from "./thinking";
 import { t3codeTranslation } from "./vocabulary";
 
 /**
@@ -56,25 +60,22 @@ export function t3HostCatalog(providers: readonly ConfigProvider[]): HostCatalog
             ? thinking.carrier
             : undefined;
         const descriptors = modelDescriptors(m);
-        const feature = (descriptor: z.infer<typeof optionDescriptor>) =>
+        const feature = (descriptor: Descriptor) =>
           descriptor.type === "boolean"
             ? {
                 type: "toggle" as const,
                 id: descriptor.id,
                 label: descriptor.label,
-                ...(descriptor.description ? { description: descriptor.description } : {}),
                 value: descriptor.currentValue ?? false,
               }
             : {
                 type: "select" as const,
                 id: descriptor.id,
                 label: descriptor.label,
-                ...(descriptor.description ? { description: descriptor.description } : {}),
                 value: descriptor.currentValue ?? null,
                 options: descriptor.options.map((c) => ({
                   id: c.id,
                   label: c.label,
-                  ...(c.description ? { description: c.description } : {}),
                   ...(c.isDefault === undefined ? {} : { isDefault: c.isDefault }),
                 })),
               };

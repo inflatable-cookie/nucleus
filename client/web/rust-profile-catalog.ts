@@ -16,7 +16,6 @@ const cachedChoice = z
   .object({
     id,
     label,
-    description: label,
     isDefault: z.boolean().optional().catch(undefined),
   })
   .transform((choice) => ({ ...choice, label: choice.label ?? choice.id }));
@@ -24,7 +23,6 @@ const cachedChoice = z
 const cachedDescriptor = z.object({
   id,
   label,
-  description: label,
   type: z.enum(["select", "boolean"]),
   role: label,
   options: entries,
