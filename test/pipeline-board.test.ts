@@ -1,4 +1,4 @@
-import { taskSchema } from "../shared/schema/tasks";
+import { taskPhaseSchema } from "../shared/schema/task-phase";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -97,7 +97,7 @@ test("026 columns fold papercuts into Triage; Spec 032 puts Decisions ahead of A
 
 test("026-13 every task phase lands in its mapped column; done and cancelled leave the board", () => {
   // Enumerate the phase enum so a new phase cannot fall through silently.
-  const phases = [...taskSchema.shape.phase.options].sort();
+  const phases = [...taskPhaseSchema.options].sort();
   assert.deepEqual(phases, [
     "awaiting_review",
     "blocked",

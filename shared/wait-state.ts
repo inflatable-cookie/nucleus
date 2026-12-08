@@ -361,6 +361,19 @@ export const waitDeclarationSchema = z
   });
 export type WaitDeclaration = z.infer<typeof waitDeclarationSchema>;
 
+/** Queue owns the waits it records; the board names that owner Nucleus. */
+export const waitOwnerLabel = (owner: string) =>
+  owner === "Queue" ? "Nucleus" : owner === "Queue QA scheduler" ? "Nucleus QA scheduler" : owner;
+
+/** Board wording for a linked operator wait; raw decision IDs stay in task detail. */
+export function taskWaitCardLabel(
+  waitState: WaitStateView | null | undefined,
+  decisionTitle?: string | null,
+): string | null {
+  if (waitState?.state !== "needs_operator_input") return null;
+  return `Waiting on you · ${decisionTitle?.trim() || "operator decision"}`;
+}
+
 /** The derived wait view: one state, its owner and the next action that clears it. */
 export const waitStateViewSchema = z
   .object({

@@ -58,6 +58,16 @@ export function formatRelativeTime(iso: string | null, now: number): string | nu
   return diff >= 0 ? `in ${formatRelativeSpan(diff)}` : `${formatRelativeSpan(diff)} ago`;
 }
 
+/** 45m, 2h 14m, 1d 3h — elapsed time at a human scale. */
+export function formatSpan(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "0m";
+  const minutes = Math.floor(ms / 60_000);
+  if (minutes < 60) return `${Math.max(1, minutes)}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 ? `${hours}h ${minutes % 60}m` : `${hours}h`;
+  return hours % 24 ? `${Math.floor(hours / 24)}d ${hours % 24}h` : `${Math.floor(hours / 24)}d`;
+}
+
 /** The days of one month as Monday-first weeks; `null` pads the first and last week. */
 export function monthGrid(year: number, month: number): (number | null)[][] {
   const lead = (new Date(year, month, 1).getDay() + 6) % 7;

@@ -1,6 +1,6 @@
 import { defineRpc } from "../rpc";
 import { z } from "zod";
-import { laneKeyListSchema } from "../schema/task-primitives";
+import { laneKeyListSchema } from "../schema/lane-keys";
 import { aliasRepositoryField, repositoryIdentityInputSchema } from "../schema/repository-identity";
 import {
   LEAD_BODY_MAX,

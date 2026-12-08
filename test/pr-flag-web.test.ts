@@ -6,6 +6,7 @@ import { join, resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build, type Plugin } from "esbuild";
 import { required } from "./support/render";
+import { boardRows } from "./support/board-rows";
 
 /**
  * nucleus#1515 review: the row's PR flag must open the pull request from the keyboard
@@ -140,24 +141,14 @@ async function webRow() {
 
 test("in a complete web row, the PR link and the task button are separate controls, never nested", async () => {
   const { TaskCard, BoardCardVariantContext } = await webRow();
-  const { taskSummarySchema } = await import("../shared/schema/task-view");
   const { JSDOM } = await import("jsdom");
   const url = "https://github.com/owner/app/pull/41";
-  const task = taskSummarySchema.parse({
-    id: "row-task",
+  const task = boardRows()("row-task", {
     title: "Row with a pull request",
-    repoPath: "/app",
-    version: 1,
     number: 41,
-    reference: null,
-    entrypoint: "worker",
     phase: "reviewing",
     reason: "Reviewer reading the diff",
-    held: false,
-    dependsOn: [],
-    queuePriority: 0,
     prUrl: url,
-    resolution: {},
   });
   const html = renderToStaticMarkup(
     React.createElement(

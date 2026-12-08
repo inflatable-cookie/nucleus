@@ -1,14 +1,14 @@
-import { taskSummarySchema } from "../shared/schema/task-view";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { generatedProjectBadge, projectBadgeWebForeground } from "../shared/t3/project-badge";
+import { boardRows } from "./support/board-rows";
 
 /**
  * nucleus#1450: a board task card shows the generated T3 project badge in the colours of
  * the surface's mode, and keeps the folder icon when no badge applies. The card is mounted
- * with a schema-checked task summary, as the board renders it.
+ * with a board row, as the board's own card list renders it.
  * nucleus#1487: the stub style is the browser-safe conversion (sRGB foreground plus the
  * same entry at 14% alpha), because react-native-web drops the pinned `oklch()` and
  * `color-mix()` declarations. The real RN Web emission is covered by
@@ -44,22 +44,14 @@ const light = {
   foregroundMuted: "#5b6472",
 } as const;
 
+const rows = boardRows();
 function seededSummary(repoPath: string) {
-  return taskSummarySchema.parse({
-    id: "badge-card",
+  return rows("badge-card", {
     title: "Badge card",
     repoPath,
-    version: 2,
     hostId: "t3code:env-a",
     number: null,
-    reference: null,
-    entrypoint: "worker",
-    phase: "queued",
     reason: "",
-    held: false,
-    dependsOn: [],
-    queuePriority: 0,
-    resolution: {},
   });
 }
 

@@ -89,9 +89,8 @@ import {
 } from "../shared/rpc/items";
 import {
   blockingHoldKind as contract_blockingHoldKind,
-  holdsOf as contract_holdsOf,
-  syncHoldProjection as contract_syncHoldProjection,
-} from "../shared/holds";
+  taskNumberLabel as contract_taskNumberLabel,
+} from "../shared/task-state";
 import {
   HOST_KIND_LABELS as contract_HOST_KIND_LABELS,
   hostKindOf as contract_hostKindOf,
@@ -106,11 +105,6 @@ import {
 } from "../shared/schema/leads";
 import { milestoneSchema as contract_milestoneSchema } from "../shared/schema/milestones";
 import { projectSchema as contract_projectSchema } from "../shared/schema/projects";
-import { authorDeclarationSchema as contract_authorDeclarationSchema } from "../shared/schema/review/acceptance";
-import { completionSchema as contract_completionSchema } from "../shared/schema/review/completion";
-import { reviewEntryInputSchema as contract_reviewEntryInputSchema } from "../shared/schema/review/entry";
-import { retiredSubmissionRefusals as contract_retiredSubmissionRefusals } from "../shared/schema/review/retired-submission";
-import { submissionSchema as contract_submissionSchema } from "../shared/schema/review/submission";
 import {
   DEFAULT_PROFILE_WEIGHT as contract_DEFAULT_PROFILE_WEIGHT,
   capabilityLevelSchema as contract_capabilityLevelSchema,
@@ -127,21 +121,8 @@ import {
 import {
   availabilitySchema as contract_availabilitySchema,
   eventSchema as contract_eventSchema,
-} from "../shared/schema/state";
-import { legacyHoldProjectionFields as contract_legacyHoldProjectionFields } from "../shared/schema/task-holds";
-import {
-  taskNextSchema as contract_taskNextSchema,
-  taskNextVerbSchema as contract_taskNextVerbSchema,
-} from "../shared/schema/task-next";
-import { taskSummarySchema as contract_taskSummarySchema } from "../shared/schema/task-view";
-import { taskSchema as contract_taskSchema } from "../shared/schema/tasks";
-import {
   isUnchangedBoard as contract_isUnchangedBoard,
-  summarizeTask as contract_summarizeTask,
-  taskDetailView as contract_taskDetailView,
-  taskNumberLabel as contract_taskNumberLabel,
-  visibleTaskSummaries as contract_visibleTaskSummaries,
-} from "../shared/task-view";
+} from "../shared/schema/state";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -1308,8 +1289,6 @@ test("Rust Settings opens an adapter project without requesting owner candidates
     }
     const contract = Object.values({
       contract_blockingHoldKind,
-      contract_holdsOf,
-      contract_syncHoldProjection,
       contract_HOST_KIND_LABELS,
       contract_hostKindOf,
       contract_decisionAnswer,
@@ -1375,11 +1354,6 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_planEntrySchema,
       contract_planningPlanSnapshotSchema,
       contract_projectSchema,
-      contract_authorDeclarationSchema,
-      contract_completionSchema,
-      contract_reviewEntryInputSchema,
-      contract_retiredSubmissionRefusals,
-      contract_submissionSchema,
       contract_DEFAULT_PROFILE_WEIGHT,
       contract_capabilityLevelSchema,
       contract_profileCapabilityLevels,
@@ -1398,16 +1372,8 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_profileSchema,
       contract_availabilitySchema,
       contract_eventSchema,
-      contract_legacyHoldProjectionFields,
-      contract_taskNextSchema,
-      contract_taskNextVerbSchema,
-      contract_taskSummarySchema,
-      contract_taskSchema,
       contract_isUnchangedBoard,
-      contract_summarizeTask,
-      contract_taskDetailView,
       contract_taskNumberLabel,
-      contract_visibleTaskSummaries,
     }).find(
       (value) =>
         typeof value === "object" && value !== null && "name" in value && value.name === method,

@@ -11,7 +11,7 @@ import { Button, Dialog, DropdownSelect, Field, HelpTip, row, type Colors } from
 import { radius, roles, space, taskDetail, toneSurface, wash, type as typeScale } from "../design";
 import { errorText } from "../error-text";
 import { relativeAge } from "../../shared/pipeline-board";
-import { formatSpan } from "../../shared/task-detail-summary";
+import { formatSpan } from "../../shared/date-time";
 import { normalizeRepositoryOrigin } from "../../shared/lanes";
 import { generatedProjectBadge, type ProjectBadge } from "../../shared/t3/project-badge";
 import { ProjectBadgeMark } from "../board/cards";

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { laneKeySchema } from "../schema/task-primitives";
+import { laneKeySchema } from "./lane-keys";
 import { normalizeRepositoryOrigin } from "../lanes";
 import { briefDigestSchema } from "./briefs";
 

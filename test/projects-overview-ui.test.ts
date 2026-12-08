@@ -130,7 +130,8 @@ async function boardInputs() {
     leads: leadBoard.cards,
     tasks,
     selector: {
-      tasks: board.tasks,
+      // The board projection carries no task list; the selector's task input is empty.
+      tasks: [],
       leads: leadBoard.cards,
       queuedCounts,
       projectActivity,

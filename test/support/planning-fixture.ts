@@ -2,9 +2,8 @@ import { laneViewSchema } from "../../shared/schema/lanes";
 import type { LaneUpsertInput, LaneView } from "../../shared/schema/lanes";
 import { leadBoard } from "../../shared/rpc/leads";
 import { planGet, plans } from "../../shared/rpc/plans";
-import { taskSummarySchema } from "../../shared/schema/task-view";
-import type { TaskSummary } from "../../shared/schema/task-view";
 import { uiSnapshot } from "../../shared/rpc/state";
+import type { TaskPhase } from "../../shared/task-state";
 import type { ProjectPlan } from "../../shared/schema/plans";
 import type { Project } from "../../shared/schema/projects";
 import { recentProjectActivity } from "./project-activity";
@@ -27,35 +26,39 @@ const projects: [Project, Project, Project] = [
   project(projectNames.dormant),
 ];
 
+/** One live task as the Rust task read serves it, for the board transport's fixture rows. */
+export type FixtureTask = {
+  id: string;
+  number: number;
+  reference: string;
+  title: string;
+  repoPath: string;
+  phase: TaskPhase;
+  reason: string;
+  lanes: string[];
+  updatedAt: string;
+};
+
 /** Contract-shaped RPC replies for Planning's read views. */
 export function planningFixture() {
   const at = new Date().toISOString();
   const liveTask = (
     number: number,
     title: string,
-    phase: TaskSummary["phase"],
+    phase: FixtureTask["phase"],
     lanes: string[],
     reason = "Waiting for dispatch",
-  ) =>
-    taskSummarySchema.parse({
-      id: `task-${number}`,
-      number,
-      reference: `roadmap#${String(number).padStart(3, "0")}`,
-      title,
-      repoPath: roadmap.path,
-      hostId: "host",
-      version: 1,
-      updatedAt: at,
-      entrypoint: "worker",
-      phase,
-      reason,
-      held: false,
-      parked: false,
-      dependsOn: [],
-      queuePriority: 0,
-      lanes,
-      resolution: {},
-    });
+  ): FixtureTask => ({
+    id: `task-${number}`,
+    number,
+    reference: `roadmap#${String(number).padStart(3, "0")}`,
+    title,
+    repoPath: roadmap.path,
+    updatedAt: at,
+    phase,
+    reason,
+    lanes,
+  });
   // One live task in two lanes is counted once by the project's summary.
   const tasks = [
     liveTask(8, "Shared host and reliability probe", "working", ["reliability", "host"]),
@@ -307,7 +310,6 @@ export function planningFixture() {
           unsettled: 0,
           globalLimit: 32,
           projectLimit: 5,
-          tasks,
           profiles: [],
           pool: [],
           availability: [],

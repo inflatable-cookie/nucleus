@@ -292,7 +292,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       projectLimitOverrides,
       projectCapacities: [],
       backup: { newestSnapshotAt: null, localError: null },
-      tasks: [],
       profiles: profiles.map((entry) => entry.view),
       pool: profiles.map((entry) => entry.pool),
       effectiveProfileGroups,

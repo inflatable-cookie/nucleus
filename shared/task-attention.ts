@@ -1,5 +1,4 @@
-import { isTerminalPhase, type HoldKind, type TaskPhase } from "./task-state";
-import { blockingHoldKind } from "./holds";
+import { blockingHoldKind, isTerminalPhase, type HoldKind, type TaskPhase } from "./task-state";
 import { isSettledWaitProse } from "./task-stop";
 
 /**

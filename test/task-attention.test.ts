@@ -1,12 +1,10 @@
-import type { TaskSummary } from "../shared/schema/task-view";
-import type { Task } from "../shared/schema/tasks";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { taskAttention } from "../shared/task-attention";
 import { pipelineColumn } from "../shared/pipeline-board";
-import { attention } from "../client/board/text";
-
-import { taskStopKind } from "../shared/task-view";
+import { attention, type BoardTaskSummary } from "../client/board/text";
+import { taskWaitCardLabel, waitOwnerLabel } from "../shared/wait-state";
+import { boardRows } from "./support/board-rows";
 
 /**
  * nucleus#1366: one attention projection. The board's attention marker and
@@ -22,28 +20,23 @@ const until = {
 const fence = (release: boolean) => ({
   owner: "operator",
   reason: "Active common admission is the prerequisite",
-  at: "2026-11-19T00:00:00.000Z",
-  generation: 1,
+  since: "2026-11-19T00:00:00.000Z",
   until: release ? until : null,
 });
 
-const task = (overrides: Partial<TaskSummary> = {}): TaskSummary => ({
-  id: "synthetic-task",
-  title: "Synthetic",
-  repoPath: "/synthetic",
-  version: 1,
-  number: 1,
-  reference: "nucleus#1",
-  entrypoint: "worker",
-  phase: "needs_attention",
-  reason: "Worker creation refused before send: a synthetic cause",
-  held: false,
-  dependsOn: [],
-  queuePriority: 0,
-  lanes: [],
-  resolution: {},
-  ...overrides,
-});
+const rows = boardRows();
+const task = (overrides: Partial<BoardTaskSummary> = {}): BoardTaskSummary =>
+  rows("synthetic-task", {
+    title: "Synthetic",
+    repoPath: "/synthetic",
+    phase: "needs_attention",
+    reason: "Worker creation refused before send: a synthetic cause",
+    ...overrides,
+  });
+
+/** The board column the row lands in; the card value carries the row's own lanes. */
+const columnOf = (row: BoardTaskSummary) =>
+  pipelineColumn({ kind: "task", id: row.id, lanes: [], value: { ...row, lanes: [] } });
 
 test("an owner hold with a release condition is waiting with the named cause", () => {
   const held = task({
@@ -63,7 +56,7 @@ test("an owner hold with a release condition is waiting with the named cause", (
   assert.equal(projection.state === "waiting" && projection.cause, "Waiting on nucleus#1364");
   // The board's attention marker and column agree with it.
   assert.equal(attention(held), false, "the card is not attention");
-  assert.equal(pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }), "Working");
+  assert.equal(columnOf(held), "Working");
 });
 
 test("a hold with no release condition still needs its owner", () => {
@@ -77,7 +70,7 @@ test("a hold with no release condition still needs its owner", () => {
     "attention",
   );
   assert.equal(attention(held), true);
-  assert.equal(pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }), "Attention");
+  assert.equal(columnOf(held), "Attention");
 });
 
 test("an unresolved prerequisite wait is waiting; an operator-correctable one is attention", () => {
@@ -89,10 +82,7 @@ test("an unresolved prerequisite wait is waiting; an operator-correctable one is
     },
   });
   assert.equal(attention(waiting), false);
-  assert.equal(
-    pipelineColumn({ kind: "task", id: waiting.id, lanes: [], value: waiting }),
-    "Working",
-  );
+  assert.equal(columnOf(waiting), "Working");
   const correctable = task({
     waitState: {
       state: "waiting_prerequisite",
@@ -104,32 +94,6 @@ test("an unresolved prerequisite wait is waiting; an operator-correctable one is
   assert.equal(attention(task({ phase: "queued", waitState: correctable.waitState })), true);
   assert.equal(
     taskAttention({ phase: "queued", held: false, prerequisiteOperator: true }).state,
-    "attention",
-  );
-  assert.equal(
-    taskStopKind(
-      {
-        phase: "needs_attention",
-        held: false,
-        resolution: {},
-        prerequisiteWait: { releasedAt: null },
-      } as unknown as Task,
-      [],
-      null,
-      {
-        state: "waiting_prerequisite",
-        owner: "operator",
-        nextAction: "Correct the list",
-      },
-    ),
-    "attention",
-  );
-  assert.equal(
-    taskStopKind({
-      phase: "needs_attention",
-      held: false,
-      resolution: {},
-    } as unknown as Task),
     "attention",
   );
 });
@@ -144,18 +108,6 @@ test("a live role is active, a finished task is finished, and an origin fault is
   );
   // Between roles nothing runs and nobody is needed, so the task waits.
   assert.equal(taskAttention({ phase: "awaiting_review", held: false }).state, "waiting");
-});
-
-test("next reports a prerequisite wait as a wait even in an attention phase", () => {
-  assert.equal(
-    taskStopKind({
-      phase: "needs_attention",
-      held: false,
-      resolution: {},
-      prerequisiteWait: { at: "2026-11-19T00:00:00.000Z", releasedAt: null },
-    } as unknown as Task),
-    "wait",
-  );
 });
 
 /**
@@ -194,11 +146,7 @@ test("a planner's own hold with no release condition waits with a named cause", 
     "the wait names its holder, as the board's own label does",
   );
   assert.equal(attention(held), false, "the card is not attention");
-  assert.equal(
-    pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }),
-    "Working",
-    "and neither is the board's column",
-  );
+  assert.equal(columnOf(held), "Working", "and neither is the board's column");
 });
 
 test("an unanswered planner nudge makes the same hold attention again", () => {
@@ -219,11 +167,7 @@ test("an unanswered planner nudge makes the same hold attention again", () => {
       unanswered === "delivery" ? /not delivered to the planner/ : /has not answered/,
     );
     assert.equal(attention(held), true, `the card is attention (${unanswered})`);
-    assert.equal(
-      pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }),
-      "Attention",
-      `the board column agrees (${unanswered})`,
-    );
+    assert.equal(columnOf(held), "Attention", `the board column agrees (${unanswered})`);
   }
 });
 
@@ -245,7 +189,7 @@ test("a hold another participant placed is not a planner park", () => {
     "another participant's hold is never snoozed",
   );
   assert.equal(attention(held), true);
-  assert.equal(pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }), "Attention");
+  assert.equal(columnOf(held), "Attention");
 });
 
 test("an operator's own hold with no release condition still needs the operator", () => {
@@ -262,7 +206,7 @@ test("an operator's own hold with no release condition still needs the operator"
     },
   });
   assert.equal(attention(held), true);
-  assert.equal(pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }), "Attention");
+  assert.equal(columnOf(held), "Attention");
 });
 
 test("a running role and an independent call for a person win over a planner's hold", () => {
@@ -350,4 +294,22 @@ test("a passive lifecycle wait keeps a task waiting even in an attention phase u
     }).state,
     "attention",
   );
+});
+
+test("an operator wait card replaces the decision ID with its title and stays readable without one", () => {
+  const wait = {
+    state: "needs_operator_input" as const,
+    owner: "operator",
+    nextAction: "Answer decision dec-123",
+    decisionId: "dec-123",
+  };
+  assert.equal(
+    taskWaitCardLabel(wait, "Choose the release window"),
+    "Waiting on you · Choose the release window",
+  );
+  assert.equal(taskWaitCardLabel(wait), "Waiting on you · operator decision");
+  assert.equal(taskWaitCardLabel({ ...wait, state: "waiting_capacity" }), null);
+  assert.equal(waitOwnerLabel("Queue"), "Nucleus");
+  assert.equal(waitOwnerLabel("Queue QA scheduler"), "Nucleus QA scheduler");
+  assert.equal(waitOwnerLabel("task"), "task");
 });
