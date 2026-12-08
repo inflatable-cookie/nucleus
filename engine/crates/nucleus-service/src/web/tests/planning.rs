@@ -371,6 +371,84 @@ async fn dropped_items_keep_the_disposition_and_note_on_readback() {
 }
 
 #[tokio::test]
+async fn a_linked_papercut_rename_refreshes_the_card_without_fencing_a_transition() {
+    let (_home, service, _planner_host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let items = format!("{PROJECT}/items");
+    let body = "A synthetic task brief.";
+    let item = json_body(
+        post_as(
+            &api,
+            &items,
+            &PLANNER_KEY,
+            &json!({"kind":"papercut", "title":"Original title", "body":body}),
+        )
+        .await,
+    )
+    .await;
+    let path = format!("{items}/{}", item["id"].as_str().unwrap());
+    let promoted = post_as(
+        &api,
+        &format!("{path}/promote"),
+        &PLANNER_KEY,
+        &json!({"complexity":"low"}),
+    )
+    .await;
+    assert_eq!(promoted.status(), StatusCode::CREATED);
+    let promoted = json_body(promoted).await;
+    let id = promoted["identity"]["id"].as_str().unwrap();
+    let prior = service.task(id).await.unwrap();
+    let listed = json_body(get_as(&api, "/v1/tasks", &PLANNER_KEY).await).await;
+    assert_eq!(listed[0]["title"], "Original title");
+    assert_eq!(listed[0]["version"], prior.version);
+
+    let edit = json!({"title":"Renamed papercut", "body":body, "lanes":[]});
+    assert_eq!(
+        put_as(&api, &path, &PLANNER_KEY, &edit).await.status(),
+        StatusCode::OK
+    );
+    let listed = json_body(get_as(&api, "/v1/tasks", &PLANNER_KEY).await).await;
+    assert_eq!(listed[0]["title"], "Renamed papercut");
+    assert_eq!(listed[0]["version"], prior.version);
+
+    let mut task = prior.task.clone();
+    task.command(
+        Command::Cancel,
+        &Authority::Operator {
+            actor: "fixture".into(),
+        },
+        &nucleus_core::Observation {
+            host: Observed::Unknown,
+            forge: Observed::Unknown,
+            workspace: Observed::Unknown,
+        },
+    )
+    .unwrap();
+    let fence = service
+        .effect(&prior)
+        .await
+        .expect("title edit permits effect");
+    service
+        .save(&prior, task, &event("cancelled"))
+        .await
+        .expect("title edit permits commit");
+    drop(fence);
+
+    let listed = json_body(get_as(&api, "/v1/tasks", &PLANNER_KEY).await).await;
+    assert_eq!(listed[0]["title"], "Renamed papercut");
+    assert_eq!(listed[0]["phase"], "cancelled");
+    assert_eq!(listed[0]["version"], prior.version + 1);
+    assert!(matches!(
+        service.effect(&prior).await,
+        Err(ServiceError::Store(nucleus_store::StoreError::StaleTask))
+    ));
+}
+
+#[tokio::test]
 async fn drop_rejects_an_intervening_edit_without_history_or_state_changes() {
     let (_home, service, _planner_host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
     let api = router(

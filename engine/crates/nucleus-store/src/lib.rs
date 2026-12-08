@@ -377,8 +377,8 @@ pub struct TaskSeed {
     pub weight: TaskWeight,
 }
 
-/// A task's execution snapshot plus its public number. Equality fences the
-/// execution snapshot, so backfill cannot invalidate a callback or launch.
+/// A task row with its public number. Equality fences the durable task state
+/// and version, independent of number backfill and linked item title edits.
 #[derive(Debug, Clone)]
 pub struct TaskRow {
     pub task: Task,
