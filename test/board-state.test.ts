@@ -137,13 +137,13 @@ async function settle(probe: () => boolean) {
   assert.fail("the surface did not settle");
 }
 
-test("026-14c both surfaces hydrate one board projection: a surface mounting after the board is cached renders at once and both keep planning", async () => {
+test("two board surfaces hydrate one board projection: a surface mounting after the board is cached renders at once and both keep planning", async () => {
   await load();
   const client = new QueryClient();
   const first = mountInbox(surfaceTree(client));
   await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1);
-  // The second surface mounts with the board already cached (the workspace panel
-  // opening while the operator's main surface is running).
+  // The second surface mounts with the board already cached, as a host opening a
+  // second board does while the first is running.
   const second = mountInbox(surfaceTree(client));
   // It hydrates from the shared cached projection at once — no wait for its own poll.
   assert.ok(

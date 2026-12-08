@@ -782,13 +782,11 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   list. The chevron shows on hover or keyboard focus with a hover pointer, and stays
   visible on touch and in the compact picker. Escape, or back in the compact picker,
   closes an open action before it closes the picker.
-- **Per-project workspace board** (Tom, 2026-09-27). The plugin registers a
-  workspace panel (`addWorkspacePanel`, context `workspace`, opened as a tab in the
-  workspace area) named "Nucleus board", and an "Open Nucleus board" workspace command.
-  The panel finds the Nucleus project whose repositories include the workspace's
-  project root by resolving the root against the live project list (`projects`;
-  the retired `project.get` by repository has no Rust adapter handler, nucleus#2021) and shows the Pipeline and Planning views (lane discovery included) scoped to that project, with the multi-project selector preset
-  to it. A workspace outside every Nucleus project shows a plain message. The
+- **Per-project workspace board** (Tom, 2026-09-27; retired in nucleus#2020).
+  The Paseo plugin's workspace panel (`addWorkspacePanel`, context `workspace`)
+  and its "Open Nucleus board" workspace command are gone, with the panel-only
+  scope preset: the board has one surface, the main inbox, and nothing scopes a
+  board to a single workspace's project any more. The
   Papercuts view stays in the main surface; Dispatch limits, Profiles (with the
   Subscriptions list beneath the profiles), Projects, Hosts (the one host status
   card, nucleus#1325; after Projects, nucleus#1494),
@@ -830,7 +828,7 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   selector scopes (Pipeline, Papercuts, Planning), and a selection scopes them.
   The selection persists across plugin reloads in the surface's local storage
   where it has one, otherwise for the session; it is never written to Nucleus's
-  store, and the workspace panel's preset (its own project) lives in the panel.
+  store.
   A legacy stored preference is read once, in `readProjectScope`: a stored
   selection whose retired switch was off opens as an empty selection, so the
   board shows all projects after the upgrade, and a stored active selection is

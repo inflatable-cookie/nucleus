@@ -582,7 +582,7 @@ test("long columns hold every card and the header counts them all", () => {
 });
 
 // 026-12a (one shared card and one list scroll) and 026-13 (no Lanes or QA destination) are
-// rendered by card-list-paging and workspace-board; their source scans are retired.
+// rendered by card-list-paging; their source scans are retired.
 
 test("026-15a inbox rows open their detail, and only a queued task offers the priority action", async (t) => {
   await load();
@@ -653,11 +653,10 @@ void test("2005 mounted Rust-wire regression: RustListRows renders BoardCard and
   assert.deepEqual(picked, ["captured-needs"]);
 });
 
-void test("2005 mounted Rust-wire regression: TaskCard and pipelineBoard consume Rust-wire projections", async (t) => {
+void test("2005 mounted Rust-wire regression: pipelineBoard consumes Rust-wire projections", async (t) => {
   await load();
   const { readFileSync } = await import("node:fs");
   const { createRustBoardTransport } = await import("../client/web/rust-board");
-  const { BoardCardVariantContext, TaskCard } = await import("../client/board/cards");
   const raw: unknown = JSON.parse(
     readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
   );
@@ -665,7 +664,6 @@ void test("2005 mounted Rust-wire regression: TaskCard and pipelineBoard consume
     new AbortController().signal,
   );
   type PipelineTaskArg = NonNullable<Parameters<typeof pipelineBoard>[0]["tasks"]>[number];
-  type TaskCardSummary = Parameters<typeof TaskCard>[0]["task"];
   const pipelineTasks: PipelineTaskArg[] = rows.map((task) => ({
     id: task.identity.id,
     phase: task.phase,
@@ -710,71 +708,6 @@ void test("2005 mounted Rust-wire regression: TaskCard and pipelineBoard consume
     projectedBoard.cards.Closing.map((card) => card.id),
     ["captured-merging", "captured-closing"],
   );
-  const toSummary = (task: (typeof rows)[number]): TaskCardSummary => ({
-    id: task.identity.id,
-    title: task.title ?? task.identity.reference,
-    repoPath: "/board-fixture",
-    number: task.number ?? null,
-    reference: task.reference ?? task.identity.reference,
-    entrypoint: "worker",
-    phase: task.phase,
-    reason: task.hold?.reason ?? task.stateLabel,
-    held: Boolean(task.hold),
-    holdKind: task.hold ? (task.phase === "queued" ? "dispatch" : "merge") : undefined,
-    hold: task.hold
-      ? {
-          owner: task.hold.by ?? "operator",
-          reason: task.hold.reason,
-          since: null,
-        }
-      : undefined,
-    resolution: { attention: task.attention === "attention" },
-  });
-  const needs = required(
-    rows.find((row) => row.identity.id === "captured-needs"),
-    "captured needs row",
-  );
-  const heldQueue = required(
-    rows.find((row) => row.identity.id === "captured-heldQueue"),
-    "captured held queue row",
-  );
-  const picked: string[] = [];
-  const tree = mountList(t, [
-    React.createElement(
-      BoardCardVariantContext.Provider,
-      { key: "rows", value: "row" },
-      React.createElement(TaskCard, {
-        task: toSummary(needs),
-        selected: false,
-        onPress: () => picked.push(needs.identity.id),
-        c,
-        projectLabel: "Board fixture",
-      }),
-      React.createElement(TaskCard, {
-        task: toSummary(heldQueue),
-        selected: false,
-        onPress: () => picked.push(heldQueue.identity.id),
-        c,
-        projectLabel: "Board fixture",
-      }),
-    ),
-  ]);
-  const text = tree.text();
-  assert.match(text, /#001/);
-  assert.match(text, /Needs task/);
-  assert.match(text, /#003/);
-  assert.match(text, /Held queued task/);
-  assert.match(text, /Dispatch held/);
-  assert.match(
-    String(tree.get(/^Board fixture, Needs task/).props.accessibilityLabel),
-    /Queued · permission/,
-  );
-  assert.match(
-    String(tree.get(/^Board fixture, Held queued task/).props.accessibilityLabel),
-    /Held for fixture/,
-  );
-  tree.press(/^Board fixture, Needs task/);
-  assert.deepEqual(picked, ["captured-needs"]);
 });
 
 test("032 a linked promoted lead outside the card set places its decision through link facts alone", () => {

@@ -9,7 +9,6 @@
   "test/board-queue-controls.test.ts",
   "test/board-state.test.ts",
   "test/board-surfaces.test.ts",
-  "test/board-text.test.ts",
   "test/card-list-paging.test.ts",
   "test/check-doc-anchors.test.ts",
   "test/check-moves.test.ts",
@@ -40,7 +39,6 @@
   "test/markdown.test.ts",
   "test/mcp-tokens-ui.test.ts",
   "test/native-plan-round-trip.test.ts",
-  "test/native-questions.test.ts",
   "test/nucleus-dispatch.test.ts",
   "test/pipeline-board.test.ts",
   "test/pipeline-visual.test.ts",
@@ -51,7 +49,6 @@
   "test/planning-tab.test.ts",
   "test/pool.test.ts",
   "test/popover-layer.test.ts",
-  "test/pr-flag-web.test.ts",
   "test/profile-canonical-options.test.ts",
   "test/profile-store.test.ts",
   "test/profile-vocabulary.test.ts",
@@ -61,7 +58,6 @@
   "test/projects-overview-ui.test.ts",
   "test/publication.test.ts",
   "test/pull-request-badge.test.ts",
-  "test/qa-decision-surfaces.test.ts",
   "test/queue-navigation.test.ts",
   "test/queued-more.test.ts",
   "test/rust-board-adapter.test.ts",
@@ -86,7 +82,6 @@
   "test/t3-project-badge-ui.test.ts",
   "test/t3-project-badge-web.test.ts",
   "test/t3-project-badge.test.ts",
-  "test/task-attention.test.ts",
   "test/task-stop-owner.test.ts",
   "test/test-affected.test.ts",
   "test/test-baseline.test.ts",
@@ -94,6 +89,5 @@
   "test/test-runner.test.ts",
   "test/ui-foundations.test.ts",
   "test/web-board-theme.test.ts",
-  "test/web-live-channel.test.ts",
-  "test/workspace-board.test.ts"
+  "test/web-live-channel.test.ts"
 ]

@@ -73,8 +73,6 @@ export function headerStatePills(
 
 export type BoardHeaderProps = {
   c: Colors;
-  /** The workspace board's project name; the main surface passes none. */
-  workspaceName?: string;
   state: UiQueueState | undefined;
   /** Rust derives this from the existing task list. Null means the list has yet to load. */
   activeWorkers?: number | null;
@@ -106,7 +104,6 @@ export type BoardHeaderProps = {
  */
 export function BoardHeader({
   c,
-  workspaceName,
   state,
   activeWorkers,
   refetchState,
@@ -122,7 +119,6 @@ export function BoardHeader({
   onMenu,
   children,
 }: BoardHeaderProps) {
-  const workspacePanel = workspaceName !== undefined;
   const { height: viewportHeight } = useWindowDimensions();
   const setQueue = useRpc(api.queueControl);
   const stopThreadsRpc = useRpc(api.stopThreads);
@@ -207,7 +203,7 @@ export function BoardHeader({
                 flexShrink: 0,
               }}
             >
-              {workspacePanel ? `Nucleus board · ${workspaceName}` : "Nucleus"}
+              Nucleus
             </Text>
             {pills.length > 0 && (
               <View
@@ -238,213 +234,210 @@ export function BoardHeader({
             style={{ ...row, flexWrap: "nowrap", flexShrink: 0 }}
           >
             {filter}
-            {!workspacePanel &&
-              headerControls(Boolean(state?.paused), Boolean(state?.connected), busy)
-                .filter((control) => control.id !== "refresh")
-                .map((control) =>
-                  control.id === "pause" ? (
-                    <View
-                      key={control.id}
-                      style={{ position: "relative", zIndex: queueMenuOpen ? 50 : 0 }}
-                    >
-                      <View style={{ flexDirection: "row", alignItems: "center" }}>
-                        <Button
-                          small
-                          iconOnly
-                          joined="start"
-                          softPill
-                          c={c}
-                          icon={control.icon}
-                          text={control.label}
-                          disabled={control.disabled}
-                          onPress={() => {
-                            setQueueMenuOpen(false);
-                            if (state) void act(() => setQueue({ paused: !state.paused }));
-                          }}
+            {headerControls(Boolean(state?.paused), Boolean(state?.connected), busy)
+              .filter((control) => control.id !== "refresh")
+              .map((control) =>
+                control.id === "pause" ? (
+                  <View
+                    key={control.id}
+                    style={{ position: "relative", zIndex: queueMenuOpen ? 50 : 0 }}
+                  >
+                    <View style={{ flexDirection: "row", alignItems: "center" }}>
+                      <Button
+                        small
+                        iconOnly
+                        joined="start"
+                        softPill
+                        c={c}
+                        icon={control.icon}
+                        text={control.label}
+                        disabled={control.disabled}
+                        onPress={() => {
+                          setQueueMenuOpen(false);
+                          if (state) void act(() => setQueue({ paused: !state.paused }));
+                        }}
+                      />
+                      <Pressable
+                        ref={queueAnchor}
+                        accessibilityRole="button"
+                        accessibilityLabel="Queue controls menu"
+                        accessibilityState={{
+                          expanded: queueMenuOpen,
+                          disabled: control.disabled,
+                        }}
+                        disabled={control.disabled}
+                        onPress={() => setQueueMenuOpen(!queueMenuOpen)}
+                        onHoverIn={() => setQueueMenuHovered(true)}
+                        onHoverOut={() => setQueueMenuHovered(false)}
+                        onFocus={queueMenuFocus.onFocus}
+                        onBlur={queueMenuFocus.onBlur}
+                        style={{
+                          minHeight: 36,
+                          minWidth: 28,
+                          alignItems: "center",
+                          justifyContent: "center",
+                          paddingHorizontal: space.xxs,
+                          backgroundColor: pillSurface(
+                            c,
+                            queueMenuOpen
+                              ? "selected"
+                              : queueMenuHovered || queueMenuFocus.visible
+                                ? "hover"
+                                : "rest",
+                          ),
+                          borderTopRightRadius: radius.control,
+                          borderBottomRightRadius: radius.control,
+                          borderTopLeftRadius: 0,
+                          borderBottomLeftRadius: 0,
+                          opacity: control.disabled ? 0.45 : 1,
+                          ...noOutline(),
+                        }}
+                      >
+                        <Icon
+                          name={queueMenuOpen ? "ChevronUp" : "ChevronDown"}
+                          size={16}
+                          color={c.foreground}
                         />
-                        <Pressable
-                          ref={queueAnchor}
-                          accessibilityRole="button"
-                          accessibilityLabel="Queue controls menu"
-                          accessibilityState={{
-                            expanded: queueMenuOpen,
-                            disabled: control.disabled,
-                          }}
-                          disabled={control.disabled}
-                          onPress={() => setQueueMenuOpen(!queueMenuOpen)}
-                          onHoverIn={() => setQueueMenuHovered(true)}
-                          onHoverOut={() => setQueueMenuHovered(false)}
-                          onFocus={queueMenuFocus.onFocus}
-                          onBlur={queueMenuFocus.onBlur}
-                          style={{
-                            minHeight: 36,
-                            minWidth: 28,
-                            alignItems: "center",
-                            justifyContent: "center",
-                            paddingHorizontal: space.xxs,
-                            backgroundColor: pillSurface(
-                              c,
-                              queueMenuOpen
-                                ? "selected"
-                                : queueMenuHovered || queueMenuFocus.visible
-                                  ? "hover"
-                                  : "rest",
-                            ),
+                        <FocusRing
+                          c={c}
+                          visible={queueMenuFocus.visible}
+                          corners={{
                             borderTopRightRadius: radius.control,
                             borderBottomRightRadius: radius.control,
                             borderTopLeftRadius: 0,
                             borderBottomLeftRadius: 0,
-                            opacity: control.disabled ? 0.45 : 1,
-                            ...noOutline(),
                           }}
-                        >
-                          <Icon
-                            name={queueMenuOpen ? "ChevronUp" : "ChevronDown"}
-                            size={16}
-                            color={c.foreground}
-                          />
-                          <FocusRing
-                            c={c}
-                            visible={queueMenuFocus.visible}
-                            corners={{
-                              borderTopRightRadius: radius.control,
-                              borderBottomRightRadius: radius.control,
-                              borderTopLeftRadius: 0,
-                              borderBottomLeftRadius: 0,
-                            }}
-                          />
-                        </Pressable>
-                      </View>
-                      {/* The open menu renders in the shell's popover layer, above the panes. Outside a host it renders in place. */}
-                      {queueMenuOpen && (
-                        <Popover
-                          anchor={queueAnchor}
-                          contentRef={queueMenu}
-                          align="end"
-                          inlineStyle={{
-                            top: controlSize.height + space.xxs / 2,
-                            right: 0,
-                            width: 340,
-                          }}
-                        >
-                          <ScrollView
-                            accessibilityRole="menu"
-                            accessibilityLabel="Queue controls"
-                            nestedScrollEnabled
-                            style={{
-                              width: 340,
-                              maxHeight: Math.max(
-                                0,
-                                viewportHeight - inset - controlSize.height - space.lg,
-                              ),
-                              borderWidth: 1,
-                              borderColor: roles(c).hairline,
-                              borderRadius: radius.panel,
-                              backgroundColor: roles(c).section,
-                              padding: space.xxs,
-                              shadowColor: overlay.shadow,
-                              shadowOffset: { width: 0, height: 8 },
-                              shadowOpacity: 0.38,
-                              shadowRadius: 14,
-                              elevation: 12,
-                            }}
-                          >
-                            {(
-                              [
-                                {
-                                  key: "pause",
-                                  icon: control.icon,
-                                  label: state?.paused ? "Resume" : "Pause",
-                                  run: () => {
-                                    if (state) void act(() => setQueue({ paused: !state.paused }));
-                                  },
-                                },
-                                {
-                                  key: "hold",
-                                  icon: "Pause",
-                                  label: state?.dispatchHeld
-                                    ? "Release dispatch hold"
-                                    : "Dispatch hold",
-                                  run: () => {
-                                    if (state)
-                                      void act(() =>
-                                        setQueue({ dispatchHeld: !state.dispatchHeld }),
-                                      );
-                                  },
-                                },
-                                {
-                                  key: "stop",
-                                  icon: "Square",
-                                  label: "Stop",
-                                  run: () =>
-                                    void act(async () => {
-                                      await stopThreadsRpc({ caller: "operator (board)" });
-                                      await refetchState();
-                                    }),
-                                },
-                              ] as const
-                            ).map((item) => (
-                              <SurfacePress
-                                key={item.key}
-                                role="menuitem"
-                                label={item.label}
-                                disabled={control.disabled}
-                                c={c}
-                                corner={radius.control}
-                                onPress={() => {
-                                  setQueueMenuOpen(false);
-                                  item.run();
-                                }}
-                                style={{
-                                  minHeight: 34,
-                                  flexDirection: "row",
-                                  alignItems: "center",
-                                  gap: space.xs,
-                                  paddingHorizontal: space.sm,
-                                  paddingVertical: space.xs,
-                                }}
-                              >
-                                <Icon name={item.icon} size={14} color={c.foreground} />
-                                <Text
-                                  numberOfLines={1}
-                                  style={{ color: c.foreground, fontSize: typeScale.body.fontSize }}
-                                >
-                                  {item.label}
-                                </Text>
-                              </SurfacePress>
-                            ))}
-                            {state?.paused && (
-                              <Text
-                                style={{
-                                  ...muted(c),
-                                  ...meta,
-                                  paddingHorizontal: space.sm,
-                                  paddingBottom: space.xs,
-                                }}
-                              >
-                                Submissions are stored. No new run starts. In-flight work drains.
-                              </Text>
-                            )}
-                          </ScrollView>
-                        </Popover>
-                      )}
+                        />
+                      </Pressable>
                     </View>
-                  ) : (
-                    <Button
-                      key={control.id}
-                      small
-                      iconOnly
-                      c={c}
-                      icon={control.icon}
-                      text={control.label}
-                      disabled={control.disabled}
-                      onPress={() => {
-                        setQueueMenuOpen(false);
-                        if (control.id === "settings") settingsOpener?.();
-                      }}
-                    />
-                  ),
-                )}
+                    {/* The open menu renders in the shell's popover layer, above the panes. Outside a host it renders in place. */}
+                    {queueMenuOpen && (
+                      <Popover
+                        anchor={queueAnchor}
+                        contentRef={queueMenu}
+                        align="end"
+                        inlineStyle={{
+                          top: controlSize.height + space.xxs / 2,
+                          right: 0,
+                          width: 340,
+                        }}
+                      >
+                        <ScrollView
+                          accessibilityRole="menu"
+                          accessibilityLabel="Queue controls"
+                          nestedScrollEnabled
+                          style={{
+                            width: 340,
+                            maxHeight: Math.max(
+                              0,
+                              viewportHeight - inset - controlSize.height - space.lg,
+                            ),
+                            borderWidth: 1,
+                            borderColor: roles(c).hairline,
+                            borderRadius: radius.panel,
+                            backgroundColor: roles(c).section,
+                            padding: space.xxs,
+                            shadowColor: overlay.shadow,
+                            shadowOffset: { width: 0, height: 8 },
+                            shadowOpacity: 0.38,
+                            shadowRadius: 14,
+                            elevation: 12,
+                          }}
+                        >
+                          {(
+                            [
+                              {
+                                key: "pause",
+                                icon: control.icon,
+                                label: state?.paused ? "Resume" : "Pause",
+                                run: () => {
+                                  if (state) void act(() => setQueue({ paused: !state.paused }));
+                                },
+                              },
+                              {
+                                key: "hold",
+                                icon: "Pause",
+                                label: state?.dispatchHeld
+                                  ? "Release dispatch hold"
+                                  : "Dispatch hold",
+                                run: () => {
+                                  if (state)
+                                    void act(() => setQueue({ dispatchHeld: !state.dispatchHeld }));
+                                },
+                              },
+                              {
+                                key: "stop",
+                                icon: "Square",
+                                label: "Stop",
+                                run: () =>
+                                  void act(async () => {
+                                    await stopThreadsRpc({ caller: "operator (board)" });
+                                    await refetchState();
+                                  }),
+                              },
+                            ] as const
+                          ).map((item) => (
+                            <SurfacePress
+                              key={item.key}
+                              role="menuitem"
+                              label={item.label}
+                              disabled={control.disabled}
+                              c={c}
+                              corner={radius.control}
+                              onPress={() => {
+                                setQueueMenuOpen(false);
+                                item.run();
+                              }}
+                              style={{
+                                minHeight: 34,
+                                flexDirection: "row",
+                                alignItems: "center",
+                                gap: space.xs,
+                                paddingHorizontal: space.sm,
+                                paddingVertical: space.xs,
+                              }}
+                            >
+                              <Icon name={item.icon} size={14} color={c.foreground} />
+                              <Text
+                                numberOfLines={1}
+                                style={{ color: c.foreground, fontSize: typeScale.body.fontSize }}
+                              >
+                                {item.label}
+                              </Text>
+                            </SurfacePress>
+                          ))}
+                          {state?.paused && (
+                            <Text
+                              style={{
+                                ...muted(c),
+                                ...meta,
+                                paddingHorizontal: space.sm,
+                                paddingBottom: space.xs,
+                              }}
+                            >
+                              Submissions are stored. No new run starts. In-flight work drains.
+                            </Text>
+                          )}
+                        </ScrollView>
+                      </Popover>
+                    )}
+                  </View>
+                ) : (
+                  <Button
+                    key={control.id}
+                    small
+                    iconOnly
+                    c={c}
+                    icon={control.icon}
+                    text={control.label}
+                    disabled={control.disabled}
+                    onPress={() => {
+                      setQueueMenuOpen(false);
+                      if (control.id === "settings") settingsOpener?.();
+                    }}
+                  />
+                ),
+              )}
           </View>
         </View>
         {hasAlerts && (
@@ -477,7 +470,7 @@ export function BoardHeader({
         sits above the board (zIndex 40) and below the raised header row (zIndex 50)
         and the popover layer (zIndex 1000), so a press anywhere else dismisses
         while the menu keeps its presses. */}
-      {!workspacePanel && queueMenuOpen && (
+      {queueMenuOpen && (
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Close queue controls"
