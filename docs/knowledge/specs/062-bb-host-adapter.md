@@ -537,9 +537,7 @@ helper the Paseo client and the board already use, so the sidebar and the board 
 
 **Where the state comes from, and where it stops.** The header draws exactly the facts the service
 publishes in the snapshot it already reads: the task's phase, holds, waits and stop, and its PR number
-with its PR state by task id (`prStates`, `shared/schema/state.ts`). It draws no QA row: the QA runs
-the board carries are keyed per repository and selector rather than per task
-(`shared/schema/qa.ts`), so the task's validation and merge stage is its phase and its recorded
+with its PR state by task id (`prStates`, `shared/schema/state.ts`). It draws no QA row; the task's validation and merge stage is its phase and its recorded
 wait.
 
 **One stated departure from the brief's list: CI check conclusions.** The brief asks the header to
