@@ -459,16 +459,15 @@ impl State {
         {
             return Ok(None);
         }
-        if matches!(
-            task.phase(),
-            Phase::Queued | Phase::Working | Phase::Reviewing
-        ) && self.shard_slot_blocked(task)?
-        {
-            return Ok(Some(WaitReason::Capacity));
-        }
         if task.phase() == Phase::Working {
             // Admitted but between launches: the next wave has no run yet.
+            // This wins over a full slot, which only gates the next launch.
             return Ok(Some(WaitReason::Starting));
+        }
+        if matches!(task.phase(), Phase::Queued | Phase::Reviewing)
+            && self.shard_slot_blocked(task)?
+        {
+            return Ok(Some(WaitReason::Capacity));
         }
         Ok(None)
     }

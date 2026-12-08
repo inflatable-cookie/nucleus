@@ -1822,9 +1822,7 @@ async fn batch_projection_reads_capacity_from_live_slot_accounting() {
     );
     assert_eq!(next["shards"][1]["waitReason"], "capacity");
     assert_eq!(next["shards"][2]["waitReason"], "capacity");
-    // Freeing project room admits the next shard without launching it: it is
-    // working with no active role, between launches, so it reads as starting
-    // and still counts as running instead of queued.
+    // Freeing one project slot admits the next shard without launching it.
     service
         .state
         .lock()
@@ -1833,7 +1831,7 @@ async fn batch_projection_reads_capacity_from_live_slot_accounting() {
         .dispatch
         .as_mut()
         .unwrap()
-        .project_default_slots = 3;
+        .project_default_slots = 2;
     let row = service.task(&ids[1]).await.unwrap();
     assert_eq!(
         Box::pin(service.advance(&row, &host(RunState::Gone)))
@@ -1841,29 +1839,49 @@ async fn batch_projection_reads_capacity_from_live_slot_accounting() {
             .unwrap(),
         Action::Advance(Phase::Working)
     );
+    // The cap fills again while the admitted shard still has no run: it is
+    // between launches, so it reads as starting even with no slot free.
+    service
+        .state
+        .lock()
+        .await
+        .settings
+        .dispatch
+        .as_mut()
+        .unwrap()
+        .project_default_slots = 1;
+    let row = service.task(&ids[2]).await.unwrap();
+    assert_eq!(
+        Box::pin(service.advance(&row, &host(RunState::Gone)))
+            .await
+            .unwrap(),
+        Action::Wait(WaitReason::Capacity)
+    );
     {
         let state = service.state.lock().await;
-        assert_eq!(
-            state
-                .effective_wait(&state.store.row(&ids[1]).unwrap().unwrap().task)
-                .unwrap(),
-            None
-        );
+        for id in &ids[1..] {
+            assert_eq!(
+                state
+                    .effective_wait(&state.store.row(id).unwrap().unwrap().task)
+                    .unwrap(),
+                None
+            );
+        }
     }
     let next = read_next().await;
     assert_eq!(
         next["batch"]["shardStates"],
         json!({
             "running": 2,
-            "waitingCapacity": 0,
-            "queued": 1,
+            "waitingCapacity": 1,
+            "queued": 0,
             "inReview": 0,
             "done": 0,
             "blockedOrError": 0,
         })
     );
     assert_eq!(next["shards"][1]["waitReason"], "starting");
-    assert!(next["shards"][2]["waitReason"].is_null());
+    assert_eq!(next["shards"][2]["waitReason"], "capacity");
 }
 
 #[tokio::test]
