@@ -411,8 +411,12 @@ async fn reads_which_never_return_do_not_hold_back_their_task() {
     // keep the service's, so a slow ordinary read cannot end the test early.
     let mut hung = Vec::new();
     for _ in 0..3 {
-        let (_entered, release) = service.volume.gates.install("reviewer", VERIFY);
-        service.volume.gates.tighten("reviewer", VERIFY, HUNG_READ);
+        let (entered, release) = service.volume.gates.install("reviewer", VERIFY);
+        // The bound starts once this verification is held, not when it is queued.
+        service
+            .volume
+            .gates
+            .tighten("reviewer", VERIFY, HUNG_READ, entered);
         hung.push(release);
         pass_until(&service, waits_for_volume).await;
         assert_volume_wait(&service).await;
@@ -472,11 +476,13 @@ async fn a_stuck_allocation_holds_its_task_until_it_ends_and_then_resumes() {
         forge,
         _native,
     } = outage().await;
-    let hung = Hung::install(&mut service, home.path());
-    hung.0.only.set("add").unwrap();
-    hung.0.holds.store(1, Ordering::SeqCst);
-    // Only the held allocation is bounded; the other calls keep the service's.
-    service.volume.gates.tighten("reviewer", ALLOCATE, ANSWER);
+    // The held allocation is inside a mutation, as a worktree add is. Only it is
+    // bounded, and its bound starts once custody holds that mutation.
+    let (entered, release) = service.volume.gates.install_mutating("reviewer", ALLOCATE);
+    service
+        .volume
+        .gates
+        .tighten("reviewer", ALLOCATE, ANSWER, entered);
     service.volume.stuck = Duration::ZERO;
     let service = Arc::new(service);
     let api = api(&service);
@@ -505,11 +511,10 @@ async fn a_stuck_allocation_holds_its_task_until_it_ends_and_then_resumes() {
     })
     .await;
     reads_answer(&api).await;
-    assert_eq!(hung.0.entered.load(Ordering::SeqCst), 1);
     assert_eq!(logged("reviewer", "allocating the task checkout"), 1);
 
-    // The old add resumes and ends, and the pass carries on by itself.
-    drop(hung);
+    // The held allocation resumes and ends, and the pass carries on by itself.
+    drop(release);
     pass_until(&service, launches_review).await;
     let checkout = nucleus_work::checkout_path(&root, REPOSITORY, "reviewer");
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), head.as_str());

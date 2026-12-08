@@ -252,6 +252,8 @@ async fn a_check_retries_on_matching_release_and_has_a_three_second_fallback() {
     let three_seconds = Duration::from_secs(3);
     assert!(fallback >= began + three_seconds);
     assert!(fallback <= Instant::now() + three_seconds);
+    // Pushed out below, once the three-second value has been checked.
+    let far = Instant::now() + Duration::from_hours(1);
     {
         let mut state = fixture.service.state.lock().await;
         // The real arbiter can select this stored task at the fallback even
@@ -277,12 +279,14 @@ async fn a_check_retries_on_matching_release_and_has_a_three_second_fallback() {
             state.store.row("matching").unwrap().unwrap().task.phase(),
             Phase::Queued
         );
-        // Restore the arbiter entry so a real pass can prove the release path.
+        // The three-second value is proven above. From here the fallback is
+        // an hour away, so no real pass can retry the task by deadline and only
+        // a release can start its check. Restore the entry at that fallback.
         state.schedule.defer_volume(
             "matching",
             ready.priority,
             Limit::Check,
-            fallback - crate::schedule::RETRY,
+            far - crate::schedule::RETRY,
         );
     }
 
@@ -309,13 +313,33 @@ async fn a_check_retries_on_matching_release_and_has_a_three_second_fallback() {
                 .take_ready(&mut state, Instant::now(), &BTreeSet::new(), &mut None)
                 .is_none()
         );
-        assert_eq!(state.schedule.volume_fallback("matching"), Some(fallback));
+        assert_eq!(state.schedule.volume_fallback("matching"), Some(far));
         assert_eq!(state.wait_reason("matching"), None);
     }
 
-    release.send(()).unwrap();
-    // The fallback is a scheduler deadline a loaded host can pass before the
-    // release's pass runs, so the start is awaited within the test bound.
+    // Hold the state lock across the release: no pass runs until the check is
+    // observed eligible, and with the fallback an hour away only the release
+    // can make it eligible.
+    {
+        let mut state = fixture.service.state.lock().await;
+        release.send(()).unwrap();
+        tokio::time::timeout(DEADLINE, async {
+            while !fixture.service.volume.available().allows(Limit::Check) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the held check released its permit");
+        let ready = fixture
+            .service
+            .take_ready(&mut state, Instant::now(), &BTreeSet::new(), &mut None)
+            .expect("the release makes the matching check due");
+        assert_eq!(ready.id, "matching");
+        state
+            .schedule
+            .wake("matching", Instant::now(), ready.priority);
+    }
+    // The real pass starts it: the release is the only thing that can.
     tokio::time::timeout(DEADLINE, matched)
         .await
         .expect("matching release starts the next check")

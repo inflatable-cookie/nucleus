@@ -255,7 +255,7 @@ impl WorkVolume {
     ) -> Pin<Box<impl Future<Output = Result<T, StorageError>>>> {
         Box::pin(async move {
             #[cfg(test)]
-            let deadline = self.gates.deadline(owner, step, deadline);
+            let (deadline, started) = self.gates.deadline(owner, step, deadline);
             if let Some(refusal) = self.refusal(owner) {
                 return Err(refusal);
             }
@@ -300,6 +300,11 @@ impl WorkVolume {
                 self.gates
                     .pause(owner, "starting the volume deadline")
                     .await;
+            }
+            // A tightened deadline starts only once its call is held.
+            #[cfg(test)]
+            if let Some(entered) = started {
+                let _ = entered.await;
             }
             let Ok(done) = time::timeout(deadline, answered).await else {
                 service_log!(
@@ -416,7 +421,21 @@ pub(crate) mod gates {
     use nucleus_work::Custody;
     use tokio::sync::oneshot;
 
-    type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
+    /// A test hold: the call reports that it reached the hold, then waits.
+    struct Gate {
+        entered: oneshot::Sender<()>,
+        release: oneshot::Receiver<()>,
+        /// Take the mutation step that custody gives a real Git mutation, and
+        /// keep it until release, as a mutation in progress does.
+        mutating: bool,
+    }
+
+    /// A shorter deadline for one call, which starts once its hold is entered.
+    struct Tight {
+        deadline: Duration,
+        entered: oneshot::Receiver<()>,
+    }
+
     type Key = (String, String);
 
     /// Occupy a real scheduler permit while driving arbitration in a fixture.
@@ -427,32 +446,69 @@ pub(crate) mod gates {
     #[derive(Default)]
     pub(crate) struct Gates {
         holds: Mutex<BTreeMap<Key, Gate>>,
-        deadlines: Mutex<BTreeMap<Key, Duration>>,
+        deadlines: Mutex<BTreeMap<Key, Tight>>,
     }
 
     impl Gates {
-        /// Give only the next call for this owner and step a shorter deadline.
-        /// Every other call keeps the service's deadline, so a test can bound
-        /// the one call it holds without racing the calls around it.
-        pub(crate) fn tighten(&self, owner: &str, step: &str, deadline: Duration) {
+        /// Bound only the next call for this owner and step. Its deadline starts
+        /// when `entered` reports that the call reached its hold, so the bound
+        /// never runs against a call that has not yet begun.
+        pub(crate) fn tighten(
+            &self,
+            owner: &str,
+            step: &str,
+            deadline: Duration,
+            entered: oneshot::Receiver<()>,
+        ) {
             self.deadlines
                 .lock()
                 .unwrap()
-                .insert((owner.into(), step.into()), deadline);
+                .insert((owner.into(), step.into()), Tight { deadline, entered });
         }
 
-        pub(super) fn deadline(&self, owner: &str, step: &str, default: Duration) -> Duration {
-            self.deadlines
+        /// The deadline for a call starting now, and the entry it waits for first.
+        pub(super) fn deadline(
+            &self,
+            owner: &str,
+            step: &str,
+            default: Duration,
+        ) -> (Duration, Option<oneshot::Receiver<()>>) {
+            match self
+                .deadlines
                 .lock()
                 .unwrap()
                 .remove(&(owner.into(), step.into()))
-                .unwrap_or(default)
+            {
+                Some(tight) => (tight.deadline, Some(tight.entered)),
+                None => (default, None),
+            }
         }
+
+        /// Hold the next call for this owner and step until its release is dropped.
         // Dropping the sender also releases the call if a test unwinds.
         pub(crate) fn install(
             &self,
             owner: &str,
             step: &str,
+        ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+            self.install_with(owner, step, false)
+        }
+
+        /// As [`Self::install`], but the held call is inside a mutation, as a
+        /// real worktree add is between its admission and its end.
+        pub(crate) fn install_mutating(
+            &self,
+            owner: &str,
+            step: &str,
+        ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+            self.install_with(owner, step, true)
+        }
+
+        fn install_with(
+            &self,
+            owner: &str,
+            step: &str,
+            mutating: bool,
         ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
             let (entered, waiting) = oneshot::channel();
             let (release, held) = oneshot::channel();
@@ -460,7 +516,14 @@ pub(crate) mod gates {
                 self.holds
                     .lock()
                     .unwrap()
-                    .insert((owner.into(), step.into()), (entered, held))
+                    .insert(
+                        (owner.into(), step.into()),
+                        Gate {
+                            entered,
+                            release: held,
+                            mutating,
+                        },
+                    )
                     .is_none()
             );
             (waiting, release)
@@ -474,9 +537,9 @@ pub(crate) mod gates {
         }
 
         pub(crate) async fn pause(&self, owner: &str, step: &str) {
-            if let Some((entered, release)) = self.take(owner, step) {
-                let _ = entered.send(());
-                let _ = release.await;
+            if let Some(gate) = self.take(owner, step) {
+                let _ = gate.entered.send(());
+                let _ = gate.release.await;
             }
         }
 
@@ -488,9 +551,14 @@ pub(crate) mod gates {
         ) -> impl FnOnce(Arc<Custody>) -> T + use<T, Job> {
             let gate = self.take(owner, step);
             move |custody| {
-                if let Some((entered, release)) = gate {
-                    let _ = entered.send(());
-                    let _ = release.blocking_recv();
+                if let Some(gate) = gate {
+                    {
+                        let _mutation = gate
+                            .mutating
+                            .then(|| custody.mutate().expect("fixture mutation admitted"));
+                        let _ = gate.entered.send(());
+                        let _ = gate.release.blocking_recv();
+                    }
                 }
                 job(custody)
             }

@@ -343,9 +343,12 @@ async fn terminal_comparison_parks_until_check_returns_or_the_fallback() {
             let ready =
                 take(&mut state, fallback).expect("eligible at the fallback with Check held");
             assert_eq!(ready.id, ID);
+            // Push the fallback an hour out: the three-second value is proven
+            // above, and only the release may start the retirement now.
+            let far = Instant::now() + Duration::from_hours(1);
             state
                 .schedule
-                .defer_volume(ID, ready.priority, Limit::Check, fallback - three_seconds);
+                .defer_volume(ID, ready.priority, Limit::Check, far - three_seconds);
         }
 
         let retry = case.pass();
@@ -358,10 +361,26 @@ async fn terminal_comparison_parks_until_check_returns_or_the_fallback() {
         case.assert_reads(&[LIST]);
         case.forge.reads.lock().unwrap().clear();
         let (observing, release_observation) = service.volume.gates.install(ID, OBSERVE);
-        drop(check);
+        {
+            // Hold the state lock across the release, as in the check retry
+            // fixture: only the release can make the retirement due now.
+            let mut state = service.state.lock().await;
+            drop(check);
+            tokio::time::timeout(DEADLINE, async {
+                while !service.volume.available().allows(Limit::Check) {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .expect("the held check released its permit");
+            let ready = service
+                .take_ready(&mut state, Instant::now(), &BTreeSet::new(), &mut None)
+                .expect("the release makes the retirement due");
+            assert_eq!(ready.id, ID);
+            state.schedule.wake(ID, Instant::now(), ready.priority);
+        }
         let matching_wake = async {
-            // The fallback is a scheduler deadline a loaded host can pass
-            // before the release's pass runs, so the start has a test bound.
+            // Only the release can start the retirement now.
             tokio::time::timeout(DEADLINE, observing)
                 .await
                 .expect("Check release starts retirement")
