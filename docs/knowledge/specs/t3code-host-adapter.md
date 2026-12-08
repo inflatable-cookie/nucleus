@@ -1473,10 +1473,10 @@ check, only when all of these hold:
 - the project and parent thread equal the launch record;
 - `worktreePath` and `branch` are both null.
 
-The child never touched a checkout, so there is nothing to protect. Nucleus
-records the match as a task event when it first stops the run, because the
-archive and retirement checks come after the run is gone. Any other mismatch,
-and any live task, is still refused.
+The child never touched a checkout, so there is nothing to protect. Before it
+stops the run, Nucleus records the launch's thread, project and parent as a task
+event, because the archive and retirement checks come after the run is gone. Any
+other mismatch, and any live task, is still refused.
 
 **The turn is held, released and re-entered.** The ACP agent holds the parent's
 turn while the service says to. The adapter releases it when no role child of the
