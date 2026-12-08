@@ -1,6 +1,6 @@
 # 015 — Prospective-merge pre-merge hooks
 
-Status: implemented
+Status: retired at the Rust cutover ([Spec 070](070-small-engine.md) ruling 13); the TypeScript implementation below is history
 Owner: Nucleus and repository policy maintainers
 Created: 2026-09-15
 Governing refs: `docs/knowledge/contracts/orchestration.md`,

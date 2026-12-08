@@ -1,5 +1,7 @@
 # 028 — Store backups
 
+Status: historical TypeScript store record (see Scope below)
+
 **Scope:** The material before [Rust engine capture](#rust-engine-capture)
 preserves the retired TypeScript store's implementation and decisions. It is
 historical, including the schema-58 rules and `workRoot`/pinned-volume

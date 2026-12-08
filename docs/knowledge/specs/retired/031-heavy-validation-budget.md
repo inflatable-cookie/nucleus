@@ -1,5 +1,7 @@
 # 031 — Machine-wide heavy-validation budget: Queue's side (retired)
 
+Status: retired (2026-10-02); replaced by Spec 035
+
 Retired: 2026-10-02. Queue retired its joins to Effigy's legacy lease store after
 the contract 010 scheduler became Effigy's default. Queue now owns run liveness,
 capacity waits and validation telemetry through Spec 035; Effigy's
