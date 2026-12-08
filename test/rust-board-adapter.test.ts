@@ -583,8 +583,12 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     setSession: (next: RustBrowserSession) => {
       session = next;
     },
-    setProfiles: (next: unknown, pausedGroups: string[]) => {
-      profiles = { profiles: next, pausedGroups };
+    setProfiles: (
+      next: unknown,
+      pausedGroups: string[],
+      pauseDetails?: Record<string, { reason: string; retryAtMs: number | null }>,
+    ) => {
+      profiles = { profiles: next, pausedGroups, ...(pauseDetails && { pauseDetails }) };
     },
     mode: () => dispatch.mode,
     setCatalog: (next: RustCachedCatalog) => {
@@ -2623,7 +2627,6 @@ async function mountProfilesPanel(
             state,
             busy: false,
             savePool,
-            savePoolList: async () => true,
             saveAvailability: async (input) => {
               await adapter.rpc(contract_availabilityControl, input);
             },
@@ -5933,13 +5936,9 @@ test("a failed or malformed milestone read leaves a cold plan visible and report
   }
 });
 
-void test("mounted Settings renders every section from captured Rust wire and saves capacity without changes", async () => {
-  useNativeStubs();
-  const fake = engine();
-  const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const capacity = await adapter.rpc(contract_capacityState, {});
-  assert.equal("changes" in capacity, false);
-  const invoke = async (method: string, input: unknown) => {
+/** The Settings screen's RPCs, answered by the real adapter. */
+function settingsRpc(adapter: ReturnType<typeof createRustAdapter>) {
+  return async (method: string, input: unknown) => {
     switch (method) {
       case contract_uiSnapshot.name:
         return adapter.rpc(contract_uiSnapshot, contract_uiSnapshot.input.parse(input));
@@ -6032,6 +6031,15 @@ void test("mounted Settings renders every section from captured Rust wire and sa
         throw new Error(`unexpected Settings RPC ${method}`);
     }
   };
+}
+
+void test("mounted Settings renders every section from captured Rust wire and saves capacity without changes", async () => {
+  useNativeStubs();
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const capacity = await adapter.rpc(contract_capacityState, {});
+  assert.equal("changes" in capacity, false);
+  const invoke = settingsRpc(adapter);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -6139,4 +6147,148 @@ void test("mounted Settings renders every section from captured Rust wire and sa
     ui.update(React.createElement(React.Fragment));
     client.clear();
   }
+});
+
+/** The native Settings screen on the real adapter and the engine's wire. */
+async function mountSettings(
+  t: { after: (fn: () => void) => void },
+  adapter: ReturnType<typeof createRustAdapter>,
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const h = React.createElement;
+  const { QueueSettingsScreen } = await import("../client/settings-screen");
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h(PluginRpcProvider, {
+        invoke: settingsRpc(adapter),
+        children: h(QueueSettingsScreen, {
+          theme: {
+            colors: {
+              surface0: "#0d1117",
+              surface1: "#161b22",
+              surface2: "#30363d",
+              border: "#30363d",
+              foreground: "#f0f6fc",
+              foregroundMuted: "#8b949e",
+              accent: "#1f6feb",
+              accentForeground: "#ffffff",
+              statusSuccess: "#3fb950",
+              statusWarning: "#f0883e",
+              statusDanger: "#f85149",
+            },
+          },
+          layout: { compact: false },
+        }),
+      }),
+    }),
+  );
+  t.after(() => {
+    ui.update(React.createElement(React.Fragment));
+    client.clear();
+  });
+  return ui;
+}
+
+/** One stored profile in the group these Settings pause tests pause. */
+const pauseFixtureProfile = [
+  {
+    name: "Worker",
+    group: "team",
+    selection: {
+      id: "w",
+      provider: "codex",
+      model: "m",
+      effort: "high",
+      capability: "worker",
+      weight: "default",
+    },
+  },
+];
+
+const emptyUsageWindow = { counts: {}, groups: {}, sample: 0 };
+
+void test("an expired Settings pause leaves an active provider limit and its clear control visible", async (t) => {
+  useNativeStubs();
+  const fake = engine();
+  const expired = Date.now() - 60_000;
+  fake.setProfiles(pauseFixtureProfile, ["team"], {
+    team: { reason: "Waiting for the plan to renew", retryAtMs: expired },
+  });
+  const deadline = Date.now() + 86_400_000;
+  fake.setUsage({
+    recent: emptyUsageWindow,
+    worker: emptyUsageWindow,
+    reviewer: emptyUsageWindow,
+    totals: {},
+    groupTotals: {},
+    limitedGroups: { team: deadline },
+    fallbackGroups: ["team"],
+  });
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const ui = await mountSettings(t, adapter);
+  ui.press("Profiles");
+  await waitFor(
+    () => ui.text().includes("Reset unknown, clear in Profiles after topping up"),
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "the provider limit shows once the Settings pause has expired",
+  );
+  assert.ok(ui.query("Clear team pause"), "the fallback-clear control stays reachable");
+  assert.doesNotMatch(ui.text(), /Waiting for the plan to renew/);
+  ui.press("Edit team");
+  assert.match(
+    ui.text(),
+    /Reason: Provider usage limit/,
+    "the row names the cause still blocking the group",
+  );
+});
+
+void test("a timed Settings pause resumes early and leaves the provider limit in force", async (t) => {
+  useNativeStubs();
+  const fake = engine();
+  const settingsRetry = Date.now() + 2 * 86_400_000;
+  fake.setProfiles(pauseFixtureProfile, ["team"], {
+    team: { reason: "Waiting for the plan to renew", retryAtMs: settingsRetry },
+  });
+  fake.setUsage({
+    recent: emptyUsageWindow,
+    worker: emptyUsageWindow,
+    reviewer: emptyUsageWindow,
+    totals: {},
+    groupTotals: {},
+    limitedGroups: { team: Date.now() + 86_400_000 },
+    fallbackGroups: ["team"],
+  });
+  const wire = z.object({ value: z.record(z.string(), z.unknown()) });
+  const writes: z.infer<typeof wire>[] = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).endsWith("/settings/profiles") && init?.method === "PUT")
+      writes.push(wire.parse(JSON.parse(String(init.body))));
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const ui = await mountSettings(t, adapter);
+  ui.press("Profiles");
+  await waitFor(
+    () => Boolean(ui.query("Resume team")),
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "a timed Settings pause offers an early resume",
+  );
+  assert.match(ui.text(), /Unavailable until/);
+  ui.press("Resume team");
+  await waitFor(
+    () => writes.length === 1,
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "resuming saves the Settings pause away",
+  );
+  assert.deepEqual(writes[0]?.value.pausedGroups, []);
+  assert.equal(writes[0]?.value.pauseDetails, undefined);
+  await waitFor(
+    () => ui.text().includes("Reset unknown, clear in Profiles after topping up"),
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "the provider limit still blocks after the Settings pause is resumed",
+  );
+  assert.ok(ui.query("Clear team pause"), "its fallback-clear control is still offered");
 });

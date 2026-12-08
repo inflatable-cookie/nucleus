@@ -13,6 +13,8 @@ import { BOARD_STATE_KEY, useBoardState } from "./board-state";
 import * as api from "../shared/board-contracts";
 import { BACKUP_STALE_AFTER_MS } from "../shared/board-contracts";
 import { settingsViews } from "../shared/queue-navigation";
+import { mergeAvailability, nextRetry } from "../shared/pool";
+import { useTick } from "./use-tick";
 import { useSettingsSection } from "./settings-hint";
 import { StoragePanel } from "./storage-settings";
 import { DispatchLimits, type PendingOverrideRemovalPhase } from "./limits";
@@ -66,14 +68,18 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
       ? {
           ...state,
           ...profileUsage,
-          availability: [
-            ...state.availability,
-            ...profileUsage.availability.filter(
-              ({ group }) => !state.availability.some((entry) => entry.group === group),
-            ),
-          ],
+          // Both causes gate dispatch, so one row names the cause that clears
+          // last rather than the board's row hiding the provider's.
+          availability: mergeAvailability(state.availability, profileUsage.availability),
         }
       : state;
+  // A recorded retry time can pass while the screen is open. Wake then, so a
+  // merged pause row follows its cause instead of keeping a finished one.
+  const retryPending = nextRetry([
+    ...(state?.availability ?? []),
+    ...(profileUsage?.availability ?? []),
+  ]);
+  useTick(retryPending === null ? null : 30_000);
   // The list is saved data only: it never waits on a host.
   const projectsQuery = useQuery({
     queryKey: ["nucleus", "project-settings"],

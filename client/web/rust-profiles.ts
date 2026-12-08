@@ -110,23 +110,36 @@ export function boardSubscriptionAvailability(
   limited: Record<string, number>,
   fallbackGroups: readonly string[] = [],
   details: PauseDetails = {},
+  now = Date.now(),
 ): api.UiQueueState["availability"] {
   const groups = new Set([...paused, ...Object.keys(limited)]);
-  return [...groups].map((group) => {
-    const manual = paused.includes(group);
+  const rows: api.UiQueueState["availability"] = [];
+  for (const group of groups) {
+    // Each cause stops blocking at its own time. A passed one is left out, so
+    // it can neither read as a pause nor hide another cause for the group.
+    const settings = paused.includes(group);
+    const detail = settings ? details[group] : undefined;
+    const retry = settings ? (detail?.retryAtMs ?? null) : null;
     const until = limited[group];
-    // A group's own pause keeps the operator's reason and retry time, so a
-    // timed pause reads as available again once its time passes.
-    const detail = details[group];
-    const retry = detail?.retryAtMs ?? (manual ? null : until);
-    return {
-      group,
-      unavailable: true,
-      ...(!manual && fallbackGroups.includes(group) ? { resetUnknown: true as const } : {}),
-      reason: manual ? (detail?.reason ?? "Paused in Settings") : "Provider usage limit",
-      retryAt: retry === null || retry === undefined ? null : new Date(retry).toISOString(),
-    };
-  });
+    if (settings && (retry === null || retry > now)) {
+      rows.push({
+        group,
+        unavailable: true,
+        settingsPause: true,
+        reason: detail?.reason ?? "Paused in Settings",
+        retryAt: retry === null ? null : new Date(retry).toISOString(),
+      });
+    } else if (until !== undefined && until > now) {
+      rows.push({
+        group,
+        unavailable: true,
+        ...(fallbackGroups.includes(group) ? { resetUnknown: true as const } : {}),
+        reason: "Provider usage limit",
+        retryAt: new Date(until).toISOString(),
+      });
+    }
+  }
+  return rows;
 }
 
 /** A Settings pause's retry time, in the engine's milliseconds. */
