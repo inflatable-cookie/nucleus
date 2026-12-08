@@ -1,4 +1,4 @@
-import { availabilitySchema, eventSchema } from "../shared/schema/state";
+import { availabilitySchema } from "../shared/schema/state";
 import {
   capacityAuthorityValuesSchema,
   capacityBounds,
@@ -55,28 +55,8 @@ test("the capacity catalogue is the only place a limit is bounded and defaulted"
   );
 });
 
-test("the board event record refuses a field the contract does not declare, and availability keeps its set-payload tolerance", () => {
-  assert.deepEqual(
-    eventSchema.parse({
-      id: 1,
-      taskId: "task",
-      at: "now",
-      kind: "note",
-      detail: "text",
-    }),
-    { id: 1, taskId: "task", at: "now", kind: "note", detail: "text" },
-  );
-  assert.throws(() =>
-    eventSchema.parse({
-      id: 1,
-      taskId: "task",
-      at: "now",
-      kind: "note",
-      detail: "text",
-      extra: true,
-    }),
-  );
-  // Availability's own contract is the opposite: an older caller's extra key is ignored.
+test("availability keeps its set-payload tolerance", () => {
+  // Availability's own contract ignores extra keys from older callers.
   assert.deepEqual(
     availabilitySchema.parse({
       group: "g",

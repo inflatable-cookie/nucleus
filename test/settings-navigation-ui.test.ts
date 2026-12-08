@@ -48,7 +48,6 @@ const capacity = {
     hostCallLimit: 6,
     operatorDefaultHostKind: "paseo",
   },
-  changes: [],
 };
 
 async function screen(

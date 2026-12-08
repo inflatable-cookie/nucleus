@@ -8,21 +8,11 @@ import { hostKindSchema, DEFAULT_HOST_KIND } from "../../host-kind";
  * be bounded differently in two places.
  */
 
-export const DEFAULT_PROJECT_LIMIT = 5;
-
-export const DEFAULT_GLOBAL_LIMIT = 32;
-
 /** Host-local dispatch limit overrides, indexed by Queue project key. */
 export const projectDispatchLimitOverridesSchema = z.record(
   z.string().min(1),
   z.number().int().min(0).max(64),
 );
-
-/** Time a complete GitHub non-merge proof must stay stable before one guarded re-issue. */
-export const DEFAULT_UNCERTAIN_MERGE_RETRY_MS = 2 * 60 * 1000;
-
-/** The proof/reconciliation window cannot be configured beyond this operator-attention bound. */
-export const UNCERTAIN_MERGE_PROOF_TIMEOUT_MS = 30 * 60 * 1000;
 
 // The host-call bound is an operator setting beside the dispatch limits (Spec 012):
 // the concurrent calls Queue makes to each host (Paseo, T3 Code, BB). It is a
@@ -37,16 +27,16 @@ export const MAX_HOST_CALL_LIMIT = 32;
 // Orchestration contract, "Archived thread retention": how long a finished task's
 // archived threads stay on the host before the service's retention pass removes
 // them (Tom, 2026-11-19: "Maybe three days?").
-export const DEFAULT_THREAD_RETENTION_DAYS = 3;
+const DEFAULT_THREAD_RETENTION_DAYS = 3;
 
-export const MAX_THREAD_RETENTION_DAYS = 90;
+const MAX_THREAD_RETENTION_DAYS = 90;
 
 // How often the archived-thread retention pass runs (Tom, 2026-11-22: "Pruning can
 // read archived threads - it needs to know what's there, but that shouldn't be
 // running regularly? Once or twice a day?"). Spec 069 batch 5.
-export const DEFAULT_THREAD_RETENTION_INTERVAL_HOURS = 12;
+const DEFAULT_THREAD_RETENTION_INTERVAL_HOURS = 12;
 
-export const MAX_THREAD_RETENTION_INTERVAL_HOURS = 168;
+const MAX_THREAD_RETENTION_INTERVAL_HOURS = 168;
 
 /** One bounded settings-only limit: its bounds and the default an absent field keeps. */
 interface CapacityBound {
@@ -74,7 +64,7 @@ export const capacityBounds = {
   },
 } as const satisfies Record<string, CapacityBound>;
 
-export type CapacityBoundField = keyof typeof capacityBounds;
+type CapacityBoundField = keyof typeof capacityBounds;
 
 /** One limit's value schema, under the bound the catalogue records. */
 const capacityValue = (field: CapacityBoundField) =>
@@ -86,10 +76,6 @@ const legacyCapacitySchema = z
     projectLimit: z.number().int().min(1).max(32),
     // Optional so an older caller saving one group never resets the others.
     hostCallLimit: capacityValue("hostCallLimit").optional(),
-    // Legacy alias for `hostCallLimit`, from before the limit was host-neutral. An
-    // older caller's write still lands; both names in one write must agree, and
-    // the write boundary refuses a disagreement (see the journal's apply).
-    paseoCallLimit: capacityValue("hostCallLimit").optional(),
     threadRetentionDays: capacityValue("threadRetentionDays").optional(),
     threadRetentionIntervalHours: capacityValue("threadRetentionIntervalHours").optional(),
     operatorDefaultHostKind: hostKindSchema.nullable().optional(),
@@ -134,15 +120,12 @@ export type CapacityInput = z.infer<typeof capacitySchema>;
  * required and bounded exactly like `capacitySchema`, because an applied change
  * is recorded as a whole before-and-after state, never as a patch.
  */
-// The applied state never carries the legacy alias: one name, one value.
-export const capacityAuthorityValuesSchema = legacyCapacitySchema
-  .omit({ paseoCallLimit: true })
-  .extend({
-    hostCallLimit: capacityValue("hostCallLimit"),
-    threadRetentionDays: capacityValue("threadRetentionDays"),
-    threadRetentionIntervalHours: capacityValue("threadRetentionIntervalHours"),
-    operatorDefaultHostKind: hostKindSchema.nullable(),
-  });
+export const capacityAuthorityValuesSchema = legacyCapacitySchema.extend({
+  hostCallLimit: capacityValue("hostCallLimit"),
+  threadRetentionDays: capacityValue("threadRetentionDays"),
+  threadRetentionIntervalHours: capacityValue("threadRetentionIntervalHours"),
+  operatorDefaultHostKind: hostKindSchema.nullable(),
+});
 
 export type CapacityAuthorityValues = z.infer<typeof capacityAuthorityValuesSchema>;
 
@@ -162,32 +145,10 @@ export const capacityStateFields = {
   operatorDefaultHostKind: hostKindSchema.nullable().default(DEFAULT_HOST_KIND),
 };
 
-/** How many applied changes stay in the durable record; older ones drop off the front. */
-export const CAPACITY_CHANGE_LOG_LIMIT = 20;
-
-/**
- * One applied capacity change: when it was applied, the surface it arrived from,
- * a monotonic version, and the full values before and after. It is Queue-internal
- * meta — never an export or a contract 010 shape — and it is written in the same
- * transaction as the capacity meta keys it describes.
- */
-export const capacityChangeSchema = z
-  .object({
-    version: z.number().int().positive(),
-    at: z.string().max(64),
-    // The transport surface, derived from the request frame, never from the body.
-    surface: z.enum(["paseo", "web", "bb"]),
-    before: capacityAuthorityValuesSchema,
-    after: capacityAuthorityValuesSchema,
-  })
-  .strict();
-
-export type CapacityChange = z.infer<typeof capacityChangeSchema>;
-
 /**
  * `queue.capacity-state` is the operator's read of the Settings-only boundary: the
- * values every live reader sees and the bounded record of applied changes, newest
- * last. It takes no input and invents nothing: it reports what the store holds.
+ * values every live reader sees. It takes no input and invents nothing: it reports
+ * what the store holds.
  */
 export const capacityAuthorityStateSchema = z
   .object({
@@ -198,7 +159,6 @@ export const capacityAuthorityStateSchema = z
     }),
     revision: z.string().min(1),
     plannerModel: plannerModelSchema.optional(),
-    changes: z.array(capacityChangeSchema).max(CAPACITY_CHANGE_LOG_LIMIT),
   })
   .strict();
 

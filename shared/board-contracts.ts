@@ -71,7 +71,6 @@ export type {
 export { projectSchema } from "./schema/projects";
 export type { ProfileWeight, UsageLevel } from "./schema/settings/capability";
 export {
-  DEFAULT_PROFILE_WEIGHT,
   profileCapabilityLevels,
   profileWeightLevels,
   usageLevels,

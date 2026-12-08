@@ -813,12 +813,104 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
   const invoke = async (method: string, input: unknown) => {
     rpcCalls.push(method);
     if (method === "backup.list") return { snapshots: [], localError: null };
-    const contract = Object.values(contracts).find(
-      (value) =>
-        typeof value === "object" && value !== null && "name" in value && value.name === method,
-    );
-    if (!contract) throw new Error(`Unknown RPC ${method}`);
-    return adapter.rpc(contract as never, input);
+    switch (method) {
+      case contracts.uiSnapshot.name:
+        return adapter.rpc(contracts.uiSnapshot, contracts.uiSnapshot.input.parse(input));
+      case contracts.capacityState.name:
+        return adapter.rpc(contracts.capacityState, contracts.capacityState.input.parse(input));
+      case contracts.configureCapacity.name:
+        return adapter.rpc(
+          contracts.configureCapacity,
+          contracts.configureCapacity.input.parse(input),
+        );
+      case contracts.configureProjectDispatchLimit.name:
+        return adapter.rpc(
+          contracts.configureProjectDispatchLimit,
+          contracts.configureProjectDispatchLimit.input.parse(input),
+        );
+      case contracts.configureUsage.name:
+        return adapter.rpc(contracts.configureUsage, contracts.configureUsage.input.parse(input));
+      case contracts.queueControl.name:
+        return adapter.rpc(contracts.queueControl, contracts.queueControl.input.parse(input));
+      case contracts.stopThreads.name:
+        return adapter.rpc(contracts.stopThreads, contracts.stopThreads.input.parse(input));
+      case contracts.configureProfile.name:
+        return adapter.rpc(
+          contracts.configureProfile,
+          contracts.configureProfile.input.parse(input),
+        );
+      case contracts.configurePool.name:
+        return adapter.rpc(contracts.configurePool, contracts.configurePool.input.parse(input));
+      case contracts.availabilityControl.name:
+        return adapter.rpc(
+          contracts.availabilityControl,
+          contracts.availabilityControl.input.parse(input),
+        );
+      case contracts.createNucleusProfile.name:
+        return adapter.rpc(
+          contracts.createNucleusProfile,
+          contracts.createNucleusProfile.input.parse(input),
+        );
+      case contracts.updateNucleusProfile.name:
+        return adapter.rpc(
+          contracts.updateNucleusProfile,
+          contracts.updateNucleusProfile.input.parse(input),
+        );
+      case contracts.removeNucleusProfile.name:
+        return adapter.rpc(
+          contracts.removeNucleusProfile,
+          contracts.removeNucleusProfile.input.parse(input),
+        );
+      case contracts.listNucleusProfiles.name:
+        return adapter.rpc(
+          contracts.listNucleusProfiles,
+          contracts.listNucleusProfiles.input.parse(input),
+        );
+      case contracts.readProfileVocabulary.name:
+        return adapter.rpc(
+          contracts.readProfileVocabulary,
+          contracts.readProfileVocabulary.input.parse(input),
+        );
+      case contracts.readProfileCompatibility.name:
+        return adapter.rpc(
+          contracts.readProfileCompatibility,
+          contracts.readProfileCompatibility.input.parse(input),
+        );
+      case contracts.hostList.name:
+        return adapter.rpc(contracts.hostList, contracts.hostList.input.parse(input));
+      case contracts.hostRemove.name:
+        return adapter.rpc(contracts.hostRemove, contracts.hostRemove.input.parse(input));
+      case contracts.projectSettings.name:
+        return adapter.rpc(contracts.projectSettings, contracts.projectSettings.input.parse(input));
+      case contracts.projects.name:
+        return adapter.rpc(contracts.projects, contracts.projects.input.parse(input));
+      case contracts.repositories.name:
+        return adapter.rpc(contracts.repositories, contracts.repositories.input.parse(input));
+      case contracts.projectGet.name:
+        return adapter.rpc(contracts.projectGet, contracts.projectGet.input.parse(input));
+      case contracts.projectUpsert.name:
+        return adapter.rpc(contracts.projectUpsert, contracts.projectUpsert.input.parse(input));
+      case contracts.projectSetPlanner.name:
+        return adapter.rpc(
+          contracts.projectSetPlanner,
+          contracts.projectSetPlanner.input.parse(input),
+        );
+      case contracts.projectManagementPreview.name:
+        return adapter.rpc(
+          contracts.projectManagementPreview,
+          contracts.projectManagementPreview.input.parse(input),
+        );
+      case contracts.projectManage.name:
+        return adapter.rpc(contracts.projectManage, contracts.projectManage.input.parse(input));
+      case contracts.projectMerge.name:
+        return adapter.rpc(contracts.projectMerge, contracts.projectMerge.input.parse(input));
+      case contracts.workStorage.name:
+        return adapter.rpc(contracts.workStorage, contracts.workStorage.input.parse(input));
+      case contracts.saveWorkStorage.name:
+        return adapter.rpc(contracts.saveWorkStorage, contracts.saveWorkStorage.input.parse(input));
+      default:
+        throw new Error(`Unknown RPC ${method}`);
+    }
   };
 
   const { QueueSettingsScreen } = await import("../client/settings-screen");

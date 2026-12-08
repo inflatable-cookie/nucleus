@@ -430,7 +430,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           totalSlots,
         },
         plannerModel,
-        changes: [],
       };
     }),
     "queue.capacity": route(api.configureCapacity.input, async (input: api.CapacityInput) => {

@@ -8,11 +8,14 @@
     "client/web/engine-index.tsx",
     "scripts/**/*.{mjs,ts,mts}",
     "shared/**/*.{mts,ts}",
-    // The state family is cleared (nucleus#1998): its modules are not entry points, so each export there needs a real consumer.
-    "!shared/rpc/state.ts",
+    // The state, RPC, and settings families are cleared (nucleus#1998, #2010):
+    // their modules are not entry points, so each export there needs a real consumer.
+    "!shared/rpc/*.ts",
+    "!shared/rpc.ts",
+    "!shared/schema/settings/*.ts",
     "!shared/schema/state.ts",
-    // Task-control and operation payload schemas were retired in nucleus#2004.
-    "!shared/schema/operations.ts",
+    "!shared/pool.ts",
+    "!shared/board-contracts.ts",
     // The legacy task and run schemas are gone (nucleus#2006): each module the
     // board kept is an ordinary module, so every export there needs a consumer.
     "!shared/schema/lane-keys.ts",

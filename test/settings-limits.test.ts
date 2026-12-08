@@ -1,7 +1,6 @@
 import type {
   CapacityAuthorityState,
   CapacityAuthorityValues,
-  CapacityChange,
   CapacityInput,
 } from "../shared/schema/settings/capacity";
 import { test } from "node:test";
@@ -40,36 +39,16 @@ const CAPACITY: CapacityAuthorityValues = {
   threadRetentionDays: 3,
   threadRetentionIntervalHours: 12,
 };
-/** A recorded change that moved the named limits, each as [before, after]. */
-const change = (
-  version: number,
-  moves: Partial<Record<keyof CapacityAuthorityValues, [number, number]>>,
-  at: string,
-): CapacityChange => ({
-  version,
-  at,
-  surface: "paseo",
-  before: {
-    ...CAPACITY,
-    ...Object.fromEntries(Object.entries(moves).map(([key, [from]]) => [key, from])),
-  },
-  after: {
-    ...CAPACITY,
-    ...Object.fromEntries(Object.entries(moves).map(([key, [, to]]) => [key, to])),
-  },
-});
 const SLOTS = { heavySlots: 5, totalSlots: 32 };
 const HEAVY = "Heavy dispatch limit (slots, 0–32)";
 const totalControl = (min: number) => `Total dispatch limit (slots, ${min}–4294967295)`;
 const authority = (
   overrides: {
     effective?: Partial<CapacityAuthorityState["effective"]>;
-    changes?: CapacityChange[];
   } = {},
 ) => ({
   effective: { ...CAPACITY, ...SLOTS, ...overrides.effective },
   revision: "shown",
-  changes: overrides.changes ?? [],
 });
 const state = (overrides: Record<string, unknown> = {}) =>
   ({
@@ -257,14 +236,11 @@ test("Heavy and Total stay within each other's bounds", async () => {
   }
 });
 
-test("limits show applied values beside controls, and the recorded changes stay off the screen", async () => {
+test("limits show applied values beside controls without change-history clutter", async () => {
   const applied = { globalLimit: 21, totalSlots: 21, projectLimit: 6 };
-  const v1 = "2026-11-02T09:00:00.000Z",
-    v2 = "2026-11-03T10:30:00.000Z";
   const { ui, done } = await mountLimits({
     authority: authority({
       effective: applied,
-      changes: [change(1, { globalLimit: [32, 21] }, v1), change(2, { projectLimit: [5, 6] }, v2)],
     }),
   });
   try {
@@ -275,9 +251,7 @@ test("limits show applied values beside controls, and the recorded changes stay 
       "the value in force shows only when the entered value differs",
     );
     assert.doesNotMatch(ui.text(), /Last saved/);
-    // The change log stays for the CLI through queue.capacity-state; Settings shows no view of it (Tom, 2026-11-08).
-    assert.doesNotMatch(ui.text(), /Recorded changes|Change history|Version 2 ·|Global 32 → 21/);
-    assert.doesNotMatch(ui.text(), new RegExp(escape(formatLocalDateTime(v2))));
+    assert.doesNotMatch(ui.text(), /Recorded changes|Change history/);
     assert.equal(ui.query("View change history"), undefined);
     assert.equal(ui.query("Dispatch limit change history"), undefined);
   } finally {
@@ -285,20 +259,12 @@ test("limits show applied values beside controls, and the recorded changes stay 
   }
 });
 
-test("a full record adds nothing to the screen: Project overrides is the last section", async () => {
-  const twenty = Array.from({ length: 20 }, (_, index) =>
-    change(
-      index + 1,
-      { projectLimit: [5, 5 + (index % 20)] },
-      `2026-11-01T0${index % 9}:00:00.000Z`,
-    ),
-  );
+test("Project overrides is the last section in dispatch limits", async () => {
   const { ui, done } = await mountLimits({
-    authority: authority({ changes: twenty }),
+    authority: authority(),
   });
   try {
     assert.equal(ui.get(HEAVY).props.value, "5");
-    assert.doesNotMatch(ui.text(), /Recorded changes|of 20 kept/);
     // nucleus#1325: the default host picker lives in Settings → Hosts now.
     const titles = ui
       .ofType("Text")
@@ -634,11 +600,6 @@ async function settle(probe: () => boolean) {
     await new Promise((resolve) => setTimeout(resolve, 0));
   }
   assert.fail("the dispatch limits did not settle");
-}
-
-/** Escape a string for a RegExp. */
-function escape(text: string) {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
 type Node = {
