@@ -90,7 +90,7 @@ const source = (root: string | null) => {
   // The host caches snapshots; a stable identity keeps external-store subscriptions quiet.
   const workspace = (
     root === null ? null : { projectRootPath: root, directory: root }
-  ) as BoardWorkspace | null;
+  );
   return {
     subscribe: () => () => {},
     getWorkspace: (_id: string) => workspace,

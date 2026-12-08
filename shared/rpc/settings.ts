@@ -3,7 +3,7 @@ import { telemetryFilterSchema, telemetrySnapshotSchema } from "../telemetry";
 import { z } from "zod";
 import { capacityAuthorityStateSchema, capacitySchema, poolRecordFromLegacy, poolSchema, usageLevelSchema, usageViewSchema } from "../schema/settings";
 import { nucleusProfileInputSchema, nucleusProfileSchema, nucleusProfileUpdateSchema } from "../profiles";
-import { hostCatalogSchema, storedHostCatalogSchema } from "../host";
+import { storedHostCatalogSchema } from "../host";
 import { hostKindSchema } from "../host-kind";
 import { availabilityMarkSchema } from "../schema/state";
 import { projectDispatchLimitSchema } from "../schema/capacity";

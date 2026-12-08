@@ -121,7 +121,7 @@ test("the detail answer control submits through the web binding and refuses with
   );
   try {
     assert.equal(
-      ui.query("Submit answer")!.props.accessibilityState.disabled,
+      ui.query("Submit answer").props.accessibilityState.disabled,
       true,
     );
     const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
@@ -137,7 +137,7 @@ test("the detail answer control submits through the web binding and refuses with
     assert.equal(release().props.style.backgroundColor, pill(0.145), "the chosen option takes the selected pill");
     assert.equal(main().props.style.backgroundColor, pill(0.045), "the other option returns to rest");
     assert.equal(
-      ui.query("Submit answer")!.props.accessibilityState.disabled,
+      ui.query("Submit answer").props.accessibilityState.disabled,
       false,
     );
     ui.press("Submit answer");

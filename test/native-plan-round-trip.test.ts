@@ -40,7 +40,7 @@ function nativeLanes(count: number) {
 function seededPlan(count: number) {
   return Array.from({ length: count }, (_, index) => ({
     key: laneKey(index),
-    horizon: horizons[index % 3]!,
+    horizon: horizons[index % 3],
     doneWhen: index % 4 === 0 ? `Shipped ${index}` : "",
     statusNote: `Note ${index}`,
   }));
@@ -164,14 +164,14 @@ test("a native plan of 205 steps keeps its exact order, count, version and field
   // change a note and a completion criterion on either side of it, then save.
   const edited = boardEntries(seededPlan(LANE_COUNT));
   const [moved] = edited.splice(10, 1);
-  edited.splice(202, 0, moved!);
-  edited[199]!.note = "Edited before the cutoff";
-  edited[201]!.doneWhen = "Edited across the cutoff";
-  edited[202]!.horizon = "now";
+  edited.splice(202, 0, moved);
+  edited[199].note = "Edited before the cutoff";
+  edited[201].doneWhen = "Edited across the cutoff";
+  edited[202].horizon = "now";
 
   const saved = await adapter.rpc(contract_planSet, {
     project: "lantern",
-    version: loaded!.version,
+    version: loaded.version,
     entries: edited,
     author: "operator",
   });
@@ -194,14 +194,14 @@ test("a native plan of 205 steps keeps its exact order, count, version and field
   // After moving lane_010 to index 202: index 199 is lane_200, 201 is lane_202, 202 is lane_010.
   assert.deepEqual(stored[199], {
     key: laneKey(200),
-    horizon: seededPlan(LANE_COUNT)[200]!.horizon,
-    doneWhen: seededPlan(LANE_COUNT)[200]!.doneWhen,
+    horizon: seededPlan(LANE_COUNT)[200].horizon,
+    doneWhen: seededPlan(LANE_COUNT)[200].doneWhen,
     statusNote: "Edited before the cutoff",
   });
-  assert.equal(stored[201]!.key, laneKey(202));
-  assert.equal(stored[201]!.doneWhen, "Edited across the cutoff");
-  assert.equal(stored[202]!.key, laneKey(10));
-  assert.equal(stored[202]!.horizon, "now");
+  assert.equal(stored[201].key, laneKey(202));
+  assert.equal(stored[201].doneWhen, "Edited across the cutoff");
+  assert.equal(stored[202].key, laneKey(10));
+  assert.equal(stored[202].horizon, "now");
 
   const reread = await adapter.rpc(contract_plans, {});
   assert.equal(reread[0]?.savedEntries?.length, LANE_COUNT);
@@ -216,7 +216,7 @@ test("the board refuses what the native store refuses, and no 205-step save is p
   const adapter = createRustAdapter(createRustApi(native.fetcher));
   const base = boardEntries(seededPlan(LANE_COUNT));
 
-  const duplicate = [...base, { ...base[0]! }];
+  const duplicate = [...base, { ...base[0] }];
   assert.equal(contract_planEntriesSchema.safeParse(duplicate).success, false);
   await assert.rejects(adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: duplicate, author: "operator" }));
 

@@ -290,7 +290,7 @@ test("the default host picker lives here and saves through the Settings capacity
 });
 
 test("Rust default host stays hidden until a second host is registered", async () => {
-  const oneHost = { ...LIST, hosts: [LIST.hosts[2]!] };
+  const oneHost = { ...LIST, hosts: [LIST.hosts[2]] };
   const single = await mountHosts(
     {
       list: oneHost,
@@ -309,7 +309,7 @@ test("Rust default host stays hidden until a second host is registered", async (
   // The Rust Hosts domain currently models T3; this fixture covers a later ADE.
   const withSecondHost = {
     ...LIST,
-    hosts: [LIST.hosts[2]!, LIST.hosts[1]!],
+    hosts: [LIST.hosts[2], LIST.hosts[1]],
   };
   const multiple = await mountHosts(
     {
@@ -338,7 +338,7 @@ test("Rust default host stays hidden until a second host is registered", async (
 
 test("a single Rust host hides an unregistered default without saving", async () => {
   let saves = 0;
-  const onlyT3 = { ...LIST, hosts: [LIST.hosts[2]!] };
+  const onlyT3 = { ...LIST, hosts: [LIST.hosts[2]] };
   const unavailable = await mountHosts(
     {
       list: onlyT3,

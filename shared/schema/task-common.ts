@@ -44,7 +44,7 @@ const retiredNarrowInstead: Record<string, string> = {
 /** The owner verb that replaced a retired narrow action, or null when the name is current. */
 export function retiredNarrowActionInstead(name: string): string | null {
   return Object.hasOwn(retiredNarrowInstead, name)
-    ? retiredNarrowInstead[name]!
+    ? retiredNarrowInstead[name]
     : null;
 }
 

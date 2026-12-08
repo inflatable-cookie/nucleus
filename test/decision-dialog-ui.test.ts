@@ -2,6 +2,7 @@ import type { DecisionView } from "../shared/schema/decisions";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
+import { JSDOM } from "jsdom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
@@ -258,22 +259,10 @@ test("arrow keys move focus and Enter submits the selected choice", async () => 
   try {
     let focused = false;
     const first = ui.get("Use option: First, recommended");
-    first.props.onKeyDown({
-      key: "ArrowDown",
-      preventDefault() {},
-      currentTarget: {
-        parentElement: {
-          querySelectorAll: () => [
-            { focus() {} },
-            {
-              focus() {
-                focused = true;
-              },
-            },
-          ],
-        },
-      },
-    });
+    const dom = new JSDOM('<div><button role="radio"></button><button role="radio"></button></div>');
+    const radios = dom.window.document.querySelectorAll("button");
+    radios[1].focus = () => { focused = true; };
+    first.props.onKeyDown({ key: "ArrowDown", preventDefault() {}, currentTarget: radios[0] });
     assert.equal(focused, true);
     ui.get("Use option: Second").props.onKeyDown({
       key: " ",

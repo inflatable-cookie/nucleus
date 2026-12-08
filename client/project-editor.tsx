@@ -1,6 +1,6 @@
 import { projectNameProblem } from "../shared/project-scope";
 import { errorText } from "./error-text";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import {
   Button,
@@ -105,7 +105,7 @@ export function ProjectEditor({
       onPress={onBack}
     />
   );
-  if (!entry)
+  if (!entry || !data)
     return (
       <View style={{ gap: space.sm }}>
         <View style={{ ...row, flexWrap: "nowrap" }}>{back}</View>
@@ -129,7 +129,7 @@ export function ProjectEditor({
       c={c}
       compact={compact}
       entry={entry}
-      data={data!}
+      data={data}
       error={error}
       refetch={refetch}
       actions={actions}
@@ -237,25 +237,19 @@ function OpenedProject({
     preMergeCheck,
     testTemp,
   });
-  draft.current = {
-    name,
-    members,
-    requireUpToDateBase,
-    preMergeCheck,
-    testTemp,
-  };
   const version = useRef(project.version);
-  version.current = Math.max(version.current, project.version);
   const storedName = useRef(project.name);
-  storedName.current = project.name;
   const storedUpToDate = useRef(Boolean(project.requireUpToDateBase));
-  storedUpToDate.current = Boolean(project.requireUpToDateBase);
-  const storedPreMergeCheck = useRef<string | null>(
-    project.preMergeCheck ?? null,
-  );
-  storedPreMergeCheck.current = project.preMergeCheck ?? null;
+  const storedPreMergeCheck = useRef<string | null>(project.preMergeCheck ?? null);
   const storedTestTemp = useRef<ProjectTestTemp>(project.testTemp ?? "ram");
-  storedTestTemp.current = project.testTemp ?? "ram";
+  useLayoutEffect(() => {
+    draft.current = { name, members, requireUpToDateBase, preMergeCheck, testTemp };
+    version.current = Math.max(version.current, project.version);
+    storedName.current = project.name;
+    storedUpToDate.current = Boolean(project.requireUpToDateBase);
+    storedPreMergeCheck.current = project.preMergeCheck ?? null;
+    storedTestTemp.current = project.testTemp ?? "ram";
+  }, [name, members, requireUpToDateBase, preMergeCheck, testTemp, project]);
   const took = (result: Project) => {
     version.current = Math.max(version.current, result.version);
     storedUpToDate.current = Boolean(result.requireUpToDateBase);

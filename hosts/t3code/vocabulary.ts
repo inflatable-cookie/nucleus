@@ -1,5 +1,6 @@
 import {
   sameLevels,
+  CANONICAL_PROVIDERS,
   type HostVocabulary,
   type NativeMode,
   type ProviderTranslation,
@@ -64,9 +65,7 @@ export const t3codeTranslation = (
 
 /** The canonical provider one T3 instance id belongs to, or null. */
 export const t3codeProviderOf = (key: string): CanonicalProvider | null =>
-  (Object.entries(t3codeVocabulary.providers).find(
-    ([, entry]) => entry?.key === key,
-  )?.[0] as CanonicalProvider | undefined) ?? null;
+  CANONICAL_PROVIDERS.find((provider) => t3codeVocabulary.providers[provider]?.key === key) ?? null;
 
 export const t3codeVocabulary: HostVocabulary = {
   kind: "t3code",

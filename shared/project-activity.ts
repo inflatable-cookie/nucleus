@@ -195,15 +195,21 @@ export function activityItems() {
   const parent = new Map<string, string>();
   const info = new Map<string, ItemInfo>();
 
+  function requireEntry<T>(map: Map<string, T>, key: string): T {
+    const value = map.get(key);
+    if (value === undefined) throw new Error(`Missing activity item ${key}`);
+    return value;
+  }
+
   function root(key: string): string {
     if (!parent.has(key)) {
       parent.set(key, key);
       info.set(key, { repositories: [], at: null, executing: false });
     }
     let id = key;
-    while (parent.get(id) !== id) id = parent.get(id)!;
+    while (parent.get(id) !== id) id = requireEntry(parent, id);
     for (let walk = key; walk !== id;) {
-      const next = parent.get(walk)!;
+      const next = requireEntry(parent, walk);
       parent.set(walk, id);
       walk = next;
     }
@@ -211,7 +217,7 @@ export function activityItems() {
   }
 
   function add(key: string, value: ItemInfo) {
-    const target = info.get(root(key))!;
+    const target = requireEntry(info, root(key));
     for (const repo of value.repositories) {
       if (!target.repositories.some(known => known.origin === repo.origin && known.path === repo.path))
         target.repositories.push(repo);
@@ -223,7 +229,7 @@ export function activityItems() {
   function join(a: string, b: string) {
     const left = root(a), right = root(b);
     if (left === right) return;
-    add(left, info.get(right)!);
+    add(left, requireEntry(info, right));
     parent.set(right, left);
     info.delete(right);
   }

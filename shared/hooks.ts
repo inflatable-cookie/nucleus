@@ -1,10 +1,11 @@
+import { isRecord } from "./record";
 import { z } from "zod";
 
 /** UTF-8 byte length without Node Buffer, so the shared surface stays runtime-neutral. */
 export function utf8Length(value: string): number {
   let bytes = 0;
   for (const character of value) {
-    const code = character.codePointAt(0)!;
+    const code = character.codePointAt(0) ?? 0;
     bytes += code <= 0x7f ? 1 : code <= 0x7ff ? 2 : code <= 0xffff ? 3 : 4;
   }
   return bytes;
@@ -205,7 +206,7 @@ export const hookStateIsTerminal = (state: HookState) => TERMINAL_HOOK_STATES.in
 export const hookIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 
 export const commitSubjectSchema = z.object({
-  prefix: z.string().min(1).max(50).refine(value => /^[\x20-\x7e]+$/.test(value) && utf8Length(value) <= 50, "Commit subject prefix must be printable ASCII within 50 bytes"),
+  prefix: z.string().min(1).max(50).refine(value => /^[\u0020-\u007e]+$/.test(value) && utf8Length(value) <= 50, "Commit subject prefix must be printable ASCII within 50 bytes"),
   maxBytes: z.number().int().min(20).max(100),
 }).strict();
 export type CommitSubject = z.infer<typeof commitSubjectSchema>;
@@ -378,7 +379,7 @@ const controlManifestV5ObjectSchema = z.object({
     if (!["schema", "closeout", "hooks", "validation"].includes(key))
       ctx.addIssue({ code: "custom", path: [key], message: `Unrecognized key: "${key}"` });
   }
-  const hooks = Array.isArray(manifest.hooks) ? manifest.hooks as HookDefinitionV4[] : [];
+  const hooks = Array.isArray(manifest.hooks) ? manifest.hooks : [];
   const ids = new Set<string>();
   for (const [index, hook] of hooks.entries()) {
     if (ids.has(hook.id)) ctx.addIssue({ code: "custom", path: ["hooks", index, "id"], message: `Duplicate hook id: ${hook.id}` });
@@ -399,7 +400,7 @@ const controlManifestV6ObjectSchema = z.object({
     if (!["schema", "closeout", "hooks", "validation"].includes(key))
       ctx.addIssue({ code: "custom", path: [key], message: `Unrecognized key: "${key}"` });
   }
-  const hooks = Array.isArray(manifest.hooks) ? manifest.hooks as HookDefinitionV6[] : [];
+  const hooks = Array.isArray(manifest.hooks) ? manifest.hooks : [];
   const ids = new Set<string>();
   for (const [index, hook] of hooks.entries()) {
     if (ids.has(hook.id)) ctx.addIssue({ code: "custom", path: ["hooks", index, "id"], message: `Duplicate hook id: ${hook.id}` });
@@ -420,7 +421,7 @@ const controlManifestV7ObjectSchema = z.object({
     if (!["schema", "closeout", "hooks", "validation"].includes(key))
       ctx.addIssue({ code: "custom", path: [key], message: `Unrecognized key: "${key}"` });
   }
-  const hooks = Array.isArray(manifest.hooks) ? manifest.hooks as HookDefinitionV7[] : [];
+  const hooks = Array.isArray(manifest.hooks) ? manifest.hooks : [];
   const ids = new Set<string>();
   for (const [index, hook] of hooks.entries()) {
     if (ids.has(hook.id)) ctx.addIssue({ code: "custom", path: ["hooks", index, "id"], message: `Duplicate hook id: ${hook.id}` });
@@ -449,14 +450,14 @@ export interface NormalizedControlManifest {
 }
 export function normalizeControlManifest(manifest: ControlManifest | NormalizedControlManifest): NormalizedControlManifest {
   return {
-    schema: canonicalWireName(manifest.schema) as NormalizedControlManifest["schema"],
+    schema: z.enum([CONTROL_SCHEMA, CONTROL_SCHEMA_V2, CONTROL_SCHEMA_V3, CONTROL_SCHEMA_V4, CONTROL_SCHEMA_V5, CONTROL_SCHEMA_V6, CONTROL_SCHEMA_V7]).parse(canonicalWireName(manifest.schema)),
     closeout: "closeout" in manifest && manifest.closeout === "queue" ? "queue" : "hooks",
     hooks: manifest.hooks.map(hook => {
       const target: AnyHookTarget = "target" in hook && hook.target ? hook.target : "integration_base";
       if ("program" in hook) return { id: hook.id, events: hook.events, mode: hook.mode, delivery: hook.delivery,
         program: hook.program, timeoutMs: hook.timeoutMs, maxOutputBytes: hook.maxOutputBytes,
         allowedPaths: hook.allowedPaths, commitSubject: hook.commitSubject, target };
-      const legacy = hook as HookDefinition;
+      const legacy = hook;
       return { id: legacy.id, events: legacy.events, mode: legacy.mode, delivery: legacy.delivery,
         program: { kind: "repository" as const, executable: legacy.executable, argv: legacy.argv },
         timeoutMs: legacy.timeoutMs, maxOutputBytes: legacy.maxOutputBytes, allowedPaths: legacy.allowedPaths, commitSubject: legacy.commitSubject, target };
@@ -646,7 +647,7 @@ export const hookResultSchema = z.object({
   try { if (utf8Length(JSON.stringify(result.metadata)) > METADATA_MAX_BYTES) ctx.addIssue({ code: "custom", path: ["metadata"], message: "metadata exceeds 32 KiB" }); }
   catch { ctx.addIssue({ code: "custom", path: ["metadata"], message: "metadata is not serializable" }); }
   if (result.commitSubjectSuffix !== null && (result.outcome !== "ok" || result.changedPaths.length === 0)) ctx.addIssue({ code: "custom", path: ["commitSubjectSuffix"], message: "A commit subject suffix requires a successful integration write with changed paths" });
-  if (result.commitSubjectSuffix !== null && !/^[\x20-\x7e]*$/.test(result.commitSubjectSuffix)) ctx.addIssue({ code: "custom", path: ["commitSubjectSuffix"], message: "Commit subject suffix must be printable ASCII" });
+  if (result.commitSubjectSuffix !== null && !/^[\u0020-\u007e]*$/.test(result.commitSubjectSuffix)) ctx.addIssue({ code: "custom", path: ["commitSubjectSuffix"], message: "Commit subject suffix must be printable ASCII" });
 });
 export type HookResult = z.infer<typeof hookResultSchema>;
 
@@ -722,8 +723,8 @@ const hookRecordObjectSchema = z.object({
   reconciledAt: z.string().nullable().default(null),
 }).strict();
 export const hookRecordSchema = z.preprocess(value => {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-  const record = value as Record<string, unknown>;
+  if (!isRecord(value)) return value;
+  const record = value;
   const { executable, argv, ...normalized } = record;
   if (record.program) return normalized;
   if (!executable) return value;
@@ -734,7 +735,7 @@ export type HookRecord = z.infer<typeof hookRecordSchema>;
 /** Join the manifest-authored prefix with the hook-requested suffix under the byte budget. */
 export function joinCommitSubject(subject: CommitSubject, suffix: string | null): string {
   const tail = suffix ?? "";
-  if (/\r|\n|[\x00-\x1f\x7f]/.test(tail)) throw new Error("Commit subject suffix contains control bytes");
+  if (/\r|\n|[\u0000-\u001f\x7f]/.test(tail)) throw new Error("Commit subject suffix contains control bytes");
   const joined = subject.prefix.endsWith(" ") || !tail ? `${subject.prefix}${tail}` : `${subject.prefix} ${tail}`;
   if (utf8Length(joined) > subject.maxBytes) throw new Error("Commit subject exceeds the manifest byte budget");
   return joined;

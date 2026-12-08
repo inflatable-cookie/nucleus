@@ -1,4 +1,5 @@
-import React, { useEffect, useRef } from "react";
+import { isHTMLElement } from "../dom-element";
+import React, { useEffect, useLayoutEffect, useRef } from "react";
 import { Pressable, View } from "react-native";
 import { Button, row, type Colors } from "../controls";
 
@@ -29,7 +30,7 @@ export function PageSentinel({
   const target = useRef<HTMLElement | null>(null);
   // The observer keeps the newest callback without being recreated for each render.
   const latest = useRef(onMore);
-  latest.current = onMore;
+  useLayoutEffect(() => { latest.current = onMore; }, [onMore]);
   const observable = typeof IntersectionObserver !== "undefined";
   // Where a keyboard reader's focus stood when it loaded the page, to resume from there.
   const pending = useRef<KeyboardPosition | null>(null);
@@ -54,7 +55,7 @@ export function PageSentinel({
       },
       { root, rootMargin: `0px 0px ${screen}px 0px` },
     );
-    observer.observe(node as unknown as Element);
+    observer.observe(node);
     return () => observer.disconnect();
   }, [more, page, observable]);
   if (!more) return null;
@@ -67,7 +68,7 @@ export function PageSentinel({
   return (
     <Pressable
       ref={(node: unknown) => {
-        target.current = node as HTMLElement | null;
+        target.current = isHTMLElement(node) ? node : null;
       }}
       accessibilityRole="button"
       accessibilityLabel={label}

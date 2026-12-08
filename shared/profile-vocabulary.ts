@@ -591,10 +591,11 @@ export function canonicalCatalog(
           })),
           features: model.features.flatMap((feature) => {
             const carried = optionCarriedBy(entry, feature.id);
-            if (carried) {
+            const option = carried ? entry.options?.[carried] : undefined;
+            if (carried && option) {
               const control = canonicalOptionFeature(
                 carried,
-                entry.options![carried]!,
+                option,
                 feature,
               );
               return control ? [control] : [];

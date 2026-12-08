@@ -50,13 +50,13 @@ const change = (
     ...Object.fromEntries(
       Object.entries(moves).map(([key, [from]]) => [key, from]),
     ),
-  } as CapacityAuthorityValues,
+  },
   after: {
     ...CAPACITY,
     ...Object.fromEntries(
       Object.entries(moves).map(([key, [, to]]) => [key, to]),
     ),
-  } as CapacityAuthorityValues,
+  },
 });
 const SLOTS = { heavySlots: 5, totalSlots: 32 };
 const HEAVY = "Heavy dispatch limit (slots, 0–32)";
@@ -683,7 +683,7 @@ async function settle(probe: () => boolean) {
 
 /** Escape a string for a RegExp. */
 function escape(text: string) {
-  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
 }
 
 type Node = {
@@ -997,7 +997,7 @@ test('High and Extra high carry the end time; High with no date reads "No end" a
     // Same row as the section title, pushed to its right; on a narrow width it wraps and stays right-aligned.
     const row = sharedView(ui, header(ui, "Usage level"), link);
     assert.equal(row.props.style.flexWrap, "wrap", "the heading row");
-    const holder = parentView(ui, link)!;
+    const holder = parentView(ui, link);
     assert.equal(holder.props.style.marginLeft, "auto");
     assert.equal(holder.props.style.maxWidth, "100%");
     // The slider is not beside the link: nothing shares a row with it in the section body.
@@ -1097,7 +1097,7 @@ test("a long end-time label stays on one line inside the heading row, at narrow 
     const link = ui.get(
       `Return to Normal: until ${formatLocalDateTime(until)}`,
     );
-    const holder = parentView(ui, link)!;
+    const holder = parentView(ui, link);
     assert.equal(holder.props.style.flexShrink, 1);
     assert.equal(holder.props.style.minWidth, 0);
     assert.equal(holder.props.style.maxWidth, "100%");
@@ -1135,7 +1135,7 @@ test("the link opens the shared picker; Clear and a picked time each save once w
     );
     assert.ok(
       ui.query(
-        `Return to Normal: until ${formatLocalDateTime(saves[1].until!)}`,
+        `Return to Normal: until ${formatLocalDateTime(saves[1].until)}`,
       ),
     );
   } finally {

@@ -51,7 +51,7 @@ test('publication CLI rejects planted private names without printing the private
 });
 
 test('publication CLI rejects planted absolute home and volume paths including Windows homes', () => {
-  for (const sample of [join('/', 'Users', 'example', 'work'), join('/', 'home', 'example', 'work'), join('/', 'root', 'work'), join('/', 'var', 'root', 'work'), 'file://' + join('/', 'Users', 'example', 'work'), 'file://localhost' + join('/', 'Users', 'example', 'work'), join('/', 'Volumes', 'example-volume', 'work'), ['C:', 'Users', 'example', 'work'].join('\\'), ['C:', 'Users', 'example', 'work'].join('\\\\')]) {
+  for (const sample of [join('/', 'Users', 'example', 'work'), join('/', 'home', 'example', 'work'), join('/', 'root', 'work'), join('/', 'var', 'root', 'work'), 'file://' + join('/', 'Users', 'example', 'work'), 'file://localhost' + join('/', 'Users', 'example', 'work'), join('/', 'Volumes', 'example-volume', 'work'), ['C:', 'Users', 'example', 'work'].join('\\'), ['C:', 'Users', 'example', 'work'].join(String.raw`\\`)]) {
     const root = fixture({ 'example.md': sample });
     const result = cli(root);
     assert.equal(result.status, 1, result.stderr);
@@ -61,7 +61,7 @@ test('publication CLI rejects planted absolute home and volume paths including W
 });
 
 const unicodeJsonString = (value: string) =>
-  '"' + [...value].map(char => '\\u' + char.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '"';
+  '"' + [...value].map(char => String.raw`\u` + char.charCodeAt(0).toString(16).padStart(4, '0')).join('') + '"';
 
 test('publication CLI rejects JSON-escaped machine paths in keys and nested values', () => {
   for (const sample of [
@@ -70,7 +70,7 @@ test('publication CLI rejects JSON-escaped machine paths in keys and nested valu
     ['C:', 'Users', 'example', 'work'].join('\\'),
   ]) {
     for (const source of [
-      JSON.stringify({ path: sample }).replaceAll('/', '\\/'),
+      JSON.stringify({ path: sample }).replaceAll('/', String.raw`\/`),
       `{"nested":[{"path":${unicodeJsonString(sample)}}]}`,
       `{${unicodeJsonString(sample)}:"synthetic"}`,
     ]) {

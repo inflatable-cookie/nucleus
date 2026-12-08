@@ -4,7 +4,6 @@ import { formatAgentId } from "../../shared/agent-identity";
 import {
   blockingHold,
   dispatchWaitFence,
-  phaseStateLabel,
   taskStateLabel,
 } from "../../shared/task-state";
 import React, { useState } from "react";
@@ -24,7 +23,6 @@ import {
   type DecisionView,
   taskNumberLabel,
   type HoldKind,
-  type Project,
   type Task,
   type TaskSummary,
 } from "../../shared/board-contracts";
@@ -64,7 +62,6 @@ import {
   HoldBadge,
   PullRequestBadge,
   Badge,
-  RecordChips,
   BudgetBadge,
 } from "./badges";
 import {
@@ -715,7 +712,6 @@ export const TaskCard = React.memo(function TaskCard({
     hostId ? task.questionAgentIds?.map((id) => formatAgentId(hostId, id)) : [],
   );
   const archiveRetry = task.resolution.archiveRetry;
-  const blocking = blockingHold(task);
   const allHoldKinds = presentHoldKinds(task);
   const a11yHoldKinds = allHoldKinds.filter(
     (kind) => !(task.waitState?.state === "merge_hold" && kind === "merge"),

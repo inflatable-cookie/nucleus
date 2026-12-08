@@ -42,7 +42,6 @@ export type LaneFinderRow = {
   lastActivityAt: string | null;
 };
 
-const HORIZONS: LaneHorizon[] = ["now", "next", "later"];
 const statusOrder: Record<LaneView["status"], number> = {
   active: 0,
   paused: 1,
@@ -80,7 +79,7 @@ export function planPosition(
   if (!entry) return null;
   const group = entries.filter((item) => item.horizon === entry.horizon);
   return {
-    horizon: entry.horizon as LaneHorizon,
+    horizon: entry.horizon,
     position: group.findIndex((item) => item.lane === lane) + 1,
     size: group.length,
   };

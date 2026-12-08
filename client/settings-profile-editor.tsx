@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Pressable, Text, View, type ViewInstance } from "react-native";
 import { useQueryClient } from "@tanstack/react-query";
 import { useRpc } from "./shell";
@@ -27,7 +27,7 @@ import {
   usageStripColor,
 } from "./design";
 import { Popover } from "./popover";
-import { createAutoSave, type AutoSave } from "../shared/autosave";
+import { createAutoSave } from "../shared/autosave";
 import {
   hostModelFor,
   profileAvailability,
@@ -44,7 +44,6 @@ import type {
   HostCatalog,
   HostFeature,
   HostModel,
-  HostProvider,
 } from "../shared/host";
 import type {
   PoolEntry,
@@ -65,7 +64,6 @@ import {
   profileUsage,
   withCanonicalOption,
   levelLabel,
-  modelWords,
   namedProvider,
   plainWords,
   profileDraft,
@@ -227,10 +225,9 @@ export function ProfileRow({
     saveRef = useRef(poolSave),
     entryRef = useRef(entry),
     savedGroup = useRef(original?.group);
-  saveRef.current = poolSave;
-  const saver = useRef<AutoSave<PoolEntry> | null>(null);
-  if (!saver.current)
-    saver.current = createAutoSave(
+  useLayoutEffect(() => { saveRef.current = poolSave; }, [poolSave]);
+  // oxlint-disable-next-line react/refs -- Autosave invokes these callbacks only after enqueue.
+  const [saver] = useState(() => createAutoSave<PoolEntry>(
       async (value) => {
         const group = value.group.trim();
         await saveRef.current(value, group !== savedGroup.current);
@@ -242,11 +239,11 @@ export function ProfileRow({
             entryRef.current?.group.trim() ? status : "Subscription is required",
           );
       },
-    );
+    ));
   const originalJson = JSON.stringify(original);
   useEffect(() => {
     if (
-      !saver.current!.busy &&
+      !saver.busy &&
       !saveStatus.startsWith("Not saved") &&
       saveStatus !== "Subscription is required"
     ) {
@@ -259,7 +256,7 @@ export function ProfileRow({
     mounted.current = true;
     return () => {
       mounted.current = false;
-      void saver.current!.flush();
+      void saver.flush();
     };
   }, []);
   function change(patch: Partial<PoolEntry>, delay = 0) {
@@ -268,11 +265,11 @@ export function ProfileRow({
     entryRef.current = next;
     setEntry(next);
     if (!next.group.trim()) {
-      saver.current!.cancelPending();
+      saver.cancelPending();
       setSaveStatus("Subscription is required");
       return;
     }
-    saver.current!.enqueue(next, delay);
+    saver.enqueue(next, delay);
   }
   const availability =
     stored && catalog
@@ -349,7 +346,7 @@ export function ProfileRow({
               action={editing ? "close" : "edit"}
               label={`${editing ? "Close" : "Edit"} ${profile.name}`}
               onPress={() => {
-                void saver.current!.flush();
+                void saver.flush();
                 onEdit();
               }}
             />
@@ -367,7 +364,7 @@ export function ProfileRow({
           poolSaveStatus={saveStatus}
           actionStatus={actionStatus}
           onChangePool={state && entry ? change : undefined}
-          onFlushPool={() => void saver.current!.flush()}
+          onFlushPool={() => void saver.flush()}
           onCreated={onCreated}
           onDuplicate={onDuplicate}
           onRemove={onRemove}
@@ -438,14 +435,15 @@ export function ProfileEditor({
   const draftRef = useRef(draft);
   const idRef = useRef(initial && "id" in initial ? initial.id : null);
   const createRef = useRef(createProfile);
-  createRef.current = createProfile;
   const updateRef = useRef(updateProfile);
-  updateRef.current = updateProfile;
   const createdRef = useRef(onCreated);
-  createdRef.current = onCreated;
-  const identitySaver = useRef<AutoSave<ProfileDraft> | null>(null);
-  if (!identitySaver.current)
-    identitySaver.current = createAutoSave(
+  useLayoutEffect(() => {
+    createRef.current = createProfile;
+    updateRef.current = updateProfile;
+    createdRef.current = onCreated;
+  }, [createProfile, updateProfile, onCreated]);
+  // oxlint-disable-next-line react/refs -- Autosave invokes these callbacks only after enqueue.
+  const [identitySaver] = useState(() => createAutoSave<ProfileDraft>(
       async (value) => {
         if (idRef.current) {
           await updateRef.current({
@@ -470,12 +468,12 @@ export function ProfileEditor({
       (status) => {
         if (mounted.current) setIdentityStatus(status);
       },
-    );
+    ));
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      void identitySaver.current!.flush();
+      void identitySaver.flush();
     };
   }, []);
   function applyIdentity(patch: Partial<ProfileDraft>, delay = 0) {
@@ -483,7 +481,7 @@ export function ProfileEditor({
     draftRef.current = next;
     setDraft(next);
     if (!identityValid(next)) {
-      identitySaver.current!.cancelPending();
+      identitySaver.cancelPending();
       setIdentityStatus(
         next.name.trim() || next.provider || next.model
           ? "A name, a provider and a model are needed."
@@ -491,7 +489,7 @@ export function ProfileEditor({
       );
       return;
     }
-    identitySaver.current!.enqueue(next, delay);
+    identitySaver.enqueue(next, delay);
   }
   const providers = catalog?.providers ?? [];
   const provider = namedProvider(draft.provider, catalog);
@@ -609,7 +607,7 @@ export function ProfileEditor({
         : {}),
     });
   const featureValue = (feature: HostFeature) =>
-    Object.prototype.hasOwnProperty.call(draft.featureValues, feature.id)
+    Object.hasOwn(draft.featureValues, feature.id)
       ? draft.featureValues[feature.id]
       : feature.value;
   const setFeature = (feature: HostFeature, value: unknown) =>
@@ -641,7 +639,6 @@ export function ProfileEditor({
   const narrow = editorWidth > 0 && editorWidth < PAIRED_MIN_WIDTH;
   const half = { flex: 1, minWidth: narrow ? ("100%" as const) : 0 };
   const pair = { ...row, columnGap: 16, rowGap: 12 };
-  const name = initial?.name ?? "profile";
   // Every model option the host offers, in a stable order: Mode, Thinking, then features.
   // They flow two to a row; an odd last one spans the row (Tom, 2026-11-08).
   // Mode and Thinking are one control each, in canonical values (nucleus#1365): the
@@ -699,10 +696,10 @@ export function ProfileEditor({
                       value: option.id,
                       label: plainWords(option.label, option.id),
                     })),
-                    ...(unlistedThinking
+                    ...(unlistedThinking && draft.thinkingOptionId
                       ? [
                           {
-                            value: draft.thinkingOptionId!,
+                            value: draft.thinkingOptionId,
                             label: `${draft.thinkingOptionId} · unavailable`,
                           },
                         ]
@@ -834,7 +831,7 @@ export function ProfileEditor({
             label="Name"
             value={draft.name}
             onChange={(next) => applyIdentity({ name: next }, 600)}
-            onBlur={() => void identitySaver.current!.flush()}
+            onBlur={() => void identitySaver.flush()}
             placeholder="Name"
           />
         </View>

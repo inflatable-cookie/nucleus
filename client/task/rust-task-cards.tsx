@@ -440,7 +440,6 @@ function reviewRounds(detail: RustTaskDetail): ReviewRound[] {
 const decisionWords = { approve: "approved", changes: "changes requested" } as const;
 
 function ReviewBody({ c, review }: { c: Colors; review: ReviewRound }) {
-  const r = roles(c);
   return (
     <>
       {Boolean(review.summary) && (

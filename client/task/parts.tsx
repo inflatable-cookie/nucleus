@@ -1,6 +1,6 @@
-import React, { useState } from "react";
+import React from "react";
 import { Text, View } from "react-native";
-import { Disclosure, muted, row, useCardFill, type Colors } from "../controls";
+import { Disclosure, muted, useCardFill, type Colors } from "../controls";
 import { radius, space, type as typeScale } from "../design";
 
 /**

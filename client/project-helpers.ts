@@ -17,16 +17,16 @@ export const repositoryLabel = (repo: ProjectRepository) => repo.origin || folde
 export function implicitRepositories(rows: readonly ProjectSettingsRow[]): ProjectRepository[] {
   return rows
     .filter(entry => /^repo-[0-9a-f]{20}$/.test(entry.project.key) && entry.project.repositories.length === 1
-      && entry.project.name === folderName(identityOf(entry.project.repositories[0]!)))
-    .map(entry => entry.project.repositories[0]!)
+      && entry.project.name === folderName(identityOf(entry.project.repositories[0])))
+    .map(entry => entry.project.repositories[0])
     .sort((a, b) => repositoryLabel(a).localeCompare(repositoryLabel(b), undefined, { sensitivity: "base" }));
 }
 
 /** The key for a new project: a slug of its name, with a numeric suffix when another project has it. Never shown. */
 export function projectKeyFor(name: string, existing: Iterable<string>): string {
   const taken = new Set(existing);
-  let slug = name.normalize("NFKD").replace(/[̀-ͯ]/g, "").toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
+  let slug = name.normalize("NFKD").replaceAll(/[̀-ͯ]/g, "").toLowerCase()
+    .replaceAll(/[^a-z0-9]+/g, "-").replaceAll(/^-+|-+$/g, "").slice(0, 60).replace(/-+$/, "");
   if (!/^[a-z]/.test(slug)) slug = slug ? `project-${slug}` : "project";
   if (!taken.has(slug)) return slug;
   for (let n = 2; ; n++) if (!taken.has(`${slug}-${n}`)) return `${slug}-${n}`;
@@ -34,7 +34,7 @@ export function projectKeyFor(name: string, existing: Iterable<string>): string 
 
 /** A refusal in the server's words, with host paths cut to their last folder. */
 export function withoutHostPaths(text: string): string {
-  return text.replace(/(?:~|\/(?:Users|Volumes|home|private|var|tmp|opt|srv|mnt))(?:\/[^\s'"`,;:()]+)+/g, path => folderName(path));
+  return text.replaceAll(/(?:~|\/(?:Users|Volumes|home|private|var|tmp|opt|srv|mnt))(?:\/[^\s'"`,;:()]+)+/g, path => folderName(path));
 }
 
 export const OWNER_NAME = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
@@ -48,7 +48,7 @@ export function splitCommand(text: string): { argv: string[] } | { error: string
   const argv: string[] = [];
   let word = "", inWord = false, quote: "'" | '"' | null = null;
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
+    const ch = text[i];
     if (quote === "'") { if (ch === "'") quote = null; else word += ch; continue; }
     if (quote === '"') {
       if (ch === '"') quote = null;
@@ -69,5 +69,5 @@ export function splitCommand(text: string): { argv: string[] } | { error: string
 
 /** `argv` back to one command line that `splitCommand` reads as the same words. */
 export function joinCommand(argv: readonly string[]): string {
-  return argv.map(arg => /^[A-Za-z0-9_\-.,/:=@%+]+$/.test(arg) ? arg : `'${arg.replace(/'/g, `'\\''`)}'`).join(" ");
+  return argv.map(arg => /^[A-Za-z0-9_\-.,/:=@%+]+$/.test(arg) ? arg : `'${arg.replaceAll('\'', `'\\''`)}'`).join(" ");
 }

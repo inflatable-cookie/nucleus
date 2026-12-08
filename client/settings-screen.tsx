@@ -10,6 +10,7 @@ import React, { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import {
   replaceEqualDeep,
+  skipToken,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
@@ -110,7 +111,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   }, [settingsTab]);
   const focusQuery = useQuery({
     queryKey: ["nucleus", "project-settings", "focus", focusKey],
-    queryFn: () => fetchProjectSettings({ project: focusKey! }),
+    queryFn: focusKey === null ? skipToken : () => fetchProjectSettings({ project: focusKey }),
     enabled: settingsTab === "projects" && focusKey !== null,
   });
   // Settings uses this read for Storage and the backup health notice above its tabs.
@@ -172,7 +173,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   ) =>
     setPendingOverrideRemovals((prev) => {
       if (phase === null) {
-        if (!Object.prototype.hasOwnProperty.call(prev, projectKey))
+        if (!Object.hasOwn(prev, projectKey))
           return prev;
         const { [projectKey]: _, ...rest } = prev;
         return rest;
@@ -203,9 +204,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     setRemovalPhase(value.projectKey, "saving");
     try {
       await setProjectLimit(value);
-    } catch (failure) {
+    } catch (error_) {
       setRemovalPhase(value.projectKey, null);
-      throw failure;
+      throw error_;
     }
     setRemovalPhase(value.projectKey, "refreshing");
     try {
@@ -216,9 +217,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
       await queryClient.invalidateQueries({
         queryKey: ["nucleus", "project-settings"],
       });
-    } catch (refreshFailure) {
+    } catch (error_) {
       setError(
-        `Override removed, but refresh failed: ${errorText(refreshFailure)}`,
+        `Override removed, but refresh failed: ${errorText(error_)}`,
       );
     } finally {
       setRemovalPhase(value.projectKey, null);
@@ -238,8 +239,8 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
         exact: true,
       });
       return true;
-    } catch (e) {
-      setError(errorText(e));
+    } catch (error_) {
+      setError(errorText(error_));
       return false;
     } finally {
       setBusy(false);
@@ -430,8 +431,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
                 defaultValues={capacityStateQuery.data?.effective ?? null}
                 saveDefaultHost={(host) =>
                   persist(async () => {
+                    if (!capacityStateQuery.data) throw new Error("Capacity settings are unavailable");
                     await setCapacity({
-                      ...capacityStateQuery.data!.effective,
+                      ...capacityStateQuery.data.effective,
                       operatorDefaultHostKind: host,
                     });
                     await queryClient.refetchQueries({

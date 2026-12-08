@@ -49,7 +49,7 @@ export function phaseStateLabel(task:StateTask){
 }
 function heldLabel(task:StateTask, blocking:'dispatch'|'merge'|'both'|'held'){
   const fence=blocking==='merge'?task.holds?.merge:task.holds?.dispatch;
-  const owner=fence&&typeof fence==='object'&&'owner'in fence?String((fence as {owner:unknown}).owner):task.hold?.owner??task.holdOwner??'';
+  const owner=fence&&typeof fence==='object'&&'owner'in fence?String((fence).owner):task.hold?.owner??task.holdOwner??'';
   const operator=isOperatorOwner(owner);
   if(task.waitingOn)return `Waiting on ${task.waitingOn}`;
   if((task.phase==='blocked'||task.phase==='needs_attention')&&operator)return 'Waiting on Tom';

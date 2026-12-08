@@ -11,8 +11,13 @@ export const useRpc: BoardRpc = contract => {
   return useCallback(input => context.transport.rpc(contract, input, context.settings), [context, contract]);
 };
 export function useWorkspace<Selection>(_id: string, _selector: (workspace: BoardWorkspace) => Selection): Selection | null { return null; }
+function isIcon(value: unknown): value is React.ComponentType<{ size?: number; color?: string }> {
+  return value !== null && typeof value === "object" && "$$typeof" in value &&
+    value.$$typeof === Symbol.for("react.forward_ref") && "render" in value && typeof value.render === "function";
+}
 export function Icon({ name, ...props }: BoardIconProps) {
-  const Component = (icons as unknown as Record<string, React.ComponentType<{ size?: number; color?: string }>>)[name];
-  return Component ? <Component {...props} /> : null;
+  const exports: Record<string, unknown> = icons;
+  const Component = exports[name];
+  return isIcon(Component) ? <Component {...props} /> : null;
 }
 export type * from "../shell/types";

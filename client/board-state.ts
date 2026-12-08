@@ -188,8 +188,10 @@ export function useBoardState(enabled = true) {
       if (guard && nextData === guard.committed) {
         state.lastGuard = null;
         if (prevData !== undefined && prevData !== guard.expectedPrev) {
-          const prevBoard = prevData as UiBoard;
-          const nextBoard = nextData as UiBoard;
+          const previous = api.uiSnapshot.output.safeParse(prevData);
+          if (!previous.success) return replaceEqualDeep(prevData, guard.committed);
+          const prevBoard = previous.data;
+          const nextBoard = guard.committed;
           const strictlyNewer =
             !isUnchangedBoard(nextBoard) &&
             (isUnchangedBoard(prevBoard) ||

@@ -363,14 +363,10 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
  * card in scope, each card once, whatever its lane count. Lane membership stays on the card.
  */
 export function pipelineBoard(input: PipelineScope): PipelineBoard {
-  const buckets = Object.fromEntries(
-    pipelineColumns.map((name) => [name, [] as PipelineCard[]]),
-  ) as Record<PipelineColumn, PipelineCard[]>;
+  const buckets: Record<PipelineColumn, PipelineCard[]> = { Triage: [], Decisions: [], Attention: [], Queued: [], Working: [], Review: [], Closing: [] };
   for (const card of collectPipelineCards(input))
     buckets[pipelineColumn(card)].push(card);
   buckets.Triage.sort(byTriageRank);
-  const counts = Object.fromEntries(
-    pipelineColumns.map((name) => [name, buckets[name].length]),
-  ) as Record<PipelineColumn, number>;
+  const counts: Record<PipelineColumn, number> = { Triage: buckets.Triage.length, Decisions: buckets.Decisions.length, Attention: buckets.Attention.length, Queued: buckets.Queued.length, Working: buckets.Working.length, Review: buckets.Review.length, Closing: buckets.Closing.length };
   return { counts, cards: buckets };
 }

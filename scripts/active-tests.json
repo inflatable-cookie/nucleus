@@ -33,6 +33,7 @@
   "test/lane-finder-ui.test.ts",
   "test/lane-finder.test.ts",
   "test/lane-screen-ui.test.ts",
+  "test/lint-debt.test.ts",
   "test/lane-runway-board.test.ts",
   "test/markdown.test.ts",
   "test/mcp-tokens-ui.test.ts",

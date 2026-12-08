@@ -56,9 +56,9 @@ test("scrolling the Queue list with 60 tasks loads pages 2 and 3 without a click
   assert.equal(cards(tree), 25);
   const first = sentinel(tree);
   assert.ok(first, "the list ends in a sentinel while tasks remain");
-  enter(first as unknown as HostNode);
+  enter(first);
   assert.equal(cards(tree), 50, "the second page arrives on approach");
-  enter(sentinel(tree) as unknown as HostNode);
+  enter(sentinel(tree));
   assert.equal(cards(tree), 60, "the third page is the last");
   assert.equal(sentinel(tree), undefined, "no sentinel once every task shows");
 });
@@ -67,7 +67,7 @@ test("keyboard focus moving past the last loaded card loads the next page", asyn
   await load();
   observeIntersections(t);
   const tree = mountList(t, list("queue", tasks(60)));
-  const first = sentinel(tree)!;
+  const first = sentinel(tree);
   (first.props.onFocus as () => void)();
   assert.equal(cards(tree), 50);
 });
@@ -76,7 +76,7 @@ test("a view change starts again from the first page", async (t) => {
   await load();
   const { enter } = observeIntersections(t);
   const root = mountList(t, list("queue", tasks(60)));
-  enter(sentinel(root) as unknown as HostNode);
+  enter(sentinel(root));
   assert.equal(cards(root), 50);
   root.update(list("review", tasks(60, "reviewing")) as never);
   assert.equal(cards(root), 25, "the new view reads its own first page");

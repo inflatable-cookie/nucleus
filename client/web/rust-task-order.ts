@@ -120,14 +120,14 @@ export function sortRustQueueTasks(
     orderedProjects.sort(
       (a, b) =>
         a.active - b.active ||
-        compareQueueAdmission(a.tasks[0]!, b.tasks[0]!) ||
+        compareQueueAdmission(a.tasks[0], b.tasks[0]) ||
         a.key.localeCompare(b.key),
     );
     const maxDepth = Math.max(...orderedProjects.map((entry) => entry.tasks.length));
     for (let rank = 0; rank < maxDepth; rank++) {
       for (const entry of orderedProjects) {
         if (rank < entry.tasks.length) {
-          ordered.push(entry.tasks[rank]!);
+          ordered.push(entry.tasks[rank]);
         }
       }
     }

@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useState } from "react";
 
 /**
  * A planning list that never blanks (task 1030). While a new domain revision loads, the
@@ -11,9 +11,9 @@ export function useRetainedRead<T>(
   query: { data?: T; error: unknown },
   { retain = true }: { retain?: boolean } = {},
 ): { data: T | undefined; error: unknown; stale: unknown } {
-  const last = useRef<T | undefined>(undefined);
-  if (!retain) last.current = undefined;
-  else if (query.data !== undefined) last.current = query.data;
-  const data = retain ? (query.data ?? last.current) : undefined;
+  const [last, setLast] = useState<T | undefined>(undefined);
+  const next = !retain ? undefined : query.data !== undefined ? query.data : last;
+  if (!Object.is(next, last)) setLast(() => next);
+  const data = next;
   return { data, error: data === undefined ? query.error : null, stale: data !== undefined && query.error ? query.error : null };
 }

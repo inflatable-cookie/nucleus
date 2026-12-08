@@ -282,8 +282,8 @@ export function HostRow({
     try {
       await remove(host.id);
       setConfirming(false);
-    } catch (failure) {
-      setError(errorText(failure));
+    } catch (error_) {
+      setError(errorText(error_));
     } finally {
       setBusy(false);
     }
@@ -622,11 +622,9 @@ export function HostsPanel({
             // One flat keyed array: keys stay on the host id in a single
             // sequence, so an updated status moves the row between groups
             // without remounting it and losing its expanded details.
-            const rows: React.ReactNode[] = [
-              ...online.map((host) => (
+            const rows: React.ReactNode[] = online.map((host) => (
                 <HostRow key={host.id} c={c} host={host} remove={remove} />
-              )),
-            ];
+              ));
             if (online.length > 0 && rest.length > 0)
               rows.push(
                 <View

@@ -135,10 +135,9 @@ type DocumentHost = {
 function withinBoxes(boxes: React.RefObject<ViewInstance | null>[], target: unknown) {
   return boxes.some((box) => {
     try {
-      const node = box.current as unknown as {
-        contains?: (target: unknown) => boolean;
-      } | null;
-      return Boolean(node && node.contains && node.contains(target));
+      const node: unknown = box.current;
+      return Boolean(node && typeof node === "object" && "contains" in node &&
+        typeof node.contains === "function" && node.contains(target));
     } catch {
       return false;
     }
@@ -507,6 +506,8 @@ export function ProjectSelector({
       : setMenu({ key, view: "actions" });
   /** The row's control panel, attached under the row inside its frame, so the picker's outside-press check still sees it. */
   const renderPanel = (full: Project) => {
+    const actions = projectActions;
+    if (!actions) return null;
     const name = full.name;
     const failure = actionError ? (
       <Text
@@ -525,7 +526,7 @@ export function ProjectSelector({
     const tall = compact || !fine;
     return (
       <View accessibilityLabel={`Actions for ${name}`} style={{ padding: space.xxs, gap: space.xxs / 2 }}>
-        {projectActions!.rename && (
+        {actions.rename && (
           <PanelAction
             c={c}
             tall={tall}
@@ -539,7 +540,7 @@ export function ProjectSelector({
             }}
           />
         )}
-        {projectActions!.rename && (projectActions!.archive || projectActions!.remove) && (
+        {actions.rename && (actions.archive || actions.remove) && (
           <View
             accessibilityElementsHidden
             importantForAccessibility="no"
@@ -551,7 +552,7 @@ export function ProjectSelector({
             }}
           />
         )}
-        {projectActions!.archive && (
+        {actions.archive && (
           <PanelAction
             c={c}
             tall={tall}
@@ -559,10 +560,10 @@ export function ProjectSelector({
             text="Archive"
             label={`Archive ${name}`}
             disabled={pending}
-            onPress={() => run(projectActions!.archive!(full))}
+            onPress={() => { if (actions.archive) run(actions.archive(full)); }}
           />
         )}
-        {projectActions!.remove && (
+        {actions.remove && (
           <PanelAction
             c={c}
             tall={tall}
@@ -573,7 +574,7 @@ export function ProjectSelector({
             disabled={pending}
             onPress={() => {
               setOpen(false);
-              projectActions!.remove!(full);
+              actions.remove?.(full);
             }}
           />
         )}
@@ -594,7 +595,7 @@ export function ProjectSelector({
     const save = () => {
       if (pending || problem) return;
       if (trimmed === name) return setMenu(null);
-      run(projectActions!.rename!(full, trimmed));
+      if (projectActions?.rename) run(projectActions.rename(full, trimmed));
     };
     const message = problem ?? actionError;
     const line = (
@@ -754,9 +755,9 @@ export function ProjectSelector({
               const mine = withActions && menuState?.key === project.key;
               const editing = mine && menuState?.view === "rename";
               const panelOpen = mine && !editing;
-              const editor = editing
+              const editor = editing && full
                 ? renderEditor(
-                    full!,
+                    full,
                     project.tasks,
                     project.total,
                     project.checked,
@@ -848,11 +849,11 @@ export function ProjectSelector({
                         />
                       </Pressable>
                     )}
-                    {withActions && (
+                    {withActions && full && (
                       <RowIcon
                         c={c}
                         icon={panelOpen ? "ChevronUp" : "ChevronDown"}
-                        label={`Project actions for ${full!.name}`}
+                        label={`Project actions for ${full.name}`}
                         expanded={panelOpen}
                         color={panelOpen ? c.foreground : c.foregroundMuted}
                         hidden={!revealed}
@@ -863,7 +864,7 @@ export function ProjectSelector({
                     )}
                   </View>
                   {editor?.note}
-                  {panelOpen && renderPanel(full!)}
+                  {panelOpen && full && renderPanel(full)}
                 </View>
               );
             })()}

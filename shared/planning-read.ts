@@ -54,7 +54,7 @@ export function projectLastActivity(input: {
   activity?: ProjectActivity;
   lanes?: readonly Pick<
     LaneView,
-    "repositories" | "createdAt" | "updatedAt" | "closedAt" | "keep"
+    "repositories" | "project" | "createdAt" | "updatedAt" | "closedAt" | "keep"
   >[];
   tasks: readonly Pick<
     TaskSummary,
@@ -75,9 +75,7 @@ export function projectLastActivity(input: {
       .filter((task) => owns(task.repository, task.repoPath))
       .map((task) => task.updatedAt),
     input.plan?.createdAt,
-    ...projectLanes(input.project, [
-      ...(input.lanes ?? []),
-    ] as LaneView[]).flatMap((lane) => [
+    ...projectLanes(input.project, input.lanes ?? []).flatMap((lane) => [
       lane.createdAt,
       lane.updatedAt,
       lane.closedAt,
@@ -85,7 +83,7 @@ export function projectLastActivity(input: {
     ]),
   ].filter(
     (value): value is string =>
-      Boolean(value) && Number.isFinite(Date.parse(value!)),
+      typeof value === "string" && Boolean(value) && Number.isFinite(Date.parse(value)),
   );
   return times.reduce<string | null>(
     (latest, at) =>
@@ -161,7 +159,7 @@ export function lanePhaseGroups(
     counts.set(group, (counts.get(group) ?? 0) + count);
   }
   return PHASE_GROUP_ORDER.filter((group) => counts.has(group)).map(
-    (group) => ({ group, count: counts.get(group)! }),
+    (group) => ({ group, count: counts.get(group) ?? 0 }),
   );
 }
 

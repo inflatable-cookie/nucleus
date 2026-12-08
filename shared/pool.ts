@@ -1,3 +1,4 @@
+import { isRecord } from "./record";
 import { profileCapabilityLevels } from "./schema/settings/capability";
 import type { CapabilityLevel, DemandLevel, ProfileCapability, UsageLevel } from "./schema/settings/capability";
 import type { PoolEntry } from "./schema/settings/pool";
@@ -262,12 +263,12 @@ export function saveProfileSettings(
 const canonical = (value: unknown): string =>
   Array.isArray(value)
     ? `[${value.map(canonical).join(",")}]`
-    : value && typeof value === "object"
+    : isRecord(value)
       ? `{${Object.keys(value)
           .sort()
           .map(
             (k) =>
-              `${JSON.stringify(k)}:${canonical((value as Record<string, unknown>)[k])}`,
+              `${JSON.stringify(k)}:${canonical(value[k])}`,
           )
           .join(",")}}`
       : (JSON.stringify(value) ?? "null");

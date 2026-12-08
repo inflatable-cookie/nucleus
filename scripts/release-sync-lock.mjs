@@ -2,7 +2,6 @@ import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 const paths = ['engine/Cargo.lock', 'package-lock.json'];
 const git = (root, ...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
@@ -50,7 +49,7 @@ export function prepareLocks(root, version, members, checkpoint = () => {}) {
   npm.packages[''].version = version;
   const remaining = new Map(members.map(member => [member.name, member.version]));
   if (!remaining.size || remaining.size !== members.length) throw Error('Invalid Cargo workspace members');
-  const cargo = before['engine/Cargo.lock'].toString().replace(/\[\[package\]\]\n[\s\S]*?(?=\n\[\[package\]\]|$)/g, block => {
+  const cargo = before['engine/Cargo.lock'].toString().replaceAll(/\[\[package\]\]\n[\s\S]*?(?=\n\[\[package\]\]|$)/g, block => {
     const name = block.match(/^name = "([^"]+)"$/m)?.[1];
     if (!remaining.has(name) || /^source = /m.test(block)) return block;
     const current = block.match(/^version = "([^"]+)"$/m)?.[1];
@@ -81,7 +80,7 @@ export function prepareLocks(root, version, members, checkpoint = () => {}) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   if (process.env.NUCLEUS_RELEASE_WRAPPER !== '1') throw Error('Run releases with effigy release:run so lockfile failures can be recovered');
   const root = process.cwd();
   const plan = JSON.parse(execFileSync('effigy', ['--json', 'release', '--plan'], { encoding: 'utf8' }));

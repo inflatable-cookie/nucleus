@@ -44,7 +44,7 @@ const task = (overrides: Partial<TaskSummary> = {}): TaskSummary =>
     lanes: [],
     resolution: {},
     ...overrides,
-  }) as TaskSummary;
+  });
 
 test("an owner hold with a release condition is waiting with the named cause", () => {
   const held = task({

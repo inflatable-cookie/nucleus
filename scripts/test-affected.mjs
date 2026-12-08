@@ -19,7 +19,6 @@
 // tracked file differs from it (see committedRunProblem).
 import { spawnSync } from 'node:child_process';
 import { posix, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { importEdges } from './check-folder-imports.mjs';
 import activeTests from './active-tests.json' with { type: 'json' };
@@ -382,6 +381,6 @@ function main(argv) {
   return result.status ?? 1;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   process.exitCode = main(process.argv.slice(2));
 }

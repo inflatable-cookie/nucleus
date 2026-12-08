@@ -45,35 +45,35 @@ test('an unchanged move passes, and a changed body is caught', t => {
 
   const reworded = repo(t, { 'server/old.ts': OLD }, { 'server/new.ts': moved("return digest(`Waiting on: ${task.id}`) + LIMIT;") });
   const [result] = checkMoves({ repo: reworded, before: 'before', after: 'after', moves: ['reason'], from: 'server/old.ts' }).results;
-  assert.equal(result!.ok, false);
-  assert.match(result!.detail, /body differs at token .*Waiting on/);
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /body differs at token .*Waiting on/);
 });
 
 test('losing or gaining async is a difference, because synchronous stays synchronous', t => {
   const dir = repo(t, { 'server/old.ts': OLD }, { 'server/new.ts': moved(undefined, 'export async function reason') });
   const [result] = checkMoves({ repo: dir, before: 'before', after: 'after', moves: ['reason'], from: 'server/old.ts' }).results;
-  assert.equal(result!.ok, false);
+  assert.equal(result.ok, false);
 });
 
 test('a receiver rewrite is forgiven only when named', t => {
   const owner = "export class Stops {\n  async stop(id: string) { return this.resolution.store.update(id, 'stopped'); }\n}\n";
   const dir = repo(t, { 'server/old.ts': OLD }, { 'server/stops.ts': owner });
   const moves = ['Old.stop=Stops.stop'];
-  assert.equal(checkMoves({ repo: dir, before: 'before', after: 'after', moves }).results[0]!.ok, false);
-  assert.equal(checkMoves({ repo: dir, before: 'before', after: 'after', moves, rewrites: ['this.resolution=this'] }).results[0]!.ok, true);
+  assert.equal(checkMoves({ repo: dir, before: 'before', after: 'after', moves }).results[0].ok, false);
+  assert.equal(checkMoves({ repo: dir, before: 'before', after: 'after', moves, rewrites: ['this.resolution=this'] }).results[0].ok, true);
 });
 
 test('a name that now resolves to another module is a difference', t => {
   const dir = repo(t, { 'server/old.ts': OLD }, { 'server/new.ts': moved(undefined, undefined, "import { digest } from './other';") });
   const [result] = checkMoves({ repo: dir, before: 'before', after: 'after', moves: ['reason'], from: 'server/old.ts' }).results;
-  assert.equal(result!.ok, false);
-  assert.match(result!.detail, /`digest` came from server\/store, now from server\/other/);
+  assert.equal(result.ok, false);
+  assert.match(result.detail, /`digest` came from server\/store, now from server\/other/);
 });
 
 test('a name that never moved is reported', t => {
   const dir = repo(t, { 'server/old.ts': OLD }, { 'server/old.ts': OLD });
   const [result] = checkMoves({ repo: dir, before: 'before', after: 'after', moves: ['reason'], from: 'server/old.ts' }).results;
-  assert.match(result!.detail, /did not move/);
+  assert.match(result.detail, /did not move/);
 });
 
 test('a move into the host package remains visible to the checker', t => {
@@ -94,7 +94,7 @@ test('shard proof accepts a complete repartition and rejects missing indexes or 
   writeFileSync(join(dir, 'test/sample-1.test.ts'), entry(0, 1));
   const git = (...args: string[]) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args]);
   git('add', '-A'); git('commit', '-qm', 'repartition');
-  assert.match(checkShardMoves(dir, 'before', 'HEAD', ['sample'])[0]!, /2 -> 1 files/);
+  assert.match(checkShardMoves(dir, 'before', 'HEAD', ['sample'])[0], /2 -> 1 files/);
   writeFileSync(join(dir, 'test/sample-1.test.ts'), entry(1, 2));
   git('add', '-A'); git('commit', '-qm', 'missing');
   assert.throws(() => checkShardMoves(dir, 'before', 'HEAD', ['sample']), /incomplete shard layout/);

@@ -242,12 +242,12 @@ function recordedWaitIntervals(events: BudgetEvent[], at: number): BudgetInterva
       if (prerequisiteWait) add(prerequisiteWait, event.at);
       prerequisiteWait = null;
     } else if (event.kind === "planner_escalation_wait") {
-      const id = event.detail.split(":", 1)[0]!;
+      const id = event.detail.split(":", 1)[0];
       let wait: { kind?: string; target?: string } = {};
       try { wait = JSON.parse(event.detail.slice(id.length + 2)); } catch { /* Historical malformed event is not a proven wait interval. */ }
       escalations.set(id, { at: event.at, ...(wait.kind === "time" && wait.target ? { target: wait.target } : {}) });
     } else if (["planner_escalation_wake_intent", "planner_escalation_wait_superseded", "planner_escalation_refused"].includes(event.kind)) {
-      const id = event.detail.split(":", 1)[0]!;
+      const id = event.detail.split(":", 1)[0];
       const wait = escalations.get(id);
       if (wait) {
         const targetAt = Date.parse(wait.target ?? "");
@@ -256,11 +256,11 @@ function recordedWaitIntervals(events: BudgetEvent[], at: number): BudgetInterva
       }
       escalations.delete(id);
     } else if (event.kind === "operator_question" || event.kind === "responsible_question") {
-      const id = event.detail.split(":", 1)[0]!;
+      const id = event.detail.split(":", 1)[0];
       if (event.kind === "operator_question" && /kind budget\b/.test(event.detail)) continue;
       questions.set(`${event.kind}:${id}`, { at: event.at });
     } else if (["operator_question_answered", "operator_question_superseded", "responsible_question_answered", "responsible_question_superseded"].includes(event.kind)) {
-      const id = event.detail.split(":", 1)[0]!;
+      const id = event.detail.split(":", 1)[0];
       const kind = event.kind.startsWith("operator_question") ? "operator_question" : "responsible_question";
       const question = questions.get(`${kind}:${id}`);
       if (question) add(question.at, event.at);
@@ -321,13 +321,14 @@ export function recordedBudgetPaused(events: BudgetEvent[], task: Pick<Task, "re
     }
   }
   intervals.push(...placed);
-  const running = Number.isFinite(Date.parse(clock?.since ?? ""));
-  const open = running ? Math.max(0, at - Date.parse(clock!.since!)) : 0;
+  const since = Date.parse(clock?.since ?? "");
+  const running = Number.isFinite(since);
+  const open = running ? Math.max(0, at - since) : 0;
   // The fold's remainder is booked just before the segment still open, so the two
   // never overlap each other and the clock's own total is what the budget shows.
   const unplaced = Math.max(0, (clock?.pausedMs ?? 0) - unionDuration(placed));
   if (unplaced > 0) intervals.push({ start: at - open - unplaced, end: at - open });
-  if (running) intervals.push({ start: Date.parse(clock!.since!), end: at });
+  if (running) intervals.push({ start: since, end: at });
   else if (opened) intervals.push({ start: Date.parse(opened), end: at });
   intervals.push(...additionalIntervals);
   return unionDuration(intervals.map(interval => ({
@@ -378,12 +379,12 @@ export function taskBudget(task: Pick<Task, "complexity" | "resolution"> & Parti
   const inLifecycle = (iso: string) => !Number.isFinite(lifecycleStart) || Date.parse(iso) >= lifecycleStart;
   const eligibleRuns = Number.isFinite(lifecycleStart) ? runs.filter(run => inLifecycle(run.createdAt)) : runs;
   const dispatched = eligibleRuns.filter(run => run.agentId || run.usage);
-  const measured = dispatched.filter(run => run.usage);
-  const evidence = measured.length === 0 ? "none" : measured.length === dispatched.length && measured.every(run => !run.usage!.partial) ? "exact" : "partial";
+  const measured = dispatched.flatMap(run => run.usage ? [run.usage] : []);
+  const evidence = measured.length === 0 ? "none" : measured.length === dispatched.length && measured.every(usage => !usage.partial) ? "exact" : "partial";
   const totals = measured.reduce((sum, run) => ({
-    inputTokens: sum.inputTokens + run.usage!.inputTokens,
-    cachedInputTokens: sum.cachedInputTokens + run.usage!.cachedInputTokens,
-    outputTokens: sum.outputTokens + run.usage!.outputTokens,
+    inputTokens: sum.inputTokens + run.inputTokens,
+    cachedInputTokens: sum.cachedInputTokens + run.cachedInputTokens,
+    outputTokens: sum.outputTokens + run.outputTokens,
   }), { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0 });
   const tokensUsed = effectiveTokens(totals);
   // The first recorded run start: an eligible run row, or the dispatch and

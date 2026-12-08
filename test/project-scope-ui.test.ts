@@ -197,7 +197,7 @@ test("1421 bundled: the Shift modifier survives the real client bundle (RN Web e
   );
   ui.press(/^Project consumer-b-v2/);
   assert.deepEqual(
-    seen[seen.length - 1],
+    seen.at(-1),
     ["consumer-b-v2"],
     "a plain press through the bundle selects one",
   );

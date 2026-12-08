@@ -71,7 +71,7 @@ function mountRow(c: never, selected: boolean) {
     .ofType("View")
     .find((node) => node.children.includes(pressable));
   assert.ok(frame, "the row draws a frame around its press target");
-  return { ui, pressable, frame: frame as HostNode };
+  return { ui, pressable, frame: frame };
 }
 
 const frameOf = (ui: ReturnType<typeof mount>, label: string | RegExp) => {
@@ -80,7 +80,7 @@ const frameOf = (ui: ReturnType<typeof mount>, label: string | RegExp) => {
     .ofType("View")
     .find((node) => node.children.includes(pressable));
   assert.ok(frame, "the row draws a frame around its press target");
-  return { pressable, frame: frame as HostNode };
+  return { pressable, frame: frame };
 };
 
 for (const [name, c] of [
@@ -89,10 +89,10 @@ for (const [name, c] of [
 ] as const) {
   test(`a ${name} row rests without dividers or borders, hovers dimmed and selects solid`, async () => {
     await load();
-    const expectedHover = design.hoverSurface(c as never);
+    const expectedHover = design.hoverSurface(c);
     assert.notEqual(
       expectedHover,
-      design.selectedSurface(c as never),
+      design.selectedSurface(c),
       "hover reads dimmer than the selected surface",
     );
     const { ui, frame } = mountRow(c, false);
@@ -150,21 +150,21 @@ for (const [name, c] of [
     try {
       assert.equal(
         open.frame.props.style.backgroundColor,
-        design.selectedSurface(c as never),
+        design.selectedSurface(c),
         "the open record keeps the selected surface",
       );
       open.pressable.props.onHoverIn();
       assert.equal(
         frameOf(open.ui, "Task: an inbox row").frame.props.style
           .backgroundColor,
-        design.selectedSurface(c as never),
+        design.selectedSurface(c),
         "hover keeps the selected background",
       );
       open.pressable.props.onFocus();
       assert.equal(
         frameOf(open.ui, "Task: an inbox row").frame.props.style
           .backgroundColor,
-        design.selectedSurface(c as never),
+        design.selectedSurface(c),
         "focus keeps the selected background",
       );
     } finally {
@@ -208,12 +208,12 @@ test("menu text follows card-title color at rest, hover and selection without an
     assert.ok(count);
     assert.equal(
       label.props.style.color,
-      design.cardTitleColor(dark as never, false),
+      design.cardTitleColor(dark, false),
       "the resting menu label uses the card title tint",
     );
     assert.equal(
       count.props.style.color,
-      design.cardTitleColor(dark as never, false),
+      design.cardTitleColor(dark, false),
       "the regular count uses the card title tint",
     );
     const icon = ui
@@ -221,7 +221,7 @@ test("menu text follows card-title color at rest, hover and selection without an
       .find((node) => node.props.name === "TriangleAlert");
     assert.equal(
       icon?.props.color,
-      design.cardTitleColor(dark as never, false),
+      design.cardTitleColor(dark, false),
     );
 
     entry.props.onHoverIn();
@@ -235,7 +235,7 @@ test("menu text follows card-title color at rest, hover and selection without an
     );
     assert.equal(
       hovered.props.style.backgroundColor,
-      design.hoverSurface(dark as never),
+      design.hoverSurface(dark),
     );
     hovered.props.onHoverOut();
     ui.get("Needs you, 2").props.onFocus();
@@ -334,7 +334,7 @@ for (const [name, c, titleColor] of [
       assert.equal(state.props.style.fontWeight, "400");
       assert.equal(
         state.props.style.color,
-        design.roles(c as never).accent,
+        design.roles(c).accent,
         "the state word carries its tone",
       );
     } finally {
@@ -368,7 +368,7 @@ function mountMenu(c: Colors, view: "working" | "leads" = "working") {
 
 test("menu entries hover and focus dimmed; the selected entry keeps its surface", async () => {
   await load();
-  const expectedHover = design.hoverSurface(dark as never);
+  const expectedHover = design.hoverSurface(dark);
   const ui = mountMenu(dark);
   try {
     // Working is selected: the selected surface, kept over hover and focus.
@@ -376,19 +376,19 @@ test("menu entries hover and focus dimmed; the selected entry keeps its surface"
     const workingFrame = working;
     assert.equal(
       workingFrame.props.style.backgroundColor,
-      design.selectedSurface(dark as never),
+      design.selectedSurface(dark),
     );
     working.props.onHoverIn();
     assert.equal(
       ui.query("Working, 3").props.style.backgroundColor,
-      design.selectedSurface(dark as never),
+      design.selectedSurface(dark),
       "hover keeps the selected entry",
     );
     working.props.onHoverOut();
     ui.query("Working, 3").props.onFocus();
     assert.equal(
       ui.query("Working, 3").props.style.backgroundColor,
-      design.selectedSurface(dark as never),
+      design.selectedSurface(dark),
       "focus keeps the selected entry",
     );
     ui.query("Working, 3").props.onBlur();
@@ -556,7 +556,7 @@ test("1546 the Planning entry counts the open lanes, dimmed at zero like the res
     planning.props.onHoverIn();
     assert.equal(
       ui.query("Planning, 2 open lanes").props.style.backgroundColor,
-      design.hoverSurface(dark as never),
+      design.hoverSurface(dark),
       "hover dims the Planning entry like a list row",
     );
   } finally {

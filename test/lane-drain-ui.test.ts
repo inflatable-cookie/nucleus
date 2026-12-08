@@ -8,7 +8,6 @@ import { recentProjectActivity } from "./support/project-activity";
 import assert from "node:assert/strict";
 import React from "react";
 import { useState } from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
 

@@ -462,8 +462,8 @@ export function deriveWaitState(
   const dependency = context.dependencyWait
     ? waitReasonFor(context.dependencyWait)
     : null;
-  if (dependency?.state === "waiting_prerequisite") {
-    const cannotComplete = prerequisiteCannotComplete(context.dependencyWait!);
+  if (dependency?.state === "waiting_prerequisite" && context.dependencyWait) {
+    const cannotComplete = prerequisiteCannotComplete(context.dependencyWait);
     const retained = Boolean(context.prerequisiteReason);
     return {
       state: "waiting_prerequisite",
@@ -478,7 +478,7 @@ export function deriveWaitState(
         : retained
           ? RETAINED_PREREQUISITE_WAIT_ACTION
           : dependency.nextAction,
-      ...(retained ? { reason: context.prerequisiteReason! } : {}),
+      ...(context.prerequisiteReason ? { reason: context.prerequisiteReason } : {}),
     };
   }
   const capacity = context.slotAdmissionReason

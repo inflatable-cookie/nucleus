@@ -30,7 +30,7 @@ export type HoldFields = Pick<
  * otherwise the legacy `held`/`mergeHold` projection is rebuilt so older rows
  * and tests that only set those fields keep their meaning.
  */
-export function holdsOf(task: HoldFields): TaskHolds {
+export function holdsOf(task: Pick<HoldFields, "held" | "phase"> & Partial<HoldFields>): TaskHolds {
   if (!task.held) return {};
   if (task.holds?.dispatch || task.holds?.merge) {
     return {
@@ -114,14 +114,14 @@ export const OPERATOR_IDENTITIES: ReadonlySet<string> = new Set([
 ]);
 
 export const isOperatorOrigin = (id: string | null | undefined): boolean =>
-  Boolean(id) && OPERATOR_IDENTITIES.has(id!.trim());
+  Boolean(id && OPERATOR_IDENTITIES.has(id.trim()));
 
 /** Display-only owner text may contain one of the operator identities. */
 const OPERATOR_OWNER_IDENTITIES = new Set(
   [...OPERATOR_IDENTITIES, "tom"].map((identity) => identity.toLowerCase()),
 );
 export const isOperatorOwner = (owner: string | null | undefined): boolean =>
-  Boolean(owner) && OPERATOR_OWNER_IDENTITIES.has(owner!.trim().toLowerCase());
+  Boolean(owner && OPERATOR_OWNER_IDENTITIES.has(owner.trim().toLowerCase()));
 
 /** Hold facts accepted by shared task-state presentation, including the old single-kind view. */
 export function taskStateHolds(task: {
@@ -345,7 +345,8 @@ export function blockingHoldFence(
     Boolean(holds.dispatch),
     Boolean(holds.merge),
   );
-  return kind ? { kind, fence: holds[kind]! } : null;
+  const fence = kind ? holds[kind] : undefined;
+  return kind && fence ? { kind, fence } : null;
 }
 
 /** Spec 040: a merge hold that is still the last blocker at the reviewed head and has waited past the escalation time. */
@@ -361,15 +362,15 @@ export function holdEscalated(
   > &
     Partial<HoldFields>,
 ): boolean {
-  const merge = holdsOf(task as HoldFields).merge;
+  const merge = holdsOf(task).merge;
   const b = merge?.blocking ?? task.holdBlocking;
   const generation = merge?.generation ?? task.holdGeneration;
   const owner = merge?.owner ?? task.holdOwner;
   return (
     Boolean(merge) &&
     Boolean(b?.escalatedAt) &&
-    b!.head === task.prHead &&
-    b!.generation === generation &&
+    b?.head === task.prHead &&
+    b?.generation === generation &&
     (task.phase === "verifying" || task.phase === "merging") &&
     !isOperatorOrigin(owner)
   );

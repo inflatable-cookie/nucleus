@@ -443,7 +443,7 @@ test("1432 rendered: a rename that re-sorts the row keeps its key, the selection
   ui.press("Save name for consumer-b-v2");
   await settle();
   // The refresh lands with the new name, which now sorts after the other project.
-  const renamed = { ...consumer, name: "zz board" } as Project;
+  const renamed = { ...consumer, name: "zz board" };
   ui.update(
     h(ProjectSelector, { ...picker.props, projects: [renamed, accelerator] }),
   );

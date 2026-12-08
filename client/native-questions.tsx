@@ -69,7 +69,7 @@ export function NativeQuestionAnswer({ agentId, request, onAnswered, c }: { agen
     const values = Object.fromEntries(request.questions.map(question => [question.header, answers[key(question.header)].trim()]));
     answerNativeQuestion(agentId, request.id, values)
       .then(() => onAnswered())
-      .catch(failure => setError(errorText(failure)))
+      .catch(error_ => setError(errorText(error_)))
       .finally(() => setBusy(false));
   };
   return <View style={{ gap: space.xs }}>

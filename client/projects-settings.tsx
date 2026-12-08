@@ -2,7 +2,7 @@ import { useArchiveProject } from "./project-selector-actions";
 import { errorText } from "./error-text";
 import React, { useEffect, useRef, useState } from "react";
 import { Pressable, ScrollView, Text, View, type ViewInstance } from "react-native";
-import { Icon, useRpc } from "./shell";
+import { Icon } from "./shell";
 import {
   Button,
   Field,
@@ -19,11 +19,9 @@ import { Popover } from "./popover";
 import { formatLocalDateTime } from "../shared/date-time";
 import { ProjectEditor, type ProjectEditActions } from "./project-editor";
 import {
-  folderName,
   withoutHostPaths,
   } from "./project-helpers";
 import {
-  type Project,
   type ProjectArchiveAudit,
   type ProjectSettings,
   type ProjectSettingsRow,
@@ -73,8 +71,6 @@ export function filterProjectRows(
       ),
   );
 }
-
-const OTHER = "__other__";
 
 /**
  * A row's problem icon: one icon however many problems, its tooltip listing them
@@ -458,9 +454,7 @@ export function ProjectsSection({
   const [view, setView] = useState<"list" | "project">("list");
   const [opened, setOpened] = useState<string | null>(null);
   const [filter, setFilter] = useState("");
-  const scroll = useRef<{
-    scrollTo?: (to: { y: number; animated: boolean }) => void;
-  } | null>(null);
+  const scroll = useRef<React.ComponentRef<typeof ScrollView> | null>(null);
   const offset = useRef(0);
   // Back returns to the list where it was.
   useEffect(() => {
@@ -503,7 +497,7 @@ export function ProjectsSection({
   return (
     <View style={{ flex: 1, minHeight: 0 }}>
       <ScrollView
-        ref={scroll as never}
+        ref={scroll}
         onScroll={(event) => {
           offset.current = event.nativeEvent.contentOffset.y;
         }}

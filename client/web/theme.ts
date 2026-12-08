@@ -164,7 +164,7 @@ function srgbColor(
 
 function contrastingText(hex: string): string {
   const seed =
-    hex.length === 4 ? hex.slice(1).replace(/./g, "$&$&") : hex.slice(1);
+    hex.length === 4 ? hex.slice(1).replaceAll(/./g, "$&$&") : hex.slice(1);
   const rgb = Number.parseInt(seed, 16);
   const linear = (channel: number) => {
     const value = (channel & 255) / 255;

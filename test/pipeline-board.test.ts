@@ -133,7 +133,7 @@ test("026-13 every task phase lands in its mapped column; done and cancelled lea
     Object.fromEntries(
       phases.map((phase) => [
         phase,
-        pipelinePhaseColumn(phase as Parameters<typeof pipelinePhaseColumn>[0]),
+        pipelinePhaseColumn(phase),
       ]),
     ),
     {

@@ -70,7 +70,7 @@ const routePolicyShape = z
   })
   .strict();
 
-export const routePolicySchema = z.preprocess(routePolicyFromLegacy, routePolicyShape) as unknown as typeof routePolicyShape;
+export const routePolicySchema = z.preprocess(routePolicyFromLegacy, routePolicyShape);
 
 export type RoutePolicy = z.infer<typeof routePolicySchema>;
 
@@ -128,7 +128,7 @@ const selectionExplanationShape = z
       .nullable(),
   })
   .strict();
-export const selectionExplanationSchema = z.preprocess(selectionFromLegacy, selectionExplanationShape) as unknown as typeof selectionExplanationShape;
+export const selectionExplanationSchema = z.preprocess(selectionFromLegacy, selectionExplanationShape);
 export type SelectionExplanation = z.infer<typeof selectionExplanationSchema>;
 
 export const routingPolicySchema = z

@@ -115,9 +115,9 @@ export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number 
     setError("");
     try {
       await action();
-    } catch (failure) {
-      setError(errorText(failure));
-      if (isRustHttpError(failure, 409)) void settings.refetch();
+    } catch (error_) {
+      setError(errorText(error_));
+      if (isRustHttpError(error_, 409)) void settings.refetch();
     } finally {
       setBusy(false);
     }
@@ -139,8 +139,8 @@ export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number 
       await queryClient.cancelQueries({ queryKey: flowKey(id), exact: true });
       try {
         await board.read(z.null(), flowPath(id), { method: "DELETE" });
-      } catch (failure) {
-        if (!isRustHttpError(failure, 404)) throw failure;
+      } catch (error_) {
+        if (!isRustHttpError(error_, 404)) throw error_;
       }
       clearFlow();
     });

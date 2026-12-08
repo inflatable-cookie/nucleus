@@ -1,9 +1,7 @@
 import { hostRunRecordSchema } from "../shared/schema/host-runs";
-import { summarizeTask } from "../shared/task-view";
 import type { ProjectQaRun } from "../shared/schema/qa";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
-import { boardTasks } from "./support/board-tasks";
 import { leadActionHints } from "./support/lead-actions";
 import assert from "node:assert/strict";
 import React from "react";
@@ -29,7 +27,6 @@ import {
   type HostNode,
 } from "./support/render";
 
-import { CAPACITY_WAIT_PREFIX } from "../shared/wait-state";
 import { pillWash, planningRead, space, toneSurface, wash } from "../client/design";
 
 useNativeStubs();
@@ -431,7 +428,7 @@ async function bundleMainSurface() {
     },
   });
   const compiled = { exports: {} as Record<string, unknown> };
-  new Function("require", "module", "exports", result.outputFiles[0]!.text)(
+  new Function("require", "module", "exports", result.outputFiles[0].text)(
     createRequire(import.meta.url),
     compiled,
     compiled.exports,
@@ -566,7 +563,7 @@ for (const compact of [false, true])
         .all("Release dispatch hold")
         .find((node) => node.props.accessibilityRole === "menuitem");
       assert.ok(releaseItem, "the menu offers Release dispatch hold as a row");
-      releaseItem!.props.onPress();
+      releaseItem.props.onPress();
       await settleUntil(
         ui,
         () =>
@@ -1058,7 +1055,7 @@ const decision = (over: Record<string, unknown>): DecisionFixture => ({
     project: { origin: "owner/app", path: "/app" },
   },
   links: { tasks: ["shared"], leads: ["lead-1"], papercuts: [] },
-  status: "open" as string,
+  status: "open",
   answer: null,
   withdrawal: null,
   supersededBy: null,
@@ -1195,7 +1192,7 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
       .ofType("View")
       .find((node) => typeof node.props.onLayout === "function");
     assert.ok(panel, "the board measures its panel");
-    (panel as HostNode).props.onLayout({
+    (panel).props.onLayout({
       nativeEvent: { layout: { width: 600, height: 800 } },
     });
     assert.equal(
@@ -1377,7 +1374,7 @@ for (const compact of [false, true]) {
 
 test("032 Rust inbox places a work question and a held task in Needs you", async () => {
   const rows = await rustRows();
-  const needs = rows[0]!;
+  const needs = rows[0];
   const question: RustTask = {
     ...needs,
     question: {
@@ -1385,8 +1382,8 @@ test("032 Rust inbox places a work question and a held task in Needs you", async
     },
   };
   const held: RustTask = {
-    ...rows[1]!,
-    identity: { ...rows[1]!.identity, id: "held", reference: "app#20" },
+    ...rows[1],
+    identity: { ...rows[1].identity, id: "held", reference: "app#20" },
     title: "Held merge",
     attention: "attention",
     hold: { reason: "Awaiting acceptance" },

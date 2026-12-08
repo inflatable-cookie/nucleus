@@ -138,7 +138,7 @@ export function completionMembership(
     .map((member) => ({
       agentId: member.agentId,
       workspaceId: member.workspaceId,
-      sources: [...member.sources].sort() as ("origin" | "creator" | "self")[],
+      sources: [...member.sources].sort(),
       originEntry: member.originEntry,
     }));
 }
@@ -1066,7 +1066,7 @@ export function compactTaskVerdicts(task: Task): Task {
       })),
       reviewSupersessions: resolution.reviewSupersessions.map((record) => ({
         ...record,
-        review: compactCompletion(record.review)!,
+        review: record.review.verdicts?.length ? { ...record.review, verdicts: [] } : record.review,
         verification: compactCompletion(record.verification),
       })),
     },
@@ -1098,6 +1098,6 @@ export function isUnchangedBoard(value: unknown): value is UnchangedBoard {
     typeof value === "object" &&
     value !== null &&
     "unchanged" in value &&
-    (value as { unchanged: unknown }).unchanged === true
+    (value).unchanged === true
   );
 }

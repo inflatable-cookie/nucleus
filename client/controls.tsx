@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   Modal,
   Pressable,
@@ -10,7 +10,6 @@ import {
   type ViewStyle,
   type ViewInstance,
   type TextInputInstance,
-  type PressableProps,
 } from "react-native";
 import { Icon } from "./shell";
 import {
@@ -27,7 +26,7 @@ import {
   type,
   type Colors,
 } from "./design";
-import { createAutoSave, type AutoSave } from "../shared/autosave";
+import { createAutoSave } from "../shared/autosave";
 import { Popover, PopoverHost } from "./popover";
 import { useFocusVisible } from "./focus-modality";
 
@@ -189,7 +188,7 @@ export function SurfacePress({
   selected?: boolean;
   disabled?: boolean;
   role?: "button" | "menuitem" | "tab" | "radio";
-  onKeyDown?: React.KeyboardEventHandler<HTMLDivElement>;
+  onKeyDown?: (event: { key: string; currentTarget: unknown; preventDefault(): void }) => void;
   selectionWash?: boolean;
   /** A control that paints its own rest, hover or selected fill, such as a soft
    * pill, instead of layering the role washes over its `style` (nucleus#1909). */
@@ -219,7 +218,10 @@ export function SurfacePress({
             : { selected, disabled }
       }
       // react-native-web passes the DOM keyboard event through; RN's type describes a native one.
-      {...(onKeyDown ? { onKeyDown: onKeyDown as unknown as PressableProps["onKeyDown"] } : {})}
+      {...(onKeyDown ? { onKeyDown: (event) => {
+        if ("key" in event && typeof event.key === "string")
+          onKeyDown({ key: event.key, currentTarget: event.currentTarget, preventDefault: () => event.preventDefault() });
+      } } : {})}
       aria-checked={role === "radio" ? selected : undefined}
       disabled={disabled}
       hitSlop={hitSlop}
@@ -259,10 +261,8 @@ export function SurfacePress({
  */
 export const noOutline = (): ViewStyle =>
   (globalThis as { document?: unknown }).document
-    ? // A DOM host (React Native Web). Chrome's focus-visible outline is `outline-style: auto`,
-      // which ignores a zero width; React Native's types know no `none`, but React Native Web
-      // passes it through to CSS. Native hosts have no browser outline and no `none` value.
-      { outlineWidth: 0, outlineStyle: "none" as ViewStyle["outlineStyle"] }
+    ? // A DOM host (React Native Web). Chrome's focus-visible outline is `auto`, which ignores zero width; a solid zero-width outline stays hidden.
+      { outlineWidth: 0, outlineStyle: "solid" }
     : {};
 /**
  * The frame every text input, select trigger and stepper number shares: one height,
@@ -910,10 +910,6 @@ export function FieldCaption({
     </View>
   );
 }
-// The bundled React types declare HTMLInputElement without `value`, so the change
-// event's target is read through a narrow type.
-const inputValue = (event: { target: unknown }) =>
-  (event.target as { value: string }).value;
 /** A text input's box: the shared control frame and value font. Focus shows on the border, so the field keeps its size. */
 const fieldBox = (
   c: Colors,
@@ -1001,9 +997,9 @@ export function NumberStepper({
   };
   const edit = (raw: string) => {
     if (disabled) return;
-    const digits = raw.replace(/[−–]/g, "-").replace(/[^0-9-]/g, "");
+    const digits = raw.replaceAll(/[−–]/g, "-").replaceAll(/[^0-9-]/g, "");
     const cleaned =
-      (min < 0 && digits.startsWith("-") ? "-" : "") + digits.replace(/-/g, "");
+      (min < 0 && digits.startsWith("-") ? "-" : "") + digits.replaceAll('-', "");
     setText(cleaned);
     if (
       /^-?\d+$/.test(cleaned) &&
@@ -1080,9 +1076,7 @@ export function NumberStepper({
           onKeyPress={(event) => {
             const key = event.nativeEvent.key;
             if (key !== "ArrowUp" && key !== "ArrowDown") return;
-            (
-              event as unknown as { preventDefault?: () => void }
-            ).preventDefault?.();
+            event.preventDefault?.();
             step(key === "ArrowUp" ? 1 : -1);
           }}
           keyboardType={min < 0 ? "numbers-and-punctuation" : "number-pad"}
@@ -1657,10 +1651,9 @@ export function DropdownSelect({
 function within(boxes: React.RefObject<ViewInstance | null>[], target: unknown) {
   return boxes.some((box) => {
     try {
-      const node = box.current as unknown as {
-        contains?: (target: unknown) => boolean;
-      } | null;
-      return Boolean(node && node.contains && node.contains(target));
+      const node: unknown = box.current;
+      return Boolean(node && typeof node === "object" && "contains" in node &&
+        typeof node.contains === "function" && node.contains(target));
     } catch {
       return false;
     }
@@ -1908,20 +1901,19 @@ export function useSectionAutoSave<T>(save: (value: T) => Promise<void>) {
   const mounted = useRef(true),
     invalid = useRef(false),
     saveRef = useRef(save);
-  saveRef.current = save;
-  const saver = useRef<AutoSave<T> | null>(null);
-  if (!saver.current)
-    saver.current = createAutoSave(
+  useLayoutEffect(() => { saveRef.current = save; }, [save]);
+  // oxlint-disable-next-line react/refs -- Autosave invokes these callbacks only after enqueue.
+  const [saver] = useState(() => createAutoSave<T>(
       (value) => saveRef.current(value),
       (next) => {
         if (mounted.current && !invalid.current) setStatus(next);
       },
-    );
+    ));
   useEffect(() => {
     mounted.current = true;
     return () => {
       mounted.current = false;
-      void saver.current!.flush();
+      void saver.flush();
     };
   }, []);
   // Saved is brief: it clears on its own, and the next edit or failure replaces it.
@@ -1931,16 +1923,16 @@ export function useSectionAutoSave<T>(save: (value: T) => Promise<void>) {
     return () => clearTimeout(timer);
   }, [status]);
   return {
-    saver: saver.current,
+    saver,
     status,
     failed: status.startsWith("Not saved"),
     enqueue: (value: T, delay = 0) => {
       invalid.current = false;
-      saver.current!.enqueue(value, delay);
+      saver.enqueue(value, delay);
     },
     invalid: (reason: string) => {
       invalid.current = true;
-      saver.current!.cancelPending();
+      saver.cancelPending();
       setStatus(`Not saved: ${reason}`);
     },
   };

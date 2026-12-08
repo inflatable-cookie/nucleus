@@ -12,7 +12,7 @@ import {
   row,
   type Colors,
 } from "./controls";
-import { roles, type as type } from "./design";
+import { roles, type } from "./design";
 
 /** The lane facts a mark-done confirmation needs: its plans and its live work. */
 export type MarkDoneLane = Pick<
@@ -101,7 +101,7 @@ export function MarkDoneConfirm({
         {listed.length
           ? `Plans: ${listed
               .map(
-                (place) => `${place.name} (${horizonTitle(place.horizon!)})`,
+                (place) => `${place.name} (${place.horizon ? horizonTitle(place.horizon) : ""})`,
               )
               .join(", ")}.`
           : "No plan lists this lane yet."}

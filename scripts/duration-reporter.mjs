@@ -7,7 +7,6 @@
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 
 export default async function* durations(source) {
   const files = new Map();
@@ -63,7 +62,7 @@ export function flushFailureSummary(destination) {
 export function durationReporterArgs(tty = Boolean(process.stdout.isTTY)) {
   return [
     `--test-reporter=${tty ? "spec" : "tap"}`, "--test-reporter-destination=stdout",
-    `--test-reporter=${fileURLToPath(import.meta.url)}`, "--test-reporter-destination=/dev/null",
+    `--test-reporter=${import.meta.filename}`, "--test-reporter-destination=/dev/null",
   ];
 }
 

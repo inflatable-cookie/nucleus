@@ -1,3 +1,4 @@
+import { isRecord } from "./record";
 import type { LeadListFacts } from "./schema/leads";
 import type { Project } from "./schema/projects";
 import type { TaskSummary } from "./schema/task-view";
@@ -262,13 +263,8 @@ export function readProjectScope(
       storageKey,
       legacyStorageKey,
       (raw) => {
-        const value = JSON.parse(raw) as {
-          projects?: unknown;
-          /** The retired switch (nucleus#1476). A stored `false` showed every
-           * project while keeping a selection; selection is now the only filter
-           * state, so that preference opens as no selection (all projects). */
-          statusFilter?: unknown;
-        };
+        const value: unknown = JSON.parse(raw);
+        if (!isRecord(value)) throw new Error("Invalid stored project scope");
         if (value.statusFilter === false) return { projects: [] };
         return {
           projects: Array.isArray(value.projects)

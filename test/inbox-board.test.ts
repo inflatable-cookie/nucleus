@@ -99,11 +99,11 @@ test("Working, In review and Closing each list their own column, with their own 
     ["working"],
   );
   assert.deepEqual(
-    inboxSections(cards, "review")[0]!.cards.map((card) => card.id),
+    inboxSections(cards, "review")[0].cards.map((card) => card.id),
     ["review"],
   );
   assert.deepEqual(
-    inboxSections(cards, "closing")[0]!.cards.map((card) => card.id),
+    inboxSections(cards, "closing")[0].cards.map((card) => card.id),
     ["closing"],
   );
   const counts = inboxCounts(cards);
@@ -128,9 +128,9 @@ test("Leads and Papercuts split the Triage column by tag, each with its own tota
   const counts = inboxCounts(triage);
   assert.equal(counts.leads, 2);
   assert.equal(counts.papercuts, 1);
-  assert.equal(inboxSections(triage, "papercuts")[0]!.label, "Papercuts");
+  assert.equal(inboxSections(triage, "papercuts")[0].label, "Papercuts");
   assert.deepEqual(
-    inboxSections(triage, "papercuts")[0]!.cards.map((card) => card.id),
+    inboxSections(triage, "papercuts")[0].cards.map((card) => card.id),
     ["cut"],
   );
 });
@@ -156,6 +156,6 @@ test("Needs you is one list, newest needing action first, across decisions, hold
     1,
     "one section, so no section headers",
   );
-  assert.equal(needs!.label, "Needs you");
+  assert.equal(needs.label, "Needs you");
   assert.equal(inboxCounts(cards).needs, 4);
 });

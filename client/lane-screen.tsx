@@ -853,7 +853,7 @@ export function LaneScreen({
             disabled={pastVersion === null}
             onPress={() =>
               setPastVersion(
-                pastVersion! + 1 >= latestVersion ? null : pastVersion! + 1,
+                pastVersion === null || pastVersion + 1 >= latestVersion ? null : pastVersion + 1,
               )
             }
           />
@@ -1033,7 +1033,7 @@ export function LaneScreen({
             <Pill
               key={place.key}
               tone="muted"
-              text={`Also on ${place.name} (${horizonTitle(place.horizon!)})`}
+              text={`Also on ${place.name} (${place.horizon ? horizonTitle(place.horizon) : ""})`}
               c={c}
             />
           ))}
@@ -1097,18 +1097,18 @@ export function LaneScreen({
           )}
         </View>
       </View>
-      {Boolean(context?.note) && (
+      {context?.note && (
         <View accessibilityLabel="Latest status" style={{ gap: space.xs }}>
           {sectionTitle("Latest status")}
           <View style={box}>
             <Text selectable style={text}>
-              {context!.note}
+              {context.note}
             </Text>
-            {(context!.author || context!.savedAt) && (
+            {(context.author || context.savedAt) && (
               <Text style={meta}>
                 {[
-                  context!.author,
-                  context!.savedAt ? decisionAge(context!.savedAt) : null,
+                  context.author,
+                  context.savedAt ? decisionAge(context.savedAt) : null,
                 ]
                   .filter(Boolean)
                   .join(" · ")}

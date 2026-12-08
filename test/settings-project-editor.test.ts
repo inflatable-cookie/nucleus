@@ -91,7 +91,7 @@ function row(
       version: 3,
 
       repositories: repos,
-      primary: repos[0]!,
+      primary: repos[0],
       drain: null,
       ...(planner
         ? {
@@ -113,12 +113,12 @@ function row(
     plannerTicket: planner ? "issued" : null,
     problems: [],
     ...rest,
-  } as ProjectSettingsRow;
+  };
 }
 const implicit = (origin: string) =>
   row(
     `repo-${Buffer.from(origin).toString("hex").padEnd(20, "0").slice(0, 20)}`,
-    origin.split("/")[1]!,
+    origin.split("/")[1],
     [repo(origin)],
   );
 const settingsOf = (projects: ProjectSettingsRow[]): ProjectSettings => ({
@@ -292,7 +292,7 @@ test("helpers: commands split like a shell and join back", async () => {
     ["effigy", "qa"],
     ["sh", "-c", "it's a test"],
     ["node", "--flag=a b", ""],
-    ["a\\b", "$HOME"],
+    [String.raw`a\b`, "$HOME"],
   ])
     assert.deepEqual(
       splitCommand(joinCommand(argv)),
@@ -350,7 +350,7 @@ test("the empty name is held back with its reason and never sent; a repository c
     ui.type("Project name", "Nucleus core");
     ui.get("Project name").props.onBlur();
     await settle(() => app.calls.length === 2, "valid name");
-    assert.equal(app.calls[1]![1].name, "Nucleus core");
+    assert.equal(app.calls[1][1].name, "Nucleus core");
     await settle(
       () => ui.query("Nucleus save status")?.children.join("") === "Saved",
       "saved once the name is valid",
@@ -460,7 +460,7 @@ test("Rust Settings opens a project without requesting owner candidates or showi
     if (method === "project.upsert") {
       writes.push([method, input]);
       return {
-        ...data.projects[0]!.project,
+        ...data.projects[0].project,
         name: (input as { name: string }).name,
         version: 4,
       };
@@ -636,7 +636,7 @@ test("Settings → Projects edits the up-to-date base toggle and pre-merge check
       ui.get("Up-to-date base").props.accessibilityState?.checked,
       false,
     );
-    assert.equal(app.calls[3]![1].requireUpToDateBase, false);
+    assert.equal(app.calls[3][1].requireUpToDateBase, false);
   } finally {
     done(ui);
   }
@@ -836,7 +836,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       path === "/settings/projects/alpha/clear-planner" &&
       method === "POST"
     ) {
-      delete storedProjects.alpha!.plannerClaim;
+      delete storedProjects.alpha.plannerClaim;
       revision++;
       return json(projectsPayload());
     }
@@ -858,7 +858,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       from.repositories = from.repositories.filter(
         (candidate) => candidate.origin !== body.origin,
       );
-      storedProjects[body.toProject]!.repositories.push(movedRepo);
+      storedProjects[body.toProject].repositories.push(movedRepo);
       revision++;
       return json(projectsPayload());
     }
@@ -878,7 +878,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
         value.name === method,
     );
     if (!contract) throw new Error(`Unknown RPC ${method}`);
-    return adapter.rpc(contract as never, input as never);
+    return adapter.rpc(contract as never, input);
   };
 
   const { QueueSettingsScreen } = await import("../client/settings-screen");
@@ -914,13 +914,13 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     // Premerge configuration saves and reads back from the adapter.
     ui.press("Up-to-date base");
     await settle(
-      () => storedProjects.alpha!.requireUpToDateBase === true,
+      () => storedProjects.alpha.requireUpToDateBase === true,
       "up-to-date base persisted",
     );
     ui.type("Pre-merge check", "effigy engine:check");
     ui.get("Pre-merge check").props.onBlur();
     await settle(
-      () => storedProjects.alpha!.preMergeCheck === "effigy engine:check",
+      () => storedProjects.alpha.preMergeCheck === "effigy engine:check",
       "pre-merge check persisted",
     );
 
@@ -954,7 +954,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     ui.press("Move acme/beta-docs into Alpha");
     await settle(
       () =>
-        storedProjects.alpha!.repositories.some(
+        storedProjects.alpha.repositories.some(
           (candidate) => candidate.origin === "acme/beta-docs",
         ) && Boolean(ui.query("acme/beta-docs")),
       "repository moved",

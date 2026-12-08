@@ -1,7 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, lstatSync, readFileSync, readlinkSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { checkHostEnvironment } from './check-host-environment.mjs';
 
 // Exact synthetic fixture files may retain deliberate artifact samples. This
@@ -19,7 +18,7 @@ export const syntheticVolumeFixtures = {
 };
 const imageExtension = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|tiff?|svg)$/i;
 const assetFolder = /^(?:(?:docs|engine)\/)?assets\//;
-const machinePath = /(?<![\w./\\-])(?:file:\/\/(?:localhost)?\/?)?(?:\/(?:Users|Volumes|home|root|var\/root)\/[^\s\x00"'`<>;,)}\]]+|[a-z]:[\\/]+(?:Users|Documents and Settings)[\\/]+[^\s"'<>]+)/gi;
+const machinePath = /(?<![\w./\\-])(?:file:\/\/(?:localhost)?\/?)?(?:\/(?:Users|Volumes|home|root|var\/root)\/[^\s\u0000"'`<>;,)}\]]+|[a-z]:[\\/]+(?:Users|Documents and Settings)[\\/]+[^\s"'<>]+)/gi;
 
 class PublicationConfigError extends Error {}
 
@@ -28,7 +27,7 @@ class PublicationConfigError extends Error {}
 function searchableContent(file, text) {
   const content = [file, text];
   if (/\.json$/i.test(file)) {
-    const strings = /"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*"/g;
+    const strings = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*"/g;
     for (const match of text.matchAll(strings)) content.push(JSON.parse(match[0]));
   }
   return content.join('\n');
@@ -52,7 +51,7 @@ export function publicationDenylist(root, env = process.env) {
     return [];
   }
   const source = readFileSync(path, 'utf8');
-  if (/[\x00-\x08\x0b\x0c\x0e-\x1f\ufffd]/.test(source)) throw new PublicationConfigError('Publication denylist must be UTF-8 text with one name per line');
+  if (/[\u0000-\u0008\x0b\u000c\x0e-\u001f\ufffd]/.test(source)) throw new PublicationConfigError('Publication denylist must be UTF-8 text with one name per line');
   return source.split(/\r?\n/).map(line => line.trim()).filter(line => line && !line.startsWith('#'));
 }
 
@@ -61,8 +60,8 @@ export function checkPublication(root, { env = process.env } = {}) {
   const files = execFileSync('git', ['ls-files', '-z', '--cached'], { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).split('\0').filter(Boolean);
   const findings = [];
   const display = file => {
-    let safe = file.replace(machinePath, '[machine-path]');
-    for (const name of names) safe = safe.replace(new RegExp(name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '[private]');
+    let safe = file.replaceAll(machinePath, '[machine-path]');
+    for (const name of names) safe = safe.replaceAll(new RegExp(name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`), 'gi'), '[private]');
     return safe;
   };
   for (const file of new Set(files)) {
@@ -102,7 +101,7 @@ export function checkPublication(root, { env = process.env } = {}) {
   return [...findings, ...checkHostEnvironment(root)];
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === resolve(process.argv[1])) {
+if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
   try {
     if (process.argv.length !== 2) throw new PublicationConfigError('Usage: node scripts/check-publication.mjs');
     const findings = checkPublication(process.cwd());

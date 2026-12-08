@@ -4,7 +4,6 @@ import type { ProjectSettings, ProjectSettingsRow } from "../shared/schema/proje
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { PluginRpcProvider } from './support/board-shell';
 import { mount, useNativeStubs, type HostNode } from './support/render';
 
@@ -27,15 +26,15 @@ const textOf = (node: HostNode | string): string => typeof node === 'string' ? n
 const done = (ui: { update(next: React.ReactElement): void }) => ui.update(h('View'));
 
 const repo = (origin: string) => ({ origin, path: `/workspace/user/Dev/${origin.split('/')[1]}` });
-const project = (key: string, name = key, version = 3): Project => ({ key, name, version,  repositories: [repo(`acme/${key}`)], primary: repo(`acme/${key}`), drain: null }) as Project;
+const project = (key: string, name = key, version = 3): Project => ({ key, name, version,  repositories: [repo(`acme/${key}`)], primary: repo(`acme/${key}`), drain: null });
 const settingsRowOf = (p: Project): ProjectSettingsRow => ({
   project: p, repositories: p.repositories.map((repository, index) => ({ repository, primary: index === 0, settings: null })),
   slots: { value: 4, override: null }, plannerLive: null, plannerTicket: null, problems: [],
-}) as ProjectSettingsRow;
+});
 const settingsOf = (projects: Project[]): ProjectSettings => ({ defaultSlots: 4, projects: projects.map(settingsRowOf) });
 type Item = ProjectManagementPreview['items'][number];
 const previewOf = (p: Project, items: Item[] = [], tasks: Array<{ taskId: string; version: number }> = [], extra: Partial<ProjectManagementPreview> = {}) =>
-  ({ project: p, target: null, digest: 'pinned', items, tasks, ...extra }) as ProjectManagementPreview;
+  ({ project: p, target: null, digest: 'pinned', items, tasks, ...extra });
 const noCancel = {};
 
 async function sheet(props: Record<string, unknown>) {
@@ -60,7 +59,7 @@ test('Remove only removes: no Move to, no Remove work; the preview and the remov
   const previews: unknown[] = [], requests: unknown[] = [];
   let removed = 0;
   const rpc = { ...noCancel,
-    previewRpc: async (input: unknown) => { previews.push(input); return previewOf(source, [{ kind: 'lead', id: 'lead', label: 'Approved brief', shared: true } as Item]); },
+    previewRpc: async (input: unknown) => { previews.push(input); return previewOf(source, [{ kind: 'lead', id: 'lead', label: 'Approved brief', shared: true }]); },
     removeRpc: async (input: unknown) => { requests.push(input); return { key: source.key, repositories: source.repositories, reason: 'retired', removedAt: 'now' }; },
   };
   const ui = await sheet({ project: source, projects: [source, other], rpc, onRemoved: () => removed++ });
@@ -89,7 +88,7 @@ test('the dialog frame: centred, full radius, fading, bounded width; each icon n
   const rpc = { ...noCancel, removeRpc: async () => { throw new Error('no delete'); }, previewRpc: async () => previewOf(source) };
   const ui = await sheet({ project: source, rpc });
   await tick();
-  const modal = ui.ofType('Modal')[0]!;
+  const modal = ui.ofType('Modal')[0];
   assert.equal(modal.props.animationType, 'fade');
   const frame = ui.get('Remove Frame dialog');
   assert.equal(frame.props.style.maxWidth, 560);
@@ -115,7 +114,7 @@ test('loading, a failed preview without host paths, QA and the 256-task limit bl
   assert.equal(ui.get('Delete project').props.accessibilityState.disabled, true, 'nothing to confirm while loading');
   const title = ui.ofType('Text').find(node => node.props.accessibilityRole === 'header' && textOf(node) === `Remove ${long}`)!;
   assert.equal(title.props.numberOfLines, 2, 'a long name wraps to two lines');
-  resolve(previewOf(source, [{ kind: 'qa', id: 'qa-1', label: 'Milestone QA running', shared: false } as Item]));
+  resolve(previewOf(source, [{ kind: 'qa', id: 'qa-1', label: 'Milestone QA running', shared: false }]));
   await tick();
   assert.match(ui.text(), /Pending operations or QA must settle first\. Nothing was removed\./);
   ui.type('Reason', 'cleanup');

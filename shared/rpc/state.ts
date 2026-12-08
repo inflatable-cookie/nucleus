@@ -1,15 +1,7 @@
 import { defineRpc } from "../rpc";
-import { eventSchema, missingResultSchema, snapshotInputSchema, snapshotStateSchema, uiBoardSchema } from "../schema/state";
+import { snapshotInputSchema, snapshotStateSchema, uiBoardSchema } from "../schema/state";
 import { z } from "zod";
 import { taskSummarySchema } from "../schema/task-view";
-import { laneKeySchema } from "../schema/task-primitives";
-import { hookRecordSchema } from "../hooks";
-import { queueOperationSchema } from "../operations";
-import { taskTelemetrySchema } from "../telemetry";
-import { taskDetailSchema, taskReferenceSchema } from "../schema/tasks";
-import { noticeSchema, runSchema } from "../schema/runs";
-import { agentMessageRecordSchema } from "../schema/messages";
-import { routingPolicySchema } from "../schema/settings";
 
 export const snapshot = defineRpc({ name: "queue.snapshot", input: snapshotInputSchema, output: snapshotStateSchema });
 

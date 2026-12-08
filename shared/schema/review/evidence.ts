@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { repoRelativePathSchema } from "../../hooks";
-import { dedupeReviewedInputs, reviewedInputListRefusals } from "../../service/reviewed-inputs.mjs";
+import { dedupeReviewedInputs, reviewedInputEntryRefusal, reviewedInputListRefusals } from "../../service/reviewed-inputs.mjs";
 
 /**
  * The evidence an authentic approval and a worker report rest on: the reviewer's
@@ -59,8 +59,9 @@ export type ReviewedInputList = ReviewedInputEntry[];
  * the same path still refuse.
  */
 export const reviewedInputListSchema = z.array(z.unknown())
-  .transform(rows => dedupeReviewedInputs(rows) as ReviewedInputList)
+  .transform(rows => dedupeReviewedInputs(rows))
   .superRefine((rows, ctx) => {
     for (const issue of reviewedInputListRefusals(rows))
       ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
-  });
+  })
+  .transform(rows => rows.filter((row): row is ReviewedInputEntry => reviewedInputEntryRefusal(row) === null));

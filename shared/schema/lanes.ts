@@ -63,7 +63,7 @@ export const laneRepositorySchema = z
         (value) => Boolean(normalizeRepositoryOrigin(value)),
         "Repository origin must be owner/name",
       )
-      .transform((value) => normalizeRepositoryOrigin(value)!),
+      .transform((value) => normalizeRepositoryOrigin(value) ?? ""),
     path: z.string().min(1).max(1024),
   })
   .strict();

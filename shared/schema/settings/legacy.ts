@@ -1,3 +1,4 @@
+import { isRecord } from "../../record";
 import { legacyWeightStop } from "./capability";
 
 /**
@@ -14,14 +15,14 @@ function renameLegacyKey(record: Record<string, unknown>, legacy: string, curren
 
 /** Stored or wire submissions before the `capability` → `scope` rename parse through here. */
 export function submissionRecordFromLegacy(raw: unknown, where = "submission"): unknown {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-  return renameLegacyKey(raw as Record<string, unknown>, "capability", "scope", where);
+  if (!isRecord(raw)) return raw;
+  return renameLegacyKey(raw, "capability", "scope", where);
 }
 
 /** Pool entries with legacy ratings or weights parse through here. */
 export function poolRecordFromLegacy(raw: unknown): unknown {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return raw;
-  return retiredCostAndNumericWeight(withoutRetiredPoolFields(raw as Record<string, unknown>));
+  if (!isRecord(raw)) return raw;
+  return retiredCostAndNumericWeight(withoutRetiredPoolFields(raw));
 }
 
 /**

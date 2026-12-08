@@ -1,3 +1,5 @@
+import * as rustContracts from "../rust-contracts";
+import { route } from "./rpc-handler";
 import type { LaneRunway } from "../../shared/schema/lanes";
 import * as api from "../../shared/board-contracts";
 import { z, type output } from "zod";
@@ -736,7 +738,7 @@ export function createRustPlanning(
   }
 
   const handlers = {
-    "queue.plans": () =>
+    "queue.plans": route(api.plans.input, () =>
       collectProjects(
         "Plans",
         async (row, issues) => {
@@ -816,8 +818,8 @@ export function createRustPlanning(
           settle: (project, values, failure) =>
             emitPlanning({ kind: "settle", project, plan: values[0], failure }),
         },
-      ),
-    "plan.get": async (input: { project?: string; version?: number }) => {
+      )),
+    "plan.get": route(api.planGet.input, async (input: { project?: string; version?: number }) => {
       const row = (await projects()).find(
         (entry) => entry.board.key === input.project,
       );
@@ -840,8 +842,8 @@ export function createRustPlanning(
       if (!current)
         throw new Error(`Project ${input.project} has no accessible plan.`);
       return boardPlan(row.board.key, current);
-    },
-    "plan.set": async (input: {
+    }),
+    "plan.set": route(api.planSet.input, async (input: {
       project?: string;
       version: number;
       entries: Array<{
@@ -913,8 +915,8 @@ export function createRustPlanning(
         // A later refresh can recover publication; the write has already committed.
       });
       return result;
-    },
-    "lane.document.get": async (input: {
+    }),
+    "lane.document.get": route(api.laneDocumentGet.input, async (input: {
       key: string;
       project: string;
       version?: number;
@@ -947,8 +949,8 @@ export function createRustPlanning(
         input.key,
       );
       return current.version ? currentLaneRevision(row, current) : null;
-    },
-    "lane.document.edit": async (input: {
+    }),
+    "lane.document.edit": route(api.laneDocumentEdit.input, async (input: {
       key: string;
       project: string;
       version: number;
@@ -962,8 +964,8 @@ export function createRustPlanning(
         document: input.text,
       });
       return currentLaneRevision(row, saved);
-    },
-    "rust.lane-runway.read": async (input: {
+    }),
+    "rust.lane-runway.read": route(rustContracts.rustLaneRunwayRead.input, async (input: {
       project: string;
       key: string;
     }) => {
@@ -973,8 +975,8 @@ export function createRustPlanning(
       if (!row)
         throw new Error(`Project ${input.project} has no accessible plan.`);
       return rust.readRunway(row.id, input.key);
-    },
-    "rust.lane-runway.resume": async (input: {
+    }),
+    "rust.lane-runway.resume": route(rustContracts.rustLaneRunwayResume.input, async (input: {
       project: string;
       key: string;
       gateId: string;
@@ -986,8 +988,8 @@ export function createRustPlanning(
         throw new Error(`Project ${input.project} has no accessible plan.`);
       await rust.resumeRunway(row.id, input.key, input.gateId);
       return { ok: true as const };
-    },
-    "lane.status": async (input: {
+    }),
+    "lane.status": route(api.laneStatus.input, async (input: {
       key: string;
       project: string;
       status: "active" | "paused" | "done" | "abandoned";
@@ -1023,8 +1025,8 @@ export function createRustPlanning(
         recentOutcomes,
       ];
       return lane;
-    },
-    "lead.board": async () => {
+    }),
+    "lead.board": route(api.leadBoard.input, async () => {
       const items = await collectProjects("Items", async (row, issues) => {
         const raw = await planningRead(row, "items", rawList);
         return collectRows(raw ?? [], `${row.id} item`, issues, (value) => {
@@ -1052,8 +1054,8 @@ export function createRustPlanning(
         activity: items.map(({ activity }) => activity),
         links: [],
       };
-    },
-    "decision.list": (input: { status?: string; project?: string }) =>
+    }),
+    "decision.list": route(api.decisionList.input, (input: { status?: string; project?: string }) =>
       collectProjects("Decisions", async (row, issues) => {
         if (input.project && input.project !== row.board.key) return [];
         const raw = await planningRead(
@@ -1066,8 +1068,8 @@ export function createRustPlanning(
             boardDecision(decision.parse(value), row.board.key, row.project),
           ),
         ).filter((view) => !input.status || view.status === input.status);
-      }),
-    "decision.get": async (input: { id: string; project?: string }) => {
+      })),
+    "decision.get": route(api.decisionGet.input, async (input: { id: string; project?: string }) => {
       const { row, record } = await recordOwner(
         "decisions",
         decision,
@@ -1075,8 +1077,8 @@ export function createRustPlanning(
         input.project,
       );
       return boardDecision(record, row.board.key, row.project);
-    },
-    "decision.answer": async (input: {
+    }),
+    "decision.answer": route(api.decisionAnswer.input, async (input: {
       id: string;
       project?: string;
       optionId?: string;
@@ -1098,8 +1100,8 @@ export function createRustPlanning(
         note: input.note || null,
       });
       return boardDecision(saved, row.board.key, row.project);
-    },
-    "item.closed": async (input: { kind: "lead" | "papercut" }) => {
+    }),
+    "item.closed": route(api.itemClosed.input, async (input: { kind: "lead" | "papercut" }) => {
       const closed = await collectProjects("Items", async (row, issues) => {
         const raw = await planningRead(row, "items", rawList);
         return collectRows(raw ?? [], `${row.id} item`, issues, (value) =>
@@ -1126,8 +1128,8 @@ export function createRustPlanning(
         );
       });
       return closed.sort((a, b) => (b.atMs ?? 0) - (a.atMs ?? 0));
-    },
-    "item.get": async (input: { project?: string; id: string }) => {
+    }),
+    "item.get": route(api.itemGet.input, async (input: { project?: string; id: string }) => {
       const { row, record } = await recordOwner(
         "items",
         item,
@@ -1135,8 +1137,8 @@ export function createRustPlanning(
         input.project,
       );
       return itemDetail(row, record);
-    },
-    "item.edit": async (input: output<typeof api.itemEdit.input>) => {
+    }),
+    "item.edit": route(api.itemEdit.input, async (input: output<typeof api.itemEdit.input>) => {
       const { row, record } = await itemOwner(input);
       await rust.editItem(row.id, record.id, {
         version: input.version,
@@ -1145,16 +1147,16 @@ export function createRustPlanning(
         lanes: record.lanes,
       });
       return itemAck(row, record.id);
-    },
-    "item.park": async (input: output<typeof api.itemPark.input>) => {
+    }),
+    "item.park": route(api.itemPark.input, async (input: output<typeof api.itemPark.input>) => {
       const { row, record } = await itemOwner(input);
       await rust.parkItem(row.id, record.id, {
         reason: input.reason,
         revisitAt: input.revisitAt,
       });
       return itemAck(row, record.id);
-    },
-    "item.drop": async (input: output<typeof api.itemDrop.input>) => {
+    }),
+    "item.drop": route(api.itemDrop.input, async (input: output<typeof api.itemDrop.input>) => {
       const { row, record } = await itemOwner(input);
       await rust.dropItem(
         row.id,
@@ -1164,17 +1166,17 @@ export function createRustPlanning(
         input.version,
       );
       return true;
-    },
-    "item.reopen": async (input: output<typeof api.itemReopen.input>) => {
+    }),
+    "item.reopen": route(api.itemReopen.input, async (input: output<typeof api.itemReopen.input>) => {
       const { row, record } = await itemOwner(input);
       await rust.reopenItem(row.id, record.id, { version: input.version });
       return itemAck(row, record.id);
-    },
-    "item.assess": async (input: output<typeof api.itemAssess.input>) => {
+    }),
+    "item.assess": route(api.itemAssess.input, async (input: output<typeof api.itemAssess.input>) => {
       const { row, record } = await itemOwner(input);
       await rust.assessItem(row.id, record.id, { version: input.version });
       return itemAck(row, record.id);
-    },
+    }),
   };
 
   return { handlers };

@@ -1,3 +1,4 @@
+import { isRecord } from "./record";
 import type { Run } from "./schema/runs";
 import type { Task } from "./schema/tasks";
 import { z } from "zod";
@@ -146,11 +147,11 @@ export function revisionAllowanceExhausted(
     (event) => event.kind === "revision_budget_exhausted",
   )?.at;
   return (
-    Boolean(capAt) &&
-    !runs.some((run) => run.role === "revision" && run.createdAt >= capAt!) &&
+    Boolean(capAt) && capAt !== undefined &&
+    !runs.some((run) => run.role === "revision" && run.createdAt >= capAt) &&
     !events.some(
       (event) =>
-        event.kind === REVISION_CAP_ACCEPTED_EVENT && event.at >= capAt!,
+        event.kind === REVISION_CAP_ACCEPTED_EVENT && event.at >= capAt,
     )
   );
 }
@@ -189,17 +190,15 @@ export function coordinatorObservationDeferral(
 ): CoordinatorObservationDeferral | null {
   const since = run.lastObservedAt ?? run.createdAt;
   for (let index = events.length - 1; index >= 0; index--) {
-    const event = events[index]!;
+    const event = events[index];
     if (event.kind !== COORDINATOR_OBSERVATION_DEFERRED_EVENT) continue;
     try {
-      const detail = JSON.parse(
-        event.detail,
-      ) as Partial<CoordinatorObservationDeferral>;
-      if (detail.runId !== run.id) continue;
+      const detail: unknown = JSON.parse(event.detail);
+      if (!isRecord(detail) || detail.runId !== run.id) continue;
       return detail.since === since &&
-        detail.until &&
-        detail.cause !== undefined
-        ? (detail as CoordinatorObservationDeferral)
+        typeof detail.until === "string" && Boolean(detail.until) &&
+        typeof detail.cause === "string"
+        ? { runId: run.id, since, until: detail.until, cause: detail.cause }
         : null;
     } catch {
       continue;
@@ -264,13 +263,13 @@ function toolName(name: string): string {
   // identifiers and paths from the human-facing status.
   return (
     name
-      .replace(/[\u0000-\u001f\u007f`]/g, " ")
-      .replace(
+      .replaceAll(/[\u0000-\u001f\u007f`]/g, " ")
+      .replaceAll(
         /\b[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}\b|\b[\da-f]{12,}\b/gi,
         "…",
       )
-      .replace(/(?:^|\s)(?:\/|~\/|\.{1,2}\/)[^\s]+/g, " …")
-      .replace(/\b(?:[\w.-]+#\d+|(?:thread|agent|run):[\w.:-]+)\b/g, "…")
+      .replaceAll(/(?:^|\s)(?:\/|~\/|\.{1,2}\/)[^\s]+/g, " …")
+      .replaceAll(/\b(?:[\w.-]+#\d+|(?:thread|agent|run):[\w.:-]+)\b/g, "…")
       .trim() || "tool"
   );
 }

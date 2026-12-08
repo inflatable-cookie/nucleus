@@ -111,19 +111,20 @@ export function StoragePanel({
   // an environment override is shown as the effective path, not carried into a
   // field, so saving cannot make a variable's value durable.
   const loaded = useRef<WorkStorageState | undefined>(undefined);
+  const [savedAt, setSavedAt] = useState<WorkStorageState | undefined>(undefined);
   useEffect(() => {
     if (!state) return;
     loaded.current = state;
+    setSavedAt(state);
     setWorkRoot(state.overrides.workRoot ?? "");
     setDrafts(draftOf(state));
   }, [state]);
-  const savedAt = loaded.current;
   const dirty =
-    Boolean(savedAt) &&
-    (workRoot !== (savedAt!.overrides.workRoot ?? "") ||
-      classesOf(savedAt!).some(
+    savedAt !== undefined &&
+    (workRoot !== (savedAt.overrides.workRoot ?? "") ||
+      classesOf(savedAt).some(
         (item) =>
-          (drafts[item.field] ?? "") !== (savedAt!.overrides[item.field] ?? ""),
+          (drafts[item.field] ?? "") !== (savedAt.overrides[item.field] ?? ""),
       ));
   const invalid = CLASSES.find((item) => failure.includes(item.setting));
   const problem =
@@ -146,6 +147,7 @@ export function StoragePanel({
     try {
       const next = await save(input);
       loaded.current = next;
+      setSavedAt(next);
       setWorkRoot(next.overrides.workRoot ?? "");
       setDrafts(draftOf(next));
       setSaved(true);

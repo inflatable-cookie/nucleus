@@ -32,7 +32,7 @@ const LITERAL = new RegExp(
 export function findTokenLiterals(
   source: string,
 ): Array<{ line: number; text: string }> {
-  const stripped = source.replace(COMMENT, (match) => " ".repeat(match.length));
+  const stripped = source.replaceAll(COMMENT, (match) => " ".repeat(match.length));
   const hits: Array<{ line: number; text: string }> = [];
   for (const match of stripped.matchAll(LITERAL)) {
     const line = stripped.slice(0, match.index).split("\n").length;

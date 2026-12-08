@@ -35,7 +35,7 @@ test("Markdown renders CommonMark structure and opens only safe links", async ()
   assert.ok(ui.ofType("ScrollView").some(node => node.children.some(child => typeof child !== "string" && child.children.join("").includes("| --- | --- |"))));
   const links = ui.ofType("Text").filter(node => node.props.accessibilityRole === "link");
   assert.equal(links.length, 1);
-  await links[0]!.props.onPress();
+  await links[0].props.onPress();
   // The native stub records the same Linking call as the real component.
   assert.equal((Linking as unknown as { opened: string[] }).opened.at(-1), "https://example.com/guide");
   const unsafe = ui.ofType("Text").find(node => node.children.join("") === "unsafe");

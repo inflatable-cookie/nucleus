@@ -1,3 +1,4 @@
+import { isHTMLElement } from "../dom-element";
 import { Markdown } from "../markdown";
 import { useContext, useRef, useState } from "react";
 import { Pressable, Text, TextInput, View, type ViewInstance } from "react-native";
@@ -81,7 +82,7 @@ export function DecisionDialog({
   const answerAnchor = useRef<ViewInstance | null>(null);
   const decisionDetailQuery = useQuery({
     queryKey: ["nucleus", "decision", openDecisionId, project],
-    queryFn: () => fetchDecision({ ...scope, id: openDecisionId! }),
+    queryFn: () => fetchDecision({ ...scope, id: openDecisionId }),
     enabled: Boolean(openDecisionId),
     refetchInterval: live ? false : 4000,
   });
@@ -278,19 +279,14 @@ export function DecisionDialog({
                           ].includes(event.key)
                         ) {
                           event.preventDefault();
-                          const radios =
-                            event.currentTarget.parentElement?.querySelectorAll<HTMLElement>(
-                              '[role="radio"]',
-                            );
+                          const target = event.currentTarget;
+                          const radios = isHTMLElement(target) ? target.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]') : null;
                           const direction =
                             event.key === "ArrowDown" ||
                             event.key === "ArrowRight"
                               ? 1
                               : -1;
-                          radios?.[
-                            (index + direction + choices.length) %
-                              choices.length
-                          ]?.focus();
+                          radios?.[(index + direction + choices.length) % choices.length]?.focus();
                         } else if (
                           event.key === " " ||
                           event.key === "Spacebar"
@@ -448,7 +444,7 @@ export function DecisionDialog({
               >
                 Probably overtaken
               </Text>
-              {decisionDetail.overtakenBy!.map((ref) => (
+              {decisionDetail.overtakenBy?.map((ref) => (
                 <Pressable
                   key={`${ref.kind}:${ref.id}:${ref.sourceId ?? ""}`}
                   accessibilityRole="link"

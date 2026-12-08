@@ -1,5 +1,6 @@
+import { route } from "./rpc-handler";
 import type { z } from "zod";
-import type * as api from "../../shared/board-contracts";
+import * as api from "../../shared/board-contracts";
 import { isCanonicalProvider } from "../../shared/profile-vocabulary";
 import {
   profileCompatibility,
@@ -24,7 +25,7 @@ import {
 } from "./rust-api";
 
 type RustProfilesValue = z.infer<typeof profilesSnapshot>["value"];
-type Handler = (input: never) => Promise<unknown>;
+type Handler = (input: unknown) => Promise<unknown>;
 
 // The pool editor requires a nonempty group field even while a model has no offer.
 function poolGroupDefault(profile: RustNamedProfile) {
@@ -120,7 +121,7 @@ export function boardSubscriptionAvailability(
       unavailable: true,
       ...(!manual && fallbackGroups.includes(group) ? { resetUnknown: true as const } : {}),
       reason: manual ? "Paused in Settings" : "Provider usage limit",
-      retryAt: manual ? null : new Date(limited[group]!).toISOString(),
+      retryAt: manual ? null : new Date(limited[group]).toISOString(),
     };
   });
 }
@@ -151,7 +152,7 @@ export function createRustProfiles(rust: RustApi) {
   }
 
   const handlers: Record<string, Handler> = {
-    "profile.vocabulary": async (input: { refresh?: boolean }) => {
+    "profile.vocabulary": route(api.readProfileVocabulary.input, async (input: { refresh?: boolean }) => {
       const cached = await rust.catalog();
       if (input.refresh && cached.status !== "current") {
         throw new Error(
@@ -161,8 +162,8 @@ export function createRustProfiles(rust: RustApi) {
         );
       }
       return vocabularyCatalog(cached);
-    },
-    "profile.compatibility": async () => {
+    }),
+    "profile.compatibility": route(api.readProfileCompatibility.input, async () => {
       const [cached, current] = await Promise.all([
         rust.catalog(),
         rust.storedProfiles(),
@@ -210,18 +211,18 @@ export function createRustProfiles(rust: RustApi) {
           };
         }),
       };
-    },
-    "profile.list": async () => {
+    }),
+    "profile.list": route(api.listNucleusProfiles.input, async () => {
       const current = await rust.storedProfiles();
       return {
         profiles: current.value.profiles.map(
           (entry) => boardProfile(entry).profile,
         ),
       };
-    },
+    }),
     // A new profile starts off. Its subscription defaults to the T3 instance
     // until the operator names one.
-    "profile.create": async (input: NucleusProfileInput) => {
+    "profile.create": route(api.createNucleusProfile.input, async (input: NucleusProfileInput) => {
       const id = input.id ?? crypto.randomUUID();
       const saved = await editProfiles((value) => {
         if (value.profiles.some((entry) => entry.selection.id === id))
@@ -250,9 +251,9 @@ export function createRustProfiles(rust: RustApi) {
       );
       if (!entry) throw new Error("The engine did not keep that profile.");
       return { profile: boardProfile(entry).profile };
-    },
+    }),
     // Every field the update leaves out stays as stored, imported options included.
-    "profile.update": async (input: NucleusProfileUpdate) => {
+    "profile.update": route(api.updateNucleusProfile.input, async (input: NucleusProfileUpdate) => {
       let found = false;
       const saved = await editProfiles((value) => ({
         ...value,
@@ -302,8 +303,8 @@ export function createRustProfiles(rust: RustApi) {
       );
       if (!entry) throw new Error("The engine did not keep that profile.");
       return { profile: boardProfile(entry).profile };
-    },
-    "profile.remove": async (input: { id: string }) => {
+    }),
+    "profile.remove": route(api.removeNucleusProfile.input, async (input: { id: string }) => {
       let removed = false;
       await editProfiles((value) => ({
         ...value,
@@ -314,9 +315,9 @@ export function createRustProfiles(rust: RustApi) {
         }),
       }));
       return { removed };
-    },
+    }),
     // An unrelated edit leaves the resolved subscription at its default.
-    "queue.profile": async (input: api.PoolEntry & { groupChanged?: boolean }) => {
+    "queue.profile": route(api.configureProfile.input, async (input: api.PoolEntry & { groupChanged?: boolean }) => {
       const saved = await editProfiles((value, groups) => ({
         ...value,
         profiles: value.profiles.map((entry) => {
@@ -340,8 +341,8 @@ export function createRustProfiles(rust: RustApi) {
         (profile) => profile.selection.id === input.profileId,
       );
       return { ok: true, entry: entry ? boardProfile(entry, saved.effectiveGroups).pool : undefined };
-    },
-    "queue.availability": async (
+    }),
+    "queue.availability": route(api.availabilityControl.input, async (
       input:
         | { group: string; unavailable?: boolean; retryAt?: string | null; resetUnknown?: true }
         | { action: "remove"; group: string },
@@ -358,7 +359,7 @@ export function createRustProfiles(rust: RustApi) {
         return { ...value, pausedGroups: [...groups].sort() };
       });
       return { ok: true };
-    },
+    }),
   };
 
   return { handlers };

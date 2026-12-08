@@ -1,7 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { runnerFlags } from './test-runner-flags.mjs';
 import activeTests from './active-tests.json';
 import durations from './test-durations.json';
@@ -43,7 +42,7 @@ export function splitRunnerArgs(argv: string[]): RunnerArgs {
   const requestedFiles: string[] = [];
   let afterSeparator = false;
   for (let index = 0; index < argv.length; index += 1) {
-    const arg = argv[index]!;
+    const arg = argv[index];
     if (afterSeparator) {
       requestedFiles.push(arg);
     } else if (arg === '--') {
@@ -108,4 +107,4 @@ function run() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) run();
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) run();

@@ -1,12 +1,10 @@
 import { errorText as failureText } from "./error-text";
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import {
   ActionButton,
   Button,
   DropdownSelect,
-  HelpPopover,
-  HelpTip,
   InlineConfirm,
   NumberStepper,
   SaveStatus,
@@ -18,11 +16,11 @@ import {
   type Colors,
 } from "./controls";
 import { radius, roles, space, type } from "./design";
-import { DateTimeLink, formatLocalDateTime } from "./date-time-field";
+import { DateTimeLink } from "./date-time-field";
 import { USAGE_LABELS } from "../shared/pool";
 import * as api from "../shared/board-contracts";
 import type { HostCatalog } from "../shared/host";
-import { THINKING_LABELS, type ThinkingLevel } from "../shared/profile-vocabulary";
+import { THINKING_LABELS, isThinkingLevel } from "../shared/profile-vocabulary";
 import {
   usageLevels,
   type UiQueueState,
@@ -376,7 +374,7 @@ function PlannerModelSetting({
   const [draft, setDraft] = useState<api.PlannerModel | null>(null);
   // A queued save writes against the revision read after the one before it.
   const latest = useRef(revision);
-  latest.current = revision;
+  useLayoutEffect(() => { latest.current = revision; }, [revision]);
   const auto = useSectionAutoSave<api.PlannerModel>(async (plannerModel) => {
     try {
       await save({ revision: latest.current, plannerModel });
@@ -436,7 +434,7 @@ function PlannerModelSetting({
             { value: "", label: "Host default" },
             ...levels.map((level) => ({ value: level.id, label: level.label })),
             ...(shown.effort && !levels.some((level) => level.id === shown.effort)
-              ? [{ value: shown.effort, label: THINKING_LABELS[shown.effort as ThinkingLevel] ?? shown.effort }]
+              ? [{ value: shown.effort, label: (isThinkingLevel(shown.effort) ? THINKING_LABELS[shown.effort] : shown.effort) }]
               : []),
           ]}
           onChange={(effort) => edit({ ...shown, effort: effort || null })}
@@ -482,7 +480,7 @@ function ProjectOverrides({
   const configuredProjects = Object.keys(overrides);
   const availableProjects = state.projects.filter(
     (project) =>
-      !Object.prototype.hasOwnProperty.call(overrides, project.key) &&
+      !Object.hasOwn(overrides, project.key) &&
       project.key !== creating,
   );
   // The key tells two projects with one name apart; it shows nowhere else.
@@ -716,7 +714,7 @@ export function DispatchLimits(props: DispatchLimitsProps) {
   const { c, state, authority } = props;
   const values = authority?.effective ?? null;
   const refreshBoard = useRef(props.refreshBoard);
-  refreshBoard.current = props.refreshBoard;
+  useLayoutEffect(() => { refreshBoard.current = props.refreshBoard; }, [props.refreshBoard]);
   const { until, expired } = state.usage;
   useEffect(() => {
     if (!until || expired) return;

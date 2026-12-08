@@ -1,3 +1,6 @@
+import * as rustContracts from "../rust-contracts";
+import { projects as projectsContract } from "../../shared/rpc/projects";
+import { route } from "./rpc-handler";
 import { z } from "zod";
 import * as api from "../../shared/board-contracts";
 import { DEFAULT_HOST_KIND } from "../../shared/host-kind";
@@ -16,7 +19,6 @@ import {
   type RustApi,
   type RustDispatch,
   type RustDispatchMode,
-  type RustProject,
   type RustProjects,
   type RustRepository,
 } from "./rust-api";
@@ -41,7 +43,7 @@ import { generatedProjectBadge } from "../../shared/t3/project-badge";
  * `RUST_ENGINE_FEATURES` instead.
  */
 
-type Handler = (input: never) => Promise<unknown>;
+type Handler = (input: unknown) => Promise<unknown>;
 
 export class RustUnsupported extends Error {
   constructor(method: string) {
@@ -73,7 +75,7 @@ export function projectId(key: string) {
   if (!/^(?:[0-9a-f]{2}){1,240}$/.test(hex))
     throw new Error("Invalid encoded project key.");
   const id = String.fromCharCode(
-    ...(hex.match(/../g) ?? []).map((pair) => parseInt(pair, 16)),
+    ...(hex.match(/../g) ?? []).map((pair) => Number.parseInt(pair, 16)),
   );
   if (!/^(?!\.{1,2}$)[a-zA-Z0-9._-]+$/.test(id) || projectKey(id) !== key)
     throw new Error("Invalid encoded project key.");
@@ -120,12 +122,11 @@ const modeFlags = (mode: RustDispatchMode) => ({
 
 /** The values the shared Limits section edits, from the Dispatch domain. */
 function capacityValues(dispatch: RustDispatch): api.CapacityAuthorityValues {
-  const fallback = Object.fromEntries(
-    Object.entries(capacityBounds).map(([field, bound]) => [
-      field,
-      bound.fallback,
-    ]),
-  ) as Record<keyof typeof capacityBounds, number>;
+  const fallback = {
+    hostCallLimit: capacityBounds.hostCallLimit.fallback,
+    threadRetentionDays: capacityBounds.threadRetentionDays.fallback,
+    threadRetentionIntervalHours: capacityBounds.threadRetentionIntervalHours.fallback,
+  };
   return {
     ...fallback,
     globalLimit: dispatch.totalSlots,
@@ -365,7 +366,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           ]);
         }),
       ),
-    } as api.UiBoard;
+    };
   }
 
   const plannerRevisions = new Map<string, string>();
@@ -463,10 +464,10 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
   }
 
   const handlers: Record<string, Handler> = {
-    "queue.ui-snapshot": snapshot,
-    projects: async () => (await planningProjects()).projects,
-    "rust.planning-projects": planningProjects,
-    "rust.profile-usage": async () => {
+    "queue.ui-snapshot": route(api.uiSnapshot.input, snapshot),
+    projects: route(projectsContract.input, async () => (await planningProjects()).projects),
+    "rust.planning-projects": route(rustContracts.rustPlanningProjects.input, planningProjects),
+    "rust.profile-usage": route(rustContracts.rustProfileUsage.input, async () => {
       const usage = await rust.profileUsage();
       return {
         ...boardProfileUsage(usage),
@@ -476,8 +477,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           usage.fallbackGroups,
         ),
       };
-    },
-    "queue.capacity-state": async () => {
+    }),
+    "queue.capacity-state": route(api.capacityState.input, async () => {
       const dispatch = await rust.domain(dispatchSnapshot, "dispatch");
       const { heavySlots, totalSlots, plannerModel } = dispatch.value;
       return {
@@ -490,8 +491,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         plannerModel,
         changes: [],
       };
-    },
-    "queue.capacity": async (input: api.CapacityInput) => {
+    }),
+    "queue.capacity": route(api.configureCapacity.input, async (input: api.CapacityInput) => {
       if (!("revision" in input))
         throw new Error("Refresh Limits before saving.");
       const current = await rust.domain(dispatchSnapshot, "dispatch");
@@ -508,8 +509,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         plannerModel: input.plannerModel ?? current.value.plannerModel,
       });
       return { ok: true };
-    },
-    "queue.usage": async (input: {
+    }),
+    "queue.usage": route(api.configureUsage.input.extend({ until: z.string().nullable().optional() }), async (input: {
       level: RustDispatch["usage"];
       until?: string | null;
     }) => {
@@ -522,8 +523,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         usageUntilMs,
       }));
       return usageView(saved.value);
-    },
-    "queue.control": async (input: {
+    }),
+    "queue.control": route(api.queueControl.input, async (input: {
       paused?: boolean;
       dispatchHeld?: boolean;
     }) => {
@@ -544,13 +545,13 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         return { ...value, mode };
       });
       return { ok: true };
-    },
-    "queue.stop-threads": async () => {
+    }),
+    "queue.stop-threads": route(api.stopThreads.input, async () => {
       // The scheduler stops each live run through its normal stop custody.
       await editDispatch((value) => ({ ...value, mode: "stopped" }));
       return { ok: true, stopped: [] };
-    },
-    "queue.project-dispatch-limit": async (input: {
+    }),
+    "queue.project-dispatch-limit": route(api.configureProjectDispatchLimit.input, async (input: {
       projectKey: string;
       limit: number | null;
     }) => {
@@ -567,16 +568,16 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         return { ...value, projectSlotOverrides };
       });
       return { ok: true };
-    },
+    }),
     ...profilesAdapter.handlers,
-    repositories: async () => {
+    repositories: route(api.repositories.input, async () => {
       const all = await settings();
       return Object.values(all.projects.settings.value.projects).flatMap(
         (project) => project.repositories.map(boardRepositorySettings),
       );
-    },
-    "project.settings": projectSettings,
-    "project.upsert": async (input: {
+    }),
+    "project.settings": route(api.projectSettings.input, projectSettings),
+    "project.upsert": route(api.projectUpsert.input, async (input: {
       key: string;
       name: string;
       repositories: Array<{ origin: string | null; path?: string }>;
@@ -628,8 +629,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       const board = project && boardProject(keys.key(id), project);
       if (!board) throw new Error("The engine did not keep that project.");
       return board;
-    },
-    "project.management-preview": async (input: {
+    }),
+    "project.management-preview": route(api.projectManagementPreview.input, async (input: {
       key: string;
       target?: string;
     }) => {
@@ -654,8 +655,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           shared: false,
         })),
       } satisfies api.ProjectManagementPreview;
-    },
-    "project.manage-remove": async (input: api.ProjectManageInput) => {
+    }),
+    "project.manage-remove": route(api.projectManage.input, async (input: api.ProjectManageInput) => {
       if (input.target || input.cancellationOperationId)
         throw new RustUnsupported("Project cancellation or reassignment");
       const id = keys.id(input.key);
@@ -669,8 +670,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         removedAt: new Date(result.removedAtMs).toISOString(),
         repositories: result.repositories,
       } satisfies api.ProjectTombstone;
-    },
-    "project.set-planner": async (input: {
+    }),
+    "project.set-planner": route(api.projectSetPlanner.input, async (input: {
       key: string;
       agentId: string | null;
     }) => {
@@ -687,8 +688,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       const project = row && boardProject(input.key, row);
       if (!project) throw new Error("Project is no longer registered.");
       return project;
-    },
-    "rust.project.archive": async (input: {
+    }),
+    "rust.project.archive": route(rustContracts.rustProjectArchive.input, async (input: {
       project: string;
       archived: boolean;
     }) => {
@@ -705,9 +706,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         };
       });
       return { ok: true };
-    },
+    }),
     // The shared Add repository flow moves one registered repository.
-    "project.merge": async (input: {
+    "project.merge": route(api.projectMerge.input, async (input: {
       source: string;
       target: string;
       repository?: string;
@@ -739,8 +740,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       const remaining =
         after[sourceId] && boardProject(keys.key(sourceId), after[sourceId]);
       return { project: target, source: remaining ?? null, tombstone: null };
-    },
-    "project.reassign": async (input: { origin: string; project: string }) => {
+    }),
+    "project.reassign": route(z.object({ origin: z.string(), project: z.string() }), async (input: { origin: string; project: string }) => {
       const current = await rust.domain(projectsView, "projects");
       await rust.reassign(
         current.settings.revision,
@@ -748,8 +749,8 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         keys.id(input.project),
       );
       return { ok: true };
-    },
-    "host.list": async () => {
+    }),
+    "host.list": route(api.hostList.input, async () => {
       const { active, settings } = await rust.domain(hostsView, "hosts");
       const state = {
         reachable: "online",
@@ -777,9 +778,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         defaultHostKind: "t3code",
         removals: [],
       };
-    },
-    "queue.work-storage": async () => storageState(),
-    "queue.work-storage.set": async (input: {
+    }),
+    "queue.work-storage": route(api.workStorage.input, async () => storageState()),
+    "queue.work-storage.set": route(api.saveWorkStorage.input, async (input: {
       workRoot?: string | null;
       scratchRoot?: string | null;
       logRoot?: string | null;
@@ -800,7 +801,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         ...(input.placement ? { placement: input.placement } : {}),
       });
       return storageState();
-    },
+    }),
     ...planning.handlers,
   };
 
@@ -856,7 +857,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       const handler = handlers[contract.name];
       if (!handler) throw new RustUnsupported(contract.name);
       const parsed = contract.input.parse(input);
-      return contract.output.parse(await handler(parsed as never));
+      return contract.output.parse(await handler(parsed));
     },
     rust,
     refreshSession,

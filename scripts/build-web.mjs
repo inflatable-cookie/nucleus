@@ -35,7 +35,7 @@ export async function buildEngineBoard(out, source = root) {
   await writeFile(join(out, 'index.html'), '<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nucleus</title><style>html,body,#root{height:100%;margin:0}</style></head><body><div id="root"></div><script type="module" src="/app.js"></script></body></html>');
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (process.argv[1] && resolve(process.argv[1]) === import.meta.filename) {
   if (!process.argv[2]) throw Error('Usage: effigy engine:board-build -- /absolute/asset-directory');
   await buildEngineBoard(process.argv[2]);
 }

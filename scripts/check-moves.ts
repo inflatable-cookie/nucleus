@@ -12,7 +12,6 @@
  */
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 
 export interface MoveCheck { repo: string; before: string; after: string; moves: string[]; from?: string; rewrites?: string[] }
@@ -28,8 +27,12 @@ function reader(repo: string, ref: string) {
   const files = git('ls-tree', '-r', '--name-only', ref, '--', ...sourceRoots).split('\n').filter(file => /\.tsx?$/.test(file));
   const texts = new Map<string, string>();
   const read = (file: string) => {
-    if (!texts.has(file)) texts.set(file, git('show', `${ref}:${file}`));
-    return texts.get(file)!;
+    let text = texts.get(file);
+    if (text === undefined) {
+      text = git('show', `${ref}:${file}`);
+      texts.set(file, text);
+    }
+    return text;
   };
   return { files, read, commit: git('rev-parse', ref).trim() };
 }
@@ -45,7 +48,7 @@ function topLevel(source: ts.SourceFile, name: string): ts.Node[] {
 function find(tree: ReturnType<typeof reader>, spec: string, pinned?: string): Declaration[] {
   const colon = spec.lastIndexOf(':');
   const file = colon >= 0 ? spec.slice(0, colon) : pinned;
-  const [owner, member] = spec.slice(colon + 1).split('.') as [string, string | undefined];
+  const [owner, member] = spec.slice(colon + 1).split('.');
   return (file ? [file] : tree.files).filter(item => tree.files.includes(item) && tree.read(item).includes(member ?? owner)).flatMap(item => {
     const source = ts.createSourceFile(item, tree.read(item), ts.ScriptTarget.Latest, true);
     const nodes = topLevel(source, owner);
@@ -81,11 +84,11 @@ function fingerprint({ node, source }: Declaration): string[] {
 function applyRewrites(list: string[], rewrites: string[]): string[] {
   let current = list;
   for (const rewrite of rewrites) {
-    const [from, to] = rewrite.split('=').map(words) as [string[], string[]];
+    const [from, to] = rewrite.split('=').map(words);
     const next: string[] = [];
     for (let at = 0; at < current.length;) {
       if (from.length && from.every((word, offset) => current[at + offset] === word)) { next.push(...to); at += from.length; }
-      else next.push(current[at++]!);
+      else next.push(current[at++]);
     }
     current = next;
   }
@@ -117,8 +120,8 @@ function bindings(source: ts.SourceFile) {
       }
     } else if (ts.isVariableStatement(statement)) {
       for (const item of statement.declarationList.declarations) if (ts.isIdentifier(item.name)) map.set(item.name.text, withoutExtension(source.fileName));
-    } else if ('name' in statement && statement.name && ts.isIdentifier(statement.name as ts.Node)) {
-      map.set((statement.name as ts.Identifier).text, withoutExtension(source.fileName));
+    } else if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement) || ts.isEnumDeclaration(statement) || ts.isModuleDeclaration(statement)) && statement.name && ts.isIdentifier(statement.name)) {
+      map.set(statement.name.text, withoutExtension(source.fileName));
     }
   }
   return map;
@@ -158,19 +161,19 @@ function bindingDifference(before: Declaration, after: Declaration, moved: Set<s
 
 export function checkMoves(input: MoveCheck): { before: string; after: string; results: MoveResult[] } {
   const before = reader(input.repo, input.before), after = reader(input.repo, input.after);
-  const moved = new Set(input.moves.map(move => move.split('=').at(-1)!.split(':').at(-1)!));
+  const moved = new Set(input.moves.map(move => (move.split('=').at(-1) ?? '').split(':').at(-1) ?? ''));
   const results = input.moves.map((move): MoveResult => {
-    const [oldSpec, newSpec = oldSpec] = move.split('=') as [string, string?];
+    const [oldSpec, newSpec = oldSpec] = move.split('=');
     const fail = (detail: string) => ({ move, ok: false, detail });
     const olds = find(before, oldSpec, input.from);
     if (olds.length !== 1) return fail(`found ${olds.length} declarations at ${input.before}${olds.length ? `: ${olds.map(item => item.file).join(', ')}` : ''}`);
-    const old = olds[0]!;
+    const old = olds[0];
     const candidates = find(after, newSpec);
     if (!candidates.length) return fail(`no declaration at ${input.after}`);
     const elsewhere = newSpec === oldSpec ? candidates.filter(item => item.file !== old.file) : candidates;
     if (!elsewhere.length) return fail(`still in ${old.file}; it did not move`);
     if (elsewhere.length > 1) return fail(`ambiguous at ${input.after}: ${elsewhere.map(item => item.file).join(', ')}; name the file as old=file:new`);
-    const current = elsewhere[0]!;
+    const current = elsewhere[0];
     const difference = firstDifference(fingerprint(old), applyRewrites(fingerprint(current), input.rewrites ?? []))
       ?? bindingDifference(old, current, moved);
     return difference ? fail(difference) : { move, ok: true, detail: `${old.file} -> ${current.file}` };
@@ -233,8 +236,8 @@ function main(argv: string[]): number {
   let from: string | undefined;
   for (let at = 0; at < argv.length; at++) {
     if (argv[at] === '--from') from = argv[++at];
-    else if (argv[at] === '--rewrite') rewrites.push(argv[++at]!);
-    else positional.push(argv[at]!);
+    else if (argv[at] === '--rewrite') rewrites.push(argv[++at]);
+    else positional.push(argv[at]);
   }
   const [before, after, ...moves] = positional;
   if (!before || !after || !moves.length) {
@@ -248,4 +251,4 @@ function main(argv: string[]): number {
   return failed ? 1 : 0;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] === import.meta.filename) process.exitCode = main(process.argv.slice(2));

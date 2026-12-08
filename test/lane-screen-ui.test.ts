@@ -41,7 +41,7 @@ const version = (number: number, text: string): LaneDocumentVersion =>
     digest: `sha256:${"0".repeat(64)}`,
     author: "operator (board)",
     createdAt: "2026-11-06T09:00:00Z",
-  }) as LaneDocumentVersion;
+  });
 const latest = version(
   3,
   "# Alpha\n\nThe aim, in brief.\n\n## Scope\n\nLine one.\nLine two.\nLine three.\nLine four.\nLine five.\nLine six.\nLine seven.\nLine eight.\nThe last line of the full text.",
@@ -411,7 +411,7 @@ test("engine work loading, failure and empty states remain distinct", async () =
   assert.equal(retried, true);
 
   const empty = await mountLane({
-    lane: { ...lane, liveByPhase: {}, terminalCount: 0 } as LaneView,
+    lane: { ...lane, liveByPhase: {}, terminalCount: 0 },
     tasks: { total: 0, rows: h(RustListRows, { c, view: "working", rust: { ...rust, tasks: [] } }) },
   });
   assert.match(empty.ui.text(), /No tasks running in this lane/);
@@ -561,7 +561,7 @@ test("the header names the horizon, open state and other plans; Mark done asks f
           at: "2026-11-20T00:00:00Z",
           by: "operator",
         },
-      } as LaneView,
+      },
       project: "alpha",
       compact: false,
       projects,
@@ -630,7 +630,7 @@ test("the header names the horizon, open state and other plans; Mark done asks f
   const closedStatus: string[] = [];
   const closed = mount(
     h(LaneScreen, {
-      lane: { ...lane, status: "done" } as LaneView,
+      lane: { ...lane, status: "done" },
       compact: false,
       projects: [],
       plans: [],

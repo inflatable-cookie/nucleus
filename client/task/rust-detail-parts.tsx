@@ -46,7 +46,7 @@ export function Hint({
     <Pressable
       ref={anchor}
       testID={testID}
-      accessibilityLabel={label ?? (text.replace(/\n/g, " · ") || undefined)}
+      accessibilityLabel={label ?? (text.replaceAll('\n', " · ") || undefined)}
       tabIndex={focusable ? 0 : -1}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}

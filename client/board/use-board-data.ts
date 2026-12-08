@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import {
   keepPreviousData,
   skipToken,
@@ -127,7 +127,6 @@ export function usePlanningData({
   const { lanes, members, taskCounts } = useMemo(() => {
     const members = new Map<api.LaneView, RustTask[]>();
     const taskCounts = new Map<string, { live: number; attention: number }>();
-    const tasksById = new Map(rustTasks?.map((task) => [task.identity.id, task]));
     const lanes = (planQuery.data ?? []).flatMap(plan => {
       const project = projects?.find(candidate => candidate.key === plan.project);
       const byLane = new Map<string, RustTask[]>();
@@ -315,8 +314,8 @@ export function useBoardAct({
       await queryClient.invalidateQueries({
         queryKey: ["nucleus", "lane-document"],
       });
-    } catch (e) {
-      const message = errorText(e);
+    } catch (error_) {
+      const message = errorText(error_);
       if (into === "record") setRecordNotice({ kind: "error", text: message });
       else setError(message);
     } finally {

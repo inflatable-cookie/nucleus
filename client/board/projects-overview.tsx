@@ -78,13 +78,13 @@ export const projectColumnTabs = [
 export type ProjectColumnTab = (typeof projectColumnTabs)[number] | "plan";
 
 /** Active stages, in the order a column lists them: queued and finished tasks stay out. */
-const activeStages: readonly RustBoardView[] = [
+const activeStages: ReadonlySet<RustBoardView> = new Set([
   "needs",
   "working",
   "review",
   "merging",
   "closing",
-];
+]);
 
 /** The project selector's inputs. The overview orders its columns with the same call. */
 export type ProjectSelectorInputs = {
@@ -153,7 +153,7 @@ export function projectOverviewColumns({
       plansLoaded: plans !== undefined,
       lanes: plan?.laneViews ?? [],
       active: own
-        ?.filter((task) => activeStages.includes(rustTaskColumn(task)))
+        ?.filter((task) => activeStages.has(rustTaskColumn(task)))
         .sort(compareRustTasks),
       leads: triage?.leads,
       papercuts: triage?.papercuts,

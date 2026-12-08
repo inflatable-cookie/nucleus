@@ -28,9 +28,9 @@ import { nightlyProviders, poolShapes } from "./support/pool-shapes";
 const stored = (index: number): NucleusProfile =>
   nucleusProfileSchema.parse({
     id: `shape-${index}`,
-    name: poolShapes[index]!.profile.label,
+    name: poolShapes[index].profile.label,
     ...Object.fromEntries(
-      Object.entries(poolShapes[index]!.profile).filter(
+      Object.entries(poolShapes[index].profile).filter(
         ([key]) => key !== "label",
       ),
     ),

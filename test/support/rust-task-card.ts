@@ -28,6 +28,6 @@ export const rustTaskCard = (
   nextCheckAt: null,
   question: null,
   hold: null,
-  stateLabel: phase[0]!.toUpperCase() + phase.slice(1),
+  stateLabel: phase[0].toUpperCase() + phase.slice(1),
   stateSinceMs: null,
 });
