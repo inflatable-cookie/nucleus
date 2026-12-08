@@ -1,5 +1,5 @@
 use std::{
-    collections::{BTreeMap, btree_map::Entry},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     sync::Arc,
     time::Duration,
 };
@@ -96,6 +96,8 @@ pub(crate) async fn follow(
     mut wait_for_ui: Option<Instant>,
 ) -> Result<(), Failure> {
     // Carry requests across reconnects. An ambiguous HTTP response never repeats an answer.
+    // Shown receipts survive them too, so a lost acknowledgement never repeats a confirmation.
+    let mut confirmed = BTreeSet::new();
     let mut delay = 1;
     loop {
         let result = async {
@@ -105,7 +107,7 @@ pub(crate) async fn follow(
                 tokio::select! {
                     change = changes.next() => {
                         change?;
-                        if !refresh_cards(client, output, session, &replies.cards, &mut wait_for_ui).await? {
+                        if !refresh_cards(client, output, session, &replies.cards, &mut confirmed, &mut wait_for_ui).await? {
                             return Ok(());
                         }
                         delay = 1;
@@ -119,7 +121,7 @@ pub(crate) async fn follow(
                             // The client settled this request. Read back the ordinary
                             // decision before offering a fresh form.
                             replies.cards.lock().await.remove(&answer.field);
-                            if !refresh_cards(client, output, session, &replies.cards, &mut wait_for_ui).await? {
+                            if !refresh_cards(client, output, session, &replies.cards, &mut confirmed, &mut wait_for_ui).await? {
                                 return Ok(());
                             }
                         }
@@ -132,7 +134,7 @@ pub(crate) async fn follow(
                         }
                     } => {
                         wait_for_ui = None;
-                        if !refresh_cards(client, output, session, &replies.cards, &mut wait_for_ui).await? {
+                        if !refresh_cards(client, output, session, &replies.cards, &mut confirmed, &mut wait_for_ui).await? {
                             return Ok(());
                         }
                     }
@@ -155,18 +157,21 @@ async fn refresh_cards(
     output: &Output,
     session: &str,
     cards: &Mutex<BTreeMap<String, Card>>,
+    confirmed: &mut BTreeSet<String>,
     wait_for_ui: &mut Option<Instant>,
 ) -> Result<bool, Failure> {
     let snapshot = client.inbox().await?;
     if snapshot.replies_ready {
-        let replies = client
-            .take_inbox_replies(snapshot.reply_run.as_deref())
-            .await?;
-        if !replies.is_empty() {
+        let receipts = client.inbox_replies(snapshot.reply_run.as_deref()).await?;
+        if !receipts.is_empty() {
             *wait_for_ui = None;
-        }
-        for reply in replies {
-            notify(output, session, message(&reply));
+            for receipt in &receipts {
+                if confirmed.insert(receipt.id.clone()) {
+                    notify(output, session, message(&receipt.text));
+                }
+            }
+            let ids: Vec<_> = receipts.iter().map(|receipt| receipt.id.as_str()).collect();
+            client.acknowledge_inbox_replies(&ids).await?;
         }
     }
     let has_pending = !snapshot.pending.is_empty();
