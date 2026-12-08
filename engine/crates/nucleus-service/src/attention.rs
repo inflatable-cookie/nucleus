@@ -43,7 +43,7 @@ impl State {
         dependencies_block: impl FnOnce() -> Result<bool, nucleus_store::StoreError>,
     ) -> Result<TaskAttention, ServiceError> {
         let own = self.single_task_attention(row, dependencies_block)?;
-        if matches!(own, TaskAttention::Finished | TaskAttention::Attention) {
+        if own == TaskAttention::Attention {
             return Ok(own);
         }
         let task = &row.task;
@@ -86,11 +86,15 @@ impl State {
         dependencies_block: impl FnOnce() -> Result<bool, nucleus_store::StoreError>,
     ) -> Result<TaskAttention, ServiceError> {
         let task = &row.task;
-        if task.phase().is_terminal() {
-            return Ok(TaskAttention::Finished);
-        }
         let id = &task.identity().id;
         let wait = self.wait_reason(id);
+        if task.phase().is_terminal() {
+            return Ok(if wait == Some(WaitReason::ParentBindingBlocked) {
+                TaskAttention::Attention
+            } else {
+                TaskAttention::Finished
+            });
+        }
         if self.has_open_usage_decision(task)?
             || matches!(
                 task.question(),

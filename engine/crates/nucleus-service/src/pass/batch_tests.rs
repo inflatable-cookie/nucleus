@@ -3497,6 +3497,15 @@ async fn cancelled_pre_per_shard_batch_shards_archive_and_settle_cleanly() {
             !nucleus_work::checkout_path(service.storage.work().path(), REPOSITORY, id).exists()
         );
     }
+    {
+        let state = service.state.lock().await;
+        let parent = service.lookup(&state, PARENT).unwrap();
+        assert_eq!(parent.task.phase(), Phase::Cancelled);
+        assert_eq!(
+            state.task_attention(&parent).unwrap(),
+            crate::attention::TaskAttention::Finished
+        );
+    }
     server.abort();
     forge_server.abort();
 }
@@ -3556,6 +3565,24 @@ async fn terminal_shard_with_foreign_thread_binding_parks_once_without_retrying(
         Some(crate::WaitDetail::Archive(message))
             if message.contains("the host thread does not match the configured project and checkout")
     ));
+    let shard_row = service.lookup(&state, &id).unwrap();
+    let parent_row = service.lookup(&state, PARENT).unwrap();
+    assert_eq!(shard_row.task.phase(), Phase::Cancelled);
+    assert_eq!(parent_row.task.phase(), Phase::Cancelled);
+    assert_eq!(
+        state.task_attention(&shard_row).unwrap(),
+        crate::attention::TaskAttention::Attention
+    );
+    assert_eq!(
+        state.task_attention(&parent_row).unwrap(),
+        crate::attention::TaskAttention::Attention
+    );
+    let shards = crate::batch::shards(&state, PARENT).unwrap();
+    assert_eq!(shards.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&shards[0]).unwrap()["waitReason"],
+        "parent_binding_blocked"
+    );
     // Parked: due() is None and subsequent archive scans do not re-wake it.
     assert_eq!(state.schedule.due(&id), None);
     let crate::State {

@@ -225,7 +225,13 @@ pub fn aggregate_attention(
     shards
         .into_iter()
         .map(|(phase, attention)| match phase {
-            ShardPhase::Done | ShardPhase::Cancelled => TaskAttention::Finished,
+            ShardPhase::Done | ShardPhase::Cancelled => {
+                if attention == TaskAttention::Attention {
+                    TaskAttention::Attention
+                } else {
+                    TaskAttention::Finished
+                }
+            }
             ShardPhase::Blocked | ShardPhase::Error => TaskAttention::Attention,
             _ => attention.max(TaskAttention::Waiting),
         })
@@ -405,8 +411,20 @@ mod tests {
             A::Attention
         );
         assert_eq!(
-            aggregate_attention([(S::Done, A::Attention), (S::Working, A::Active)]),
+            aggregate_attention([(S::Done, A::Active), (S::Working, A::Active)]),
             A::Active
+        );
+        assert_eq!(
+            aggregate_attention([(S::Done, A::Attention), (S::Working, A::Active)]),
+            A::Attention
+        );
+        assert_eq!(
+            aggregate_attention([(S::Cancelled, A::Attention), (S::Cancelled, A::Finished)]),
+            A::Attention
+        );
+        assert_eq!(
+            aggregate_attention([(S::Cancelled, A::Finished), (S::Cancelled, A::Finished)]),
+            A::Finished
         );
     }
 
