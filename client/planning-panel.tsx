@@ -867,12 +867,6 @@ export type PlanningInbox = {
   listFill?: string;
   listSurface?: PaneSurface;
 };
-/** What the lane page learns from Planning: the plan it was opened from, and a way to show another project's plan (false when that project is out of scope). */
-export type PlanningLaneContext = {
-  project: string | null;
-  showProject: (project: string) => boolean;
-};
-
 /**
  * The detail pane beside the list. Side by side with a roadmap (`fill`) it is a fixed box
  * the roadmap's columns fill and scroll within, so the header and Focus stay put. Otherwise
@@ -979,8 +973,8 @@ export function PlanningTab({
   step: PlanningStep;
   compact: boolean;
   busy: boolean;
-  /** The open lane's page. A function receives the plan it was opened from and a way to show another project's plan. */
-  lanePanel: ReactNode | ((context: PlanningLaneContext) => ReactNode);
+  /** The open lane's page. */
+  lanePanel: ReactNode;
   /** Project badges by repository path, for the list rows and the roadmap header. */
   repositoryBadges?: Readonly<Record<string, ProjectBadge>>;
   /** The board's live tasks and its held-back queued counts: a project row counts each task once (Spec 019). */
@@ -1137,12 +1131,6 @@ export function PlanningTab({
     setChosen(key);
     onStep("plan");
   };
-  const showProject = (key: string) => {
-    if (!sections.some((section) => section.project.key === key)) return false;
-    pickProject(key);
-    return true;
-  };
-
   const startEdit = (section: PlanSection) => {
     const groups = planningPlan(section.latest, section.saved);
     onEdit(section.project.key, {
@@ -1236,13 +1224,7 @@ export function PlanningTab({
       ]}
     />
   );
-  const laneBody =
-    typeof lanePanel === "function"
-      ? lanePanel({
-          project: laneSection?.project.key ?? null,
-          showProject,
-        })
-      : lanePanel;
+  const laneBody = lanePanel;
   const lanePage = (
     <View style={{ gap: space.md }}>
       {laneCrumb}

@@ -402,11 +402,6 @@ export function MainSurface({
     setLaneDraft(null);
     setPlanningStep("lane");
   };
-  /** "Plans it's in" for a project outside Planning's scope: the filter moves to it and the lane stays open. */
-  const showLanePlan = (project: string) => {
-    setScope({ projects: [project] });
-    setPlanningStep("plan");
-  };
   /** A menu pick opens that view with nothing selected, so the detail pane never shows a record the list hides. */
   const openView = (next: BoardView) => {
     if (next !== view) {
@@ -455,7 +450,7 @@ export function MainSurface({
   // modal, as on a narrower board.
   const inlineDetail = wide && view !== "planning" && view !== "projects";
   const anyRecord = Boolean(rustTaskId || selectedLeadId || openPapercutId || openDecisionId);
-  const lanePanel = (showProject: (project: string) => boolean) =>
+  const lanePanel = () =>
     planningLaneRecord && planningLaneRef ? (
       <LaneScreen
         key={JSON.stringify([planningLaneRef.project, planningLaneRef.key])}
@@ -532,9 +527,6 @@ export function MainSurface({
               },
               lead.projectKey,
             );
-        }}
-        onSelectProject={(project) => {
-          if (!showProject(project)) showLanePlan(project);
         }}
         onSetStatus={(status, note) =>
           void act(() =>
@@ -844,7 +836,7 @@ export function MainSurface({
                 taskCounts={taskCounts}
                 queuedCounts={state?.queuedCounts ?? []}
                 readPlanVersion={(project, version) => readPlan({ project, version })}
-                lanePanel={({ showProject }) => lanePanel(showProject)}
+                lanePanel={lanePanel()}
               />
             ) : view === "projects" ? (
               <ProjectsOverview
@@ -956,7 +948,7 @@ export function MainSurface({
               wide
               onClose={() => setPlanningStep("plan")}
             >
-              {lanePanel(() => false)}
+              {lanePanel()}
             </Dialog>
           )}
         </BoardHeader>

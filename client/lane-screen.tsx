@@ -222,7 +222,6 @@ export function LaneScreen({
   leads,
   onOpenLead,
   onRetryLeads,
-  onSelectProject,
   onSetStatus,
   onOpenTask,
   onRunwayResume,
@@ -254,7 +253,6 @@ export function LaneScreen({
   leads: LaneListRead<BoardLead>;
   onOpenLead: (lead: BoardLead) => void;
   onRetryLeads?: () => void;
-  onSelectProject?: (key: string) => void;
   onOpenTask?: (id: string) => void;
   onRunwayResume?: (gateId: string) => Promise<unknown>;
   onRunwayRefresh?: (gateId: string) => Promise<boolean>;
@@ -679,18 +677,7 @@ export function LaneScreen({
           justifyContent: "space-between",
           gap: space.xs,
         } as const;
-        return onSelectProject && place.key !== context?.project ? (
-          <Pressable
-            key={place.key}
-            accessibilityRole="button"
-            accessibilityLabel={`Show the ${place.name} plan, ${horizon}`}
-            disabled={busy}
-            onPress={() => onSelectProject(place.key)}
-            style={frame}
-          >
-            {content}
-          </Pressable>
-        ) : (
+        return (
           <View
             key={place.key}
             accessible
