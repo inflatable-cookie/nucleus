@@ -1453,6 +1453,11 @@ takes no `workspaceStrategy`: with one, T3 dispatches its first message
 outside client's child would never start. A role whose run needs a different
 checkout is refused with a visible reason, never silently re-homed.
 
+T3 serializes delegated creation and thread deletion under the same parent
+thread lock. Deletion cancels the parent's runs in the deletion commit. A
+delegation admitted before deletion has already committed its child, and a
+request handled after deletion cannot create a child for that parent run.
+
 **The turn is held, released and re-entered.** The ACP agent holds the parent's
 turn while the service says to. The adapter releases it when no role child of the
 task is live and no decision needs a person, so it no longer reads as busy forever. Before

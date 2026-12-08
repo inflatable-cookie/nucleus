@@ -244,8 +244,10 @@ same transaction. Each shard owns a per-shard T3 parent thread bound to its
 shard worktree and branch, and delegates its role turns under that parent
 without a `workspaceStrategy` override so T3 inherits the shard checkout.
 When a terminal shard retains a sent run, Nucleus checks the role and its
-parent against their launch-recorded bindings. If both are confirmed absent
-or deleted, the run settles and terminal housekeeping can finish. For shards
+parent against their launch-recorded bindings. After the late-reply window,
+it proves the parent gone before checking that the exact role is absent or
+deleted. This order relies on [T3 serializing child creation and parent
+deletion](t3code-host-adapter.md#native-parenting). For shards
 without a run record, closeout accepts legacy stored role threads bound to the
 shared batch-parent directory. A terminal thread binding mismatch parks under
 `ParentBindingBlocked`.

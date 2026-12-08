@@ -885,27 +885,37 @@ impl T3 {
     ///
     /// # Errors
     /// Returns an error if the launch or either exact thread observation cannot be verified.
-    pub async fn terminal_shard_run_gone(&self, run: &Run) -> Result<bool, HostError> {
-        if !run.revoked() || run.last_send_at_ms().is_none() || run.rejected_awaiting_archive() {
+    pub async fn terminal_shard_run_gone(&self, run: &Run, now_ms: u64) -> Result<bool, HostError> {
+        if !run.revoked()
+            || run.last_send_at_ms().is_none()
+            || run.rejected_awaiting_archive()
+            || role_reply_wait(run, now_ms).is_some()
+        {
             return Ok(false);
         }
         let wire = Wire::read(run)?;
         let Some(parent) = wire.parent.as_deref().filter(|_| wire.is_batch_shard()) else {
             return Ok(false);
         };
+        let (parent_view, parent_fence) = self
+            .observe_thread(wire.parent_binding(), parent, ThreadRead::Exact)
+            .await?;
+        if parent_view.is_some_and(|view| !view.deleted()) {
+            return Ok(false);
+        }
+        // T3 serializes delegated creation and deletion on the parent. Read the
+        // child after the parent is gone, so a creation admitted before deletion
+        // has already committed and a later request cannot start that parent run.
         let thread = &run.launch().thread;
         let (role, role_fence) = self
             .observe_thread(&wire.binding, thread, ThreadRead::Exact)
             .await?;
-        if role.is_some_and(|view| !view.deleted()) {
-            return Ok(false);
+        if !self.rpc.same_thread(parent, &parent_fence)
+            || !self.rpc.same_thread(thread, &role_fence)
+        {
+            return Err(HostError::Uncertain);
         }
-        let (parent_view, parent_fence) = self
-            .observe_thread(wire.parent_binding(), parent, ThreadRead::Exact)
-            .await?;
-        Ok(parent_view.is_none_or(|view| view.deleted())
-            && self.rpc.same_thread(parent, &parent_fence)
-            && self.rpc.same_thread(thread, &role_fence))
+        Ok(role.is_none_or(|view| view.deleted()))
     }
 
     fn terminal_role_quiet(&self, wire: &Wire, thread: &str, revision: u64) -> bool {

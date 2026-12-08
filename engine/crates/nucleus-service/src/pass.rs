@@ -2820,6 +2820,18 @@ impl Service {
         observation: Observation,
         host: &impl TaskHost,
     ) -> Result<Action, ServiceError> {
+        let task = &row.task;
+        if task.phase().is_terminal()
+            && let Some(run) = task.run().filter(|run| run.revoked())
+            && self.batch_execution(&task.identity().id).await?.is_some()
+        {
+            let _fence = self.effect(row).await?;
+            if self.host.terminal_shard_run_gone(run, now_ms()).await? {
+                return self
+                    .apply_stopped_run(row, checkout, observation, current(task, RunState::Gone)?)
+                    .await;
+            }
+        }
         self.stop_run_with_cause(row, checkout, observation, host, StopCause::Ordinary)
             .await
     }
@@ -2852,14 +2864,6 @@ impl Service {
         };
         let task = &row.task;
         let run = task.run().ok_or(ServiceError::Input)?;
-        if task.phase().is_terminal()
-            && self.batch_execution(&task.identity().id).await?.is_some()
-            && self.host.terminal_shard_run_gone(run).await?
-        {
-            return self
-                .apply_stopped_run(row, checkout, observation, current(task, RunState::Gone)?)
-                .await;
-        }
         let head = run.launch().review_head.as_ref();
         let archive = superseded(head, &observation.forge);
         let stopping = Action::Wait(WaitReason::Stopping);
