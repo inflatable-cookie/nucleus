@@ -267,3 +267,17 @@ void test("publication checks indexed host vocabulary and exceptions", () => {
   write(root, "core/example.ts", "export const value = 'clean';");
   assert.match(checkPublication(root, { env }).join("\n"), /PASEO_PLANTED/);
 });
+
+void test("publication uses indexed host environment exceptions", () => {
+  const exceptionFile = "scripts/host-environment-exceptions.json";
+  const exception = JSON.stringify([{ path: "core/example.ts", name: "PASEO_PLANTED", count: 1 }]);
+  const root = fixture({
+    "core/example.ts": "export const value = 'PASEO_PLANTED';",
+    [exceptionFile]: "[]",
+  });
+  write(root, exceptionFile, exception);
+  assert.match(checkPublication(root, { env }).join("\n"), /PASEO_PLANTED belongs/);
+  execFileSync("git", ["add", exceptionFile], { cwd: root });
+  write(root, exceptionFile, "[]");
+  assert.deepEqual(checkPublication(root, { env }), []);
+});
