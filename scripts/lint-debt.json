@@ -70,7 +70,6 @@
   "client/project-management-view.tsx:import(no-namespace)": 1,
   "client/project-management-view.tsx:react-hooks(exhaustive-deps)": 1,
   "client/project-management-view.tsx:react(set-state-in-effect)": 1,
-  "client/project-management-view.tsx:typescript(use-unknown-in-catch-callback-variable)": 1,
   "client/project-scope-controls.tsx:quality(no-conditional-empty-object-spread)": 1,
   "client/project-scope-controls.tsx:quality(no-unknown-returns)": 2,
   "client/project-scope-controls.tsx:react-hooks(exhaustive-deps)": 3,

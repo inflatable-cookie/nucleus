@@ -1,7 +1,26 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useRef, useState } from "react";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { resolve } from "node:path";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import { isHTMLElement } from "../client/dom-element";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
+import { waitFor } from "./support/budgets";
+
+function rect(x: number, y: number, width: number, height: number): DOMRect {
+  return {
+    x,
+    y,
+    left: x,
+    top: y,
+    right: x + width,
+    bottom: y + height,
+    width,
+    height,
+    toJSON: () => ({}),
+  };
+}
 
 useNativeStubs();
 const h = React.createElement;
@@ -204,4 +223,184 @@ test("outside a host a popover renders in place, as before", async () => {
   const ui = mount(h(Owner));
   assert.ok(contains(ui.get("Owner"), "Inline content"));
   ui.update(h("View"));
+});
+
+void test("a hidden popover overlay is inert and unreachable by focus while its anchor is offscreen", async (t) => {
+  const rootDir = resolve(import.meta.dirname, "..");
+  const result = await build({
+    stdin: {
+      contents: `
+        import React, { useRef } from "react";
+        import { createRoot } from "react-dom/client";
+        import { Pressable, Text, View } from "react-native";
+        import { Popover, PopoverHost } from "./client/popover";
+
+        function App() {
+          const anchor = useRef(null);
+          return (
+            <PopoverHost>
+              <View ref={anchor} accessibilityLabel="Popover anchor">
+                <Text>Anchor</Text>
+              </View>
+              <Popover anchor={anchor}>
+                <View testID="popover-overlay-content">
+                  <Pressable accessibilityRole="button" accessibilityLabel="Popover action">
+                    <Text>Popover action</Text>
+                  </Pressable>
+                </View>
+              </Popover>
+            </PopoverHost>
+          );
+        }
+
+        const root = createRoot(document.getElementById("root"));
+        root.render(<App />);
+        window.addEventListener("popover-test-unmount", () => root.unmount(), { once: true });
+      `,
+      resolveDir: rootDir,
+      loader: "tsx",
+    },
+    bundle: true,
+    platform: "browser",
+    format: "iife",
+    write: false,
+    jsx: "automatic",
+    logLevel: "silent",
+    alias: { "react-native": "react-native-web" },
+  });
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+  });
+  t.after(() => {
+    dom.window.dispatchEvent(new dom.window.Event("popover-test-unmount"));
+    dom.window.close();
+  });
+
+  let anchorY = 120;
+  let measureReady = false;
+
+  Object.assign(dom.window, { innerWidth: 1024, innerHeight: 768 });
+  Object.defineProperties(dom.window.document.documentElement, {
+    clientWidth: { value: 1024, configurable: true },
+    clientHeight: { value: 768, configurable: true },
+  });
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    offsetWidth: {
+      get(this: HTMLElement) {
+        return this.querySelector('[data-testid="popover-overlay-content"]') ? 180 : 0;
+      },
+      configurable: true,
+    },
+    offsetHeight: {
+      get(this: HTMLElement) {
+        return this.querySelector('[data-testid="popover-overlay-content"]') ? 60 : 0;
+      },
+      configurable: true,
+    },
+  });
+  const originalGetBoundingClientRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
+  dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    const label = this.getAttribute("aria-label");
+    const testId = this.getAttribute("data-testid");
+    if (label === "Popover anchor") {
+      return measureReady ? rect(40, anchorY, 120, 32) : rect(0, 0, 0, 0);
+    }
+    if (testId === "nucleus-popover-layer") {
+      return rect(0, 0, 800, 600);
+    }
+    if (this.querySelector('[data-testid="popover-overlay-content"]')) {
+      return rect(0, 0, 180, 60);
+    }
+    return originalGetBoundingClientRect.call(this);
+  };
+  class MockResizeObserver {
+    private callback: ResizeObserverCallback;
+    constructor(callback: ResizeObserverCallback) {
+      this.callback = callback;
+    }
+    observe(target: Element) {
+      if (target.querySelector('[data-testid="popover-overlay-content"]')) {
+        const entry: ResizeObserverEntry = {
+          target,
+          contentRect: rect(0, 0, 180, 60),
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        };
+        queueMicrotask(() => {
+          this.callback([entry], this);
+        });
+      }
+    }
+    unobserve() {}
+    disconnect() {}
+  }
+  Object.assign(dom.window, { ResizeObserver: MockResizeObserver });
+
+  dom.window.eval(required(result.outputFiles[0], "the mounted popover bundle").text);
+  const doc = dom.window.document;
+  const layer = () => doc.querySelector<HTMLElement>('[data-testid="nucleus-popover-layer"]');
+  const overlayBox = () => {
+    const node = layer()?.firstElementChild;
+    return isHTMLElement(node) ? node : null;
+  };
+  const actionButton = () => doc.querySelector<HTMLElement>('[aria-label="Popover action"]');
+
+  // Before the anchor enters view, the measured offscreen overlay is mounted for layout but inert.
+  await waitFor(
+    () => Boolean(overlayBox() && actionButton() && overlayBox()?.style.left === "8px"),
+    4000,
+    "initial mounted overlay",
+  );
+  assert.equal(overlayBox()?.hasAttribute("inert"), true, "unplaced overlay is inert");
+  assert.equal(overlayBox()?.getAttribute("aria-hidden"), "true", "unplaced overlay is hidden");
+  assert.equal(overlayBox()?.style.opacity, "0");
+  actionButton()?.focus();
+  assert.notEqual(doc.activeElement, actionButton(), "hidden overlay cannot hold focus");
+
+  // Once the anchor measures inside the layer, the overlay becomes active and focusable.
+  measureReady = true;
+  dom.window.dispatchEvent(new dom.window.Event("scroll"));
+  await waitFor(() => overlayBox()?.style.opacity === "1", 4000, "onscreen anchor reveals overlay");
+  assert.equal(overlayBox()?.hasAttribute("inert"), false, "visible overlay is not inert");
+  assert.equal(overlayBox()?.hasAttribute("aria-hidden"), false);
+  actionButton()?.focus();
+  assert.equal(doc.activeElement, actionButton(), "visible overlay control accepts focus");
+
+  // Scrolling the anchor offscreen hides the overlay, makes it inert, and evicts focus.
+  anchorY = -80;
+  dom.window.dispatchEvent(new dom.window.Event("scroll"));
+  await waitFor(() => overlayBox()?.style.opacity === "0", 4000, "offscreen anchor hides overlay");
+  assert.equal(overlayBox()?.hasAttribute("inert"), true, "offscreen overlay is inert");
+  assert.equal(
+    overlayBox()?.getAttribute("aria-hidden"),
+    "true",
+    "offscreen overlay is hidden from accessibility tools",
+  );
+  assert.notEqual(
+    doc.activeElement,
+    actionButton(),
+    "scrolling the anchor offscreen evicts focus from the hidden subtree",
+  );
+  actionButton()?.focus();
+  assert.notEqual(
+    doc.activeElement,
+    actionButton(),
+    "hidden overlay descendants reject focus while offscreen",
+  );
+
+  // Scrolling the anchor back onscreen restores interactivity and focus.
+  anchorY = 120;
+  dom.window.dispatchEvent(new dom.window.Event("scroll"));
+  await waitFor(
+    () => overlayBox()?.style.opacity === "1",
+    4000,
+    "returning anchor restores overlay",
+  );
+  assert.equal(overlayBox()?.hasAttribute("inert"), false);
+  assert.equal(overlayBox()?.hasAttribute("aria-hidden"), false);
+  actionButton()?.focus();
+  assert.equal(doc.activeElement, actionButton(), "restored overlay accepts focus again");
 });

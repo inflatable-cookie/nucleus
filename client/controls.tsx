@@ -550,6 +550,7 @@ export function ActionButton({
   tip,
   busy = false,
   disabled,
+  armedTestID,
   onPress,
 }: {
   c: Colors;
@@ -558,6 +559,7 @@ export function ActionButton({
   tip?: string;
   busy?: boolean;
   disabled?: boolean;
+  armedTestID?: string;
   onPress: () => void;
 }) {
   return (
@@ -568,6 +570,7 @@ export function ActionButton({
       text={tip ?? label}
       label={label}
       disabled={disabled || busy}
+      armedTestID={armedTestID}
       onPress={onPress}
     />
   );
@@ -1584,6 +1587,7 @@ export function InlineConfirm({
   confirmLabel,
   label,
   busy = false,
+  confirmArmedTestID,
   onConfirm,
   onCancel,
 }: {
@@ -1592,6 +1596,7 @@ export function InlineConfirm({
   confirmLabel: string;
   label: string;
   busy?: boolean;
+  confirmArmedTestID?: string;
   onConfirm: () => void;
   onCancel: () => void;
 }) {
@@ -1614,6 +1619,7 @@ export function InlineConfirm({
         text={confirmLabel}
         label={`${confirmLabel} ${label}`}
         disabled={busy}
+        armedTestID={confirmArmedTestID}
         onPress={onConfirm}
       />
       <Button small c={c} text="Keep" label={`Keep ${label}`} onPress={onCancel} />

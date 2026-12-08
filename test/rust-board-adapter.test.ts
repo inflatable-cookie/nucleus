@@ -1997,6 +1997,9 @@ test("the Rust adapter ports project removal through one native resource", async
   );
 });
 
+const isArmed = (control: HTMLElement | null, armedTestID: string) =>
+  control?.getAttribute("data-testid") === armedTestID;
+
 test("built board blocks project removal until checkout cleanup settles and the preview refreshes", async (t) => {
   const fake = engine();
   const output = await mkdtemp(join(process.env.TMPDIR!, "checkout-removal-board-"));
@@ -2118,16 +2121,19 @@ test("built board blocks project removal until checkout cleanup settles and the 
     const dialog = removalDialog();
     const button = deleteControl();
     const confirmation = finalConfirmationControl();
+    const refresh = control("Refresh open work");
     const reason = reasonControl();
     return {
       dialogConnected: Boolean(dialog?.isConnected),
       noOpenWork: Boolean(dialog?.textContent?.includes("No open work")),
       cleanupVisible: Boolean(dialog?.textContent?.includes("Checkout cleanup · orbit#12")),
       reason: reason?.isConnected ? reason.value.slice(0, 80) : null,
+      refreshArmed: refresh?.getAttribute("data-testid") ?? null,
       delete: button && {
         connected: button.isConnected,
         disabled: button.disabled,
         ariaDisabled: button.getAttribute("aria-disabled"),
+        armed: button.getAttribute("data-testid"),
       },
       confirmation: confirmation && {
         tagName: confirmation.tagName,
@@ -2135,6 +2141,7 @@ test("built board blocks project removal until checkout cleanup settles and the 
         connected: confirmation.isConnected,
         disabled: confirmation.hasAttribute("disabled"),
         ariaDisabled: confirmation.getAttribute("aria-disabled"),
+        armed: confirmation.getAttribute("data-testid"),
       },
       freshRemovalDigest: freshRemovalDigest?.slice(0, 128) ?? null,
       submittedRemovalBody,
@@ -2145,7 +2152,7 @@ test("built board blocks project removal until checkout cleanup settles and the 
   };
   const waitForFixture = async (check: () => boolean, what: string) => {
     try {
-      await waitFor(check, 10000, what);
+      await waitFor(check, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, what);
     } catch (error) {
       const detail = error instanceof Error ? error.message.slice(0, 200) : "fixture wait failed";
       assert.fail(`${detail}; fixture=${JSON.stringify(fixtureState())}`);
@@ -2162,13 +2169,16 @@ test("built board blocks project removal until checkout cleanup settles and the 
   );
   control("Remove Orbit from Nucleus")?.click();
   await waitForFixture(
-    () => Boolean(doc.body.textContent?.includes("Checkout cleanup · orbit#12")),
+    () =>
+      Boolean(doc.body.textContent?.includes("Checkout cleanup · orbit#12")) &&
+      isArmed(control("Refresh open work"), "remove-project-refresh-armed"),
     "checkout cleanup visible",
   );
   const blockedDelete = deleteControl();
   assert.ok(blockedDelete?.isConnected);
   assert.equal(blockedDelete.disabled, true);
   assert.equal(blockedDelete.getAttribute("aria-disabled"), "true");
+  assert.equal(blockedDelete.getAttribute("data-testid"), null);
   const reason = reasonControl();
   assert.ok(reason);
   const setValue = Object.getOwnPropertyDescriptor(
@@ -2177,14 +2187,18 @@ test("built board blocks project removal until checkout cleanup settles and the 
   )?.set;
   setValue?.call(reason, "Retired");
   reason.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
+  await waitForFixture(() => reasonControl()?.value === "Retired", "removal reason committed");
   assert.equal(deleteControl()?.getAttribute("aria-disabled"), "true");
   assert.ok(!fake.reads.some((read) => read.startsWith("POST ") && read.endsWith("/removal")));
   const previewReadsBeforeRefresh = removalReads().filter((read) => read.startsWith("GET ")).length;
   pending = false;
-  control("Refresh open work")?.click();
+  const refreshButton = control("Refresh open work");
+  assert.ok(refreshButton && isArmed(refreshButton, "remove-project-refresh-armed"));
+  refreshButton.click();
   await waitForFixture(() => {
     const dialog = removalDialog();
     const currentReason = reasonControl();
+    const button = deleteControl();
     return (
       removalReads().filter((read) => read.startsWith("GET ")).length > previewReadsBeforeRefresh &&
       Boolean(dialog?.isConnected && dialog.textContent?.includes("No open work")) &&
@@ -2192,14 +2206,22 @@ test("built board blocks project removal until checkout cleanup settles and the 
       currentReason?.isConnected === true &&
       currentReason.value === "Retired" &&
       freshRemovalDigest !== null &&
-      isActionable(deleteControl())
+      isActionable(button) &&
+      isArmed(button, "remove-project-delete-armed")
     );
   }, "refreshed preview permits removal");
   const readyDelete = deleteControl();
   assert.ok(isActionable(readyDelete), "the current connected Delete control is actionable");
+  assert.ok(
+    isArmed(readyDelete, "remove-project-delete-armed"),
+    "the Delete control is armed after the refreshed preview commits",
+  );
   readyDelete.click();
   await waitForFixture(
-    () => isActionableConfirmation(finalConfirmationControl()),
+    () =>
+      deleteControl() === null &&
+      isActionableConfirmation(finalConfirmationControl()) &&
+      isArmed(finalConfirmationControl(), "remove-project-confirm-armed"),
     "final removal confirmation",
   );
   assert.deepEqual(
@@ -2209,11 +2231,16 @@ test("built board blocks project removal until checkout cleanup settles and the 
   );
   const finalConfirmation = finalConfirmationControl();
   assert.ok(isActionableConfirmation(finalConfirmation));
+  assert.ok(
+    isArmed(finalConfirmation, "remove-project-confirm-armed"),
+    "the final confirmation control is armed",
+  );
   finalConfirmation.click();
   await waitForFixture(
     () =>
       acceptedRemovalPost !== null &&
-      fake.reads.includes("POST /settings/projects/Orbit_Main/removal"),
+      fake.reads.includes("POST /settings/projects/Orbit_Main/removal") &&
+      removalDialog() === null,
     "successful fresh removal POST",
   );
   assert.ok(
