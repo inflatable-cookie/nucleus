@@ -633,7 +633,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       },
     ),
     "host.list": route(api.hostList.input, async () => {
-      const { active } = await rust.domain(hostsView, "hosts");
+      const { active, settings } = await rust.domain(hostsView, "hosts");
       const state = {
         reachable: "online",
         unavailable: "offline",
@@ -645,6 +645,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
             id: "t3",
             label: "T3 Code",
             endpoint: active.endpoint,
+            savedEndpoint: settings.value.t3?.endpoint ?? null,
             state: state[active.status],
           },
         ],

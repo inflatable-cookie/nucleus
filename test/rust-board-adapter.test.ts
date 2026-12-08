@@ -1142,15 +1142,19 @@ test("the Rust Hosts panel renders one status card on the real wire shape", asyn
   };
 
   // The real wire shape is the engine's hosts domain (`hostsView`): the active
-  // endpoint and its status, with any saved override kept out of the read.
+  // endpoint and its status, plus the saved override for the next start
+  // (Spec 070 ruling 17) — a differing saved endpoint shows as Next start,
+  // no saved override says so, and a saved endpoint equal to the running one
+  // adds no row.
   const running = "http://127.0.0.1:3773/";
   const staged = "http://127.0.0.1:4100/";
   const cases = [
-    { active: running, status: "reachable", saved: staged, state: "Online" },
-    { active: running, status: "unavailable", saved: staged, state: "Offline" },
-    { active: staged, status: "unknown", saved: null, state: "Unknown" },
+    { active: running, status: "reachable", saved: staged, state: "Online", next: staged },
+    { active: running, status: "unavailable", saved: staged, state: "Offline", next: staged },
+    { active: staged, status: "unknown", saved: null, state: "Unknown", next: "No saved override" },
+    { active: running, status: "reachable", saved: running, state: "Online", next: null },
   ] as const;
-  for (const { active, status, saved, state } of cases) {
+  for (const { active, status, saved, state, next } of cases) {
     fake.setHosts(saved === null ? null : { endpoint: saved, credentialRef: "T3_SYNTHETIC_KEY" }, {
       endpoint: active,
       status,
@@ -1164,6 +1168,7 @@ test("the Rust Hosts panel renders one status card on the real wire shape", asyn
           id: "t3",
           label: "T3 Code",
           endpoint: active,
+          savedEndpoint: saved,
           state:
             status === "reachable" ? "online" : status === "unavailable" ? "offline" : "unknown",
         },
@@ -1174,8 +1179,14 @@ test("the Rust Hosts panel renders one status card on the real wire shape", asyn
     try {
       assert.ok(panel.ui.query(`T3 Code host t3, ${state}`));
       assert.match(panel.ui.text(), /Endpoint/);
-      assert.ok(panel.ui.text().includes(active));
-      assert.doesNotMatch(panel.ui.text(), /Next start|Default|Remove|Heartbeat|Paseo|BB/);
+      assert.ok(panel.ui.text().includes(active), "the running endpoint is on the card");
+      const details = panel.ui
+        .ofType("Text")
+        .filter(({ props }) => props.selectable)
+        .flatMap(({ children }) => children);
+      assert.deepEqual(details, next === null ? [active] : [active, next]);
+      assert.equal(panel.ui.text().includes("Next start"), next !== null);
+      assert.doesNotMatch(panel.ui.text(), /Default host|Remove|Heartbeat|Paseo|BB/);
     } finally {
       panel.close();
     }

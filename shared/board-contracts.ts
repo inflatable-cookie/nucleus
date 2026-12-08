@@ -532,7 +532,10 @@ const hostViewSchema = z
   .object({
     id: z.string(),
     label: z.string(),
+    /** The running connection's endpoint. */
     endpoint: z.string(),
+    /** Startup override saved for the next start, or null when this host has none. Omitted when startup settings are not reported. */
+    savedEndpoint: z.string().nullable().optional(),
     state: z.enum(["online", "offline", "unknown"]),
   })
   .strict();

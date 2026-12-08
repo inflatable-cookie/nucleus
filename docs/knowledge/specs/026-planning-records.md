@@ -786,11 +786,12 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   workspace panel (`addWorkspacePanel`, context `workspace`, opened as a tab in the
   workspace area) named "Nucleus board", and an "Open Nucleus board" workspace command.
   The panel finds the Nucleus project whose repositories include the workspace's
-  project root (`project.get` by repository) and shows the Pipeline and Planning views (lane discovery included) scoped to that project, with the multi-project selector preset
+  project root by resolving the root against the live project list (`projects`;
+  the retired `project.get` by repository has no Rust adapter handler, nucleus#2021) and shows the Pipeline and Planning views (lane discovery included) scoped to that project, with the multi-project selector preset
   to it. A workspace outside every Nucleus project shows a plain message. The
   Papercuts view stays in the main surface; Dispatch limits, Profiles (with the
-  Subscriptions list beneath the profiles), Projects, Hosts (the host
-  catalogue and the default host, nucleus#1325; after Projects, nucleus#1494),
+  Subscriptions list beneath the profiles), Projects, Hosts (the one host status
+  card, nucleus#1325; after Projects, nucleus#1494),
   Backups and Telemetry live
   in Nucleus's native
   Paseo settings screen (`addSettingsScreen`), which the header's Settings icon opens

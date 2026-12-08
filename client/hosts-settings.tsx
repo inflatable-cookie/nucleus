@@ -9,7 +9,9 @@ import type * as api from "../shared/board-contracts";
  * Settings → Hosts: one status card for the engine's one host (Spec 070
  * ruling 5). Host removal, the default-host picker, heartbeat, dependents
  * and capacity fields were retired with `host.remove` (nucleus#2021); the
- * Rust engine has exactly one host and nothing to remove or default.
+ * Rust engine has exactly one host and nothing to remove or default. The
+ * card keeps the running endpoint beside the next-start distinction Spec 070
+ * ruling 17 requires: a differing saved endpoint, or no saved override.
  */
 export type HostList = { hosts: api.HostView[] };
 type HostView = api.HostView;
@@ -25,9 +27,31 @@ const STATE_TEXT: Record<HostView["state"], string> = {
   unknown: "Unknown",
 };
 
-/** The one host status card: its name, its state, and where it connects. */
+function Detail({ c, label, value }: { c: Colors; label: string; value: string }) {
+  const r = roles(c);
+  return (
+    <View style={{ flexDirection: "row", gap: space.sm, minWidth: 0 }}>
+      <Text style={{ ...small(c), width: 96, flexShrink: 0 }}>{label}</Text>
+      <Text
+        selectable
+        style={{
+          color: r.foreground,
+          fontSize: type.metadata.fontSize,
+          lineHeight: type.metadata.lineHeight,
+          flex: 1,
+          minWidth: 0,
+        }}
+      >
+        {value}
+      </Text>
+    </View>
+  );
+}
+
+/** The one host status card: its name, its state, and where it connects now and next start. */
 export function HostRow({ c, host }: { c: Colors; host: HostView }) {
   const r = roles(c);
+  const { savedEndpoint } = host;
   const stateColor =
     host.state === "online" ? r.success : host.state === "offline" ? r.muted : r.warning;
   return (
@@ -69,21 +93,10 @@ export function HostRow({ c, host }: { c: Colors; host: HostView }) {
           {STATE_TEXT[host.state]}
         </Text>
       </View>
-      <View style={{ flexDirection: "row", gap: space.sm, minWidth: 0 }}>
-        <Text style={{ ...small(c), width: 96, flexShrink: 0 }}>Endpoint</Text>
-        <Text
-          selectable
-          style={{
-            color: r.foreground,
-            fontSize: type.metadata.fontSize,
-            lineHeight: type.metadata.lineHeight,
-            flex: 1,
-            minWidth: 0,
-          }}
-        >
-          {host.endpoint}
-        </Text>
-      </View>
+      <Detail c={c} label="Endpoint" value={host.endpoint} />
+      {savedEndpoint !== undefined && savedEndpoint !== host.endpoint && (
+        <Detail c={c} label="Next start" value={savedEndpoint ?? "No saved override"} />
+      )}
     </View>
   );
 }

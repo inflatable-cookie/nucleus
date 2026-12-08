@@ -26,16 +26,20 @@ const dark = {
 const c = dark as never;
 
 /** A `host.list` answer on the current wire shape, parsed through the contract. */
-const LIST = hostList.output.parse({
-  hosts: [
-    {
-      id: "t3",
-      label: "T3 Code",
-      endpoint: "http://127.0.0.1:3773/",
-      state: "online",
-    },
-  ],
-});
+function hostListWith(savedEndpoint: string | null) {
+  return hostList.output.parse({
+    hosts: [
+      {
+        id: "t3",
+        label: "T3 Code",
+        endpoint: "http://127.0.0.1:3773/",
+        savedEndpoint,
+        state: "online",
+      },
+    ],
+  });
+}
+const LIST = hostListWith("http://127.0.0.1:3773/");
 
 async function mountHosts(overrides: Record<string, unknown> = {}) {
   const { HostsPanel } = await hosts();
@@ -76,17 +80,42 @@ async function mountHosts(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test("the host status card shows the label, its state and its endpoint", async () => {
-  const { ui, done } = await mountHosts();
+test("the host status card shows the label, its state and its endpoint, including next start", async () => {
+  // A saved endpoint equal to the running one adds no Next start row.
+  const equal = await mountHosts({ list: hostListWith("http://127.0.0.1:3773/") });
   try {
-    assert.ok(ui.get("T3 Code host t3, Online"));
-    assert.match(ui.text(), /T3 Code/);
-    assert.match(ui.text(), /Online/);
-    assert.match(ui.text(), /Endpoint/);
-    assert.match(ui.text(), /127\.0\.0\.1:3773/);
-    assert.doesNotMatch(ui.text(), /Remove|Default host|Heartbeat|Show details/);
+    assert.ok(equal.ui.get("T3 Code host t3, Online"));
+    assert.match(equal.ui.text(), /T3 Code/);
+    assert.match(equal.ui.text(), /Online/);
+    assert.match(equal.ui.text(), /Endpoint/);
+    assert.match(equal.ui.text(), /127\.0\.0\.1:3773/);
+    assert.doesNotMatch(equal.ui.text(), /Next start/);
+    assert.doesNotMatch(equal.ui.text(), /Remove|Default host|Heartbeat|Show details/);
   } finally {
-    done();
+    equal.done();
+  }
+  // A differing saved endpoint shows as Next start beside the running endpoint.
+  const staged = await mountHosts({ list: hostListWith("http://127.0.0.1:4100/") });
+  try {
+    assert.match(staged.ui.text(), /Endpoint/);
+    assert.match(staged.ui.text(), /127\.0\.0\.1:3773/, "the running endpoint stays on the card");
+    assert.match(staged.ui.text(), /Next start/);
+    assert.match(
+      staged.ui.text(),
+      /127\.0\.0\.1:4100/,
+      "the saved endpoint is the next-start value",
+    );
+  } finally {
+    staged.done();
+  }
+  // No saved override says so as Next start beside the running endpoint.
+  const none = await mountHosts({ list: hostListWith(null) });
+  try {
+    assert.match(none.ui.text(), /127\.0\.0\.1:3773/, "the running endpoint stays on the card");
+    assert.match(none.ui.text(), /Next start/);
+    assert.match(none.ui.text(), /No saved override/);
+  } finally {
+    none.done();
   }
 });
 
