@@ -131,7 +131,6 @@
   "client/task/rust-timeline.ts:eslint(eqeqeq)": 2,
   "client/task/rust-timeline.ts:quality(no-known-value-widening)": 4,
   "client/web/app.tsx:import(no-namespace)": 1,
-  "client/web/app.tsx:react-hooks(exhaustive-deps)": 1,
   "client/web/engine-index.tsx:unicorn(prefer-top-level-await)": 1,
   "client/web/github-reviewer-settings.tsx:eslint(eqeqeq)": 2,
   "client/web/github-reviewer-settings.tsx:quality(no-object-parameters)": 2,

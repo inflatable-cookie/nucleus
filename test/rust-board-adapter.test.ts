@@ -4401,6 +4401,28 @@ test("a project refusal settles lists until the paired session changes", async (
     (await decisions()).map(({ id }) => id),
     ["d-Orbit_Main", "d-lantern"],
   );
+  // A narrower re-pairing replaces the adapter. The new /session wire alone decides what
+  // the board, Planning and writes may read; the old pairing's cache plays no part.
+  fake.setSession({ id: "narrow-session", canEditSettings: false, planningProjects: ["lantern"] });
+  const readsBefore = fake.reads.length;
+  const narrow = createRustAdapter(createRustApi(fake.fetcher));
+  const board = await narrow.rpc(contract_uiSnapshot, {});
+  assert.ok(!("unchanged" in board));
+  assert.deepEqual(
+    board.projects.map((project) => project.name),
+    ["Lantern"],
+  );
+  assert.equal(board.canEditSettings, false);
+  assert.deepEqual(
+    (await narrow.rpc(contract_plans, {})).map((plan) => plan.project),
+    [projectKey("lantern")],
+  );
+  assert.equal((await narrow.rpc(rustPlanningProjects, {})).canEditSettings, false);
+  assert.ok(fake.reads.slice(readsBefore).includes("GET /session"));
+  assert.equal(
+    fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")),
+    false,
+  );
 });
 
 test("the selected item's project scopes detail, drop, reopen and assessment", async () => {

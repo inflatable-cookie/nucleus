@@ -1,0 +1,1 @@
+Re-pairing the Rust board starts a fresh session, so a narrower pairing no longer keeps showing projects, plans or writes the previous pairing allowed. The board waits for the engine to confirm the new session, and an expired link now points to `nucleus ui`.
