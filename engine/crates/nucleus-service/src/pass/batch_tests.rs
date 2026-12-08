@@ -2037,7 +2037,7 @@ async fn shard_launches_bind_per_shard_parent_threads_and_run_on_real_t3_wire() 
             .unwrap_or_else(|| panic!("missing parent thread for shard {index}: {parents:?}"));
         assert_eq!(
             parent["title"],
-            format!("nucleus-fixture#1 · Shard {index}")
+            format!("nucleus-fixture#1 · Shard {index} · Update the fixture")
         );
         assert_eq!(
             parent["workspaceStrategy"],

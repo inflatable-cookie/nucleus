@@ -156,6 +156,60 @@ fn task_title(task: &Task, number: Option<i64>, label: &str) -> String {
     fit(&format!("{label}: {number}{}", brief(task)))
 }
 
+impl State {
+    /// The native title of a shard parent, or `None` for an ordinary task.
+    pub(super) fn shard_thread_title(
+        &self,
+        task: &Task,
+    ) -> Result<Option<String>, nucleus_store::StoreError> {
+        let Some(shard) = self.store.batch_execution(&task.identity().id)? else {
+            return Ok(None);
+        };
+        let (reference, batch) = match self.store.row(&shard.task)? {
+            Some(parent) => (parent.reference().into_owned(), brief(&parent.task)),
+            None => (task.identity().reference.clone(), String::new()),
+        };
+        Ok(Some(shard_title(&reference, shard.index, &batch)))
+    }
+}
+
+/// Lead with the reference and shard so waves sort together; only the batch title may be cut.
+pub(super) fn shard_title(reference: &str, index: i64, batch: &str) -> String {
+    const SEPARATOR: &str = " · ";
+    let head = format!("{reference} · Shard {index}");
+    let batch = batch.trim();
+    if batch.is_empty() {
+        return head;
+    }
+    let room = T3_TITLE_LIMIT.saturating_sub(utf16_len(&head) + utf16_len(SEPARATOR));
+    if utf16_len(batch) <= room {
+        return format!("{head}{SEPARATOR}{batch}");
+    }
+    let kept = truncate_utf16(batch, room.saturating_sub(1));
+    let kept = kept
+        .rfind(char::is_whitespace)
+        .filter(|&offset| offset > 0)
+        .map_or(kept, |offset| &kept[..offset]);
+    format!("{head}{SEPARATOR}{}…", kept.trim_end())
+}
+
+fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+fn truncate_utf16(text: &str, units: usize) -> &str {
+    let mut used = 0;
+    let mut end = 0;
+    for (offset, letter) in text.char_indices() {
+        used += letter.len_utf16();
+        if used > units {
+            break;
+        }
+        end = offset + letter.len_utf8();
+    }
+    &text[..end]
+}
+
 // The compact taskTitleStateLabel rule serves both native titles and the board.
 pub(super) fn task_state_label(
     task: &Task,
@@ -486,9 +540,13 @@ impl Service {
     ) -> Result<bool, nucleus_store::StoreError> {
         let stored = state.store.title_state(thread)?;
         let desired = stored.as_ref().map(|title| title.receipt.desired.as_str());
-        let (label, timing) = self.row_label(state, task, thread, timing)?;
         let id = &task.identity().id;
-        let text = task_title(task, number, &label);
+        let (text, timing) = if let Some(text) = state.shard_thread_title(task)? {
+            (text, timing)
+        } else {
+            let (label, timing) = self.row_label(state, task, thread, timing)?;
+            (task_title(task, number, &label), timing)
+        };
         let timing = if desired.is_none() {
             TitleTiming::Immediate
         } else {
@@ -1857,5 +1915,22 @@ mod tests {
             })]
         );
         native.abort();
+    }
+
+    #[test]
+    fn shard_titles_keep_reference_and_shard_when_the_batch_title_is_cut() {
+        assert_eq!(
+            shard_title("bovine#40", 3, "Port the parser"),
+            "bovine#40 · Shard 3 · Port the parser"
+        );
+        assert_eq!(shard_title("bovine#40", 3, "  "), "bovine#40 · Shard 3");
+        let batch = "word ".repeat(80);
+        let title = shard_title("bovine#40", 3, batch.trim());
+        assert!(
+            title.starts_with("bovine#40 · Shard 3 · word word"),
+            "{title}"
+        );
+        assert!(title.ends_with("word…"), "{title}");
+        assert!(utf16_len(&title) <= T3_TITLE_LIMIT, "{title}");
     }
 }
