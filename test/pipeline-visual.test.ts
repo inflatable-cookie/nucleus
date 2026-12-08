@@ -1,5 +1,3 @@
-import { hostRunRecordSchema } from "../shared/schema/host-runs";
-import type { ProjectQaRun } from "../shared/schema/qa";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import { leadActionHints } from "./support/lead-actions";
@@ -314,8 +312,6 @@ const service = {
   paused: false,
   hostId: "host",
 };
-const hostRunsForUi: ReturnType<typeof hostRunRecordSchema.parse>[] = [];
-const projectQaRunsForUi: ProjectQaRun[] = [];
 
 /** Methods the surface asked for, so one read replacing two is provable. */
 const rpcMethods: string[] = [];
@@ -326,20 +322,6 @@ const invoke = async (method: string, input: unknown): Promise<unknown> => {
   if (method === "papercut.list") return [papercut];
   if (method === "papercut.get") return papercut;
   if (method === "decision.list") return [];
-  if (method === "host.run.list") return hostRunsForUi;
-  if (method === "host.run.accounting.list")
-    return { readAt: "2026-09-27T00:00:00.000Z", entries: [], complete: true };
-  // Audit A8: the board polls one combined read; both halves are this mock's.
-  if (method === "host.run.board")
-    return {
-      runs: hostRunsForUi,
-      accounting: {
-        readAt: "2026-09-27T00:00:00.000Z",
-        entries: [],
-        complete: true,
-      },
-    };
-  if (method === "project.qa.list") return projectQaRunsForUi;
   if (method === "lead.board")
     return { cards: boardCards([lead, taggedLead()]).map(boardRow), links: [] };
   if (method === "lead.get") {

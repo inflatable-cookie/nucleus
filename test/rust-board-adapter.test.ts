@@ -96,7 +96,6 @@ import {
   hostKindOf as contract_hostKindOf,
 } from "../shared/host-kind";
 import { BACKUP_STALE_AFTER_MS as contract_BACKUP_STALE_AFTER_MS } from "../shared/schema/backup";
-import { hostRunRecordSchema as contract_hostRunRecordSchema } from "../shared/schema/host-runs";
 import { laneViewSchema as contract_laneViewSchema } from "../shared/schema/lanes";
 import {
   LEAD_PREVIEW_MAX as contract_LEAD_PREVIEW_MAX,
@@ -1365,7 +1364,6 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       contract_DECISION_QUESTION_CLIP_MARKER,
       contract_clipDecisionQuestion,
       contract_decisionViewSchema,
-      contract_hostRunRecordSchema,
       contract_laneViewSchema,
       contract_LEAD_PREVIEW_MAX,
       contract_RESERVED_LEAD_TAGS,
