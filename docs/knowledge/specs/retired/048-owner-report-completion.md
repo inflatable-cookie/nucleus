@@ -1,4 +1,4 @@
-# Owner completion of an accepted report without a PR
+# 048 — Owner completion of an accepted report without a PR
 
 Status: retired (2026-10-14); replaced by the [Spec 050](../050-owner-task-controls.md) `complete` verb
 

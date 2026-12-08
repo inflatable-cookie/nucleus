@@ -1,6 +1,6 @@
 # 055 — Source-immutable author-side proof execution
 
-Status: implemented
+Status: retired at the Rust cutover ([Spec 070](070-small-engine.md) ruling 28); the TypeScript implementation below is history
 Owner: Nucleus runtime maintainers
 Created: 2026-10-24
 Decision owner: operator (Tom, 2026-10-24): answered decision

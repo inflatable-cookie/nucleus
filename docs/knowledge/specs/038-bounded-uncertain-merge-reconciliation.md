@@ -1,5 +1,7 @@
 # 038 — Bounded uncertain-merge reconciliation
 
+Status: implemented
+
 ## Context
 
 A lost response to Nucleus's sha-guarded merge request can leave the PR open and

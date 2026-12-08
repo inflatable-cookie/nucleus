@@ -2,7 +2,7 @@
 
 # 064 — Proof execution under cooperative qualification
 
-Status: implemented in part — P1–P7 landed behind a named missing-input refusal; no proof activation
+Status: retired (2026-11-17, decision 1b60743c); P1–P7 landed in the TypeScript engine behind a named missing-input refusal, with no proof activation
 
 > **Operator ruling, 2026-11-17 (decision 1b60743c):** Tom: "oxide and nucleus should not be tied
 > together, nucleus's run mechanics should have no effect on the proof." Nucleus run mechanics

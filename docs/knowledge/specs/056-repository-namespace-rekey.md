@@ -1,6 +1,6 @@
 # 056 — Repository namespace re-key
 
-Status: implemented
+Status: retired at the Rust cutover ([Spec 070](070-small-engine.md) ruling 28); the TypeScript implementation described below is history
 
 A repository's Nucleus identity is its normalised origin (`owner/name`) with an
 optional local path hint. Renaming a repository on the forge changes that

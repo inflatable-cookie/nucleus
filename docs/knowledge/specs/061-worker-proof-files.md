@@ -1,6 +1,6 @@
 # 061 — Author proof files reach the retained reviewer
 
-Status: implemented
+Status: retired at the Rust cutover ([Spec 070](070-small-engine.md) ruling 28); the TypeScript implementation below is history
 Owner: Nucleus runtime maintainers
 Created: 2026-11-12
 Decision: papercut 01e88ba5, approved 2026-11-12 — a worker's visual proof belongs

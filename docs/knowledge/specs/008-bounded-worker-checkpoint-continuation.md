@@ -1,6 +1,6 @@
 # 008 — Bounded worker checkpoint continuation
 
-Status: implemented
+Status: retired at the Rust cutover ([Spec 070](070-small-engine.md) ruling 28); the TypeScript implementation below is history
 Owner: Nucleus lifecycle maintainers
 Created: 2026-09-15
 Governing refs: `docs/knowledge/contracts/orchestration.md`,

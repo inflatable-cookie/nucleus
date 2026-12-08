@@ -1,4 +1,4 @@
-# BB host adapter
+# 062 — BB host adapter
 
 Status: historical. [Spec 070 ruling 5](070-small-engine.md#rulings) retired BB as a Nucleus host. The phases, package and maintenance commands below record the earlier implementation. Phases 0–7 were implemented. Phase 0 (the transport spike) is proved, phase 1 (host
 registration, identity and health), phase 2 (workspace custody), phase 3 (worker runs, observation
