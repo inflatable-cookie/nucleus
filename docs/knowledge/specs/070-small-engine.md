@@ -715,7 +715,7 @@ Later decisions carry their own attribution.
     reviewer credentials. REST reads revalidate cached representations by URL
     and bearer. The GraphQL checks query runs on every open-PR observation
     that needs checks. Every page must identify the head and base commit from
-    the PR read. Every selected field must be present on every page, including nullable fields. Incomplete or inconsistent evidence keeps the merge gate closed.
+    the PR read. Every selected field must be present on every page, including nullable fields. Incomplete or inconsistent evidence keeps the merge gate closed; a failing check rollup clears the merge gate only when complete named check evidence shows the required checks passing and a named optional check failing.
     An open PR needs no merge commit. When a merged REST pull omits the commit,
     GraphQL must confirm it at the same head and base before closeout.
 
