@@ -3633,6 +3633,32 @@ async fn move_repository_to_another_project(service: &Service, new_host_project:
         .unwrap();
 }
 
+async fn assert_cancelled_batch_settled_without_attention(service: &Service, shard_id: &str) {
+    let row = service.task(shard_id).await.unwrap();
+    let parent_row = service.task(PARENT).await.unwrap();
+    {
+        let state = service.state.lock().await;
+        assert!(row.task.run().is_none());
+        assert!(!state.store.terminal_archive_pending(&row).unwrap());
+        assert_eq!(
+            state.task_attention(&row).unwrap(),
+            crate::attention::TaskAttention::Finished
+        );
+        assert_eq!(parent_row.task.phase(), Phase::Cancelled);
+        assert_eq!(
+            state.task_attention(&parent_row).unwrap(),
+            crate::attention::TaskAttention::Finished
+        );
+    }
+    let attention_tasks = mcp_attention_tasks(service).await;
+    assert!(
+        !attention_tasks
+            .iter()
+            .any(|task| task["identity"]["id"] == PARENT),
+        "settled cancelled batch should drop out of Needs You: {attention_tasks:?}"
+    );
+}
+
 #[tokio::test]
 async fn cancelled_shard_settles_after_repository_moves_to_another_project() {
     let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
@@ -3641,6 +3667,28 @@ async fn cancelled_shard_settles_after_repository_moves_to_another_project() {
         cancel_shard_with_legacy_run(&service, id, now_ms() - nucleus_hosts::LATE_REPLY_MS).await;
     let moved_host_project = "moved-host-project";
     move_repository_to_another_project(&service, moved_host_project).await;
+
+    // Seed the parked pre-roll wait on the shard and confirm the cancelled batch
+    // parent inherits Needs You attention before the pass runs.
+    {
+        let shard_row = service.task(id).await.unwrap();
+        let parent_row = service.task(PARENT).await.unwrap();
+        let mut state = service.state.lock().await;
+        state
+            .observe_wait(&shard_row.task, Some(WaitReason::ParentBindingBlocked))
+            .unwrap();
+        assert_eq!(
+            state.task_attention(&parent_row).unwrap(),
+            crate::attention::TaskAttention::Attention
+        );
+    }
+    assert!(
+        mcp_attention_tasks(&service)
+            .await
+            .iter()
+            .any(|task| task["identity"]["id"] == PARENT),
+        "parked shard should surface its cancelled batch parent in Needs You"
+    );
 
     let reads = std::sync::Arc::new(AtomicUsize::new(0));
     let recorded_reads = reads.clone();
@@ -3673,14 +3721,10 @@ async fn cancelled_shard_settles_after_repository_moves_to_another_project() {
             .expect("terminal shard should be due");
         assert_eq!(outcome.result.unwrap(), expected);
     }
-    let row = service.task(id).await.unwrap();
-    let state = service.state.lock().await;
-    assert!(row.task.run().is_none());
-    assert!(!state.store.terminal_archive_pending(&row).unwrap());
-    assert_eq!(
-        state.task_attention(&row).unwrap(),
-        crate::attention::TaskAttention::Finished
-    );
+    Box::pin(assert_cancelled_batch_settled_without_attention(
+        &service, id,
+    ))
+    .await;
     assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 2);
     server.abort();
 }
@@ -3894,14 +3938,10 @@ async fn cancelled_shard_stop_uses_launch_binding_after_move_while_live_run_stay
         assert_eq!(outcome.result.unwrap(), expected);
     }
     assert!(interrupted.load(Ordering::SeqCst));
-    let row = service.task(id).await.unwrap();
-    let state = service.state.lock().await;
-    assert!(row.task.run().is_none());
-    assert!(!state.store.terminal_archive_pending(&row).unwrap());
-    assert_eq!(
-        state.task_attention(&row).unwrap(),
-        crate::attention::TaskAttention::Finished
-    );
+    Box::pin(assert_cancelled_batch_settled_without_attention(
+        &service, id,
+    ))
+    .await;
     server.abort();
 }
 
