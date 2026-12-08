@@ -128,7 +128,7 @@ impl NoticeAuthorization {
             || delivery.payload != self.payload.get()
             || delivery.last_send_at_ms != self.previous
         {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         delivery.last_send_at_ms = Some(clock_ms()?);
         Ok(NoticeDispatch {
@@ -203,7 +203,7 @@ impl T3 {
         let thread: PlannerIdentity =
             serde_json::from_value(row.clone()).map_err(|_| HostError::Protocol)?;
         if thread.id != id {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         Ok((thread.archived_at.is_none() && thread.deleted_at.is_none()).then_some(thread))
     }
@@ -228,7 +228,7 @@ impl T3 {
             {
                 Ok(())
             } else {
-                Err(HostError::Binding)
+                Err(HostError::binding())
             }
         })
     }
@@ -372,7 +372,7 @@ impl T3 {
             });
         };
         if !allow_child && snapshot.thread.planner.is_child() {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         let state = snapshot.state(delivery)?;
         if state != NoticeState::Absent || delivery.last_send_at_ms.is_some() {
@@ -387,7 +387,7 @@ impl T3 {
             if !snapshot.thread.planner.same_role(&current.planner)
                 || snapshot.thread.worktree_path != current.worktree_path
             {
-                return Err(HostError::Binding);
+                return Err(HostError::binding());
             }
         }
         Ok(NoticeObservation {
@@ -479,7 +479,7 @@ impl T3 {
         let thread: NoticeThread = serde_json::from_value(projection["thread"].clone())
             .map_err(|_| HostError::Protocol)?;
         if thread.planner.id != id {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         if thread.planner.archived_at.is_some() || thread.planner.deleted_at.is_some() {
             return Ok(None);
@@ -495,8 +495,8 @@ impl T3 {
 
 fn frozen_payload(delivery: &QuestionDelivery) -> Result<Box<RawValue>, HostError> {
     let payload: Box<RawValue> =
-        serde_json::from_str(&delivery.payload).map_err(|_| HostError::Binding)?;
-    let fields: Value = serde_json::from_str(payload.get()).map_err(|_| HostError::Binding)?;
+        serde_json::from_str(&delivery.payload).map_err(|_| HostError::binding())?;
+    let fields: Value = serde_json::from_str(payload.get()).map_err(|_| HostError::binding())?;
     let msg = message_id(&delivery.command);
     let is_dispatch = fields["type"] == "message.dispatch"
         && fields["messageId"] == msg
@@ -508,7 +508,7 @@ fn frozen_payload(delivery: &QuestionDelivery) -> Result<Box<RawValue>, HostErro
         || fields["commandId"] != delivery.command
         || (!is_dispatch && !is_launch)
     {
-        return Err(HostError::Binding);
+        return Err(HostError::binding());
     }
     Ok(payload)
 }

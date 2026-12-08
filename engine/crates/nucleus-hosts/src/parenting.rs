@@ -309,7 +309,7 @@ impl ParentWrite {
             || self.wire.payload["type"] != frozen.payload["type"]
             || self.wire.payload["modelSelection"] != frozen.payload["modelSelection"]
         {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         self.wire = frozen;
         Ok(())
@@ -527,7 +527,7 @@ fn check_quiet_thread(
             && legacy_role_binding
                 .is_some_and(|legacy| legacy.matches_legacy_shard_row(row, binding)));
     if !matches {
-        return Err(HostError::Binding);
+        return Err(HostError::binding());
     }
     Ok(())
 }
@@ -616,7 +616,7 @@ impl T3 {
     pub async fn write_stop(&self, dispatch: ControlDispatch) -> Result<SendOutcome, HostError> {
         let thread = dispatch.payload["threadId"]
             .as_str()
-            .ok_or(HostError::Binding)?
+            .ok_or(HostError::binding())?
             .to_owned();
         let fence = dispatch.fence;
         let check = || {
@@ -733,13 +733,13 @@ impl T3 {
         let run = task
             .run()
             .filter(|run| run.revoked() && run.last_send_at_ms().is_some())
-            .ok_or(HostError::Binding)?;
+            .ok_or(HostError::binding())?;
         let wire = Wire::read(run)?;
         if wire.binding != *binding
             || wire.parent_binding() != binding
             || task.threads().get(run.launch().role) != Some(run.launch().thread.as_str())
         {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         self.prepare_checkout_threads(binding, None, task, CheckoutThreads::Absent)
             .await
@@ -872,7 +872,7 @@ impl T3 {
                             legacy.matches_legacy_shard_row(&marker, binding)
                         }));
                 if !matches {
-                    return Err(HostError::Binding);
+                    return Err(HostError::binding());
                 }
                 let reason = match row_activity(&marker) {
                     RowChildren::Active => format!("The {role} thread is still active in T3."),
@@ -1037,7 +1037,7 @@ impl T3 {
                 return Ok(ParentShell::Missing);
             };
             if !parent_row_matches(&row, binding, provider) {
-                return Err(HostError::Binding);
+                return Err(HostError::binding());
             }
             Ok(if !row["deletedAt"].is_null() {
                 ParentShell::Deleted
@@ -1163,7 +1163,7 @@ impl T3 {
         };
         let (projection, fence) = self.observe_thread(binding, &thread, read).await.map_err(
             |error| match error {
-                HostError::Binding => HostError::ParentBinding(
+                HostError::Binding(_) => HostError::ParentBinding(
                     "the thread snapshot disagrees with the registered project, checkout or branch",
                 ),
                 HostError::Uncertain => HostError::ParentObservation(
@@ -1339,16 +1339,16 @@ impl T3 {
                         && (closed_row(&row)
                             || !parent_row_matches(&row, &write.wire.binding, provider))
                     {
-                        return Err(HostError::Binding);
+                        return Err(HostError::binding());
                     }
                     if let Some(before) = &write.turn {
-                        let thread = thread_id.as_deref().ok_or(HostError::Binding)?;
+                        let thread = thread_id.as_deref().ok_or(HostError::binding())?;
                         let row = self.rpc.thread_row(thread).ok_or(HostError::Uncertain)?;
                         if !row["archivedAt"].is_null()
                             || !row["deletedAt"].is_null()
                             || !parent_row_matches(&row, &write.wire.binding, &write.wire.provider)
                         {
-                            return Err(HostError::Binding);
+                            return Err(HostError::binding());
                         }
                         if ParentTurn::read(&row) != *before {
                             return Err(HostError::Uncertain);

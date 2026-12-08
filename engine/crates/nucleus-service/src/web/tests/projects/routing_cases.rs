@@ -70,7 +70,7 @@ async fn planners_coexist_and_archive_revokes_only_the_closed_binding() {
             .service
             .dispatch_gate(&task, DispatchTarget::Planner(&stale))
             .await,
-        Err(ServiceError::Host(HostError::Binding))
+        Err(ServiceError::Host(HostError::Binding(_)))
     ));
     assert_eq!(
         registry
@@ -1134,7 +1134,7 @@ async fn registry_gate_refuses_cross_project_wrong_push_remote_and_moved_native_
         service
             .dispatch_gate(&alpha, run_target(&beta_tree, &beta_binding))
             .await,
-        Err(ServiceError::Host(HostError::Binding))
+        Err(ServiceError::Host(HostError::Binding(_)))
     ));
     let prior = service.task("first").await.expect("task");
     service
@@ -1164,7 +1164,7 @@ async fn registry_gate_refuses_cross_project_wrong_push_remote_and_moved_native_
         service
             .dispatch_gate(&alpha, run_target(&alpha_tree, &alpha_binding))
             .await,
-        Err(ServiceError::Host(HostError::Binding))
+        Err(ServiceError::Host(HostError::Binding(_)))
     ));
     assert_eq!(registry.reads.load(Ordering::Relaxed), reads);
 }

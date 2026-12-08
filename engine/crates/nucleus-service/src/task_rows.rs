@@ -536,7 +536,7 @@ impl Service {
             .await?;
         match self.prepare_terminal_archive(task, &route, legacy_parent.as_ref()) {
             Ok(nucleus_hosts::DoneArchive::Finished)
-            | Err(ServiceError::Host(HostError::Binding)) => Ok(None),
+            | Err(ServiceError::Host(HostError::Binding(_))) => Ok(None),
             Ok(nucleus_hosts::DoneArchive::Wait(_)) => Ok(retry),
             Ok(nucleus_hosts::DoneArchive::Write(write)) => {
                 let running = || {

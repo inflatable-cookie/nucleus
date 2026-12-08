@@ -43,7 +43,7 @@ impl ProjectRoute {
 
     pub(super) fn binding(&self, checkout: &Checkout<'_>) -> Result<Binding, ServiceError> {
         if checkout.repository() != self.checkout {
-            return Err(HostError::Binding.into());
+            return Err(HostError::binding().into());
         }
         self.thread_binding(checkout.path(), checkout.branch())
     }
@@ -754,7 +754,7 @@ mod tests {
         retargeted.store(true, Ordering::Relaxed);
         assert!(matches!(
             gate().await,
-            Err(ServiceError::Host(HostError::Binding))
+            Err(ServiceError::Host(HostError::Binding(_)))
         ));
         server.abort();
     }

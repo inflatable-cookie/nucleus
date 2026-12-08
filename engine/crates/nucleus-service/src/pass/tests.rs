@@ -1541,7 +1541,7 @@ async fn an_interrupt_requires_the_current_fixture_project_root() {
         if retargeted {
             assert!(matches!(
                 result,
-                Err(ServiceError::Host(HostError::Binding))
+                Err(ServiceError::Host(HostError::Binding(_)))
             ));
         } else {
             assert_eq!(

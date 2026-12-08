@@ -396,7 +396,7 @@ pub(super) mod tests {
         retargeted.store(true, Ordering::Relaxed);
         assert!(matches!(
             service.check_project().await,
-            Err(ServiceError::Host(HostError::Binding))
+            Err(ServiceError::Host(HostError::Binding(_)))
         ));
         server.abort();
     }
@@ -464,7 +464,7 @@ pub(super) mod tests {
                 assert!(matches!(
                     result,
                     Err(ServiceError::Host(
-                        HostError::Uncertain | HostError::Binding
+                        HostError::Uncertain | HostError::Binding(_)
                     ))
                 ));
             }

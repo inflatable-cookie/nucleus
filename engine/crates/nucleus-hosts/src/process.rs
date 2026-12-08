@@ -58,7 +58,7 @@ pub(crate) const fn coverage_error(error: HostError) -> HostError {
     HostError::ProcessCoverage(match error {
         HostError::ProcessCoverage(reason) => reason,
         HostError::Timeout => ProcessEvidenceFailure::Timeout,
-        HostError::Binding => ProcessEvidenceFailure::Scope,
+        HostError::Binding(_) => ProcessEvidenceFailure::Scope,
         _ => ProcessEvidenceFailure::Incomplete,
     })
 }
@@ -399,7 +399,7 @@ fn verify_root(path: &Path) -> Result<(), HostError> {
             })
         })
     {
-        return Err(HostError::Binding);
+        return Err(HostError::binding());
     }
     Ok(())
 }

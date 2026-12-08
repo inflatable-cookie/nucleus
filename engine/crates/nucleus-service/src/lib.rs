@@ -3330,7 +3330,7 @@ fn task_wait(
 }
 
 fn host_wait(row: &TaskRow, error: &HostError) -> (Option<WaitReason>, Option<WaitDetail>) {
-    if row.task.phase().is_terminal() && matches!(error, HostError::Binding) {
+    if row.task.phase().is_terminal() && matches!(error, HostError::Binding(_)) {
         return (
             Some(WaitReason::ParentBindingBlocked),
             Some(WaitDetail::Archive(error.to_string())),

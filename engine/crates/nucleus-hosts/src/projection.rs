@@ -271,7 +271,7 @@ impl Projection {
         }
         let thread = &projection.thread;
         if thread.id != id || thread.project_id != binding.project_id {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         let matches_binding = thread.branch.as_ref() == Some(&binding.branch)
             && thread.worktree_path.as_ref() == Some(&binding.worktree_path);
@@ -283,7 +283,7 @@ impl Projection {
                     || thread.branch.is_none())
         });
         if thread.deleted_at.is_none() && !matches_binding && !matches_legacy {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         projection.windowed = has_more_history == Some(true);
         projection.compact_turn_items = turn_items_omit_local_visible == Some(true);
@@ -293,7 +293,7 @@ impl Projection {
 
     pub(crate) fn require_parent_provider(&self, instance: &str) -> Result<(), HostError> {
         if self.parent_binding(instance) != [true; 3] {
-            return Err(HostError::Binding);
+            return Err(HostError::binding());
         }
         Ok(())
     }

@@ -899,8 +899,8 @@ impl EnrollmentAttempt {
                 .has_native_project(&planner.project_id);
         let registered = match self.host.cached_project(&planner.project_id) {
             Ok(project) => Some(project),
-            Err(HostError::Binding) if !known_project => None,
-            Err(HostError::Binding) => {
+            Err(HostError::Binding(_)) if !known_project => None,
+            Err(HostError::Binding(_)) => {
                 return Err(ServiceError::PlannerEnrollmentRefused(
                     "T3 did not report an active project and exact checkout root.",
                 ));

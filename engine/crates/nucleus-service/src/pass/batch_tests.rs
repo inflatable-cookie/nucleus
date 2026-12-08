@@ -3903,7 +3903,7 @@ async fn cancelled_shard_stop_uses_launch_binding_after_move_while_live_run_stay
         Box::pin(service.advance_due_task(&live_row, &service.host.fixture_pass())).await;
     assert!(matches!(
         live_result,
-        Err(ServiceError::Host(HostError::Binding))
+        Err(ServiceError::Host(HostError::Binding(_)))
     ));
 
     // Once cancelled, stop_run falls through terminal_shard_run_gone (parent is still live),
@@ -3999,8 +3999,8 @@ async fn legacy_run_absence_requires_matching_and_complete_thread_evidence() {
     use LegacyThreadRead::{Foreign, Missing, Present, Unknown};
 
     for (parent_read, role_read, expected_error) in [
-        (Foreign, Missing, Some(HostError::Binding)),
-        (Missing, Foreign, Some(HostError::Binding)),
+        (Foreign, Missing, Some(HostError::binding())),
+        (Missing, Foreign, Some(HostError::binding())),
         (
             Present,
             Missing,
@@ -4057,7 +4057,12 @@ async fn assert_legacy_run_waits_for_evidence(
     let outcome = advance_retained_legacy_run(&service, id).await;
     if let Some(error) = expected_error {
         assert!(
-            matches!(&outcome, Err(ServiceError::Host(actual)) if *actual == error),
+            matches!(
+                &outcome,
+                Err(ServiceError::Host(actual))
+                    if matches!((actual, error), (HostError::Binding(_), HostError::Binding(_)))
+                        || *actual == error
+            ),
             "{parent_read:?}/{role_read:?}: {outcome:?}"
         );
     } else {
@@ -4241,7 +4246,7 @@ async fn terminal_shard_with_foreign_thread_binding_parks_once_without_retrying(
         outcome.task == id
             && matches!(
                 outcome.result,
-                Err(ServiceError::Host(nucleus_hosts::HostError::Binding))
+                Err(ServiceError::Host(nucleus_hosts::HostError::Binding(_)))
             )
     }));
 
@@ -4254,6 +4259,7 @@ async fn terminal_shard_with_foreign_thread_binding_parks_once_without_retrying(
         state.wait_detail(&id),
         Some(crate::WaitDetail::Archive(message))
             if message.contains("the host thread does not match the configured project and checkout")
+                && message.contains(".rs:")
     ));
     let shard_row = service.lookup(&state, &id).unwrap();
     let parent_row = service.lookup(&state, PARENT).unwrap();

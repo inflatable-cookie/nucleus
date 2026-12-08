@@ -2634,7 +2634,7 @@ impl Service {
                 })
                 .map(|(_, repo)| repo.path.clone())
         };
-        Ok(Some(root.ok_or(HostError::Binding)?))
+        Ok(Some(root.ok_or(HostError::binding())?))
     }
 
     async fn check_planner_notice_route(
@@ -2663,7 +2663,7 @@ impl Service {
                 .verify_linked_checkout(&identity.id, root, PathBuf::from(path))
                 .await?
         {
-            return Err(HostError::Binding.into());
+            return Err(HostError::binding().into());
         }
         Ok(())
     }
@@ -2697,7 +2697,7 @@ impl Service {
             DispatchTarget::Planner(_) => return Ok(()),
         };
         if *frozen != expected {
-            return Err(HostError::Binding.into());
+            return Err(HostError::binding().into());
         }
         Ok(())
     }
@@ -2826,7 +2826,7 @@ impl Service {
             &identity.id,
         );
         if checkout.path() != expected {
-            return Err(HostError::Binding.into());
+            return Err(HostError::binding().into());
         }
         route.binding(checkout)
     }
@@ -3828,7 +3828,7 @@ impl Service {
         let (retirement, locked) = if let Some(head) = retirement {
             let current = self.project_for(task.identity()).await?;
             if self.checkout_binding(task.identity(), &current, checkout)? != binding {
-                return Err(HostError::Binding.into());
+                return Err(HostError::binding().into());
             }
             let stopped = self
                 .stop_role_leftovers(task, &binding, checkout, merged)
