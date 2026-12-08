@@ -476,9 +476,20 @@ async fn a_stuck_allocation_holds_its_task_until_it_ends_and_then_resumes() {
         forge,
         _native,
     } = outage().await;
-    // The held allocation is inside a mutation, as a worktree add is. Only it is
-    // bounded, and its bound starts once custody holds that mutation.
-    let (entered, release) = service.volume.gates.install_mutating("reviewer", ALLOCATE);
+    // The allocation's first `worktree add` is held inside Git itself, which
+    // custody admits as a mutation. Only that call is bounded, and its bound
+    // starts once Git reaches the held add.
+    let hung = Hung::install(&mut service, home.path());
+    hung.0.only.set("add").expect("the fixture gate is new");
+    hung.0.holds.store(1, Ordering::SeqCst);
+    let (reached, entered) = tokio::sync::oneshot::channel();
+    tokio::spawn({
+        let gate = Arc::clone(&hung.0);
+        async move {
+            gate.entered_notify.notified().await;
+            let _ = reached.send(());
+        }
+    });
     service
         .volume
         .gates
@@ -490,6 +501,7 @@ async fn a_stuck_allocation_holds_its_task_until_it_ends_and_then_resumes() {
 
     // The worktree add outlasts its caller.
     pass_until(&service, held_on_allocation).await;
+    assert_eq!(hung.0.entered.load(Ordering::SeqCst), 1);
     let wait = shown_wait(&api, "reviewer").await;
     assert!(
         wait.contains("allocating the task checkout has not returned after"),
@@ -513,8 +525,9 @@ async fn a_stuck_allocation_holds_its_task_until_it_ends_and_then_resumes() {
     reads_answer(&api).await;
     assert_eq!(logged("reviewer", "allocating the task checkout"), 1);
 
-    // The held allocation resumes and ends, and the pass carries on by itself.
-    drop(release);
+    // Git's add finishes late, after the caller gave up. Its checkout is the
+    // result, and the pass carries on by itself.
+    hung.0.release();
     pass_until(&service, launches_review).await;
     let checkout = nucleus_work::checkout_path(&root, REPOSITORY, "reviewer");
     assert_eq!(git(&checkout, &["rev-parse", "HEAD"]), head.as_str());

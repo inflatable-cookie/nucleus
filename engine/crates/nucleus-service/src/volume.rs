@@ -425,9 +425,6 @@ pub(crate) mod gates {
     struct Gate {
         entered: oneshot::Sender<()>,
         release: oneshot::Receiver<()>,
-        /// Take the mutation step that custody gives a real Git mutation, and
-        /// keep it until release, as a mutation in progress does.
-        mutating: bool,
     }
 
     /// A shorter deadline for one call, which starts once its hold is entered.
@@ -491,25 +488,6 @@ pub(crate) mod gates {
             owner: &str,
             step: &str,
         ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
-            self.install_with(owner, step, false)
-        }
-
-        /// As [`Self::install`], but the held call is inside a mutation, as a
-        /// real worktree add is between its admission and its end.
-        pub(crate) fn install_mutating(
-            &self,
-            owner: &str,
-            step: &str,
-        ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
-            self.install_with(owner, step, true)
-        }
-
-        fn install_with(
-            &self,
-            owner: &str,
-            step: &str,
-            mutating: bool,
-        ) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
             let (entered, waiting) = oneshot::channel();
             let (release, held) = oneshot::channel();
             assert!(
@@ -521,7 +499,6 @@ pub(crate) mod gates {
                         Gate {
                             entered,
                             release: held,
-                            mutating,
                         },
                     )
                     .is_none()
@@ -552,13 +529,8 @@ pub(crate) mod gates {
             let gate = self.take(owner, step);
             move |custody| {
                 if let Some(gate) = gate {
-                    {
-                        let _mutation = gate
-                            .mutating
-                            .then(|| custody.mutate().expect("fixture mutation admitted"));
-                        let _ = gate.entered.send(());
-                        let _ = gate.release.blocking_recv();
-                    }
+                    let _ = gate.entered.send(());
+                    let _ = gate.release.blocking_recv();
                 }
                 job(custody)
             }

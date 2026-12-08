@@ -362,25 +362,29 @@ async fn terminal_comparison_parks_until_check_returns_or_the_fallback() {
         case.forge.reads.lock().unwrap().clear();
         let (observing, release_observation) = service.volume.gates.install(ID, OBSERVE);
         {
-            // Hold the state lock across the release, as in the check retry
-            // fixture: only the release can make the retirement due now.
+            // With the scans out of the window and the fallback an hour away,
+            // the release is the only thing that can start the retirement.
             let mut state = service.state.lock().await;
-            drop(check);
-            tokio::time::timeout(DEADLINE, async {
-                while !service.volume.available().allows(Limit::Check) {
-                    tokio::time::sleep(Duration::from_millis(5)).await;
-                }
-            })
-            .await
-            .expect("the held check released its permit");
-            let ready = service
-                .take_ready(&mut state, Instant::now(), &BTreeSet::new(), &mut None)
-                .expect("the release makes the retirement due");
-            assert_eq!(ready.id, ID);
-            state.schedule.wake(ID, Instant::now(), ready.priority);
+            state
+                .schedule
+                .hold_scans_until(Instant::now() + Duration::from_hours(1));
         }
+        // The pinned pass only runs when polled, so poll it while the timers
+        // are re-read: the check is then eligible only through the release.
+        tokio::select! {
+            () = reread_timers(service, 1) => {},
+            _ = &mut retry => panic!("the retirement pass ended before the release"),
+        }
+        drop(check);
+        tokio::time::timeout(DEADLINE, async {
+            while !service.volume.available().allows(Limit::Check) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the held check released its permit");
         let matching_wake = async {
-            // Only the release can start the retirement now.
+            // The parked pass wakes on the release alone and starts it.
             tokio::time::timeout(DEADLINE, observing)
                 .await
                 .expect("Check release starts retirement")

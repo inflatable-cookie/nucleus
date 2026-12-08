@@ -25,6 +25,30 @@ const PLANNER: &str = "fixture-planner";
 /// Bounds every wait in these fixtures. A loaded host runs each Git step far
 /// slower than an idle one, so this is generous.
 const DEADLINE: Duration = Duration::from_mins(3);
+
+/// Make the running scheduler re-read the timers a test has just changed, and
+/// wait until all `passes` have parked again with them. Each wait consumed
+/// what this wake left behind, so no stored wake is left for a later release.
+/// The wake only re-reads timers; it never starts a task.
+pub(super) async fn reread_timers(service: &crate::Service, passes: u64) {
+    use std::sync::atomic::Ordering::SeqCst;
+    // Read `woke` first: it never passes `parked`, so the difference holds.
+    let woke = service.waits.woke.load(SeqCst);
+    service.wake.notify_one();
+    tokio::time::timeout(DEADLINE, async {
+        loop {
+            let woke_now = service.waits.woke.load(SeqCst);
+            let parked = service.waits.parked.load(SeqCst);
+            if woke_now > woke && parked - woke_now == passes {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .expect("every scheduler pass parked again with its timers re-read");
+}
+
 /// A held checkout call outlasts every case here, so no ordering fixture
 /// reaches its volume deadline. Tests about a deadline bound their own call.
 const HELD_CALL: Duration = Duration::from_hours(1);

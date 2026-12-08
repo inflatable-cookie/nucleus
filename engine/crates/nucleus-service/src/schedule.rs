@@ -290,6 +290,16 @@ pub(crate) const fn retry(wait: Option<WaitReason>) -> (Duration, Priority) {
     }
 }
 
+/// Scheduler waits, counted in the test build only. `parked` counts each wait
+/// as it begins and `woke` counts each as it ends, so a test can tell that
+/// every pass is waiting again.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct WaitCounts {
+    pub(crate) parked: std::sync::atomic::AtomicU64,
+    pub(crate) woke: std::sync::atomic::AtomicU64,
+}
+
 pub(crate) struct Schedule {
     tasks: BTreeMap<String, Pending>,
     /// Tasks a pass is advancing. Their wakes wait until it ends.
@@ -660,6 +670,19 @@ impl Schedule {
     #[cfg(test)]
     pub(crate) fn volume_fallback(&self, id: &str) -> Option<Instant> {
         Some(self.tasks.get(id)?.volume.as_ref()?.fallback)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn volume_priority(&self, id: &str) -> Option<Priority> {
+        Some(self.tasks.get(id)?.volume.as_ref()?.priority)
+    }
+
+    /// Defer both paged scans until `at`, so that a test window contains no
+    /// scan that could retry a task in place of the wake under test.
+    #[cfg(test)]
+    pub(crate) fn hold_scans_until(&mut self, at: Instant) {
+        self.active_scan.at = at;
+        self.archive_scan.at = at;
     }
 
     fn can_wake_capacity(&self, id: &str, now: Instant, available: Available) -> bool {

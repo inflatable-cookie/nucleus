@@ -1,7 +1,7 @@
 use std::os::unix::fs::PermissionsExt;
 
 use super::*;
-use crate::volume::Limit;
+use crate::volume::{Limit, gates::occupy};
 
 const OBSERVE: &str = "observing the task checkout";
 const ALLOCATE: &str = "allocating the task checkout";
@@ -240,11 +240,11 @@ async fn check_contention_defers_retirement_before_claiming_the_process_sweep() 
 async fn a_check_retries_on_matching_release_and_has_a_three_second_fallback() {
     let mut fixture = fixture_service("never", 0).await;
     let gates = &fixture.service.volume.gates;
-    let (held, release) = gates.install("held-check", OBSERVE);
     let (matched, release_matched) = gates.install("matching", OBSERVE);
-    fixture.admit("held-check", false).await;
+    // A bare Check permit stands in for the check that holds it. Nothing but
+    // its release can end the hold: no run completes, and no other task runs.
     fixture.start();
-    entered(held).await;
+    let check = occupy(&fixture.service.volume, Limit::Check);
 
     let began = Instant::now();
     fixture.admit("matching", false).await;
@@ -269,12 +269,9 @@ async fn a_check_retries_on_matching_release_and_has_a_three_second_fallback() {
                 .take_ready(&mut state, before, &visited, &mut failure)
                 .is_none()
         );
-        let ready = fixture
-            .service
-            .take_ready(&mut state, fallback, &visited, &mut failure)
-            .expect("eligible exactly at the fallback");
-        assert_eq!(ready.id, "matching");
-        assert!(failure.is_none(), "{failure:?}");
+        // Due at the fallback with no permit. Reading the schedule takes nothing
+        // out of it, so no wake is left behind for the release to find.
+        assert_eq!(state.schedule.due("matching"), Some(fallback));
         assert_eq!(
             state.store.row("matching").unwrap().unwrap().task.phase(),
             Phase::Queued
@@ -282,9 +279,13 @@ async fn a_check_retries_on_matching_release_and_has_a_three_second_fallback() {
         // The three-second value is proven above. From here the fallback is
         // an hour away, so no real pass can retry the task by deadline and only
         // a release can start its check. Restore the entry at that fallback.
+        let priority = state
+            .schedule
+            .volume_priority("matching")
+            .expect("deferred on the work volume");
         state.schedule.defer_volume(
             "matching",
-            ready.priority,
+            priority,
             Limit::Check,
             far - crate::schedule::RETRY,
         );
@@ -317,32 +318,22 @@ async fn a_check_retries_on_matching_release_and_has_a_three_second_fallback() {
         assert_eq!(state.wait_reason("matching"), None);
     }
 
-    // Hold the state lock across the release: no pass runs until the check is
-    // observed eligible, and with the fallback an hour away only the release
-    // can make it eligible.
+    // Nothing but the release may wake the running scheduler now: the scans
+    // are out of the window and the fallback is an hour away. No take, wake or
+    // scan is driven from here; the pass must start the check on its own.
     {
         let mut state = fixture.service.state.lock().await;
-        release.send(()).unwrap();
-        tokio::time::timeout(DEADLINE, async {
-            while !fixture.service.volume.available().allows(Limit::Check) {
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await
-        .expect("the held check released its permit");
-        let ready = fixture
-            .service
-            .take_ready(&mut state, Instant::now(), &BTreeSet::new(), &mut None)
-            .expect("the release makes the matching check due");
-        assert_eq!(ready.id, "matching");
-        state
-            .schedule
-            .wake("matching", Instant::now(), ready.priority);
+        state.schedule.hold_scans_until(far);
     }
-    // The real pass starts it: the release is the only thing that can.
+    // The scheduler sleeps until the instants it last computed, so the timers
+    // above take effect only once every pass has re-read them.
+    reread_timers(&fixture.service, crate::schedule::CONCURRENT_PASSES as u64).await;
+    // The running scheduler takes the released permit at once, so the start of
+    // the matching check is itself the evidence of the release.
+    drop(check);
     tokio::time::timeout(DEADLINE, matched)
         .await
-        .expect("matching release starts the next check")
+        .expect("the permit release alone starts the matching check")
         .unwrap();
     // Reaching the volume call and dispatching a run are distinct.
     assert_eq!(fixture.row("matching").await.task.phase(), Phase::Queued);
