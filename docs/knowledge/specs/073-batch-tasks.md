@@ -652,10 +652,13 @@ pending wave review has approved):
   `release` pauses/resumes new shard launches.
 - **`next` and detail projections:** `nucleus next REF` and `GET /v1/tasks/{id}`
   include a `batch` summary (`totalItems`, item state counts, `reviewMode`,
-  `shardCount`) and per-shard rows (`shardIndex`, `phase`, `currentWave`,
-  `reviewedWave`, `reviewedHead`, `head`, `pr`, `itemCounts`, `activeRole`,
-  `waitReason`, `question`). Shard-targeted CLI commands (`answer`, `move`,
-  `recheck`) accept `--shard <INDEX>` when multiple shards need action.
+  `shardCount`, `shardStates`) and per-shard rows (`shardIndex`, `phase`,
+  `currentWave`, `reviewedWave`, `reviewedHead`, `head`, `pr`, `itemCounts`,
+  `activeRole`, `waitReason`, `question`). `shardStates` counts `running` (an
+  active run), `waitingCapacity`, `queued`, `inReview` (wave or PR review),
+  `done` (done or cancelled), and `blockedOrError`. Shard-targeted CLI commands
+  (`answer`, `move`, `recheck`) accept `--shard <INDEX>` when multiple shards
+  need action.
 - **ACP session & Board visibility:** All shard worker/reviewer threads stay
   child threads under the batch task's single ACP session ([Spec 070 ruling 6](070-small-engine.md#rulings)),
   labelled `Shard {i} · Wave {n}` / `Shard {i} · Exception sweep`. New role

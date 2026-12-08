@@ -475,16 +475,33 @@ pub(super) fn append_batch_exceptions(text: &mut String, exceptions: &[ShardExce
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct BatchSummary {
     shard_count: i64,
+    shard_states: ShardStateCounts,
     total_items: i64,
     done_items: i64,
     failed_items: i64,
     review_mode: String,
     #[serde(flatten)]
     counts: nucleus_store::batch::ItemCounts,
+}
+
+#[derive(Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ShardStateCounts {
+    running: i64,
+    waiting_capacity: i64,
+    queued: i64,
+    in_review: i64,
+    done: i64,
+    blocked_or_error: i64,
+}
+
+pub(super) struct BatchProjection {
+    pub(super) summary: Option<BatchSummary>,
+    pub(super) shards: Vec<ShardView>,
 }
 
 #[derive(serde::Serialize)]
@@ -503,19 +520,51 @@ pub(super) struct ShardView {
     question: Option<nucleus_core::Question>,
 }
 
-pub(super) fn summary(state: &State, id: &str) -> Result<Option<BatchSummary>, ServiceError> {
+pub(super) fn projection(state: &State, id: &str) -> Result<BatchProjection, ServiceError> {
     let Some(config) = state.store.batch_config(id)? else {
-        return Ok(None);
+        return Ok(BatchProjection {
+            summary: None,
+            shards: Vec::new(),
+        });
     };
+    let shards = shards(state, id)?;
     let counts = state.store.batch_item_counts(id, None)?;
-    Ok(Some(BatchSummary {
-        shard_count: config.shard_count,
-        total_items: config.total_items,
-        done_items: counts.done + counts.approved,
-        failed_items: counts.failed,
-        review_mode: config.review_mode,
-        counts,
-    }))
+    Ok(BatchProjection {
+        summary: Some(BatchSummary {
+            shard_count: config.shard_count,
+            shard_states: shard_state_counts(&shards),
+            total_items: config.total_items,
+            done_items: counts.done + counts.approved,
+            failed_items: counts.failed,
+            review_mode: config.review_mode,
+            counts,
+        }),
+        shards,
+    })
+}
+
+fn shard_state_counts(shards: &[ShardView]) -> ShardStateCounts {
+    let mut counts = ShardStateCounts {
+        running: 0,
+        waiting_capacity: 0,
+        queued: 0,
+        in_review: 0,
+        done: 0,
+        blocked_or_error: 0,
+    };
+    for shard in shards {
+        match shard.phase.as_str() {
+            "blocked" | "error" => counts.blocked_or_error += 1,
+            "done" | "cancelled" => counts.done += 1,
+            _ if shard.active_role.is_some() => counts.running += 1,
+            _ if shard.wait_reason == Some(WaitReason::Capacity) => {
+                counts.waiting_capacity += 1;
+            }
+            "wave_reviewing" | "pr_reviewing" => counts.in_review += 1,
+            _ => counts.queued += 1,
+        }
+    }
+    counts
 }
 
 pub(super) fn shards(state: &State, id: &str) -> Result<Vec<ShardView>, ServiceError> {

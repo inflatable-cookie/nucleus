@@ -100,8 +100,10 @@ see [batch tasks](batch.md).
 
 `tasks`, `task REF` and `history REF` read tasks. Start decisions with `next
 REF`, the public reference such as `'repo#42'`, and follow its wait and command
-preflight. `move`, `answer`, `cancel`, `amend`, `hold`, `release` and
-`set-dependencies` act on the task; `recheck REF --version N` follows a repair
+preflight. For batch tasks, `next` also reports `batch.shardStates` counts for
+running, waiting for capacity, queued, in review, done (including cancelled),
+and blocked/error shards. `move`, `answer`, `cancel`, `amend`, `hold`, `release`
+and `set-dependencies` act on the task; `recheck REF --version N` follows a repair
 when Next offers it; `promote` and `demote` reorder a queued or capacity-waiting
 task. `watch REF` and `unwatch REF` control one queued completion notice.
 `done REF --reason TEXT` closes ordinary work or accepts an exact delivered

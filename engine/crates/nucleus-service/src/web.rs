@@ -905,7 +905,15 @@ async fn detail(
         activity: crate::presentation::run_activity(&row, activity)
             .map(|activity| activity.label.as_str()),
     });
-    let summary = Summary::read(&row, &state, &scope, authority.as_deref(), transcript)?;
+    let batch = crate::batch::projection(&state, &id)?;
+    let summary = Summary::read(
+        &row,
+        &state,
+        &scope,
+        authority.as_deref(),
+        &batch,
+        transcript,
+    )?;
     let run = RunView::read(&row, activity, summary.card.lifecycle.review_round);
     let (parent_hold, active_child) = if credential.is_some() {
         api.service.acp_turn_view(&state, &row)?
@@ -929,7 +937,7 @@ async fn detail(
         shared_model: state.store.last_shared_model(&id)?,
         allowance: state.allowance_view(task)?,
         run,
-        shards: crate::batch::shards(&state, &id)?,
+        shards: batch.shards,
     }))
 }
 
@@ -948,7 +956,8 @@ pub(crate) async fn task_detail_for(
         activity: crate::presentation::run_activity(&row, activity)
             .map(|activity| activity.label.as_str()),
     });
-    let summary = Summary::read(&row, &state, scope, authority, transcript)?;
+    let batch = crate::batch::projection(&state, id)?;
+    let summary = Summary::read(&row, &state, scope, authority, &batch, transcript)?;
     let run = RunView::read(&row, activity, summary.card.lifecycle.review_round);
     Ok(Detail {
         created_at_ms: summary.card.created_at_ms,
@@ -965,7 +974,7 @@ pub(crate) async fn task_detail_for(
         shared_model: state.store.last_shared_model(id)?,
         allowance: state.allowance_view(task)?,
         run,
-        shards: crate::batch::shards(&state, id)?,
+        shards: batch.shards,
     })
 }
 
@@ -1036,7 +1045,8 @@ fn next_view(
 ) -> Result<NextView, ServiceError> {
     let task = &row.task;
     let id = &task.identity().id;
-    let summary = Summary::read(row, state, scope, Some(authority), None)?;
+    let batch = crate::batch::projection(state, &row.task.identity().id)?;
+    let summary = Summary::read(row, state, scope, Some(authority), &batch, None)?;
     let dependency_edits = summary.dependency_edits;
     let mut commands = command_options(
         task,
@@ -1114,8 +1124,8 @@ fn next_view(
         allowance: state.allowance_view(task)?,
         dependency_status: summary.dependency_status,
         dependency_edits,
-        batch: crate::batch::summary(state, id)?,
-        shards: crate::batch::shards(state, id)?,
+        batch: batch.summary,
+        shards: batch.shards,
         watchers: crate::report_only::WatcherSummary { count, watching },
         commands,
     })
@@ -1656,7 +1666,8 @@ pub(crate) async fn summary_after(
     let state = service.state.lock().await;
     let row = service.lookup(&state, &row.task.identity().id)?;
     scope.task(&state, row.task.identity())?;
-    Summary::read(&row, &state, scope, Some(authority), None)
+    let batch = crate::batch::projection(&state, &row.task.identity().id)?;
+    Summary::read(&row, &state, scope, Some(authority), &batch, None)
 }
 
 #[derive(Serialize)]
@@ -1701,13 +1712,14 @@ impl Summary {
         state: &EngineState,
         scope: &ControllerScope,
         authority: Option<&Authority>,
+        batch: &crate::batch::BatchProjection,
         transcript: Option<crate::presentation::TranscriptRequest<'_>>,
     ) -> Result<Self, ServiceError> {
         let dependency_status = DependencyStatus::read(state, row, scope)?;
         let dependency_edits =
             DependencyEdits::read(state, &row.task, authority, &dependency_status);
         let inputs = CardInputs::read(row, state, dependency_status.blocking)?;
-        let card = Card::read(row, state, &inputs, transcript)?;
+        let card = Card::read(row, state, &inputs, batch, transcript)?;
         Ok(Self {
             next_check_at: card.next_check_at(row, state),
             card,
@@ -1783,6 +1795,7 @@ impl Card {
         row: &nucleus_store::TaskRow,
         state: &EngineState,
         inputs: &CardInputs,
+        batch: &crate::batch::BatchProjection,
         transcript: Option<crate::presentation::TranscriptRequest<'_>>,
     ) -> Result<Self, ServiceError> {
         let task = &row.task;
@@ -1866,7 +1879,7 @@ impl Card {
             question: task.question().cloned(),
             hold: task.hold().or(merge_hold).cloned(),
             pull_request: task.pull_request().cloned(),
-            batch: crate::batch::summary(state, id)?,
+            batch: batch.summary.clone(),
         })
     }
 
