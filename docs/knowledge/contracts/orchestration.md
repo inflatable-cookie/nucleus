@@ -77,9 +77,15 @@ profile change may open a new child. Positive absence, rather than an unknown
 read, can release a missing binding. Keep a revoked run fenced while any turn
 may still be live. Accept one authenticated result for the run. An identical
 replay can return the existing outcome, while a conflicting replay or wrong
-review head refuses. See [launch handling](../../../engine/crates/nucleus-service/src/pass.rs),
-[ACP parenting](../../../engine/crates/nucleus-hosts/src/parenting.rs) and
-[report checks](../../../engine/crates/nucleus-core/src/command.rs).
+review head refuses. Each new run receives a read-only (`0400`) report ticket
+in its own private scratch directory; roles send JSON to the report CLI on
+stdin and never write the report to the ticket. Its mode prevents accidental
+writes, not deliberate removal or replacement by the same OS user, and existing
+runs retain their original bindings across upgrades. See
+[launch handling](../../../engine/crates/nucleus-service/src/pass.rs),
+[ACP parenting](../../../engine/crates/nucleus-hosts/src/parenting.rs),
+[report checks](../../../engine/crates/nucleus-core/src/command.rs) and
+[ticket storage](../../../engine/crates/nucleus-service/src/ticket.rs).
 
 ## Dispatch and workspace
 
@@ -95,10 +101,12 @@ manual suspension stays in force until an operator edit. See the
 [scheduler](../../../engine/crates/nucleus-service/src/schedule.rs) and
 [profile gate](../../../engine/crates/nucleus-service/src/profiles.rs).
 
-Use the configured allocator and recorded checkout. Materialize siblings at
-pinned `[sources]` revisions. The checkout, branch and run scratch are bound
-before handing work to the worker. Follow [repository hooks](repository-hooks.md)
-and [worktree handling](../../../engine/crates/nucleus-work/src/custody.rs).
+Use the configured allocator and recorded checkout. The checkout, branch and run
+scratch are bound before handing work to the worker. Follow
+[worktree handling](../../../engine/crates/nucleus-work/src/custody.rs).
+Sibling `[sources]` materialization ([Spec 070 ruling 33](../specs/070-small-engine.md#rulings))
+is **not built** in the Rust engine; see the
+[open question](../questions.md#who-owns-sibling-sources-materialization).
 
 ### Checkout start
 
@@ -123,8 +131,10 @@ If the base cannot be verified, admission fails. If the PR is retargeted later,
 the task waits and reports the base change.
 
 Review-entry tasks start at their recorded head. Nucleus verifies the
-registered checkout against its configured branch. Report-only tasks start
-at their pinned planning commit.
+registered checkout against its configured branch. Lane-backed report-only
+tasks start at their pinned planning commit; report-only tasks without a lane
+capture no planning commit and start from the fetched published base like an
+ordinary brief task.
 
 Worker assignments name the published base by its `origin/` ref. Before
 preparing a PR review assignment, Nucleus fetches the PR base into its
@@ -165,6 +175,16 @@ the task's identity and order. The
 [dependency owner](../../../engine/crates/nucleus-service/src/dependencies.rs)
 and [Spec 070 commands](../specs/070-small-engine.md#commands) own the precise
 updates and exits.
+
+### Role inactivity
+
+When a running role, or a role idle without a proven terminal run, has no
+observed thread update for one hour after its send, Nucleus marks it Needs
+attention and names the inactivity. A fresh update clears the signal. This is
+advisory: it does not stop, retry or replace the run, and an unavailable or
+incomplete host observation is not proof of inactivity. See
+[attention](../../../engine/crates/nucleus-service/src/attention.rs) and
+[Spec 070 ruling 88](../specs/070-small-engine.md#rulings).
 
 ### Orphan worktree after a timed-out create
 
@@ -316,15 +336,24 @@ The declaration is the optional boolean `work.code_changed`. Nucleus keeps
 from the summary. `true` and omission can't answer with the same head. Nucleus
 refuses such a report, and one already stored asks for a revision instead.
 `false` doesn't lift the new-head requirement after a conflict, a moved base or a
-still-failing check, and never authorizes a merge. Report-only work delivers the
-bound lane artifact at
-the exact key, version and digest.
-Any verified planner may accept that exact artifact with `done` on the
-operator's instruction ([Spec 070 ruling 78](../specs/070-small-engine.md#rulings)).
-Ordinary-work `done` uses no report version under
+still-failing check, and never authorizes a merge.
+
+A report-only brief (`queue.reportOnly: true`) does not require a lane. With
+`queue.reportLane` or a single attached lane, report-only work delivers the
+bound lane artifact at the exact key, version and digest (`report_ready` requires
+that artifact and enters `ReportReady`), and any verified planner may accept
+that exact artifact with `done` on the operator's instruction
+([Spec 070 ruling 78](../specs/070-small-engine.md#rulings)). Without a lane,
+the run ticket grants no lane read or write access, the worker reports its
+findings as text with a required `headline` and `summary` and no `artifact`, and
+`report_ready` finishes the task directly as `Done` without entering
+`ReportReady` or requiring `done` acceptance; the completion notice carries that
+report text to the origin planner or project fallback. Ordinary-work `done` uses
+no report version under
 [Spec 070 ruling 71](../specs/070-small-engine.md#rulings). See
-[report-only milestone QA](milestone-qa.md) and
-[report verification](../../../engine/crates/nucleus-core/src/command.rs).
+[report-only milestone QA](milestone-qa.md),
+[report verification](../../../engine/crates/nucleus-core/src/command.rs) and
+[report-only delivery](../../../engine/crates/nucleus-service/src/report_only.rs).
 
 ## Review
 
@@ -678,7 +707,8 @@ and [worktree retirement](../../../engine/crates/nucleus-work/src/retire.rs).
 
 Observe the exact published branch, PR head or merge commit before destroying
 its local source. A report-only run archives its delivered evidence in its
-bound lane. Unpublished changes and uncertain source stay in the checkout.
+bound lane, or in its recorded text report when it has no lane. Unpublished
+changes and uncertain source stay in the checkout.
 See [report-only cleanup](../../../engine/crates/nucleus-service/src/report_only.rs).
 
 ### Terminal participant liveness
@@ -696,20 +726,6 @@ fact. Scope termination to a proven participating run. The
 [host process reader](../../../engine/crates/nucleus-hosts/src/process.rs)
 and [Spec 070 rulings 11 and 35](../specs/070-small-engine.md#rulings) own this
 boundary.
-
-## Historical procedures
-
-<a id="progress-checkpoints"></a>
-<a id="source-immutable-proof-executor-ruling"></a>
-<a id="non-converging-review-ladder-spec-058-cutover-3"></a>
-<a id="workspace-archive-retry"></a>
-
-[Spec 070](../specs/070-small-engine.md#rulings) owns the cutover rulings. The
-prior contract preserves the TypeScript procedures for
-[checkpoints](https://github.com/inflatable-cookie/nucleus/blob/737246d22bcb7590e5819da41449d28131ed1b3d/docs/knowledge/contracts/orchestration.md#progress-checkpoints),
-[proof execution](https://github.com/inflatable-cookie/nucleus/blob/737246d22bcb7590e5819da41449d28131ed1b3d/docs/knowledge/contracts/orchestration.md#source-immutable-proof-executor-ruling),
-[the planner ladder](https://github.com/inflatable-cookie/nucleus/blob/737246d22bcb7590e5819da41449d28131ed1b3d/docs/knowledge/contracts/orchestration.md#non-converging-review-ladder-spec-058-cutover-3)
-and [workspace archive retry](https://github.com/inflatable-cookie/nucleus/blob/737246d22bcb7590e5819da41449d28131ed1b3d/docs/knowledge/contracts/orchestration.md#workspace-archive-retry).
 
 ### Archived task threads
 
@@ -737,9 +753,3 @@ reopened, changed archive occurrence or was removed since the listing.
 The sweep makes no per-thread host reads. An uncertain write keeps its
 command ID and requires fresh archive evidence before another attempt, up to
 three retries.
-
-### Role report tickets and inactivity
-
-Each new run receives a read-only (0400) report ticket in its own private scratch directory. The ticket is a credential; roles send JSON to the report CLI on stdin and never write the report to the ticket. Its mode prevents accidental writes, not deliberate removal or replacement by the same OS user. Existing runs retain their original bindings across upgrades.
-
-When a running role, or a role idle without a proven terminal run, has no observed thread update for one hour after its send, Nucleus marks it Needs attention and names the inactivity. A fresh update clears the signal. This is advisory: it does not stop, retry or replace the run, and an unavailable or incomplete host observation is not proof of inactivity.

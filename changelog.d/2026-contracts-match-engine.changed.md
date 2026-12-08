@@ -1,0 +1,1 @@
+Updated contract documentation to match the Rust engine: removed `agent-local-paths.md`, moved live thread-archival, report-ticket, and inactivity rules out of historical procedures, removed retired role and hook references, documented laneless report-only behavior, and marked sibling `[sources]` materialization as not built with an open ownership question.

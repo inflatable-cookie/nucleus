@@ -20,8 +20,7 @@ owns native thread creation, parenting, notices and presentation. See the
 
 The service is the writer. Clients submit scoped commands and render the
 service's recorded facts. A projection, possession of a task reference or a
-source file opens no write authority. Repository hooks and validation follow
-[their own contract](repository-hooks.md).
+source file opens no write authority.
 
 ## Transport and identity
 
@@ -78,8 +77,9 @@ session records and verifies their credentials.
 
 A report ticket belongs to one task and run. The endpoint authenticates the
 bound instance before applying a report. A revoked or replaced run cannot report
-as current. A report ticket can read or write the bound lane of a report-only
-run within its allowed operations. These credentials grant no controller access.
+as current. When a report-only run has a bound lane, its report ticket can read or
+write that lane within its allowed operations. These credentials grant no
+controller access.
 See [run tickets](../../../engine/crates/nucleus-service/src/ticket.rs),
 [report-only delivery](../../../engine/crates/nucleus-service/src/report_only.rs)
 and [callback custody](orchestration.md#runs-and-callbacks).

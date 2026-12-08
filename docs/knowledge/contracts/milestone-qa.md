@@ -19,7 +19,10 @@ PR, no branch to merge and no reviewer. The worker's workspace is disposable, so
 nothing the record depends on may live there. The Rust engine grants the run
 ticket access to only the delivery lane. A brief without `queue.reportLane` can
 use its sole attached lane. If it attaches more than one, the planner must name
-the delivery lane (Nucleus planner, 2026-11-24).
+the delivery lane (Nucleus planner, 2026-11-24). A report-only brief without
+`queue.reportLane` or an attached lane runs as a text report (see the
+[orchestration contract](orchestration.md#pr-identity-from-reports)); milestone
+QA always uses a delivery lane.
 
 Scope and selectors come from the repository, never from this file: read
 `effigy.toml` (`effigy tasks`, `effigy --json --plan <selector>`) and

@@ -7,7 +7,7 @@ Decision owner: operator (Tom, 2026-10-24): answered decision
 `199cdff3-2ef2-42ff-99b6-3b40f3d9722a` v2, verbatim "Build a Queue proxy
 feature", relayed Supervisor `5164bf37-8e95-4d2b-82f1-8fcc6d367146` in
 `80751f25-e514-4685-a140-1fe7c6165a19`.
-Governing refs: [orchestration contract](../contracts/orchestration.md#source-immutable-proof-executor-ruling),
+Governing refs: [orchestration contract](https://github.com/inflatable-cookie/nucleus/blob/737246d22bcb7590e5819da41449d28131ed1b3d/docs/knowledge/contracts/orchestration.md#source-immutable-proof-executor-ruling),
 [050](050-owner-task-controls.md) (owner verbs), [054](054-required-proof-admission.md)
 (required proof stays an admission subject), [017](017-external-pr-review-entry.md)
 (external review entry), [036](036-role-reassignment.md) (review independence),

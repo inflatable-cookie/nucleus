@@ -568,7 +568,7 @@ replaced it without widening rule 4.
 
 ## Retired author upgrade policy
 
-The [orchestration contract](../contracts/orchestration.md#non-converging-review-ladder-spec-058-cutover-3)
+The [orchestration contract](https://github.com/inflatable-cookie/nucleus/blob/737246d22bcb7590e5819da41449d28131ed1b3d/docs/knowledge/contracts/orchestration.md#non-converging-review-ladder-spec-058-cutover-3)
 records the current rule: review history never upgrades the worker automatically.
 Spec 058 cutover 3 retired the three-review capability upgrade. Historical rows
 and events remain readable; a planner who wants a stronger worker uses

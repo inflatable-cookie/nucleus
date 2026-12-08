@@ -74,7 +74,7 @@ fingerprint, so the same-issue guard never fired.
   continue the authorized action. A provider or runtime limit that actually
   prevents progress stays reportable with its observed error, and never with a
   usage snapshot alone. Reporting blocked does not promise a fresh session
-  ([orchestration](../contracts/orchestration.md#progress-checkpoints)).
+  ([orchestration](https://github.com/inflatable-cookie/nucleus/blob/737246d22bcb7590e5819da41449d28131ed1b3d/docs/knowledge/contracts/orchestration.md#progress-checkpoints)).
 - Recovery classifies a pre-PR blocked/error report after a spent budget that
   self-declares 'incomplete' with no execution failure as a pseudo-checkpoint.
   The first one still resumes; a repeat escalates to the planner instead of

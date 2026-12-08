@@ -32,7 +32,7 @@ Meaning:
 
 Orchestrator threads stay direct, human, and easy to redirect. Explain runway
 state, trade-offs, and next dispatches without protocol recitation. Material
-product exploration is chatterbox work, not coordinator work; keep authority
+product exploration belongs outside task orchestration; keep authority
 and scope boundaries firm without making the exchange feel like a workflow
 form.
 
