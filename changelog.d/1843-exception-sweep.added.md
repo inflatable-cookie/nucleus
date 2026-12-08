@@ -1,0 +1,1 @@
+Batch shards can make one paged exception sweep with an optional worker profile or complexity override. The planner gets a decision for remaining failures or an informational notice for skipped-only outcomes. The PR and completion report retain skipped and failed items.
