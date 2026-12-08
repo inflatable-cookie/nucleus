@@ -83,7 +83,6 @@
   "t3-project-badge-web.test.ts": 0.5,
   "t3-project-badge.test.ts": 0.3,
   "task-attention.test.ts": 0.3,
-  "task-control-schema.test.ts": 0.4,
   "task-detail-summary.test.ts": 0.3,
   "task-events.test.ts": 0.3,
   "task-stop-owner.test.ts": 0.3,
