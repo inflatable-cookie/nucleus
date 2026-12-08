@@ -304,11 +304,6 @@ function OpenedProject({
     draft.current = { ...draft.current, testTemp: next };
     saveProject();
   };
-  const changeMembers = (list: ProjectRepository[]) => {
-    setMembers(list);
-    draft.current = { ...draft.current, members: list };
-    saveProject();
-  };
   // Add repository from another project: the repository (or its whole project) moves here in one server step.
   const moveHere = (source: Project, repository?: string) => {
     setAdding(null);
@@ -489,7 +484,6 @@ function OpenedProject({
             projectKey={project.key}
             members={members}
             disabled={disabled}
-            onAdd={(repo) => changeMembers([...members, repo])}
             onMove={(repo, source) => setAdding({ repo, source })}
           />
         </View>

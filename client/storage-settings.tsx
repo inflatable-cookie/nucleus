@@ -109,12 +109,34 @@ export function StoragePanel({
   // field, so saving cannot make a variable's value durable.
   const loaded = useRef<WorkStorageState | undefined>(undefined);
   const [savedAt, setSavedAt] = useState<WorkStorageState | undefined>(undefined);
+  // Adopt `next` as the saved baseline. A field the operator has edited since
+  // that baseline keeps its draft until a save includes it (`savedFields`) or
+  // the operator edits it back, so a refresh or an unrelated save (placement)
+  // never overwrites work in progress.
+  function adopt(next: WorkStorageState, savedFields?: ReadonlySet<string>) {
+    const baseline = loaded.current;
+    loaded.current = next;
+    setSavedAt(next);
+    setWorkRoot((current) => {
+      if (!baseline || savedFields?.has("workRoot")) return next.overrides.workRoot ?? "";
+      return current !== (baseline.overrides.workRoot ?? "")
+        ? current
+        : (next.overrides.workRoot ?? "");
+    });
+    setDrafts((current) => {
+      const merged = draftOf(next);
+      if (!baseline) return merged;
+      for (const item of classesOf(next)) {
+        if (savedFields?.has(item.field) || !(item.field in baseline.overrides)) continue;
+        const before = baseline.overrides[item.field] ?? "";
+        if ((current[item.field] ?? "") !== before) merged[item.field] = current[item.field] ?? "";
+      }
+      return merged;
+    });
+  }
   useEffect(() => {
     if (!state) return;
-    loaded.current = state;
-    setSavedAt(state);
-    setWorkRoot(state.overrides.workRoot ?? "");
-    setDrafts(draftOf(state));
+    adopt(state);
   }, [state]);
   const dirty =
     savedAt !== undefined &&
@@ -139,10 +161,7 @@ export function StoragePanel({
     setSaved(false);
     try {
       const next = await save(input);
-      loaded.current = next;
-      setSavedAt(next);
-      setWorkRoot(next.overrides.workRoot ?? "");
-      setDrafts(draftOf(next));
+      adopt(next, new Set(Object.keys(input)));
       setSaved(true);
     } catch (error) {
       setFailure(errorText(error));

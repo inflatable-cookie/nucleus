@@ -1,10 +1,9 @@
-import React, { useState } from "react";
+import React from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon } from "../shell";
-import { ActionButton, Button, DropdownSelect, Field, row, type Colors } from "../controls";
+import { Button, DropdownSelect, row, type Colors } from "../controls";
 import { radius, roles, space, touchTarget, type } from "../design";
 import {
-  OWNER_NAME,
   identityOf,
   implicitRepositories,
   repositoryLabel,
@@ -13,12 +12,12 @@ import {
 import type { Project, ProjectSettingsRow } from "../../shared/board-contracts";
 import { RepositoryFields } from "./repository-fields";
 
-const OTHER = "__other__";
-
 /**
- * [+]: repositories still in implicit projects (added as a member), repositories
- * of other projects (labelled with their project; picking one asks how to move
- * it, nucleus#969), and "Other…" for an `owner/name`.
+ * [+]: every repository registered in another project. Picking one asks how to
+ * move it here (nucleus#969); the move is the one change the Rust engine
+ * accepts, because repositories register on a planner's first dispatch and
+ * `project.upsert` cannot add one. An unregistered `owner/name` is therefore
+ * never offered.
  */
 export function AddRepository({
   c,
@@ -26,7 +25,6 @@ export function AddRepository({
   projectKey,
   members,
   disabled,
-  onAdd,
   onMove,
 }: {
   c: Colors;
@@ -34,59 +32,28 @@ export function AddRepository({
   projectKey: string;
   members: readonly ProjectRepository[];
   disabled: boolean;
-  onAdd: (repo: ProjectRepository) => void;
   onMove: (repo: ProjectRepository, source: Project) => void;
 }) {
-  const [other, setOther] = useState<string | null>(null);
-  const known = implicitRepositories(rows);
   const absent = (repo: ProjectRepository) =>
     !members.some((member) => identityOf(member) === identityOf(repo));
-  const offered = known.filter(absent);
-  const implicitIds = new Set(known.map(identityOf));
-  const elsewhere = rows
+  // A repository still in its implicit project is named by the repository
+  // alone; any other source project is named beside it.
+  const implicitIds = new Set(implicitRepositories(rows).map(identityOf));
+  const candidates = rows
     .filter((entry) => entry.project.key !== projectKey)
     .flatMap((entry) =>
-      entry.project.repositories
-        .filter((repo) => absent(repo) && !implicitIds.has(identityOf(repo)))
-        .map((repo) => ({ repo, source: entry.project })),
+      entry.project.repositories.filter(absent).map((repo) => ({ repo, source: entry.project })),
     )
     .sort((a, b) =>
       repositoryLabel(a.repo).localeCompare(repositoryLabel(b.repo), undefined, {
         sensitivity: "base",
       }),
     );
-  const valid =
-    other !== null &&
-    OWNER_NAME.test(other.trim()) &&
-    !members.some((member) => member.origin?.toLowerCase() === other.trim().toLowerCase());
   const choose = (value: string) => {
-    if (value === OTHER) {
-      setOther("");
-      return;
-    }
-    const repo = offered.find((candidate) => identityOf(candidate) === value);
-    if (repo) {
-      onAdd(repo);
-      return;
-    }
-    const moved = elsewhere.find(
+    const moved = candidates.find(
       (candidate) => `${candidate.source.key}\0${identityOf(candidate.repo)}` === value,
     );
     if (moved) onMove(moved.repo, moved.source);
-  };
-  const addOther = () => {
-    if (!valid) return;
-    const origin = other.trim().toLowerCase();
-    const moved = elsewhere.find((candidate) => candidate.repo.origin?.toLowerCase() === origin);
-    if (moved) onMove(moved.repo, moved.source);
-    else
-      onAdd(
-        known.find((repo) => repo.origin?.toLowerCase() === origin) ?? {
-          origin: other.trim(),
-          path: "",
-        },
-      );
-    setOther(null);
   };
   return (
     <View style={{ alignItems: "flex-end", gap: space.xs, flexShrink: 1 }}>
@@ -98,44 +65,14 @@ export function AddRepository({
         placeholder="+"
         minWidth={52}
         disabled={disabled}
-        options={[
-          ...offered.map((repo) => ({ value: identityOf(repo), label: repositoryLabel(repo) })),
-          ...elsewhere.map(({ repo, source }) => ({
-            value: `${source.key}\0${identityOf(repo)}`,
-            label: `${repositoryLabel(repo)} · ${source.name}`,
-          })),
-          { value: OTHER, label: "Other…" },
-        ]}
+        options={candidates.map(({ repo, source }) => ({
+          value: `${source.key}\0${identityOf(repo)}`,
+          label: implicitIds.has(identityOf(repo))
+            ? repositoryLabel(repo)
+            : `${repositoryLabel(repo)} · ${source.name}`,
+        }))}
         onChange={choose}
       />
-      {other !== null && (
-        <View style={{ ...row, flexWrap: "nowrap", alignItems: "flex-end" }}>
-          <View style={{ width: 220, maxWidth: "100%" }}>
-            <Field
-              c={c}
-              label=""
-              hideLabel
-              a11yLabel="Other repository (owner/name)"
-              placeholder="owner/name"
-              value={other}
-              onChange={setOther}
-            />
-          </View>
-          <ActionButton
-            c={c}
-            action="add"
-            label="Add other repository"
-            disabled={!valid}
-            onPress={addOther}
-          />
-          <ActionButton
-            c={c}
-            action="close"
-            label="Cancel other repository"
-            onPress={() => setOther(null)}
-          />
-        </View>
-      )}
     </View>
   );
 }
