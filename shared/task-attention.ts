@@ -1,6 +1,4 @@
-import type { HoldKind } from "./schema/task-primitives";
-import type { Task } from "./schema/tasks";
-import { isTerminalPhase } from "./task-state";
+import { isTerminalPhase, type HoldKind, type TaskPhase } from "./task-state";
 import { blockingHoldKind } from "./holds";
 import { isSettledWaitProse } from "./task-stop";
 
@@ -52,7 +50,7 @@ export interface AttentionFence {
 }
 
 export interface TaskAttentionFacts {
-  phase: Task["phase"];
+  phase: TaskPhase;
   held: boolean;
   holds?: { dispatch?: AttentionFence; merge?: AttentionFence };
   holdKind?: HoldKind | null;
@@ -75,11 +73,7 @@ export interface TaskAttentionFacts {
 }
 
 /** The phases Queue's board parks on a person when nothing else says what the wait is. */
-export const ATTENTION_PHASES: ReadonlyArray<Task["phase"]> = [
-  "blocked",
-  "error",
-  "needs_attention",
-];
+export const ATTENTION_PHASES: ReadonlyArray<TaskPhase> = ["blocked", "error", "needs_attention"];
 
 const bounded = (text: string | undefined | null, fallback: string): string => {
   // Settled-wait prose names no cause, so a row never reads it as its reason (nucleus#1437).

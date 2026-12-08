@@ -92,7 +92,4 @@ export type {
   UiQueueState,
   UnchangedBoard,
 } from "./schema/state";
-export type { HoldKind } from "./schema/task-primitives";
-export type { HeavyRunView, TaskSummary } from "./schema/task-view";
-export type { Task, TaskDetail } from "./schema/tasks";
 export { isUnchangedBoard, taskNumberLabel } from "./task-view";

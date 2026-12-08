@@ -1,6 +1,6 @@
 import type { Lead } from "../shared/schema/leads";
 import type { Project } from "../shared/schema/projects";
-import type { TaskSummary } from "../shared/schema/task-view";
+import type { PlanningTask } from "../shared/planning-tab";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import assert from "node:assert/strict";
@@ -714,7 +714,7 @@ test("1544 rendered: the picker shows active / total counts, sorts by total and 
     { repository: "owner/other", repoPath: "/other", phase: "working" },
     { repository: "owner/other", repoPath: "/other", phase: "working" },
     { repository: "owner/consumer", repoPath: "/consumer", phase: "working" },
-  ] as unknown as TaskSummary[];
+  ] as PlanningTask[];
   const leads = [
     ...["other-lead-1", "other-lead-2"].map((id) => ({
       id,
@@ -840,4 +840,88 @@ test("1909 the project filter is a borderless soft pill at rest, on hover and wh
     pill(0.145),
     "an open filter keeps the selected pill",
   );
+});
+
+void test("2005 mounted Rust-wire regression: ProjectSelector exercises projectPlanningCounts and Rust counts", async () => {
+  const { readFileSync } = await import("node:fs");
+  const { createRustBoardTransport, rustProjectActivity, rustSelectorCounts } =
+    await import("../client/web/rust-board");
+  const { ProjectSelector } = await load();
+  const raw: unknown = JSON.parse(
+    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
+  );
+  const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
+    new AbortController().signal,
+  );
+  const fixtureRepo = { origin: "example/board-fixture", path: "/board-fixture" };
+  const activeProject = project("board-fixture", fixtureRepo);
+  const idleProject = project("other", repo("other"));
+  const rustProjects = [activeProject, idleProject];
+  const openCount = rows.filter(
+    (task) => task.phase !== "done" && task.phase !== "cancelled",
+  ).length;
+  assert.ok(openCount > 0 && rows.some((task) => task.phase === "done"));
+  const planningTasks = rows.map((task) => ({
+    id: task.identity.id,
+    phase: task.phase,
+    repoPath: "",
+    repository: task.identity.repository,
+  }));
+  const activity = rustProjectActivity(rustProjects, rows, []);
+  // Mode 1: exercise projectPlanningCounts with migrated PlanningTask rows projected from Rust wire.
+  const counted = mount(
+    h(ProjectSelector, {
+      projects: rustProjects,
+      tasks: planningTasks,
+      leads: [],
+      queuedCounts: [],
+      projectActivity: activity,
+      value: [],
+      onChange: () => {},
+      onOpenChange: () => {},
+      compact: false,
+      c,
+    }),
+  );
+  try {
+    counted.press(/^Projects, /);
+    assert.ok(
+      counted.get(`Project board-fixture, ${openCount} active, ${openCount} in total`),
+      "projectPlanningCounts counts open migrated Rust-wire rows by origin and excludes done",
+    );
+    assert.ok(
+      counted.get("Project other, 0 active, 0 in total"),
+      "unrelated project stays at zero across migrated Rust-wire rows",
+    );
+  } finally {
+    counted.update(h("View", null));
+  }
+  // Mode 2: live Rust board path passing precomputed rustSelectorCounts with empty tasks.
+  const ui = mount(
+    h(ProjectSelector, {
+      projects: rustProjects,
+      tasks: [],
+      leads: [],
+      queuedCounts: rustSelectorCounts(rustProjects, rows),
+      projectActivity: activity,
+      value: [],
+      onChange: () => {},
+      onOpenChange: () => {},
+      compact: false,
+      c,
+    }),
+  );
+  try {
+    ui.press(/^Projects, /);
+    assert.ok(
+      ui.get(`Project board-fixture, ${openCount} active, ${openCount} in total`),
+      "active project counts live Rust-wire rows",
+    );
+    assert.ok(
+      ui.get("Project other, 0 active, 0 in total"),
+      "idle project stays at zero without TS TaskSummary rows",
+    );
+  } finally {
+    ui.update(h("View", null));
+  }
 });

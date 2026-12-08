@@ -1,5 +1,4 @@
 import type { Profile } from "./schema/settings/pool";
-import type { Task } from "./schema/tasks";
 import { z } from "zod";
 import type { NucleusProfile } from "./profiles";
 import type { HostVocabulary } from "./profile-vocabulary";
@@ -47,7 +46,12 @@ export interface Host {
   capabilities(): HostCapabilities;
 
   /** The workspaces the host holds for a task, matched by the task's identity. */
-  findWorkspaces(task: Task): Promise<Workspace[]>;
+  findWorkspaces(task: {
+    id: string;
+    workspaceId?: string | null;
+    repoPath?: string;
+    branch?: string;
+  }): Promise<Workspace[]>;
   workspaceAvailable(id: WorkspaceId): Promise<boolean>;
   /** Optional host-specific registration ID syntax; core treats IDs as opaque strings. */
   workspaceIdAccepted?(id: unknown): boolean;

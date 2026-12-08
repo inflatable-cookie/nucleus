@@ -11,9 +11,9 @@ import {
 import { Icon } from "./shell";
 import { Popover } from "./popover";
 import { errorText } from "./error-text";
-import type { LeadListFacts, Project, TaskSummary } from "../shared/board-contracts";
+import type { LeadListFacts, Project } from "../shared/board-contracts";
 import type { ProjectActivity } from "../shared/project-activity";
-import type { PlanningStep } from "../shared/planning-tab";
+import type { PlanningStep, PlanningTask } from "../shared/planning-tab";
 import {
   isAdditivePress,
   projectNameProblem,
@@ -377,7 +377,7 @@ export function ProjectSelector({
   projectActions,
 }: {
   projects: Project[];
-  tasks: TaskSummary[];
+  tasks: readonly PlanningTask[];
   leads: readonly LeadListFacts[];
   queuedCounts?: readonly { repoPath: string; count: number }[];
   /** Spec 026 (nucleus#1446): the store-wide activity each project's Dormant group reads. */

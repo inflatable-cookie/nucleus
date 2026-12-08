@@ -1,9 +1,28 @@
 import type { BoardLead, BoardLeadLink } from "./schema/leads";
 import type { DecisionView } from "./schema/decisions";
 import type { Project } from "./schema/projects";
-import type { TaskSummary } from "./schema/task-view";
 import { effectiveSelection } from "./project-scope";
-import { taskAttention } from "./task-attention";
+import { taskAttention, type AttentionFence } from "./task-attention";
+import type { HoldKind, TaskPhase } from "./task-state";
+
+export type PipelineTask = {
+  id: string;
+  phase: TaskPhase;
+  repoPath: string;
+  repository?: string | null;
+  lanes: string[];
+  held?: boolean;
+  hold?: { since: string | null };
+  holdKind?: HoldKind;
+  holds?: { dispatch?: AttentionFence; merge?: AttentionFence };
+  holdEscalated?: boolean;
+  originError?: string;
+  originLookupError?: string;
+  waitState?: { state: string; owner: string };
+  waitingOn?: string | null;
+  reason?: string;
+  resolution?: { attention?: boolean };
+};
 
 /** Spec 026 Board columns as of 87555f7: Attention sits before Queued so it is
  * visible without scrolling when the view opens. Spec 032 adds the Decisions
@@ -21,9 +40,9 @@ export type PipelineColumn = (typeof pipelineColumns)[number];
 export type PipelineCard =
   | { kind: "lead"; id: string; lanes: string[]; value: BoardLead }
   | { kind: "decision"; id: string; lanes: string[]; value: DecisionView }
-  | { kind: "raised"; id: string; lanes: string[]; value: TaskSummary }
+  | { kind: "raised"; id: string; lanes: string[]; value: PipelineTask }
   /** Tom, 2026-11-01: a milestone QA run is its own card, not a task. It carries no lanes. */
-  | { kind: "task"; id: string; lanes: string[]; value: TaskSummary };
+  | { kind: "task"; id: string; lanes: string[]; value: PipelineTask };
 
 /** Spec 032: a decision card's age, coarse on purpose — the board never
  * re-renders on the minute, so the label avoids minutes-level precision. */
@@ -122,7 +141,7 @@ const byTriageRank = (a: PipelineCard, b: PipelineCard) =>
  * phase cannot fall through silently; `done` and `cancelled` leave the board
  * through the row filter below and never reach a bucket.
  */
-export function pipelinePhaseColumn(phase: TaskSummary["phase"]): PipelineColumn {
+export function pipelinePhaseColumn(phase: TaskPhase): PipelineColumn {
   switch (phase) {
     case "queued":
       return "Queued";
@@ -150,7 +169,7 @@ export function pipelinePhaseColumn(phase: TaskSummary["phase"]): PipelineColumn
 }
 
 /** Whether a task phase occupies the board's Attention column. */
-export function phaseNeedsAttention(phase: TaskSummary["phase"]): boolean {
+export function phaseNeedsAttention(phase: TaskPhase): boolean {
   return pipelinePhaseColumn(phase) === "Attention";
 }
 
@@ -161,12 +180,12 @@ export function phaseNeedsAttention(phase: TaskSummary["phase"]): boolean {
  * own phase column is kept when that column already says the same thing or the
  * task is further along the lane.
  */
-function taskCardColumn(task: TaskSummary): PipelineColumn {
+function taskCardColumn(task: PipelineTask): PipelineColumn {
   const column = pipelinePhaseColumn(task.phase);
   if (column !== "Attention") return column;
   const projection = taskAttention({
     phase: task.phase,
-    held: task.held,
+    held: Boolean(task.held),
     holds: task.holds,
     holdKind: task.holdKind,
     attention: task.resolution?.attention,
@@ -188,16 +207,14 @@ export function pipelineColumn(card: PipelineCard): PipelineColumn {
   // A plain task card sits where the one attention projection says it does.
   if (card.kind === "task") return taskCardColumn(card.value);
   // Untyped fixtures may omit the phase; live summaries always carry one.
-  return pipelinePhaseColumn(
-    (card as { value: { phase?: TaskSummary["phase"] } }).value.phase ?? "working",
-  );
+  return pipelinePhaseColumn((card as { value: { phase?: TaskPhase } }).value.phase ?? "working");
 }
 
 export type PipelineScope = {
   projects: Project[];
   selection: readonly string[];
   leads: readonly BoardLead[];
-  tasks: TaskSummary[];
+  tasks: PipelineTask[];
   /** Spec 032: open decisions; the caller filters by status. */
   decisions?: readonly DecisionView[];
   /** Promoted leads outside the card set, carried so an open decision they link keeps its lanes and scoping. */
