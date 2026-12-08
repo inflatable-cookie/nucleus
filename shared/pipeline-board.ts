@@ -1,6 +1,5 @@
 import type { BoardLead, BoardLeadLink } from "./schema/leads";
 import type { DecisionView } from "./schema/decisions";
-import type { PendingSubmission } from "./schema/state";
 import type { Project } from "./schema/projects";
 import type { TaskSummary } from "./schema/task-view";
 import { effectiveSelection } from "./project-scope";
@@ -21,12 +20,6 @@ export const pipelineColumns = [
 export type PipelineColumn = (typeof pipelineColumns)[number];
 export type PipelineCard =
   | { kind: "lead"; id: string; lanes: string[]; value: BoardLead }
-  | {
-      kind: "submission";
-      id: string;
-      lanes: string[];
-      value: PendingSubmission;
-    }
   | { kind: "decision"; id: string; lanes: string[]; value: DecisionView }
   | { kind: "raised"; id: string; lanes: string[]; value: TaskSummary }
   /** Tom, 2026-11-01: a milestone QA run is its own card, not a task. It carries no lanes. */
@@ -192,8 +185,6 @@ export function pipelineColumn(card: PipelineCard): PipelineColumn {
   if (card.kind === "lead") return "Triage";
   // Spec 032: the Decisions column holds agent decisions and Queue-raised work.
   if (card.kind === "decision" || card.kind === "raised") return "Decisions";
-  // Spec 026: an accepted submission shows queued until its task exists.
-  if (card.kind === "submission") return "Queued";
   // A plain task card sits where the one attention projection says it does.
   if (card.kind === "task") return taskCardColumn(card.value);
   // Untyped fixtures may omit the phase; live summaries always carry one.
@@ -209,7 +200,6 @@ export type PipelineScope = {
   tasks: TaskSummary[];
   /** Spec 032: open decisions; the caller filters by status. */
   decisions?: readonly DecisionView[];
-  pendingSubmissions?: PendingSubmission[];
   /** Promoted leads outside the card set, carried so an open decision they link keeps its lanes and scoping. */
   linkedLeads?: readonly BoardLeadLink[];
 };
@@ -226,39 +216,27 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
         origin && repo.origin ? repo.origin === origin : Boolean(repo.path && repo.path === path),
       ),
     );
-  const cards: PipelineCard[] = [
-    ...input.leads
-      .filter(
-        (lead) =>
-          (lead.state === "open" ||
-            lead.targets.some((target) => target.kind === "draft" || target.kind === "task")) &&
-          lead.repositories.some(
-            (repo) =>
-              inScope(repo.origin, repo.path) &&
-              !lead.targets.some(
-                (target) =>
-                  target.repository === repo.origin &&
-                  (target.kind === "draft" || target.kind === "task"),
-              ),
-          ),
-      )
-      .map((value) => ({
-        kind: "lead" as const,
-        id: value.id,
-        lanes: value.lanes,
-        value,
-      })),
-    // An accepted submission with no task yet is the one card that proves the
-    // acceptance was received (Spec 026). It leaves the board when the task does.
-    ...(input.pendingSubmissions ?? [])
-      .filter((card) => inScope(card.repository ?? "", card.repoPath))
-      .map((value) => ({
-        kind: "submission" as const,
-        id: value.id,
-        lanes: value.lanes,
-        value,
-      })),
-  ];
+  const cards: PipelineCard[] = input.leads
+    .filter(
+      (lead) =>
+        (lead.state === "open" ||
+          lead.targets.some((target) => target.kind === "draft" || target.kind === "task")) &&
+        lead.repositories.some(
+          (repo) =>
+            inScope(repo.origin, repo.path) &&
+            !lead.targets.some(
+              (target) =>
+                target.repository === repo.origin &&
+                (target.kind === "draft" || target.kind === "task"),
+            ),
+        ),
+    )
+    .map((value) => ({
+      kind: "lead" as const,
+      id: value.id,
+      lanes: value.lanes,
+      value,
+    }));
   // Spec 032: open decisions join the board through their links. A decision's
   // lanes are the lanes of its linked tasks, leads and papercuts, so it surfaces
   // where its work lives; an unresolvable-link decision scopes by the asker's

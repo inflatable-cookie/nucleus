@@ -146,7 +146,6 @@ const profileUsage = {
   recentAssignmentRoles: {
     worker: { counts: {}, sample: 0 },
     reviewer: { counts: {}, sample: 0 },
-    coordinator: { counts: {}, sample: 0 },
   },
 };
 const board = () => ({
@@ -1237,7 +1236,7 @@ function usageTree(
   compact = false,
   extra: {
     sample?: number;
-    roles?: Partial<Record<"worker" | "reviewer" | "coordinator", RoleWindow>>;
+    roles?: Partial<Record<"worker" | "reviewer", RoleWindow>>;
   } = {},
 ) {
   const snapshot = {
@@ -1263,7 +1262,6 @@ function usageTree(
     recentAssignmentRoles: {
       worker: { counts: {}, sample: 0 },
       reviewer: { counts: {}, sample: 0 },
-      coordinator: { counts: {}, sample: 0 },
       ...extra.roles,
     },
   };
@@ -1421,7 +1419,7 @@ const ALL_WINDOW = {
   "profile:c": 13,
   "profile:d": 0,
 };
-const ROLE_WINDOWS: Partial<Record<"worker" | "reviewer" | "coordinator", RoleWindow>> = {
+const ROLE_WINDOWS: Partial<Record<"worker" | "reviewer", RoleWindow>> = {
   // Partial sample: 15 worker charges, a tied leader pair and an empty profile.
   worker: {
     counts: { "profile:a": 5, "profile:b": 5, "profile:c": 5, "profile:d": 0 },
@@ -1429,8 +1427,6 @@ const ROLE_WINDOWS: Partial<Record<"worker" | "reviewer" | "coordinator", RoleWi
   },
   // Three reviewer charges: one profile leads at 2, another at 1.
   reviewer: { counts: { "profile:b": 1, "profile:c": 2 }, sample: 3 },
-  // No coordinator history yet.
-  coordinator: { counts: {}, sample: 0 },
 };
 
 for (const compact of [false, true])

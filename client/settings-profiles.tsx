@@ -346,8 +346,7 @@ export function ProfilesPanel({
             <TabRow
               c={c}
               label="Usage view"
-              // Spec 070 ruling 1: the coordinator role is retired.
-              tabs={USAGE_ROLE_TABS.filter((tab) => tab.id !== "coordinator")}
+              tabs={USAGE_ROLE_TABS}
               value={usageRole}
               onChange={setUsageRole}
               nowrap

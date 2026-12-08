@@ -63,7 +63,6 @@ function mergeAckCounters(retained: RetainedBoard, ack: UnchangedBoard): Retaine
     paused: ack.paused,
     dispatchHeld: ack.dispatchHeld,
     drained: ack.drained ?? retained.drained,
-    boundRuns: ack.boundRuns ?? retained.boundRuns,
     quiet: ack.quiet,
     activeWorkers: ack.activeWorkers,
     unsettled: ack.unsettled,

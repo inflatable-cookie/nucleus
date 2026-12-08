@@ -1115,7 +1115,6 @@ test("a resumed-thread count never adds a header pill", async () => {
     dispatchHeld: false,
     stoppedThreads: 0,
     resumedThreads: 3,
-    operationBacklog: 0,
   };
   assert.deepEqual(
     headerStatePills(state as never),

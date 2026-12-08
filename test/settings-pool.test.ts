@@ -1192,7 +1192,6 @@ test("a problem shows an unboxed warning glyph; needing a request shows no glyph
     recentAssignmentRoles: {
       worker: { counts: {}, sample: 0 },
       reviewer: { counts: {}, sample: 0 },
-      coordinator: { counts: {}, sample: 0 },
     },
     profiles: [
       profile("paused", "GLM 5.3 Flash"),

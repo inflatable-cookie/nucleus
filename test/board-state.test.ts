@@ -456,7 +456,6 @@ function boardAck(revision: number, activeWorkers: number) {
     paused: false,
     dispatchHeld: false,
     drained: false,
-    boundRuns: [],
     quiet: true,
     activeWorkers,
     unsettled: 0,

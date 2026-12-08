@@ -244,36 +244,3 @@ export function operationStateLabel(
   if (operation.state === "failed") return `${kind} failed`;
   return `${kind} complete`;
 }
-
-/** Bounded projection for compact board and detail reads; never carries the stored payload. */
-export const operationSummarySchema = z
-  .object({
-    id: z.string().max(64),
-    key: z.string().max(200),
-    kind: operationKindSchema,
-    state: operationStateSchema,
-    taskId: z.string().max(160).nullable().default(null),
-    expectedVersion: z.number().int().positive().nullable().default(null),
-    submissionId: z.string().max(160).nullable().default(null),
-    createdAt: z.string(),
-    settledAt: z.string().nullable().default(null),
-    diagnostic: z.string().max(600).default(""),
-    result: operationResultSchema.nullable().default(null),
-  })
-  .strict();
-export type OperationSummary = z.infer<typeof operationSummarySchema>;
-export function summarizeOperation(operation: QueueOperation): OperationSummary {
-  return operationSummarySchema.parse({
-    id: operation.id,
-    key: operation.key,
-    kind: operation.kind,
-    state: operation.state,
-    taskId: operation.taskId,
-    expectedVersion: operation.expectedVersion,
-    submissionId: operation.submissionId,
-    createdAt: operation.createdAt,
-    settledAt: operation.settledAt,
-    diagnostic: operation.diagnostic.slice(0, 600),
-    result: operation.result,
-  });
-}

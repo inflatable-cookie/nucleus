@@ -97,5 +97,5 @@ search and pagination behavior without another copy of the text.
 ## Out of scope
 
 A board view of history, semantic or vector search, indexing files or diffs,
-searching live tasks (the board and `queue.snapshot` cover those), and editing
+searching live tasks (the board covers those), and editing
 outcome rows.

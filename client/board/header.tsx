@@ -68,11 +68,6 @@ export function headerStatePills(
         : `${state.stoppedThreads} waiting to resume`,
       tone: "warning",
     });
-  if (state.operationBacklog)
-    pills.push({
-      label: `${state.operationBacklog} operation${state.operationBacklog === 1 ? "" : "s"} queued`,
-      tone: "neutral",
-    });
   return pills;
 }
 

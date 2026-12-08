@@ -1,0 +1,1 @@
+Removed the retired `queue.snapshot` and `queue.queued-page` board reads, and the board fields the Rust engine never filled: bound runs, operations and their backlog, pending submissions, and the coordinator usage window. Profiles usage reads only the engine's worker and reviewer windows.

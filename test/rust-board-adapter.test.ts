@@ -2486,6 +2486,8 @@ test("the shared usage strips project recorded zero and active role windows", as
   });
   assert.equal(active.assignments["profile:w"], 12);
   assert.equal(active.assignments.team, 16);
+  // The engine reports worker and reviewer windows only; no coordinator window is fabricated.
+  assert.deepEqual(Object.keys(active.recentAssignmentRoles).sort(), ["reviewer", "worker"]);
 });
 
 test("paired operator and planner Profiles show stored flags, subscriptions and usage", async (t) => {

@@ -67,15 +67,14 @@ The read catalogue is projection-first. `queue.ui-snapshot` remains a compact
 initial board response. Follow-up board requests carry the last observed store
 revision and receive unchanged or a bounded delta. `queue.detail` reads one
 selected task with bounded recent evidence. Telemetry and configuration domains
-load only for their active view. The client never calls `queue.snapshot`; retain
-that method as a live-fleet compatibility/operator surface until its callers
-move to bounded domain reads. Its task list contains non-terminal tasks only;
+load only for their active view. The client never calls `queue.snapshot`. The method
+was retired with the board state projection (nucleus#1998); its task list contained non-terminal tasks only;
 completed tasks remain addressable through `queue.detail({ taskId })`, including
 their closeout record, and through `queue.telemetry` aggregates.
 
-The compatibility `queue.snapshot` task list excludes `handoffText` and terminal
-history. Callers may filter by `repository` and `project` and page with `limit`
-(default 100, maximum 250) and a stable `cursor`. A consumer that needs a
+The retired `queue.snapshot` task list excluded `handoffText` and terminal
+history. Its callers filtered by `repository` and `project` and paged with `limit`
+(default 100, maximum 250) and a stable `cursor`; nucleus#1998 removed the method. A consumer that needs a
 selected task's handoff calls `queue.detail({ taskId })`; terminal history is
 `queue.outcome-search`. The live task projection no longer grows with completed
 history, and a single page cannot grow with the whole live fleet. An oversized

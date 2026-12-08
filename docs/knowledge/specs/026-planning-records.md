@@ -629,8 +629,8 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   component, drawn as a flat row in the inbox list. The list fills its pane and
   scrolls on its own, so the page never grows into one long scroll (Tom,
   2026-09-28). Leads, Papercuts and Queue load their cards automatically as the
-  list nears its end. The board's snapshot carries five queued heads per project, so
-  the Queue list reads the rest a page at a time with `queue.queued-page` and shows
+  list nears its end. The board's snapshot carried five queued heads per project, so
+  the Queue list read the rest a page at a time with `queue.queued-page` (retired in nucleus#1998) and showed
   each project's held-back tasks as ordinary cards right after its shipped ones, in
   queue order; a short queue keeps loading until it scrolls or every queued task
   shows, and a failed page read ends the list with a retry row (nucleus#1532).
