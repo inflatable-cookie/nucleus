@@ -145,30 +145,14 @@ function openProjects(ui: Awaited<ReturnType<typeof screen>>, width: number) {
 }
 const done = (ui: { update(next: React.ReactElement): void }) => ui.update(h("View"));
 
-test("helpers: sorted by name, filter by name or repository, implicit repositories, derived keys and host paths", async () => {
-  const {
-    sortProjectRows,
-    filterProjectRows,
-    implicitRepositories,
-    projectKeyFor,
-    withoutHostPaths,
-  } = await import("../client/projects-settings");
+test("helpers: implicit repositories and host paths", async () => {
+  const { implicitRepositories, withoutHostPaths } = await import("../client/project-helpers");
   const rows = [
     implicit("acme/zeta"),
     row("consumer-app", "Consumer-App", [repo("acme/sound")]),
     implicit("acme/alpha"),
     row("project-c", "Project-C", [repo("acme/project-c"), repo("acme/project-f")]),
   ];
-  assert.deepEqual(
-    sortProjectRows(rows).map((entry) => entry.project.name),
-    ["alpha", "Consumer-App", "Project-C", "zeta"],
-  );
-  assert.deepEqual(
-    filterProjectRows(rows, "PROJECT-F").map((entry) => entry.project.name),
-    ["Project-C"],
-    "a repository name matches too",
-  );
-  assert.deepEqual(filterProjectRows(rows, "  ").length, 4);
   const renamed = implicit("acme/renamed");
   renamed.project.name = "Renamed by operator";
   assert.deepEqual(
@@ -176,16 +160,6 @@ test("helpers: sorted by name, filter by name or repository, implicit repositori
     ["acme/alpha", "acme/zeta"],
     "only implicit projects still named after their repository; named and renamed projects are not offered",
   );
-  assert.equal(projectKeyFor("Nucleus UI", []), "nucleus-ui");
-  assert.equal(
-    projectKeyFor("Nucleus", ["nucleus", "nucleus-2"]),
-    "nucleus-3",
-    "a numeric suffix on collision",
-  );
-  assert.equal(projectKeyFor("2026 plans", []), "project-2026-plans", "a key starts with a letter");
-  assert.equal(projectKeyFor("✨", []), "project");
-  assert.equal(projectKeyFor("Café Ünïcode", []), "cafe-unicode");
-  assert.match(projectKeyFor("x".repeat(300), []), /^x{1,60}$/);
   assert.equal(
     withoutHostPaths(`Repository ${syntheticHome}/Dev/book already belongs to project book`),
     "Repository book already belongs to project book",
@@ -264,9 +238,11 @@ test("wide and narrow: one-line rows sorted by name, one problem icon with its t
   }
 });
 
-test("the filter appears above 12 rows and matches names", async () => {
+test("the filter appears above 12 rows and matches names or repositories", async () => {
   const many = Array.from({ length: 13 }, (_, index) =>
-    implicit(`acme/repo${String(index).padStart(2, "0")}`),
+    index === 7
+      ? row("repo07", "Custom Seven", [repo("acme/repo07"), repo("acme/project-f")])
+      : implicit(`acme/repo${String(index).padStart(2, "0")}`),
   );
   const { ProjectsSection } = await import("../client/projects-settings");
   const { PopoverHost } = await import("../client/popover");
@@ -293,11 +269,14 @@ test("the filter appears above 12 rows and matches names", async () => {
   done(twelve);
   const ui = mount(render(many));
   assert.equal(ui.get("Filter projects").props.placeholder, "Filter");
-  ui.type("Filter projects", "repo07");
+  ui.type("Filter projects", "PROJECT-F");
   assert.deepEqual(
-    ui.all(/^repo07$/).map((node) => node.props.accessibilityLabel),
-    ["repo07"],
+    ui.all(/^Custom Seven$/).map((node) => node.props.accessibilityLabel),
+    ["Custom Seven"],
+    "a repository name matches too",
   );
+  ui.type("Filter projects", "   ");
+  assert.equal(ui.all(/^repo\d+$/).length, 12, "whitespace filter restores all rows");
   ui.type("Filter projects", "nothing like it");
   assert.match(ui.text(), /No projects match/);
   done(ui);

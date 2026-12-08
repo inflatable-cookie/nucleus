@@ -85,7 +85,7 @@ export function PageSentinel({
 }
 
 /** The elements a keyboard reader reaches, in tab order, inside `root`. */
-export function keyboardOrder(root: ParentNode): HTMLElement[] {
+function keyboardOrder(root: ParentNode): HTMLElement[] {
   return Array.from(
     root.querySelectorAll<HTMLElement>(
       '[tabindex]:not([tabindex="-1"]), button, a[href], input, select, textarea',
@@ -94,7 +94,7 @@ export function keyboardOrder(root: ParentNode): HTMLElement[] {
 }
 
 /** The sentinel's place among the keyboard-reachable elements of the list it ends. */
-export type KeyboardPosition = { root: ParentNode; at: number };
+type KeyboardPosition = { root: ParentNode; at: number };
 
 function keyboardPosition(node: HTMLElement | null | undefined): KeyboardPosition | null {
   if (!node) return null;
@@ -107,7 +107,7 @@ function keyboardPosition(node: HTMLElement | null | undefined): KeyboardPositio
  * Moves focus to the element now at `at`: where the sentinel was, so the first card the
  * page added. Returns false when nothing sits there.
  */
-export function focusAddedCard(root: ParentNode, at: number): boolean {
+function focusAddedCard(root: ParentNode, at: number): boolean {
   const next = keyboardOrder(root)[at];
   if (!next) return false;
   next.focus();

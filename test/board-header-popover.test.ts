@@ -27,7 +27,7 @@ const projects = [project("consumer-b-v2"), project("project-a-accelerator")];
 
 /** Queue #1391: the open project popover renders in the top layer, above the board columns. */
 test("the open project selector renders in the popover layer, not inside the header row", async () => {
-  const { PopoverHost, POPOVER_LAYER_ID } = await import("../client/popover");
+  const { PopoverHost } = await import("../client/popover");
   const { ProjectSelector } = await import("../client/project-scope-controls");
   const ui = mount(
     h(
@@ -50,7 +50,8 @@ test("the open project selector renders in the popover layer, not inside the hea
       h("View", { accessibilityLabel: "Column container" }, h("Text", null, "Working card")),
     ),
   );
-  const layer = () => ui.ofType("View").find((node) => node.props.testID === POPOVER_LAYER_ID)!;
+  const layer = () =>
+    ui.ofType("View").find((node) => node.props.testID === "nucleus-popover-layer")!;
   assert.ok(layer(), "the host mounts one layer");
   ui.press(/^Projects, /);
   assert.ok(contains(layer(), "Project selector"), "the open popover is in the top layer");

@@ -14,7 +14,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { boardShellPlugin, mount, required, useNativeStubs, type HostNode } from "./support/render";
 
-import { pillWash, planningRead, space, toneSurface, wash } from "../client/design";
+import { pillSurface, planningRead, space, toneSurface, wash } from "../client/design";
 
 useNativeStubs();
 
@@ -645,13 +645,11 @@ function assertDarkTheme(ui: ReturnType<typeof mount>) {
     toneSurface(dark.foreground, dark.foreground, 0.75),
     // Planning's review segment and idle banner tint a role at their own token alphas (nucleus#1531);
     // hover, selection, hairlines and status cards are washes at the `wash` alphas (nucleus#1540).
-    // Soft pills use the `pillWash` steps (nucleus#1864, #1909).
-    ...[
-      planningRead.reviewAlpha,
-      planningRead.bannerAlpha,
-      ...Object.values(wash),
-      ...Object.values(pillWash),
-    ].flatMap((alpha) => Object.values(dark).map((value) => toneSurface(value, value, alpha))),
+    // Soft pills use `pillSurface` (nucleus#1864, #1909).
+    ...(["rest", "hover", "selected"] as const).map((state) => pillSurface(c, state)),
+    ...[planningRead.reviewAlpha, planningRead.bannerAlpha, ...Object.values(wash)].flatMap(
+      (alpha) => Object.values(dark).map((value) => toneSurface(value, value, alpha)),
+    ),
   ]);
   const visit = (node: HostNode) => {
     const styles = Array.isArray(node.props.style) ? node.props.style : [node.props.style];

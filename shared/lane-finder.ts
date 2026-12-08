@@ -68,7 +68,7 @@ export function laneProjects(
 }
 
 /** One project's plan position for the lane: its horizon, its 1-based place in that group, and the group's size. */
-export function planPosition(plan: Pick<ProjectPlan, "entries"> | undefined, lane: string) {
+function planPosition(plan: Pick<ProjectPlan, "entries"> | undefined, lane: string) {
   const entries = plan?.entries ?? [];
   const entry = entries.find((item) => item.lane === lane);
   if (!entry) return null;
@@ -174,9 +174,4 @@ export function lanePlaceLabel(place: LanePlace): string {
   if (!place.horizon) return "Not in the plan";
   // The horizon alone (nucleus#1531): a step counter reads as noise; the plan's order shows in its columns.
   return place.horizon.charAt(0).toUpperCase() + place.horizon.slice(1);
-}
-
-/** Projects in the order a chooser shows them: by name. */
-export function chooserProjects(projects: readonly Project[]): Project[] {
-  return [...projects].sort((a, b) => a.name.localeCompare(b.name));
 }

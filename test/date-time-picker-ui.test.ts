@@ -28,11 +28,11 @@ const c = theme as never;
 const pill = (alpha: number) => `rgba(240, 240, 240, ${alpha})`;
 
 test("the minute segments are soft pills at rest, hover and selection", async () => {
-  const { DateTimeField } = await import("../client/date-time-field");
+  const { DateTimeLink } = await import("../client/date-time-field");
   // The fresh pick starts at the next whole hour, so :00 is the selected minute.
   const now = () => new Date(2026, 11, 20, 9, 10).getTime();
   const ui = mount(
-    h(DateTimeField, {
+    h(DateTimeLink, {
       c,
       label: "Revisit",
       value: null,

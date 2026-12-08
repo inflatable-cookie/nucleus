@@ -4,7 +4,6 @@ type LaneUpsertInput = Pick<LaneView, "key" | "title" | "aim" | "repositories">;
 import { leadBoard } from "../../shared/board-contracts";
 import { planGet, plans } from "../../shared/board-contracts";
 import { uiSnapshot } from "../../shared/board-contracts";
-import type { TaskPhase } from "../../shared/task-state";
 import type { ProjectPlan } from "../../shared/schema/plans";
 import type { Project } from "../../shared/schema/projects";
 import { recentProjectActivity } from "./project-activity";
@@ -34,7 +33,23 @@ export type FixtureTask = {
   reference: string;
   title: string;
   repoPath: string;
-  phase: TaskPhase;
+  phase:
+    | "queued"
+    | "dispatching"
+    | "working"
+    | "awaiting_review"
+    | "report_ready"
+    | "blocked"
+    | "error"
+    | "needs_attention"
+    | "cancelled"
+    | "reviewing"
+    | "changes_requested"
+    | "verifying"
+    | "merging"
+    | "syncing"
+    | "closing"
+    | "done";
   reason: string;
   lanes: string[];
   updatedAt: string;

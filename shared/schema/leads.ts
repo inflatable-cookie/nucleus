@@ -99,46 +99,7 @@ const leadSchema = z
   })
   .strict();
 
-export type Lead = z.infer<typeof leadSchema>;
-
-const leadVersionSchema = z
-  .object({
-    version: z.number().int().positive(),
-    title: z.string(),
-    body: z.string(),
-    author: z.string(),
-    createdAt: z.string(),
-    digest: briefDigestSchema.optional(),
-    approval: draftApprovalSchema.nullable().default(null),
-  })
-  .strict();
-
-const leadVersionMetadataSchema = leadVersionSchema.omit({ body: true });
-
-const leadHistoryVersionSchema = z.union([leadVersionSchema, leadVersionMetadataSchema]);
-
-export const leadActionsSchema = z
-  .object({
-    check: z.string().nullable(),
-    approve: z.string().nullable(),
-    drop: z.string().nullable(),
-    reopen: z.string().nullable(),
-    park: z.string().nullable(),
-    promoteTo: z.string().nullable(),
-    promote: z.array(z.object({ origin: z.string(), reason: z.string().nullable() }).strict()),
-  })
-  .strict();
-
-const leadDetailSchema = leadSchema
-  .extend({
-    actions: leadActionsSchema,
-    versions: z.array(leadHistoryVersionSchema),
-    /** Convenient lookup when this lead has exactly one task target; multi-repository leads use `targets`. */
-    promotedTaskId: z.string().nullable().default(null),
-  })
-  .strict();
-
-export type LeadDetail = z.infer<typeof leadDetailSchema>;
+type Lead = z.infer<typeof leadSchema>;
 
 /** The lead facts list surfaces read without bodies: board cards, selector counts, roadmap counts and lane leads. Full Lead and the narrow board read both satisfy it. */
 export type LeadListFacts = Pick<Lead, "id" | "title" | "state" | "lanes" | "repositories"> & {
@@ -153,7 +114,7 @@ export type LeadListFacts = Pick<Lead, "id" | "title" | "state" | "lanes" | "rep
  * reads the complete body, approval and history through lead.get; this projection never carries
  * bodies, approval notes, versions, reopens or history, so its size does not grow with them.
  */
-export const LEAD_PREVIEW_MAX = 400;
+const LEAD_PREVIEW_MAX = 400;
 
 export const boardLeadSchema = z
   .object({

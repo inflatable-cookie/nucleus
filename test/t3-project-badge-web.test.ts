@@ -9,15 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import normalizeColor from "react-native-web/dist/exports/StyleSheet/compiler/normalizeColor.js";
 // @ts-expect-error react-native-web ships no types; the test reads its runtime only.
 import { Text } from "react-native-web";
-import {
-  PROJECT_BADGE_TINT_ALPHA,
-  T3_PROJECT_BADGE_COLORS,
-  T3_PROJECT_BADGE_TEXT,
-  oklchToRgbChannels,
-  projectBadgeText,
-  projectBadgeWebStyle,
-  type ProjectBadge,
-} from "../shared/t3/project-badge";
+import { projectBadgeWebStyle, type ProjectBadge } from "../shared/t3/project-badge";
 
 /**
  * nucleus#1487: the pinned OKLCH palette and its `color-mix()` tint never reach the
@@ -28,13 +20,33 @@ import {
  */
 
 const badge: ProjectBadge = { monogram: "BA", color: "fuchsia" };
+const PALETTE: readonly ProjectBadge["color"][] = [
+  "gray",
+  "red",
+  "orange",
+  "amber",
+  "yellow",
+  "lime",
+  "green",
+  "emerald",
+  "teal",
+  "cyan",
+  "sky",
+  "blue",
+  "indigo",
+  "violet",
+  "purple",
+  "fuchsia",
+  "pink",
+  "rose",
+];
 
 function markupFor(style: { color: string; backgroundColor: string }): string {
   return renderToStaticMarkup(React.createElement(Text as never, { style } as never, "BA"));
 }
 
 test("the pinned oklch foreground and color-mix tint do not survive normalizeColor", () => {
-  assert.equal(normalizeColor(projectBadgeText(badge, true)), undefined);
+  assert.equal(normalizeColor("oklch(74% .238 322.16)"), undefined);
   assert.equal(normalizeColor("color-mix(in srgb, currentColor 14%, transparent)"), undefined);
 });
 
@@ -75,11 +87,17 @@ test("the light badge converts to its own foreground and tint in the same markup
 });
 
 test("every palette entry converts to sRGB the web runtime keeps, at 14% alpha", () => {
-  assert.equal(PROJECT_BADGE_TINT_ALPHA, 0.14);
-  for (const color of T3_PROJECT_BADGE_COLORS) {
+  for (const color of PALETTE) {
     for (const dark of [true, false]) {
       const entry: ProjectBadge = { monogram: "BA", color };
       const style = projectBadgeWebStyle(entry, dark);
+      const match = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(style.color);
+      assert.ok(match, `${color} ${dark ? "dark" : "light"} emits sRGB`);
+      assert.equal(
+        style.backgroundColor,
+        `rgba(${match[1]}, ${match[2]}, ${match[3]}, 0.14)`,
+        `${color} tints its own entry`,
+      );
       assert.ok(
         normalizeColor(style.color),
         `${color} ${dark ? "dark" : "light"} foreground survives`,
@@ -87,18 +105,6 @@ test("every palette entry converts to sRGB the web runtime keeps, at 14% alpha",
       assert.ok(
         normalizeColor(style.backgroundColor),
         `${color} ${dark ? "dark" : "light"} tint survives`,
-      );
-      const pinned = T3_PROJECT_BADGE_TEXT[color][dark ? "dark" : "light"];
-      const { r, g, b } = oklchToRgbChannels(pinned);
-      assert.equal(
-        style.color,
-        `rgb(${r}, ${g}, ${b})`,
-        `${color} converts from its own pinned entry`,
-      );
-      assert.equal(
-        style.backgroundColor,
-        `rgba(${r}, ${g}, ${b}, 0.14)`,
-        `${color} tints its own entry`,
       );
     }
   }

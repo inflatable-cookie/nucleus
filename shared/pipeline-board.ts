@@ -2,12 +2,11 @@ import type { BoardLead, BoardLeadLink } from "./schema/leads";
 import type { DecisionView } from "./schema/decisions";
 import type { Project } from "./schema/projects";
 import { effectiveSelection } from "./project-scope";
-import type { TaskPhase } from "./task-state";
 
 /** Spec 026 Board columns as of 87555f7: Attention sits before Queued so it is
  * visible without scrolling when the view opens. Spec 032 adds the Decisions
  * column ahead of Attention for agent decisions and Queue-raised prompts. */
-export const pipelineColumns = [
+const pipelineColumns = [
   "Triage",
   "Decisions",
   "Attention",
@@ -44,12 +43,6 @@ export type PipelineBoard = {
 
 /** Triage pages (Tom, 2026-11-07; 25 since 2026-11-22): a column shows one page of cards, then an "…and N more" card loads the next. */
 export const triagePageSize = 25;
-export function triagePage<T>(cards: T[], shown: number): { visible: T[]; hidden: number } {
-  return {
-    visible: cards.slice(0, shown),
-    hidden: Math.max(0, cards.length - shown),
-  };
-}
 
 /** A Triage card's kind: a lead tagged papercut is a papercut (Spec 024, Spec 026). */
 export function triageKind(lead: Pick<BoardLead, "tags">): "papercut" | "lead" {
@@ -61,7 +54,7 @@ export function triageKind(lead: Pick<BoardLead, "tags">): "papercut" | "lead" {
  * detail. An open lead reads plainly as Open (nucleus#2033); approval and a live
  * dispatched task are the states the card still names. A papercut names its area.
  */
-export type TriageStatus = {
+type TriageStatus = {
   tone: "accent" | "success" | "warning" | "muted";
   state: string;
   detail: string | null;
@@ -122,7 +115,7 @@ export type LiveTaskFacts = {
  * the task; older unobserved items (the task list failed, or the task predates
  * this store) leave the lists, as promoted items did before nucleus#2031.
  */
-export const UNOBSERVED_DISPATCH_MS = 10 * 60_000;
+const UNOBSERVED_DISPATCH_MS = 10 * 60_000;
 
 /**
  * Nucleus#2031: join a promoted lead's live task onto its card facts. A live
@@ -163,52 +156,12 @@ function triageRank(lead: BoardLead): number {
 const byTriageRank = (a: PipelineCard, b: PipelineCard) =>
   (a.kind === "lead" ? triageRank(a.value) : 0) - (b.kind === "lead" ? triageRank(b.value) : 0);
 
-/**
- * Spec 026 Board phase mapping as of 87555f7. Queued is `queued`; Working is
- * `dispatching`, `working` and `changes_requested` (revision, with its "changes
- * requested" chip); Attention is `blocked`, `error` and `needs_attention`;
- * Review is `awaiting_review` and `reviewing`; Closing is `verifying`,
- * `merging`, `syncing` and `closing`. Every task phase is listed so a new
- * phase cannot fall through silently.
- */
-export function pipelinePhaseColumn(phase: TaskPhase): PipelineColumn {
-  switch (phase) {
-    case "queued":
-      return "Queued";
-    case "dispatching":
-    case "working":
-    case "changes_requested":
-      return "Working";
-    case "blocked":
-    case "error":
-    case "needs_attention":
-      return "Attention";
-    case "awaiting_review":
-    case "report_ready":
-    case "reviewing":
-      return "Review";
-    case "verifying":
-    case "merging":
-    case "syncing":
-    case "closing":
-      return "Closing";
-    case "done":
-    case "cancelled":
-      return "Closing";
-  }
-}
-
-/** Whether a task phase occupies the board's Attention column. */
-export function phaseNeedsAttention(phase: TaskPhase): boolean {
-  return pipelinePhaseColumn(phase) === "Attention";
-}
-
-export function pipelineColumn(card: PipelineCard): PipelineColumn {
+function pipelineColumn(card: PipelineCard): PipelineColumn {
   // Spec 032: the Decisions column holds agent decisions.
   return card.kind === "lead" ? "Triage" : "Decisions";
 }
 
-export type PipelineScope = {
+type PipelineScope = {
   projects: Project[];
   selection: readonly string[];
   leads: readonly BoardLead[];

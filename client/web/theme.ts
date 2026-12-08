@@ -82,7 +82,7 @@ export function useWebTheme(
   }, [snapshot, system]);
 }
 
-export function resolvePalette(
+function resolvePalette(
   appearance: BoardAppearance,
   palette?: BoardPalette,
   color = palette && createColorResolver(),

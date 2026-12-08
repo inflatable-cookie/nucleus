@@ -13,7 +13,6 @@ import { useRpc } from "../shell";
 import { withDispatchedTask } from "../../shared/pipeline-board";
 import { isRustHttpError, rustTaskFactsById, type RustTask } from "../web/rust-board";
 import { useRetainedRead } from "../retained-read";
-import { clearDecisionRead } from "../decision-read";
 import { errorText } from "../error-text";
 import { usePlanningLane } from "../project-scope-controls";
 import type { RecordNoticeValue } from "../task/parts";
@@ -284,7 +283,6 @@ export function useBoardAct({
     else setRecordNotice(null);
     try {
       await fn();
-      clearDecisionRead();
       await queryClient.refetchQueries({
         queryKey: ["nucleus", "state"],
         exact: true,
@@ -332,7 +330,6 @@ export function useBoardAct({
     setBusy(true);
     try {
       const value = await fn();
-      clearDecisionRead();
       await queryClient.refetchQueries({
         queryKey: ["nucleus", "state"],
         exact: true,

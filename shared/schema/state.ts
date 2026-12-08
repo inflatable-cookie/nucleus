@@ -9,7 +9,7 @@ import { laneViewSchema } from "./lanes";
 import { projectBadgeMapSchema, repositoryBadgeMapSchema } from "../t3/project-badge";
 
 /** A subscription group's availability. A set/reset payload keeps its historical tolerance: unknown keys are stripped (contract, see `availabilityMarkSchema`). */
-export const availabilitySchema = z.object({
+const availabilitySchema = z.object({
   resetUnknown: z.literal(true).optional(),
   /** The operator's own Settings pause, which Profiles can resume before its retry time. */
   settingsPause: z.literal(true).optional(),

@@ -11,14 +11,14 @@ import type { UiBoard } from "../shared/board-contracts";
 /** The board projection shared by all observable surfaces. */
 export const BOARD_STATE_KEY = ["nucleus", "state"] as const;
 
-export interface BoardTransitionOptions {
+interface BoardTransitionOptions {
   /**
    * Allow a lower-revision full projection after a board service replacement.
    */
   allowReplacement?: boolean;
 }
 
-export interface BoardReadTicket {
+interface BoardReadTicket {
   revision: number | undefined;
   epoch: number;
 }
@@ -49,7 +49,7 @@ function cacheStateOf(queryClient: QueryClient): BoardCacheState {
  * One board read replaces the retained projection when its revision is at least as
  * new, or when server replacement is explicitly allowed.
  */
-export function nextBoardState(
+function nextBoardState(
   retained: UiBoard | undefined,
   response: UiBoard,
   options: BoardTransitionOptions = {},

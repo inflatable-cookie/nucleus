@@ -17,7 +17,7 @@ import { projectDormantByActivity, type ProjectActivity } from "./project-activi
  * keeping a selection.
  */
 export type ProjectScope = { projects: string[] };
-export const defaultProjectScope: ProjectScope = { projects: [] };
+const defaultProjectScope: ProjectScope = { projects: [] };
 
 /** Selected keys that still name a project; unknown keys are ignored once projects load. */
 export function effectiveSelection(projects: Project[], selection: readonly string[]): string[] {
@@ -87,7 +87,7 @@ export function projectNameProblem(name: string): string | undefined {
 /** The press-event shapes that carry the Shift modifier. React Native passes
  * the DOM event under `nativeEvent` while React Native Web also exposes the
  * modifier at the top level; touch and keyboard activation carry neither. */
-export type ProjectPressEvent =
+type ProjectPressEvent =
   | {
       shiftKey?: unknown;
       nativeEvent?: unknown;
@@ -120,7 +120,7 @@ export function selectionLabel(projects: Project[], selection: readonly string[]
     : `${keys.length} projects`;
 }
 
-export type ProjectSelectorRow = {
+type ProjectSelectorRow = {
   key: string;
   name: string;
   primary: string;
@@ -134,7 +134,7 @@ export type ProjectSelectorRow = {
   dormant: boolean;
 };
 /** The selector's two row groups: active rows first, then Dormant (nucleus#1529; parking is retired). */
-export function projectSelectorRowGroup(row: Pick<ProjectSelectorRow, "dormant">): number {
+function projectSelectorRowGroup(row: Pick<ProjectSelectorRow, "dormant">): number {
   return row.dormant ? 1 : 0;
 }
 /** Selector popover rows: every project matching the filter box, with its primary repository and counts.

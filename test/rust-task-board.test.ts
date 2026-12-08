@@ -6,26 +6,24 @@ import { join } from "node:path";
 import { test } from "node:test";
 import React from "react";
 import { JSDOM } from "jsdom";
+import { z } from "zod";
 import { mount, required, useNativeStubs } from "./support/render";
 import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
 import { rustTaskCard as task } from "./support/rust-task-card";
 import { nightlyProviders } from "./support/pool-shapes";
 import { profilesSnapshot, type storageView } from "../client/web/rust-api";
 import {
-  RUST_LIST_ORDER_EVENT,
   createRustBoardTransport,
   groupRustTasks,
   listenForRustChanges,
-  readRustListOrder,
   rustCardAgeAt,
   rustProjectActivity,
   rustQuestionText,
   rustWaitDetail,
   type RustCommand,
-  type RustListOrderDetail,
   type RustTask,
 } from "../client/web/rust-board";
-import { projectActive, PROJECT_ACTIVITY_WINDOW_MS } from "../shared/project-activity";
+import { projectDormantByActivity } from "../shared/project-activity";
 import { projectSchema } from "../shared/schema/projects";
 import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/project-badge";
 
@@ -452,7 +450,7 @@ test("project activity counts distinct recent tasks and linked planning items", 
     primary: repo,
   });
   const now = Date.UTC(2026, 10, 24);
-  const cutoff = now - PROJECT_ACTIVITY_WINDOW_MS;
+  const cutoff = now - 3 * 24 * 60 * 60 * 1000;
   const running = { ...task("one", "working"), latestEventAtMs: cutoff - 1 };
   const done = { ...task("two", "done"), latestEventAtMs: now - 1 };
   const lead = {
@@ -462,7 +460,7 @@ test("project activity counts distinct recent tasks and linked planning items", 
     taskIds: [],
   };
   const active = (tasks: RustTask[], leads: Parameters<typeof rustProjectActivity>[2]) =>
-    projectActive(rustProjectActivity([project], tasks, leads)[0], now);
+    !projectDormantByActivity(rustProjectActivity([project], tasks, leads)[0], now);
   assert.equal(active([running], []), false);
   assert.equal(active([running, done], []), true);
   assert.equal(active([running], [lead]), true);
@@ -1296,12 +1294,25 @@ test("the paired Board tracks Rust task changes and uses the next command contra
       stream.write('event: invalidate\ndata: {"taskId":"running","version":7}\n\n');
   };
 
+  const rustListOrderSchema = z.object({
+    view: z.string(),
+    column: z.string().optional(),
+    hideProject: z.boolean(),
+    tasks: z.array(
+      z.object({
+        id: z.string(),
+        version: z.number(),
+        queuePriority: z.enum(["normal", "promoted"]),
+      }),
+    ),
+  });
+  type RustListOrderDetail = z.infer<typeof rustListOrderSchema>;
   const orderEvents: RustListOrderDetail[] = [];
   const orderListeners = new Set<() => void>();
-  dom.window.addEventListener(RUST_LIST_ORDER_EVENT, (event) => {
-    const detail = readRustListOrder(event);
-    if (!detail) return;
-    orderEvents.push(detail);
+  dom.window.addEventListener("nucleus:rust-list-order", (event: Event & { detail?: unknown }) => {
+    const parsed = rustListOrderSchema.safeParse(event.detail);
+    if (!parsed.success) return;
+    orderEvents.push(parsed.data);
     for (const notify of orderListeners) notify();
   });
   const nextOrder = (

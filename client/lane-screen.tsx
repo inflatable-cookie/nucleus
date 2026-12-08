@@ -28,12 +28,12 @@ import { Markdown } from "./markdown";
 import { LaneRunwayProgress } from "./lane-runway";
 
 /** The latest document as read. `null` is a lane with no document yet; `undefined` is not loaded. */
-export type LaneDocumentRead = {
+type LaneDocumentRead = {
   data?: LaneDocumentVersion | null;
   error?: string;
 };
 /** A list as read. `items` is undefined until the first read completes, so loading never looks like an empty list. */
-export type LaneListRead<T> = {
+type LaneListRead<T> = {
   items?: T[];
   error?: string;
 };

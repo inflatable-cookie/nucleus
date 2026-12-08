@@ -2,7 +2,11 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import { readLiveFrames } from "../client/web/live-channel";
-import { createRustInvalidator, rustInvalidationFromFrame } from "../client/web/rust-board";
+import {
+  createRustBoardTransport,
+  createRustInvalidator,
+  listenForRustChanges,
+} from "../client/web/rust-board";
 import { waitFor } from "./support/budgets";
 
 test("the reader splits native frames and keeps a partial one for the next read", () => {
@@ -32,10 +36,10 @@ test("carriage returns are normalised before a frame is split", () => {
   });
 });
 
-test("only valid native task notifications invalidate the projection", () => {
+test("only valid native task notifications invalidate the projection", async () => {
   const received: Array<[string | undefined, boolean | undefined]> = [];
-  const invalidate = (id?: string, detailOnly?: boolean) => received.push([id, detailOnly]);
-  const { frames } = readLiveFrames(
+  const controller = new AbortController();
+  const payload =
     [
       ": keepalive",
       "retry: 3000",
@@ -44,10 +48,27 @@ test("only valid native task notifications invalidate the projection", () => {
       'event: invalidate\ndata: {"taskId":"fixture","version":"wrong"}',
       'event: invalidate\ndata: {"taskId":"fixture","version":7,"detailOnly":true}',
       "event: refresh\ndata: {}",
-    ].join("\n\n") + "\n\n",
+    ].join("\n\n") + "\n\n";
+  await listenForRustChanges(
+    (id, detailOnly) => {
+      received.push([id, detailOnly]);
+      if (received.length >= 2) controller.abort();
+    },
+    controller.signal,
+    undefined,
+    createRustBoardTransport(
+      async () =>
+        new Response(
+          new ReadableStream({
+            start(stream) {
+              stream.enqueue(new TextEncoder().encode(payload));
+              stream.close();
+            },
+          }),
+          { status: 200 },
+        ),
+    ),
   );
-
-  for (const frame of frames) rustInvalidationFromFrame(frame, invalidate);
 
   assert.deepEqual(received, [
     ["fixture", true],
@@ -78,10 +99,35 @@ for (const precedingRead of ["fulfills", "rejects"] as const) {
     const unsubscribe = observer.subscribe(() => {});
     try {
       const invalidate = createRustInvalidator(client);
-      const { frames } = readLiveFrames(
-        'event: invalidate\ndata: {"taskId":"fixture","version":7}\n\n'.repeat(3),
+      const sseController = new AbortController();
+      let delivered = 0;
+      const listening = listenForRustChanges(
+        (id, detailOnly) => {
+          delivered++;
+          invalidate(id, detailOnly);
+          if (delivered >= 3) sseController.abort();
+        },
+        sseController.signal,
+        undefined,
+        createRustBoardTransport(
+          async () =>
+            new Response(
+              new ReadableStream({
+                start(stream) {
+                  stream.enqueue(
+                    new TextEncoder().encode(
+                      'event: invalidate\ndata: {"taskId":"fixture","version":7}\n\n'.repeat(3),
+                    ),
+                  );
+                  stream.close();
+                },
+              }),
+              { status: 200 },
+            ),
+        ),
       );
-      for (const frame of frames) rustInvalidationFromFrame(frame, invalidate);
+      await waitFor(() => delivered === 3, undefined, "three invalidates are delivered");
+      await listening;
 
       assert.equal(reads.length, 1, "the first read stays in flight");
       assert.equal(reads[0]?.aborted, false);

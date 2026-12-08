@@ -36,15 +36,3 @@ export function headerControls(paused: boolean, connected: boolean, busy: boolea
   ] as const;
   return controls;
 }
-
-/** Whether a task is still open. A task with an origin error stays open, so it stays visible. */
-export function isOpenTask(task: {
-  phase: string;
-  originError?: string;
-  originLookupError?: string;
-}): boolean {
-  return (
-    !["done", "cancelled"].includes(task.phase) ||
-    Boolean(task.originError || task.originLookupError)
-  );
-}

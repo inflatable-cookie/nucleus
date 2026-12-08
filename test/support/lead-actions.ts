@@ -1,13 +1,19 @@
-import { leadActionsSchema } from "../../shared/schema/leads";
-import type { LeadDetail } from "../../shared/schema/leads";
-type ActionHints = LeadDetail["actions"];
+type ActionHints = {
+  check: string | null;
+  approve: string | null;
+  drop: string | null;
+  reopen: string | null;
+  park: string | null;
+  promoteTo: string | null;
+  promote: Array<{ origin: string; reason: string | null }>;
+};
 
 /** Action hints returned by the lead detail fixture. A case supplies its own refusals. */
 export function leadActionHints(
   repositories: readonly { origin: string }[],
   overrides: Partial<ActionHints> = {},
 ): ActionHints {
-  return leadActionsSchema.parse({
+  return {
     check: null,
     approve: "Check the brief first",
     drop: null,
@@ -19,5 +25,5 @@ export function leadActionHints(
       reason: "Approve the checked version first",
     })),
     ...overrides,
-  });
+  };
 }

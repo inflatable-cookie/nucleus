@@ -56,12 +56,12 @@ type Draft = {
 const DAY_MS = 86_400_000;
 
 /** Whether a parked item's revisit day has come. Reaching it never reopens the item. */
-export function revisitDue(revisitAt: string | null, now = Date.now()): boolean {
+function revisitDue(revisitAt: string | null, now = Date.now()): boolean {
   return revisitAt !== null && Date.parse(revisitAt) <= now;
 }
 
 /** The revisit day relative to today, in words: "In 7 days", "Due today", "Due 2 days ago". */
-export function revisitWords(revisitAt: string, now = new Date()): string {
+function revisitWords(revisitAt: string, now = new Date()): string {
   const day = new Date(revisitAt);
   const start = (date: Date) =>
     new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
@@ -82,10 +82,7 @@ function localDay(iso: string | null): string {
 }
 
 /** The state line's words and tone. */
-export function itemState(
-  item: ItemDetail,
-  now = Date.now(),
-): { label: string; tone: TimelineTone } {
+function itemState(item: ItemDetail, now = Date.now()): { label: string; tone: TimelineTone } {
   switch (item.state) {
     case "open":
       return { label: "Open", tone: "accent" };
@@ -141,7 +138,7 @@ function assessCause(item: ItemDetail, latest: ItemHistoryEntry | undefined): st
 }
 
 /** The item's history as activity, newest first. Imports and unknown actions keep their own word. */
-export function itemActivity(item: ItemDetail) {
+function itemActivity(item: ItemDetail) {
   return item.history
     .map((entry, index) => {
       const text =

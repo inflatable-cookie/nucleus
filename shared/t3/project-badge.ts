@@ -15,11 +15,8 @@ import { z } from "zod";
  * match gives no badge, and the card keeps its normal label.
  */
 
-/** The T3 nightly whose renderer these rules copy. */
-export const T3_PROJECT_BADGE_RENDERER = "t3code-0.1.12-nightly.20261120.4994";
-
 /** The ordered palette the title hash indexes. Order is part of the rule. */
-export const T3_PROJECT_BADGE_COLORS = [
+const T3_PROJECT_BADGE_COLORS = [
   "gray",
   "red",
   "orange",
@@ -39,13 +36,13 @@ export const T3_PROJECT_BADGE_COLORS = [
   "pink",
   "rose",
 ] as const;
-export type ProjectBadgeColor = (typeof T3_PROJECT_BADGE_COLORS)[number];
+type ProjectBadgeColor = (typeof T3_PROJECT_BADGE_COLORS)[number];
 
 /**
  * The renderer's text colours: `text-<name>-600` for light surfaces and
  * `text-<name>-400` for dark ones (Tailwind v4 oklch values, as the nightly ships them).
  */
-export const T3_PROJECT_BADGE_TEXT: Record<ProjectBadgeColor, { light: string; dark: string }> = {
+const T3_PROJECT_BADGE_TEXT: Record<ProjectBadgeColor, { light: string; dark: string }> = {
   gray: {
     light: "oklch(44.6% .03 256.802)",
     dark: "oklch(70.7% .022 261.325)",
@@ -105,12 +102,6 @@ export interface ProjectBadge {
   readonly color: ProjectBadgeColor;
 }
 
-const PROJECT_ICON_COLORS: ReadonlySet<string> = new Set(T3_PROJECT_BADGE_COLORS);
-const isProjectBadgeColor = (value: string): value is ProjectBadgeColor =>
-  PROJECT_ICON_COLORS.has(value);
-/** T3's stored monogram text rule: letters and numbers, with marks and joiners, at most 32. */
-const MONOGRAM_TEXT = /^[\p{L}\p{N}][\p{L}\p{N}\p{M}‌‍]*$/u;
-
 function normalised(title: string): string {
   return title.normalize("NFKC").trim();
 }
@@ -121,7 +112,7 @@ function normalised(title: string): string {
  * the last run when there are several runs, else the run's last character. Uppercase,
  * at most two code points; `PR` when the title has no run at all.
  */
-export function projectBadgeMonogram(title: string): string {
+function projectBadgeMonogram(title: string): string {
   const runs = normalised(title).match(/[\p{L}\p{N}]+/gu) ?? [];
   const first = runs[0];
   if (!first) return "PR";
@@ -138,7 +129,7 @@ export function projectBadgeMonogram(title: string): string {
  * The renderer's colour: a 31-multiplier hash of the lowercased (en-US) title, reduced
  * modulo the palette length at each step. An empty title hashes as `project`.
  */
-export function projectBadgeColor(title: string): ProjectBadgeColor {
+function projectBadgeColor(title: string): ProjectBadgeColor {
   const text = normalised(title).toLocaleLowerCase("en-US") || "project";
   let index = 0;
   for (const character of text)
@@ -154,66 +145,6 @@ export function generatedProjectBadge(title: string): ProjectBadge {
   };
 }
 
-/**
- * The fields of a T3 project observation this module reads. `projectIcon` is the
- * nightly's stored icon metadata. Only a monogram is reused: its text and colour are the
- * operator's own choice and can be matched safely. A lucide or emoji icon, or any
- * `faviconPath`, applies instead of a generated badge, and this module never fetches an
- * image path, so those projects keep the normal label.
- */
-export interface ObservedT3Project {
-  readonly id: string;
-  readonly title: string;
-  readonly workspaceRoot: string;
-  readonly archivedAt?: string | null;
-  readonly deletedAt?: string | null;
-  /** T3's stored icon metadata, unparsed here: any value other than a monogram keeps the normal label. */
-  readonly projectIcon?: unknown;
-  /** Any favicon path, whatever its shape, keeps the normal label. */
-  readonly faviconPath?: unknown;
-}
-
-/**
- * The badge a T3 project shows, or null when T3's own metadata means the card must
- * keep its normal label.
- */
-export function projectBadgeFor(project: ObservedT3Project): ProjectBadge | null {
-  const icon = project.projectIcon;
-  if (icon !== undefined && icon !== null) {
-    if (typeof icon !== "object" || (icon as { kind?: unknown }).kind !== "monogram") return null;
-    const { text, color } = icon as { text?: unknown; color?: unknown };
-    if (
-      typeof text !== "string" ||
-      !MONOGRAM_TEXT.test(text) ||
-      Array.from(text).length > 32 ||
-      typeof color !== "string" ||
-      !isProjectBadgeColor(color)
-    )
-      return null;
-    return { monogram: text, color };
-  }
-  if (project.faviconPath !== undefined && project.faviconPath !== null) return null;
-  return generatedProjectBadge(project.title);
-}
-
-/** One T3 host's observed projects, as its last read saw them. */
-export interface ProjectObservation {
-  readonly hostId: string;
-  readonly projects: readonly ObservedT3Project[];
-}
-
-/** A Nucleus task's host and repository, the two facts a badge is matched by. */
-export interface BadgeTaskRef {
-  readonly hostId: string;
-  readonly repoPath: string;
-}
-
-/** Badges by host, then by repository path. */
-export type ProjectBadgeMap = Record<string, Record<string, ProjectBadge>>;
-
-/** Badges by repository path, for records without a dispatched task host (nucleus#1490). */
-export type RepositoryBadgeMap = Record<string, ProjectBadge>;
-
 /** The board's wire shape for a badge map, validated wherever a board is parsed. */
 const projectBadgeSchema = z
   .object({
@@ -223,91 +154,6 @@ const projectBadgeSchema = z
   .strict();
 export const projectBadgeMapSchema = z.record(z.string(), z.record(z.string(), projectBadgeSchema));
 export const repositoryBadgeMapSchema = z.record(z.string(), projectBadgeSchema);
-
-interface ActiveObservedProject {
-  readonly project: ObservedT3Project;
-  readonly root: string;
-}
-
-function activeObservedProjects(
-  projects: readonly ObservedT3Project[],
-  canonical: (path: string) => string,
-): ActiveObservedProject[] {
-  return projects
-    .filter((project) => project.archivedAt == null && project.deletedAt == null)
-    .map((project) => ({ project, root: canonical(project.workspaceRoot) }));
-}
-
-function unambiguousBadgeForRoot(
-  active: readonly ActiveObservedProject[],
-  root: string,
-): ProjectBadge | null {
-  const matches = active.filter((candidate) => candidate.root === root);
-  if (matches.length !== 1) return null;
-  const [match] = matches;
-  if (match === undefined) return null;
-  return projectBadgeFor(match.project);
-}
-
-/**
- * Match each task's repository to its host's T3 project by canonical `workspaceRoot`.
- * Only active projects count (not archived or deleted). A repository matched by no
- * project, or by more than one, gets no badge. Hosts with no observation give none.
- * `canonical` resolves a path (the service passes realpath); it must not touch the host.
- */
-export function matchProjectBadges(input: {
-  readonly tasks: readonly BadgeTaskRef[];
-  readonly observations: readonly ProjectObservation[];
-  readonly canonical?: (path: string) => string;
-}): ProjectBadgeMap {
-  const canonical = input.canonical ?? ((path: string) => path);
-  const out: ProjectBadgeMap = {};
-  const observed = new Map(
-    input.observations.map((observation) => [observation.hostId, observation]),
-  );
-  const repos = new Map<string, Set<string>>();
-  for (const task of input.tasks) {
-    if (!observed.has(task.hostId)) continue;
-    const set = repos.get(task.hostId) ?? new Set<string>();
-    set.add(task.repoPath);
-    repos.set(task.hostId, set);
-  }
-  for (const [hostId, repoPaths] of repos) {
-    const observation = observed.get(hostId);
-    if (!observation) continue;
-    const active = activeObservedProjects(observation.projects, canonical);
-    for (const repoPath of repoPaths) {
-      const badge = unambiguousBadgeForRoot(active, canonical(repoPath));
-      if (!badge) continue;
-      (out[hostId] ??= {})[repoPath] = badge;
-    }
-  }
-  return out;
-}
-
-/**
- * Match each repository path against all live T3 project observations by canonical
- * `workspaceRoot`, without a dispatched task host (nucleus#1490). Only active T3
- * projects count (not archived or deleted); zero matches or more than one match across
- * all live observations leaves the repository without a badge.
- */
-export function matchRepositoryBadges(input: {
-  readonly repoPaths: readonly string[];
-  readonly observations: readonly ProjectObservation[];
-  readonly canonical?: (path: string) => string;
-}): RepositoryBadgeMap {
-  const canonical = input.canonical ?? ((path: string) => path);
-  const active = input.observations.flatMap((observation) =>
-    activeObservedProjects(observation.projects, canonical),
-  );
-  const out: RepositoryBadgeMap = {};
-  for (const repoPath of new Set(input.repoPaths)) {
-    if (!repoPath) continue;
-    const badge = unambiguousBadgeForRoot(active, canonical(repoPath));
-    if (badge) out[repoPath] = badge;
-  }
-  return out;
-}
 
 /** Whether a surface colour is dark, by its relative luminance. Light badges use the 600 text. */
 export function isDarkSurface(hex: string): boolean {
@@ -324,7 +170,7 @@ export function isDarkSurface(hex: string): boolean {
 }
 
 /** The text colour for a badge on a surface of the given mode. */
-export function projectBadgeText(badge: ProjectBadge, dark: boolean): string {
+function projectBadgeText(badge: ProjectBadge, dark: boolean): string {
   return T3_PROJECT_BADGE_TEXT[badge.color][dark ? "dark" : "light"];
 }
 
@@ -338,7 +184,7 @@ export function projectBadgeText(badge: ProjectBadge, dark: boolean): string {
 const OKLCH_PATTERN = /^oklch\(\s*([0-9.]+)%\s+([0-9.]+)\s+([0-9.]+)\s*\)$/;
 
 /** The sRGB channels of one pinned OKLCH entry, each 0-255. Out-of-gamut clamps. */
-export function oklchToRgbChannels(oklch: string): {
+function oklchToRgbChannels(oklch: string): {
   r: number;
   g: number;
   b: number;
@@ -373,10 +219,10 @@ export function oklchToRgbChannels(oklch: string): {
 }
 
 /** The 14% tint as an explicit alpha, matching `T3_PROJECT_BADGE_TINT`. */
-export const PROJECT_BADGE_TINT_ALPHA = 0.14;
+const PROJECT_BADGE_TINT_ALPHA = 0.14;
 
 /** The browser-safe foreground for a badge: the pinned entry converted to sRGB. */
-export function projectBadgeWebForeground(badge: ProjectBadge, dark: boolean): string {
+function projectBadgeWebForeground(badge: ProjectBadge, dark: boolean): string {
   const { r, g, b } = oklchToRgbChannels(projectBadgeText(badge, dark));
   return `rgb(${r}, ${g}, ${b})`;
 }

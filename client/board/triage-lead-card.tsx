@@ -75,7 +75,7 @@ function leadProjectEntries(
 const MAX_PROJECT_MARKS = 2;
 
 /** Project eyebrow for lead and papercut cards, drawn with `ProjectBadgeMark` like a task row's project. */
-export function LeadProjectEyebrow({
+function LeadProjectEyebrow({
   repositories,
   projectForRepository,
   repositoryBadges,

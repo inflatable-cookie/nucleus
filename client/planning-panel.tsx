@@ -65,7 +65,7 @@ import {
 } from "./planning-roadmap";
 
 /** `error` is set when the plan or its saved version could not be read; `latest` is then the last version read, if any. */
-export type PlanSection = {
+type PlanSection = {
   project: Project;
   latest?: ProjectPlanWithMilestones;
   saved?: ProjectPlan;

@@ -1,4 +1,4 @@
-import type { Lead } from "../shared/schema/leads";
+import type { LeadListFacts } from "../shared/schema/leads";
 import type { Project } from "../shared/schema/projects";
 import type { PlanningTask } from "../shared/planning-tab";
 import { test } from "node:test";
@@ -381,7 +381,7 @@ test("026-14a a lane shared by two projects shows only the selected projects' le
       state,
       lanes: ["shared"],
       repositories: [repo(name)],
-    }) as unknown as Lead;
+    }) as unknown as LeadListFacts;
   const leads = [lead("from-a", "a"), lead("from-b", "b"), lead("closed-a", "a", "dropped")];
   assert.deepEqual(
     planningLaneLeads(leads, "shared", both, ["a"]).map((item) => item.id),
@@ -732,7 +732,7 @@ test("1544 rendered: the picker shows active / total counts, sorts by total and 
       repositories: [repo("project-a")],
       tags: ["papercut"],
     },
-  ] as unknown as Lead[];
+  ] as unknown as LeadListFacts[];
   const activity = ["other", "consumer-b-v2"].map((key) => ({
     key,
     items: [

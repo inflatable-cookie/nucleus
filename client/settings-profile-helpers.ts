@@ -230,9 +230,6 @@ export function profileRowStatus(
   };
 }
 
-/** The rolling window recent-assignment counts cover (nucleus#1497): up to the last 50 recorded assignments, the sample the All view reads (`recentCounts`, `ASSIGNMENT_HISTORY_KEEP`). Rotation reads each role's own window instead (`recentRoleUsage`, nucleus#1558). */
-export const RECENT_ASSIGNMENT_WINDOW = 50;
-
 /**
  * The Profiles usage view (nucleus#1502): All keeps the rotation's shared window
  * across roles; each role reads its own charged window.

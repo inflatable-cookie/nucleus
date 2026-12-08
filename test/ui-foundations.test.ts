@@ -161,8 +161,7 @@ test("a selected or danger button takes its accent or danger role, with the matc
 
 test("soft-pill tabs rest, hover and select with the pill wash, with no border (nucleus#1909)", async () => {
   const { TabRow } = await controls();
-  const { pillWash, radius, toneSurface } = await design();
-  const surface = (alpha: number) => toneSurface(theme.foreground, theme.surface2, alpha);
+  const { pillSurface, radius } = await design();
   const ui = mount(
     h(TabRow, {
       c,
@@ -181,25 +180,25 @@ test("soft-pill tabs rest, hover and select with the pill wash, with no border (
     assert.equal(tab().props.style.borderWidth, undefined, "no border at rest");
     assert.equal(tab().props.style.borderRadius, radius.control);
   }
-  assert.equal(selected().props.style.backgroundColor, surface(pillWash.selected));
+  assert.equal(selected().props.style.backgroundColor, pillSurface(c, "selected"));
   assert.equal(selected().props.accessibilityState.selected, true);
-  assert.equal(other().props.style.backgroundColor, surface(pillWash.rest));
+  assert.equal(other().props.style.backgroundColor, pillSurface(c, "rest"));
   other().props.onHoverIn();
   assert.equal(
     other().props.style.backgroundColor,
-    surface(pillWash.hover),
+    pillSurface(c, "hover"),
     "hover steps the pill up",
   );
   other().props.onHoverOut();
-  assert.equal(other().props.style.backgroundColor, surface(pillWash.rest));
+  assert.equal(other().props.style.backgroundColor, pillSurface(c, "rest"));
   selected().props.onHoverIn();
   assert.equal(
     selected().props.style.backgroundColor,
-    surface(pillWash.selected),
+    pillSurface(c, "selected"),
     "hovering the selected tab keeps it selected",
   );
   selected().props.onHoverOut();
-  assert.equal(selected().props.style.backgroundColor, surface(pillWash.selected));
+  assert.equal(selected().props.style.backgroundColor, pillSurface(c, "selected"));
   selected().props.onFocus();
   assert.ok(focusRing(ui), "keyboard focus draws the tab ring");
   selected().props.onBlur();

@@ -83,7 +83,7 @@ const hostProviderSchema = z
   .strict();
 export type HostProvider = z.infer<typeof hostProviderSchema>;
 
-export const hostCatalogSchema = z
+const hostCatalogSchema = z
   .object({
     providers: z.array(hostProviderSchema),
     /**

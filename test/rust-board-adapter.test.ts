@@ -43,10 +43,7 @@ import {
   laneStatus as contract_laneStatus,
 } from "../shared/board-contracts";
 import {
-  DEFAULT_HOST_CALL_LIMIT as contract_DEFAULT_HOST_CALL_LIMIT,
   MAX_GLOBAL_SLOTS as contract_MAX_GLOBAL_SLOTS,
-  MAX_HOST_CALL_LIMIT as contract_MAX_HOST_CALL_LIMIT,
-  capacityAuthorityValuesSchema as contract_capacityAuthorityValuesSchema,
   capacityBounds as contract_capacityBounds,
   capacitySchema as contract_capacitySchema,
 } from "../shared/schema/settings/capacity";
@@ -62,11 +59,7 @@ import {
   planningPlanSnapshotSchema as contract_planningPlanSnapshotSchema,
 } from "../shared/schema/plans";
 import type { PlanningPlanSnapshot as contract_PlanningPlanSnapshot } from "../shared/schema/plans";
-import {
-  clipDecisionQuestion as contract_clipDecisionQuestion,
-  DECISION_QUESTION_CLIP_MARKER as contract_DECISION_QUESTION_CLIP_MARKER,
-  decisionViewSchema as contract_decisionViewSchema,
-} from "../shared/schema/decisions";
+import { decisionViewSchema as contract_decisionViewSchema } from "../shared/schema/decisions";
 import {
   itemGet as contract_itemGet,
   itemAssess as contract_itemAssess,
@@ -76,22 +69,9 @@ import {
   itemClosed as contract_itemClosed,
   itemPark as contract_itemPark,
 } from "../shared/board-contracts";
-import {
-  blockingHoldKind as contract_blockingHoldKind,
-  taskNumberLabel as contract_taskNumberLabel,
-} from "../shared/task-state";
-import {
-  HOST_KIND_LABELS as contract_HOST_KIND_LABELS,
-  hostKindOf as contract_hostKindOf,
-} from "../shared/host-kind";
 import { BACKUP_STALE_AFTER_MS as contract_BACKUP_STALE_AFTER_MS } from "../shared/schema/backup";
 import { laneViewSchema as contract_laneViewSchema } from "../shared/schema/lanes";
-import {
-  LEAD_PREVIEW_MAX as contract_LEAD_PREVIEW_MAX,
-  RESERVED_LEAD_TAGS as contract_RESERVED_LEAD_TAGS,
-  boardLeadSchema as contract_boardLeadSchema,
-  leadActionsSchema as contract_leadActionsSchema,
-} from "../shared/schema/leads";
+import { boardLeadSchema as contract_boardLeadSchema } from "../shared/schema/leads";
 import { milestoneSchema as contract_milestoneSchema } from "../shared/schema/milestones";
 import { projectSchema as contract_projectSchema } from "../shared/schema/projects";
 import {
@@ -105,7 +85,6 @@ import {
   poolSchema as contract_poolSchema,
   profileSchema as contract_profileSchema,
 } from "../shared/schema/settings/pool";
-import { availabilitySchema as contract_availabilitySchema } from "../shared/schema/state";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -129,12 +108,7 @@ import { useNativeStubs, mount } from "./support/render";
 import { waitFor, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
 
 import { createRustApi, namedProfile } from "../client/web/rust-api";
-import {
-  createRustAdapter,
-  projectKey,
-  projectId,
-  RustUnsupported,
-} from "../client/web/rust-adapter";
+import { createRustAdapter } from "../client/web/rust-adapter";
 import { readProjectScope, writeProjectScope } from "../shared/project-scope";
 import { listenForPlanningIssues, listenForPlanningProgress } from "../client/web/rust-planning";
 import {
@@ -150,7 +124,14 @@ import type { UiQueueState } from "../shared/board-contracts";
 import type { Colors } from "../client/design";
 import { nightlyProviders } from "./support/pool-shapes";
 import { z } from "zod";
-import type { HostList } from "../client/hosts-settings";
+import type { HostView } from "../shared/board-contracts";
+type HostList = { hosts: HostView[] };
+
+const projectKey = (id: string) =>
+  /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(id) && !id.startsWith("rust-id-")
+    ? id
+    : "rust-id-" +
+      Array.from(id, (char) => char.charCodeAt(0).toString(16).padStart(2, "0")).join("");
 import type {
   RustCachedCatalog,
   RustLane,
@@ -1215,9 +1196,6 @@ test("Rust Settings opens and renames an adapter project on the Rust wire withou
   });
   const invoke = async (method: string, input: unknown) => {
     const contract = Object.values({
-      contract_blockingHoldKind,
-      contract_HOST_KIND_LABELS,
-      contract_hostKindOf,
       contract_decisionAnswer,
       contract_decisionGet,
       contract_decisionList,
@@ -1261,14 +1239,9 @@ test("Rust Settings opens and renames an adapter project on the Rust wire withou
       contract_saveWorkStorage,
       contract_workStorage,
       contract_BACKUP_STALE_AFTER_MS,
-      contract_DECISION_QUESTION_CLIP_MARKER,
-      contract_clipDecisionQuestion,
       contract_decisionViewSchema,
       contract_laneViewSchema,
-      contract_LEAD_PREVIEW_MAX,
-      contract_RESERVED_LEAD_TAGS,
       contract_boardLeadSchema,
-      contract_leadActionsSchema,
       contract_milestoneSchema,
       contract_planEntriesSchema,
       contract_planEntrySchema,
@@ -1279,16 +1252,11 @@ test("Rust Settings opens and renames an adapter project on the Rust wire withou
       contract_profileWeightLevels,
       contract_profileWeightSchema,
       contract_usageLevels,
-      contract_DEFAULT_HOST_CALL_LIMIT,
       contract_MAX_GLOBAL_SLOTS,
-      contract_MAX_HOST_CALL_LIMIT,
-      contract_capacityAuthorityValuesSchema,
       contract_capacityBounds,
       contract_capacitySchema,
       contract_poolSchema,
       contract_profileSchema,
-      contract_availabilitySchema,
-      contract_taskNumberLabel,
     }).find(
       (value) =>
         typeof value === "object" && value !== null && "name" in value && value.name === method,
@@ -1551,17 +1519,72 @@ test("retired machinery is refused by name instead of guessed", async () => {
     input: z.object({}).strict(),
     output: z.object({}).strict(),
   });
-  await assert.rejects(adapter.rpc(retiredRefreshCatalog, {}), RustUnsupported);
+  await assert.rejects(adapter.rpc(retiredRefreshCatalog, {}), /is not part of the Rust engine\./);
 });
 
-test("project keys round-trip independent of the registry, including the encoding prefix", () => {
+test("project keys round-trip independent of the registry, including the encoding prefix", async () => {
   const ids = ["orbit", "p-orbit-main", "Orbit_Main", "orbit.main", "rust-id-41", "A", "9", "_"];
-  assert.equal(new Set(ids.map(projectKey)).size, ids.length);
-  assert.deepEqual(
-    ids.map((id) => projectId(projectKey(id))),
-    ids,
-  );
-  assert.equal(projectKey("p-orbit-main"), "p-orbit-main");
+  const fake = engine();
+  const archivedIds: string[] = [];
+  const putProjectsBody = z.object({
+    value: z.object({
+      projects: z.record(z.string(), z.object({ archived: z.boolean().optional() }).loose()),
+    }),
+  });
+  let customProjects: z.infer<typeof putProjectsBody>["value"]["projects"] | undefined;
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).endsWith("/settings/projects") && init?.method === "PUT") {
+      const body = putProjectsBody.parse(JSON.parse(String(init.body)));
+      for (const [id, project] of Object.entries(body.value.projects)) {
+        if (project.archived && !archivedIds.includes(id)) archivedIds.push(id);
+      }
+      customProjects = body.value.projects;
+      return Response.json({
+        settings: {
+          revision: "roundtrip-2",
+          configured: true,
+          value: body.value,
+        },
+        resolvedPlanners: {},
+      });
+    }
+    const response = await fake.fetcher(url, init);
+    if (String(url).endsWith("/settings/projects") && (!init?.method || init.method === "GET")) {
+      const settings = await response.json();
+      if (!customProjects) {
+        const template = settings.settings.value.projects.lantern;
+        customProjects = Object.fromEntries(
+          ids.map((id, index) => [
+            id,
+            {
+              ...template,
+              archived: false,
+              name: `Project ${index}`,
+              repositories: [
+                {
+                  ...template.repositories[0],
+                  origin: `example/repo-${index}`,
+                  path: `/tmp/repo-${index}`,
+                },
+              ],
+            },
+          ]),
+        );
+      }
+      settings.settings.value.projects = customProjects;
+      return Response.json(settings);
+    }
+    return response;
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const listed = await adapter.rpc(contract_projects, {});
+  const keys = listed.map((item) => item.key);
+  assert.equal(new Set(keys).size, ids.length);
+  assert.ok(keys.includes("p-orbit-main"));
+  for (const key of keys) {
+    await adapter.rpc(rustProjectArchive, { project: key, archived: true });
+  }
+  assert.deepEqual([...archivedIds].sort(), [...ids].sort());
 });
 
 test("a saved filter keeps its owner across a registry collision and a fresh board mount", async (t) => {
@@ -2192,11 +2215,11 @@ test("moving a repository in the shared Projects editor reassigns it in the engi
     adapter.rpc(retiredProjectMergeCheck, {
       source: projectKey("Orbit_Main"),
     }),
-    RustUnsupported,
+    /is not part of the Rust engine\./,
   );
   await assert.rejects(
     adapter.rpc(retiredRepositorySet, { repository: "example/orbit" }),
-    RustUnsupported,
+    /is not part of the Rust engine\./,
   );
   const moved = await adapter.rpc(contract_projectMerge, {
     source: projectKey("Orbit_Main"),
@@ -2977,7 +3000,10 @@ test("long Rust decision questions retain their full detail and their healthy si
     const rows = await adapter.rpc(contract_decisionList, { status: "open" });
     assert.equal(rows.length, 2);
     assert.equal(rows[0]?.question, "Which path should we take?");
-    assert.equal(rows[1]?.question, contract_clipDecisionQuestion(question));
+    const clipped = rows[1]?.question ?? "";
+    assert.ok(clipped.length <= 4000);
+    assert.ok(clipped.startsWith("Q".repeat(100)));
+    assert.ok(clipped.endsWith("\u2026[question clipped to 4000 characters; see details]"));
     const detail = await adapter.rpc(contract_decisionGet, { id: "d-lantern" });
     assert.equal(detail?.details, question);
   }

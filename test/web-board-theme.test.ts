@@ -2,11 +2,15 @@ import { required } from "./support/required";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import React from "react";
 import { JSDOM } from "jsdom";
+import { mount } from "./support/render";
 import { navigationTextOpacity, roles, wash } from "../client/design";
-import { resolvePalette } from "../client/web/theme";
+import { useWebTheme } from "../client/web/theme";
 import { boardThemeFromT3, type T3ThemeDefinition } from "../hosts/t3code/board-theme";
 import { findT3BuiltInTheme } from "../hosts/t3code/board-theme-builtins";
+import type { BoardAppearance, BoardPalette } from "../shared/web-theme";
+
 const themes: {
   stock: Record<string, unknown>;
   ember: unknown;
@@ -98,7 +102,65 @@ test("board interaction roles accept T3 colours and keep the existing host defau
   assert.equal(themed.selected, "#624333");
 });
 
-test("each built-in T3 palette uses its sidebar for board navigation and shares the canvas between list and detail", (t) => {
+async function resolveViaHook(
+  appearance: BoardAppearance,
+  palette: BoardPalette,
+  resolveColor: (value: string) => string,
+) {
+  const previousWindow = (globalThis as { window?: unknown }).window;
+  const previousDocument = (globalThis as { document?: unknown }).document;
+  (globalThis as { window?: unknown }).window = {
+    matchMedia: () => ({
+      matches: appearance === "dark",
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }),
+  };
+  (globalThis as { document?: unknown }).document = {
+    createElement: (tag: string) => {
+      if (tag !== "canvas") throw new Error(`unexpected element ${tag}`);
+      let fill = "";
+      return {
+        width: 0,
+        height: 0,
+        getContext: () => ({
+          get fillStyle() {
+            return fill;
+          },
+          set fillStyle(value: string) {
+            fill = resolveColor(value) || value;
+          },
+          clearRect() {},
+          fillRect() {},
+          getImageData: () => ({ data: [0, 0, 0, 0] }),
+        }),
+      };
+    },
+  };
+  try {
+    let latest: ReturnType<typeof useWebTheme> | undefined;
+    const read = async () => ({
+      themeId: "fixture",
+      appearance,
+      [appearance]: palette,
+    });
+    function Probe() {
+      latest = useWebTheme(read);
+      return null;
+    }
+    const ui = mount(React.createElement(Probe));
+    await new Promise<void>((resolve) => {
+      setImmediate(resolve);
+    });
+    ui.update(React.createElement(React.Fragment));
+    return required(latest, "theme from useWebTheme").theme;
+  } finally {
+    (globalThis as { window?: unknown }).window = previousWindow;
+    (globalThis as { document?: unknown }).document = previousDocument;
+  }
+}
+
+test("each built-in T3 palette uses its sidebar for board navigation and shares the canvas between list and detail", async (t) => {
   const { window } = new JSDOM("<span></span>");
   t.after(() => window.close());
   const swatch = window.document.querySelector("span");
@@ -144,7 +206,7 @@ test("each built-in T3 palette uses its sidebar for board navigation and shares 
       const palette: T3ThemeDefinition["colors"] =
         builtIn.appearance === appearance ? builtIn.colors : builtIn.variants?.[appearance];
       assert.ok(palette?.canvas && palette.sidebar && palette.text);
-      const theme = resolvePalette(
+      const theme = await resolveViaHook(
         appearance,
         {
           colors: {
@@ -156,7 +218,6 @@ test("each built-in T3 palette uses its sidebar for board navigation and shares 
         },
         color,
       );
-      assert.ok(theme);
       const { canvas, header, navigation, list, foreground } = roles(theme.colors);
       const variant = `${id} ${appearance}`;
       assert.equal(canvas, color(palette.canvas), variant);
@@ -175,10 +236,9 @@ test("each built-in T3 palette uses its sidebar for board navigation and shares 
   }
 });
 
-test("a published palette without a sidebar shade uses its canvas for all board panes", () => {
+test("a published palette without a sidebar shade uses its canvas for all board panes", async () => {
   const canvas = "#162720";
-  const theme = resolvePalette("dark", { colors: { surface0: canvas } }, (color) => color);
-  assert.ok(theme);
+  const theme = await resolveViaHook("dark", { colors: { surface0: canvas } }, (color) => color);
   const fills = roles(theme.colors);
   assert.equal(fills.header, canvas);
   assert.equal(fills.navigation, canvas);

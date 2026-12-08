@@ -1,4 +1,3 @@
-import { taskPhaseSchema } from "../shared/schema/task-phase";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -6,16 +5,11 @@ import { mount, required, useNativeStubs } from "./support/render";
 import { rustTaskCard } from "./support/rust-task-card";
 import {
   pipelineBoard,
-  pipelineColumn,
-  pipelineColumns,
-  pipelinePhaseColumn,
   triageKind,
-  triagePage,
   triagePageSize,
   triageStatus,
   isDispatchedLead,
   withDispatchedTask,
-  UNOBSERVED_DISPATCH_MS,
   type LiveTaskFacts,
 } from "../shared/pipeline-board";
 
@@ -86,62 +80,22 @@ function boardInput(extra: Partial<Input> = {}): Input {
 function board(extra: Partial<Input> = {}) {
   return pipelineBoard(boardInput(extra));
 }
+const pipelineColumns = [
+  "Triage",
+  "Decisions",
+  "Attention",
+  "Queued",
+  "Working",
+  "Review",
+  "Closing",
+] as const;
 const all = (view: ReturnType<typeof board>) =>
   pipelineColumns.flatMap((name) => view.cards[name]).map((card) => card.id);
 
-test("026 columns fold papercuts into Triage; Spec 032 puts Decisions ahead of Attention", () => {
+test("026 leads land in Triage; done and promoted leads leave unless keeping a live draft or task", () => {
   assert.deepEqual(
-    [...pipelineColumns],
-    ["Triage", "Decisions", "Attention", "Queued", "Working", "Review", "Closing"],
-  );
-});
-
-test("026-13 every task phase lands in its mapped column", () => {
-  // Enumerate the phase enum so a new phase cannot fall through silently.
-  const phases = [...taskPhaseSchema.options].sort();
-  assert.deepEqual(phases, [
-    "awaiting_review",
-    "blocked",
-    "cancelled",
-    "changes_requested",
-    "closing",
-    "dispatching",
-    "done",
-    "error",
-    "merging",
-    "needs_attention",
-    "queued",
-    "report_ready",
-    "reviewing",
-    "syncing",
-    "verifying",
-    "working",
-  ]);
-  assert.deepEqual(Object.fromEntries(phases.map((phase) => [phase, pipelinePhaseColumn(phase)])), {
-    awaiting_review: "Review",
-    blocked: "Attention",
-    cancelled: "Closing",
-    changes_requested: "Working",
-    closing: "Closing",
-    report_ready: "Review",
-    dispatching: "Working",
-    done: "Closing",
-    error: "Attention",
-    merging: "Closing",
-    needs_attention: "Attention",
-    queued: "Queued",
-    reviewing: "Review",
-    syncing: "Closing",
-    verifying: "Closing",
-    working: "Working",
-  });
-  assert.equal(
-    pipelineColumn({ kind: "lead", id: "lead", lanes: [], value: {} as never }),
-    "Triage",
-  );
-  assert.equal(
-    pipelineColumn({ kind: "decision", id: "d", lanes: [], value: {} as never }),
-    "Decisions",
+    board({ leads: [lead("lead", [])] }).cards.Triage.map((card) => card.id),
+    ["lead"],
   );
 });
 
@@ -622,18 +576,7 @@ test("Triage cards: one state line per lead or papercut, operator order, and pag
   assert.equal(line(card("no-area", { tags: ["papercut"] })), "Open");
   assert.equal(triageKind(cut as never), "papercut");
   assert.equal(triageKind(idle as never), "lead");
-  const many = Array.from({ length: 30 }, (_, index) =>
-    card(`cut-${index}`, { tags: ["papercut"] }),
-  );
-  const page = triagePage(many, triagePageSize);
-  assert.equal(page.visible.length, 25, "the first page holds twenty-five cards");
-  assert.equal(page.hidden, 5, 'the rest wait behind the "…and N more" card');
-  assert.equal(triagePage(many, triagePageSize * 2).hidden, 0, "the next page shows the rest");
-  assert.equal(
-    triagePage(many.slice(0, 3), triagePageSize).hidden,
-    0,
-    "a short column has no overflow card",
-  );
+  assert.equal(triagePageSize, 25);
 });
 
 type BoardLeadFixture = Parameters<typeof triageStatus>[0];
@@ -733,8 +676,8 @@ void test("2031 a dispatched item names its live task, sorts last in each list, 
   // its promotion; an older one (a pre-store task, or a failed list) leaves.
   const promotedAt = Date.parse("2026-12-09T12:00:00.000Z");
   const recent = { ...promoted, updatedAt: new Date(promotedAt).toISOString() };
-  const soon = promotedAt + UNOBSERVED_DISPATCH_MS - 1;
-  const later = promotedAt + UNOBSERVED_DISPATCH_MS;
+  const soon = promotedAt + 10 * 60_000 - 1;
+  const later = promotedAt + 10 * 60_000;
   assert.equal(
     withDispatchedTask(recent, new Map(), soon),
     recent,

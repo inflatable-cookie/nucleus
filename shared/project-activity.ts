@@ -11,7 +11,7 @@ import { z } from "zod";
  * 2026-11-22: parking is retired). Planner registration plays no part, and background bookkeeping
  * never adds an item.
  */
-export const PROJECT_ACTIVITY_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
+const PROJECT_ACTIVITY_WINDOW_MS = 3 * 24 * 60 * 60 * 1000;
 
 /** Distinct recent work items a project needs before it is active. */
 const PROJECT_ACTIVE_ITEM_COUNT = 2;
@@ -43,7 +43,7 @@ type ActivityItemFact = {
  * `latest` is each repository's newest substantive item time with no window (nucleus#1531), so a project quiet
  * for longer than the activity window still has a last activity: tasks, outcomes and leads, with or without lanes.
  */
-export type ProjectActivityFacts = {
+type ProjectActivityFacts = {
   items: ActivityItemFact[];
   latest?: Array<ActivityRepository & { at: string }>;
 };
@@ -95,7 +95,7 @@ function projectActiveItemCount(activity: ProjectActivity | undefined, nowMs: nu
 }
 
 /** Whether a project is active at `nowMs`: at least two distinct recent work items. */
-export function projectActive(activity: ProjectActivity | undefined, nowMs: number): boolean {
+function projectActive(activity: ProjectActivity | undefined, nowMs: number): boolean {
   return projectActiveItemCount(activity, nowMs) >= PROJECT_ACTIVE_ITEM_COUNT;
 }
 

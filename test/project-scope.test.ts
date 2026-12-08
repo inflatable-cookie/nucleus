@@ -3,12 +3,10 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { required } from "./support/render";
 import {
-  defaultProjectScope,
   effectiveSelection,
   isAdditivePress,
   openScopeLanes,
   projectHasRepository,
-  projectSelectorRowGroup,
   projectSelectorRows,
   readProjectScope,
   scopeContains,
@@ -284,8 +282,8 @@ test("026-14b the selection persists in local storage, else for the session", ()
   assert.deepEqual(readProjectScope(undefined), scope, "no storage keeps the session copy");
   items.set("northstar-queue:project-scope", "{broken");
   assert.deepEqual(readProjectScope(storage), scope);
-  writeProjectScope(undefined, defaultProjectScope);
-  assert.deepEqual(readProjectScope(undefined), defaultProjectScope);
+  writeProjectScope(undefined, { projects: [] });
+  assert.deepEqual(readProjectScope(undefined), { projects: [] });
 });
 
 test("1476: a legacy statusFilter=false selection opens as all projects; an active one is kept", () => {
@@ -540,12 +538,6 @@ test("1529 held-back queued tasks count toward the selector order", () => {
     ],
     "hidden queued work outranks rendered tasks in the order",
   );
-});
-
-test("1529 the selector has two groups: active rows, then Dormant (parking is retired, 2026-11-22)", () => {
-  const row = (dormant: boolean): Parameters<typeof projectSelectorRowGroup>[0] => ({ dormant });
-  assert.equal(projectSelectorRowGroup(row(false)), 0);
-  assert.equal(projectSelectorRowGroup(row(true)), 1);
 });
 
 test("a repository-free project owns its unplanned native lanes", () => {

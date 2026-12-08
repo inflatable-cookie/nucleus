@@ -67,9 +67,6 @@ function subscribe(notify: () => void) {
 const subscribeNever = () => () => undefined;
 const keyboard = (): Modality => "keyboard";
 
-/** How many controls re-render on a modality change: the focused ones only. */
-export const modalitySubscriberCount = () => subscribers.size;
-
 /** The current modality, for code outside a component. */
 const currentModality = () => modality;
 

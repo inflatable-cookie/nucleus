@@ -1,7 +1,6 @@
 import { RUST_PROFILE_USAGE_KEY, rustProfileUsage } from "./rust-contracts";
 import { errorText } from "./error-text";
 import { ProfilesPanel } from "./settings-profiles";
-export { plainWords, hostCompatibilityNote, catalogAge } from "./settings-profile-helpers";
 import React, { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { replaceEqualDeep, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";

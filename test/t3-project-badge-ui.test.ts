@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
-import { generatedProjectBadge, projectBadgeWebForeground } from "../shared/t3/project-badge";
+import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/project-badge";
 
 /**
  * nucleus#1450: a board row shows the generated T3 project badge on its project line in the
@@ -294,7 +294,7 @@ test("multi-project cards badge only unambiguous projects and never choose a bad
 
 test("Rust rows use the known project badge when its repository refinements disagree", async () => {
   const { CardProject } = await load();
-  const { LeadProjectEyebrow } = await import("../client/board/triage-lead-card");
+  const { TriageLeadCard } = leads;
   const repoA = { origin: "owner/alpha", path: "/repos/alpha" };
   const repoB = { origin: "owner/beta", path: "/repos/beta" };
   const project = { key: "build-lab", name: "Build Lab" };
@@ -303,8 +303,27 @@ test("Rust rows use the known project badge when its repository refinements disa
   for (const repositories of [[repoA, repoB], [repoB, repoA], [repoA]]) {
     const ui = mount(
       h((props) => props.children, {
-        children: h(LeadProjectEyebrow, {
-          repositories,
+        children: h(TriageLeadCard, {
+          lead: {
+            id: "lead-1",
+            title: "Lead title",
+            preview: "",
+            repositories,
+            lanes: [],
+            tags: [],
+            papercutArea: null,
+            state: "open",
+            version: 1,
+            approved: false,
+            targets: [],
+            parked: null,
+            recheck: null,
+            promotedTaskId: null,
+            dispatchedTask: null,
+          },
+          selected: false,
+          onSelectLead: () => {},
+          onSelectPapercut: () => {},
           c: dark,
           projectForRepository: () => project,
           repositoryBadges: { [repoA.path]: refined, [repoB.path]: expected },
@@ -315,7 +334,7 @@ test("Rust rows use the known project badge when its repository refinements disa
       const badge = repositories.length === 1 ? refined : expected;
       assert.equal(
         monogramNode(ui, badge.monogram)?.props.style.color,
-        projectBadgeWebForeground(badge, true),
+        projectBadgeWebStyle(badge, true).color,
       );
       assert.ok(!ui.ofType("Icon").some((node) => node.props.name === "Folder"));
     } finally {
@@ -330,7 +349,7 @@ test("Rust rows use the known project badge when its repository refinements disa
   try {
     assert.equal(
       monogramNode(ui, expected.monogram)?.props.style.color,
-      projectBadgeWebForeground(expected, true),
+      projectBadgeWebStyle(expected, true).color,
     );
   } finally {
     ui.update(h("View", null));
