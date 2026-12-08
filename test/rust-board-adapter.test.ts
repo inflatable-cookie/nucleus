@@ -242,9 +242,14 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       Orbit_Main: {
         name: "Orbit",
         archived: false,
-        plannerClaim: { thread: "claimed-thread", occurrence: "claim-1" } as
-          | { thread: string; occurrence: string }
-          | undefined,
+        plannerClaim: {
+          thread: "claimed-thread",
+          occurrence: "claim-1",
+          // A nested claim field this client does not know, as a later engine may add.
+          claimSequence: 7,
+        } as { thread: string; occurrence: string; claimSequence?: number } | undefined,
+        // A project field this client does not know.
+        claimedPlannerThreads: ["claimed-thread", "older-thread"],
         repositories: [
           {
             origin: "example/orbit",
@@ -272,6 +277,8 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
         ],
       },
     },
+    // The domain's own value carries removal receipts, which this client never writes.
+    removed: { retired: { reason: "Retired" } },
   };
   let removalReceipt:
     | {
@@ -299,6 +306,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     dispatch: 1,
     profiles: 1,
     projects: 1,
+    storage: 1,
   };
   const writes: Array<{
     domain: string;
@@ -353,7 +361,12 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
           workRoot: null,
           scratchRoot: null,
           logRoot: null,
-          retention: { keepNewest: 5, maxAgeDays: null },
+          retention: {
+            keepNewest: 5,
+            maxAgeDays: null,
+            // A retention field this client does not know, as a later engine may add.
+            keepHourly: true,
+          },
         },
         "storage",
       ),
@@ -413,7 +426,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
         reason: "Retired",
       });
       if (!removalReceipt) {
-        projects = { projects: { ...projects.projects } };
+        projects = { ...projects, projects: { ...projects.projects } };
         Reflect.deleteProperty(projects.projects, "Orbit_Main");
         removalReceipt = {
           repositories: project.repositories.map(({ origin, path }) => ({
@@ -1811,6 +1824,70 @@ test("a full-length Rust project name round-trips through the board and Settings
     /240 UTF-8 bytes/,
   );
   assert.equal(fake.writes.length, 1);
+});
+
+void test("project saves keep the domain and nested claim fields this client does not know", async () => {
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const key = projectKey("Orbit_Main");
+  const repositories = [
+    { origin: "example/orbit", path: "/work/orbit" },
+    { origin: "example/orbit-docs", path: "/work/orbit-docs" },
+  ];
+  await adapter.rpc(contract_projectUpsert, {
+    key,
+    name: "Orbit",
+    repositories,
+    primary: { origin: "example/orbit", path: "/work/orbit" },
+  });
+  await adapter.rpc(rustProjectArchive, { project: key, archived: true });
+
+  const save = z.object({
+    removed: z.object({ retired: z.object({ reason: z.string() }) }),
+    projects: z.record(
+      z.string(),
+      z.object({
+        claimedPlannerThreads: z.array(z.string()).optional(),
+        plannerClaim: z
+          .object({ thread: z.string(), occurrence: z.string(), claimSequence: z.number() })
+          .optional(),
+      }),
+    ),
+  });
+  const writes = fake.writes.filter((write) => write.domain === "projects");
+  assert.equal(writes.length, 2);
+  for (const write of writes) {
+    const value = save.parse(write.body.value);
+    assert.deepEqual(value.removed, { retired: { reason: "Retired" } });
+    assert.deepEqual(value.projects.Orbit_Main?.claimedPlannerThreads, [
+      "claimed-thread",
+      "older-thread",
+    ]);
+    assert.deepEqual(value.projects.Orbit_Main?.plannerClaim, {
+      thread: "claimed-thread",
+      occurrence: "claim-1",
+      claimSequence: 7,
+    });
+  }
+});
+
+void test("a Storage save keeps the retention fields this client does not know", async () => {
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const saved = await adapter.rpc(contract_saveWorkStorage, { placement: "barge" });
+  assert.deepEqual(saved.retention, { keepNewest: 5, maxAgeDays: null });
+  const write = fake.writes.find((entry) => entry.domain === "storage");
+  assert.ok(write);
+  const retention = z
+    .object({
+      retention: z.object({
+        keepNewest: z.number().int().nonnegative(),
+        maxAgeDays: z.number().int().nonnegative().nullable(),
+        keepHourly: z.boolean(),
+      }),
+    })
+    .parse(write.body.value).retention;
+  assert.deepEqual(retention, { keepNewest: 5, maxAgeDays: null, keepHourly: true });
 });
 
 test("the archive control writes the Projects domain and decodes current or unavailable audit", async () => {

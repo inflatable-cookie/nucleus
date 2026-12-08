@@ -555,6 +555,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
             }
           }
           return {
+            ...value,
             projects: {
               ...value.projects,
               [id]: updated,
@@ -631,6 +632,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           const project = value.projects[id];
           if (!project) throw new Error(`Project ${input.project} is not registered.`);
           return {
+            ...value,
             projects: {
               ...value.projects,
               [id]: { ...project, archived: input.archived },
@@ -758,7 +760,12 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       retired: null,
       retainedRoots: [],
       appliesOnRestart: true,
-      retention: stored.value.retention,
+      // The board shows the two retention fields it reads; the stored domain
+      // keeps any others, so a save writes them back untouched.
+      retention: {
+        keepNewest: stored.value.retention.keepNewest,
+        maxAgeDays: stored.value.retention.maxAgeDays,
+      },
       backups: summarize(storage.backups),
       configBackups: summarize(storage.configBackups),
     };
