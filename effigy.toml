@@ -69,8 +69,14 @@ description = "Proves the T3 Code wire with a read-only Ping/Pong proof"
 group = "board"
 
 [tasks.check]
-run = [{ task = "check:types" }, { task = "check:lint" }, { task = "check:publication" }]
-description = "Runs TypeScript, lint and publication checks"
+run = [
+  { task = "check:types" },
+  { task = "check:lint" },
+  { task = "check:fmt" },
+  { task = "check:knip" },
+  { task = "check:publication" },
+]
+description = "Runs TypeScript, lint, formatting, dead-code and publication checks"
 group = "board"
 
 # Test files a change can affect, from the import graph; `--run` runs them. See scripts/test-affected.mjs.
@@ -98,6 +104,14 @@ visibility = "internal"
 
 [tasks."check:lint:debt"]
 run = "node scripts/check-lint-debt.mjs"
+visibility = "internal"
+
+[tasks."check:fmt"]
+run = "npm run format:check"
+visibility = "internal"
+
+[tasks."check:knip"]
+run = "npm run knip"
 visibility = "internal"
 
 [tasks."check:publication"]

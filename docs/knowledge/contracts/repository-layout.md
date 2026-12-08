@@ -13,8 +13,9 @@
 
 Build the board with `effigy engine:board-build -- <output-dir>`. To verify a
 change in imports, inspect the inputs of that shipped entrypoint. Use
-`effigy check` for TypeScript, type-aware lint and publication and the committed
-`effigy test:affected --run` for its affected tests. The run reads its selection
+`effigy check` for TypeScript, type-aware lint, `oxfmt` formatting, `knip` dead
+code and publication, and the committed `effigy test:affected --run` for its
+affected tests. The run reads its selection
 from `--head` but executes the checkout, so it refuses unless `--head` names the
 checkout's HEAD and no tracked file differs from it, staged or unstaged, or
 carries an assume-unchanged or skip-worktree flag that would hide its edits.
@@ -24,6 +25,10 @@ exceptions defer existing findings; `scripts/lint-debt.json` caps each rule in
 each file, so an increase fails the check. After fixing debt, run
 `node scripts/check-lint-debt.mjs --update` to remove resolved counts; it
 refuses any increase.
+
+`effigy check` also runs `oxfmt --check` over the TypeScript roots and `knip`.
+`knip.jsonc` names the board bundle, scripts, tests and the shared contract
+surface as entry points, and lists the deliberate keeps with their reason.
 
 ## Import and compatibility rules
 
