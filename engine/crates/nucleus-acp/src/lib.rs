@@ -523,7 +523,8 @@ async fn task_prompt(
     if matches!(client.renew_task_reader(cwd, session), Ok(false)) {
         return Ok(());
     }
-    let detail = client.detail().await?;
+    // A first-read outage must not release the parent before the hold is read.
+    let detail = attach(client).await?;
     let updates = {
         let mut view = view.lock().await;
         let replay = !std::mem::replace(&mut view.prompt_seen, true);

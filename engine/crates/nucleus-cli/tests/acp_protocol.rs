@@ -1071,7 +1071,7 @@ async fn a_missed_report_wake_releases_the_old_turn_on_the_next_task_change() {
 }
 
 #[tokio::test]
-async fn the_current_prompt_keeps_the_hold_through_pause_and_a_read_failure() {
+async fn the_current_prompt_keeps_the_hold_through_pause_and_read_failures() {
     let (mut agent, fixture, home, server) = loopback().await;
     fixture.state.store(0, Ordering::Relaxed);
     agent
@@ -1082,13 +1082,28 @@ async fn the_current_prompt_keeps_the_hold_through_pause_and_a_read_failure() {
         )
         .await;
     agent.update("plan").await;
+    // Recovery alone does not follow: a prompt without the exact hold ends
+    // after the retried read.
+    let reads = fixture.detail_calls.load(Ordering::Relaxed);
+    fixture.detail_failures.store(1, Ordering::Relaxed);
+    let other = agent
+        .call(
+            3,
+            "session/prompt",
+            json!({"sessionId":SESSION,"prompt":"steer"}),
+        )
+        .await;
+    assert_eq!(other["result"]["stopReason"], "end_turn");
+    assert_eq!(fixture.detail_calls.load(Ordering::Relaxed), reads + 2);
+    fixture.detail_failures.store(1, Ordering::Relaxed);
     agent
         .send(json!({"jsonrpc":"2.0","id":2,"method":"session/prompt",
         "params":{"sessionId":SESSION,"prompt":HOLD_PROMPT}}))
         .await;
     tokio::time::timeout(Duration::from_secs(10), fixture.stream_ready.notified())
         .await
-        .expect("authenticated hold enters its follow loop");
+        .expect("the hold survives a failed first read and enters its follow loop");
+    assert_eq!(fixture.detail_failures.load(Ordering::Relaxed), 0);
     fixture.state.store(8, Ordering::Relaxed);
     let _ = fixture.changes.send(());
     let plan = agent.update("plan").await;
