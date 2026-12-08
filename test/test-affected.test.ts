@@ -216,18 +216,6 @@ test("a documentation-only change selects no test unless a test names it", () =>
   );
 });
 
-test("the wall-clock lane files are reported as serial", () => {
-  const { files, sources } = tree({
-    "test/timed.test.ts":
-      "import { timingTest } from './support/timing';\nimport { x } from '../core/x';\n",
-    "test/support/timing.ts": "export function timingTest() {}",
-    "core/x.ts": "export const x = 1;",
-  });
-  assert.deepEqual(selectAffected({ changed: ["core/x.ts"], files, sources }).serial, [
-    "test/timed.test.ts",
-  ]);
-});
-
 test("specifiers resolve through emitted extensions and index files", () => {
   const known = new Set(["core/a.ts", "core/b/index.tsx", "scripts/c.mts", "test/d.cases.ts"]);
   assert.equal(resolveLocal(known, "test/t.ts", "../core/a.js"), "core/a.ts");
@@ -257,18 +245,6 @@ test("a test that recurses an ancestor directory is selected for a nested change
   assert.deepEqual(selected(result), ["test/nested-only.test.ts", "test/recurse.test.ts"]);
   assert.deepEqual(result.tests.find((entry) => entry.file === "test/recurse.test.ts")?.reasons, [
     "reads directory client",
-  ]);
-});
-
-test("a serial oracle that a shard entry reaches through its required case file is reported serial", () => {
-  const { files, sources } = tree({
-    "test/shard.test.ts": "require('./shard.cases');\nimport { x } from '../core/x';\n",
-    "test/shard.cases.ts": "import { timingTest } from './support/timing';\n",
-    "test/support/timing.ts": "export function timingTest() {}",
-    "core/x.ts": "export const x = 1;",
-  });
-  assert.deepEqual(selectAffected({ changed: ["core/x.ts"], files, sources }).serial, [
-    "test/shard.test.ts",
   ]);
 });
 
@@ -332,6 +308,29 @@ test("a bundled entry written into a template string or loaded dynamically is se
     "test/dynamic.test.ts",
     "test/template.test.ts",
   ]);
+});
+
+test("client changes select tests that build the board through the builder", () => {
+  const { files, sources } = tree({
+    "client/child.tsx": "export const child = 1;",
+    "client/web/engine-index.tsx": "import { child } from '../child';",
+    "scripts/build-web.mjs": "const entry = 'client/web/engine-index.tsx';",
+    "test/support/board.mjs": "import { buildEngineBoard } from '../../scripts/build-web.mjs';",
+    "test/board.test.ts": "import './support/board.mjs';",
+    "test/dynamic.test.ts": "await import('../scripts/build-web.mjs');",
+    "test/unrelated.test.ts": "import '../client/child';",
+  });
+  const result = selectAffected({ changed: ["client/child.tsx"], files, sources });
+  assert.deepEqual(selected(result), [
+    "test/board.test.ts",
+    "test/dynamic.test.ts",
+    "test/unrelated.test.ts",
+  ]);
+  assert.ok(
+    result.tests
+      .find((entry) => entry.file === "test/board.test.ts")
+      ?.reasons.some((reason) => reason.startsWith("bundles scripts/build-web.mjs")),
+  );
 });
 
 test("a static import of a production entry does not select a test: the hub rule holds for bundled entries too", () => {

@@ -17,10 +17,6 @@
     "shared/**/*.{mts,ts}",
     "test/**/*.{mts,ts,tsx}",
   ],
-  "ignoreFiles": [
-    // check-moves copies this helper into its fixture repository by path.
-    "test/support/sharded-test.ts",
-  ],
   // Provided by the toolchain and the Effigy task runner, not by npm.
   "ignoreBinaries": ["effigy", "oxide"],
 }

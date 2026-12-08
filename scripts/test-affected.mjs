@@ -52,7 +52,6 @@ const EXTENSIONS = [
 /** Changed paths that are documentation: checked by `effigy qa:docs`, not by tests. */
 const DOCS = /\.md$|^(?:docs|skills|changelog\.d)\//;
 
-export const SERIAL_LANE_SOURCE = "./support/timing";
 /** The most test files one affected run starts; the rest are deferred to milestone QA. */
 export const MAX_AFFECTED = 60;
 /** Nearest first: a changed test, an importer, a test naming the path, a bundled entry, a directory walk. */
@@ -152,7 +151,7 @@ export function runtimeText(path, text) {
  * @param {Map<string, string>} input.sources text of each graph node (code under the roots)
  * @param {Iterable<string>} [input.testFiles] test entries eligible to run
  * @param {number} [input.max] the most files to select (default MAX_AFFECTED)
- * @returns {{ tests: { file: string, reasons: string[] }[], deferred: { file: string, reasons: string[] }[], unmapped: string[], serial: string[] }}
+ * @returns {{ tests: { file: string, reasons: string[] }[], deferred: { file: string, reasons: string[] }[], unmapped: string[] }}
  */
 export function selectAffected({ changed, files, sources, testFiles = files, max = MAX_AFFECTED }) {
   const known = new Set([...files, ...changed]);
@@ -166,6 +165,13 @@ export function selectAffected({ changed, files, sources, testFiles = files, max
       targets.add(target);
       if (!importers.has(target)) importers.set(target, new Set());
       importers.get(target).add(from);
+    }
+    // The board builder passes its entry to esbuild instead of importing it.
+    if (from === "scripts/build-web.mjs" && known.has("client/web/engine-index.tsx")) {
+      const entry = "client/web/engine-index.tsx";
+      targets.add(entry);
+      if (!importers.has(entry)) importers.set(entry, new Set());
+      importers.get(entry).add(from);
     }
     imports.set(from, targets);
   }
@@ -205,7 +211,12 @@ export function selectAffected({ changed, files, sources, testFiles = files, max
   const loaded = new Map(
     [...reached].map(([test, paths]) => [
       test,
-      spelledPaths(paths.map((path) => runtimeOf(path)).join("\n")),
+      new Set([
+        ...spelledPaths(paths.map((path) => runtimeOf(path)).join("\n")),
+        ...(paths.some((path) => imports.get(path)?.has("scripts/build-web.mjs"))
+          ? pathNames("scripts/build-web.mjs")
+          : []),
+      ]),
     ]),
   );
 
@@ -326,13 +337,10 @@ export function selectAffected({ changed, files, sources, testFiles = files, max
   );
   const selected = ranked.slice(0, max).sort();
   const deferred = ranked.slice(max).sort();
-  // Scope text folds in the `.cases` files a shard entry requires, as timing-source.mjs does.
-  const serial = selected.filter((test) => scope.get(test)?.includes(SERIAL_LANE_SOURCE));
   return {
     tests: selected.map((file) => ({ file, reasons: reasons.get(file) })),
     deferred: deferred.map((file) => ({ file, reasons: reasons.get(file) })),
     unmapped: unmapped.sort(),
-    serial,
   };
 }
 
@@ -441,7 +449,7 @@ function main(argv) {
       .filter(Boolean) ?? null;
   const repository = readRepository(base, head, paths);
   const { changed } = repository;
-  const { tests, deferred, unmapped, serial } = selectAffected(repository);
+  const { tests, deferred, unmapped } = selectAffected(repository);
   const dirty = paths ? "" : git(["status", "--porcelain", "--untracked-files=no"]).trim();
 
   console.log(
@@ -453,10 +461,6 @@ function main(argv) {
   if (deferred.length)
     console.log(
       `test:affected: ${deferred.length} more file(s) are past the ${MAX_AFFECTED}-file cap and deferred to milestone QA; this is not a finding`,
-    );
-  if (serial.length)
-    console.log(
-      `test:affected: wall-clock cases in ${serial.length} selected file(s) require explicit npm run test:timing calls`,
     );
   if (unmapped.length)
     console.log(

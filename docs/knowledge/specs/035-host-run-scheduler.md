@@ -2551,13 +2551,12 @@ the same day took signals by hand, and Nucleus recorded the cancel as `failed`.
   test holds one interactive run across five rolls and asserts run ID, epoch,
   process and token validity, an `attach` follower resuming from its offsets
   with no gap or duplicate, and a single settlement with the original result.
-  These roll oracles run as serial `timingTest`s in `npm run test:timing` and
-  skip the parallel suite. The 2026-10-15 milestone QA ran them six fixture-
+  The legacy timing lane and its roll oracles are retired; the current engine
+  owns this behavior. The 2026-10-15 milestone QA ran them six fixture-
   heavy files wide: real rolls stretched until deadlines cancelled or
   mis-measured them — two endpoint failures reported at the test registrations
   and one whole-test cancellation at the 120 s default — and the cancelled
-  test's detached fixture service escaped the QA root. Serial execution is the
-  existing lane for wall-clock acceptance, not a waiver: the 500 ms handoff
+  test's detached fixture service escaped the QA root. The historical serial execution was not a waiver: the 500 ms handoff
   bound and the 5 s reconnect window are unchanged, the standby readiness wait is
   progress-bounded as above, and
   the probe must prove it covered a measured window — a sample within 100 ms
