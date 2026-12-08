@@ -6,13 +6,17 @@ experimental = ["setup-scripts"]
 slow-timeout = { period = "60s", terminate-after = 10 }
 
 # Oxide selects its own temp for the build. Give test binaries the managed
-# run directory explicitly so the build can still use the selected pool.
+# run directory explicitly so the build can still use the selected pool. Oxide
+# restores the caller's temp for test binaries and hands it over canonicalised,
+# so publish the physical path: the script and any wrapper that rewrites
+# TMPDIR/TMP/TEMP then name the assigned directory the same way.
 [scripts.setup.managed-test-temp]
 command = ["sh", "-eu", "-c", '''
 test_temp=${NUCLEUS_TEST_TMPDIR:-}
 if [ -n "$test_temp" ]; then
     test -d "$test_temp"
     test -w "$test_temp"
+    test_temp=$(cd "$test_temp" && pwd -P)
     printf 'TMPDIR=%s\nTMP=%s\nTEMP=%s\n' "$test_temp" "$test_temp" "$test_temp" > "$NEXTEST_ENV"
 else
     : > "$NEXTEST_ENV"

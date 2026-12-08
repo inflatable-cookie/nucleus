@@ -951,23 +951,40 @@ mod tests {
 
     #[test]
     fn nextest_passes_managed_test_temp_to_test_processes() {
-        if let Some(assigned) =
+        let Some(assigned) =
             std::env::var_os("NUCLEUS_TEST_TMPDIR").filter(|path| !path.is_empty())
-        {
-            for variable in ["TMPDIR", "TMP", "TEMP"] {
-                assert_eq!(
-                    std::env::var_os(variable).as_deref(),
-                    Some(assigned.as_os_str())
-                );
-            }
-            let directory = tempfile::Builder::new()
-                .prefix("s")
-                .rand_bytes(4)
-                .tempdir()
-                .unwrap();
-            let socket = directory.path().join("engine.sock");
-            UnixListener::bind(&socket).expect("bind a Unix socket through assigned test temp");
+        else {
+            return;
+        };
+        // The setup script and Oxide's test runner both publish a physical
+        // path, so compare resolved paths: the same directory reached through
+        // a symlink is the same temp, and a different directory never is.
+        let assigned = std::fs::canonicalize(&assigned).expect("resolve the assigned test temp");
+        for variable in ["TMPDIR", "TMP", "TEMP"] {
+            let found = std::env::var_os(variable)
+                .unwrap_or_else(|| panic!("{variable} is not set for the test process"));
+            assert_eq!(
+                std::fs::canonicalize(&found)
+                    .unwrap_or_else(|error| panic!("resolve {variable}: {error}")),
+                assigned,
+                "{variable} does not name the assigned test temp"
+            );
         }
+        let directory = tempfile::Builder::new()
+            .prefix("s")
+            .rand_bytes(4)
+            .tempdir()
+            .unwrap();
+        let directory = directory
+            .path()
+            .canonicalize()
+            .expect("resolve the test temp directory");
+        assert!(
+            directory.starts_with(&assigned),
+            "a test temp directory escaped the assigned test temp"
+        );
+        let socket = directory.join("engine.sock");
+        UnixListener::bind(&socket).expect("bind a Unix socket through assigned test temp");
     }
 
     #[derive(Debug)]
