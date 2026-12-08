@@ -37,6 +37,7 @@ import { RustTaskProgress } from "../task/rust-progress";
 import {
   compareRustTasks,
   compareRustTasksForColumn,
+  emitRustListOrder,
   rustCardAgeAt,
   rustQuestionText,
   rustTaskColumn,
@@ -589,13 +590,35 @@ export function RustListRows({
       : [...(rust.tasks ?? [])].sort(
           column ? (a, b) => compareRustTasksForColumn(a, b, column) : compareRustTasks,
         );
+  const visible = tasks.slice(0, limit);
+  const orderSignature =
+    rust.tasks === undefined
+      ? null
+      : `${view}:${column ?? ""}:${hideProject ? "1" : "0"}:${visible
+          .map((task) => `${task.identity.id}:${task.version}:${task.queuePriority ?? "normal"}`)
+          .join(",")}`;
+  const lastOrderSignature = useRef<string | null>(null);
+  useEffect(() => {
+    if (orderSignature === null || lastOrderSignature.current === orderSignature) return;
+    lastOrderSignature.current = orderSignature;
+    emitRustListOrder({
+      view,
+      column,
+      hideProject,
+      tasks: visible.map((task) => ({
+        id: task.identity.id,
+        version: task.version,
+        queuePriority: task.queuePriority ?? "normal",
+      })),
+    });
+  }, [orderSignature, view, column, hideProject, visible]);
   const remaining = tasks.length - limit;
   const ageAt = (task: RustTask) => rustCardAgeAt(task, column ?? rustTaskColumn(task));
   // Ages read the clock, as TypeScript cards do; a list without one does not tick.
   useTick(tasks.some((task) => ageAt(task) !== null) ? 30_000 : null);
   return (
     <>
-      {tasks.slice(0, limit).map((task) => {
+      {visible.map((task) => {
         // The task number alone, as on TypeScript cards; the project shows beside it.
         const reference = task.number == null ? rustTaskLabel(task) : `#${task.number}`;
         const question = view === "needs" ? task.question : null;
@@ -646,6 +669,7 @@ export function RustListRows({
                     small
                     c={c}
                     disabled={rust.busy}
+                    armedTestID={`rust-priority-${task.identity.id}-${promoted ? "demote" : "promote"}-armed`}
                     text={promoted ? "Demote" : "Promote"}
                     label={`${promoted ? "Demote" : "Promote"} ${reference}`}
                     onPress={() =>
