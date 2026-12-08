@@ -54,6 +54,7 @@ async fn only_a_shell_active_role_gets_the_legacy_hint_without_a_hold() {
             project_id: "local-fixture".into(),
             worktree_path: checkout.to_str().unwrap().into(),
             branch: "fixture".into(),
+            unprepared: None,
         },
         "fixture-acp",
         "Fixture",

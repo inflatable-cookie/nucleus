@@ -429,6 +429,7 @@ impl Service {
                 .ok_or(ServiceError::Project)?
                 .into(),
             branch: checkout.branch().into(),
+            unprepared: None,
         })
     }
 

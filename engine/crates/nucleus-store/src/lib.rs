@@ -135,6 +135,8 @@ const SLOT_CANDIDATES: &str = "SELECT t.id, 32 * coalesce(parent.rowid,t.rowid) 
       AND (t.run IS NULL OR json_extract(t.run, '$.last_send_at_ms') IS NULL)
       AND t.id NOT IN (SELECT task_id FROM batch_configs)
     ORDER BY 2";
+/// The audit kind that keeps a terminal task's unprepared-child launch record.
+pub const UNPREPARED_CHILD_LAUNCH: &str = "unprepared_child_launch";
 const DATABASE_FILE: &str = "engine.sqlite";
 /// Task ids per `listed_rows` statement, below `SQLite`'s bound-variable limit.
 const LISTED_ROWS_PER_QUERY: usize = 100;
@@ -1898,6 +1900,22 @@ impl Store {
         )?;
         let rows = query.query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))?;
         Ok(rows.collect::<Result<_, _>>()?)
+    }
+
+    /// Read the launch record of a terminal task's child that T3 may hold
+    /// unprepared. It outlives the run that the stop settles.
+    ///
+    /// # Errors
+    /// Returns an error if history cannot be read.
+    pub fn unprepared_child_launch(&self, id: &str) -> Result<Option<String>, StoreError> {
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT detail FROM events WHERE task_id = ?1 AND kind = ?2
+             ORDER BY sequence DESC LIMIT 1",
+            )?
+            .query_row(params![id, UNPREPARED_CHILD_LAUNCH], |row| row.get(0))
+            .optional()?)
     }
 
     /// Read the latest shared-model notice from the reservation audit.

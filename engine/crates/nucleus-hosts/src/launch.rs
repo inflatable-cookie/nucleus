@@ -7,21 +7,59 @@ use serde_json::{
     value::{RawValue, to_raw_value},
 };
 
-use crate::{HostError, ParentRun, T3, parent_thread};
+use crate::{HostError, ParentRun, T3, parent_thread, thread_snapshots::ShellCustody};
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Binding {
     pub project_id: String,
     pub worktree_path: String,
     pub branch: String,
+    /// A terminal task's own child that this binding also accepts. It is an
+    /// allowance, so it is never stored or compared as part of the binding.
+    #[serde(skip)]
+    pub unprepared: Option<Box<UnpreparedChild>>,
+}
+
+impl PartialEq for Binding {
+    fn eq(&self, other: &Self) -> bool {
+        self.project_id == other.project_id
+            && self.worktree_path == other.worktree_path
+            && self.branch == other.branch
+    }
+}
+
+impl Eq for Binding {}
+
+/// The launch record of a delegated child that asked T3 for a checkout. T3 never
+/// prepares such a child for an outside client, so it holds no worktree or
+/// branch and never touched a checkout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UnpreparedChild {
+    pub thread: String,
+    pub project_id: String,
+    pub parent: String,
 }
 
 impl Binding {
+    /// Whether a thread row or projected thread is the accepted unprepared child.
+    pub(crate) fn accepts_unprepared(&self, row: &Value) -> bool {
+        self.unprepared.as_ref().is_some_and(|child| {
+            row["id"] == child.thread
+                && row["projectId"] == child.project_id
+                && ShellCustody(row).parent() == Some(child.parent.as_str())
+                && ["worktreePath", "branch"]
+                    .iter()
+                    .all(|key| row.get(key).is_some_and(Value::is_null))
+        })
+    }
+
     pub(crate) fn matches_shell_row(&self, row: &Value) -> bool {
-        row["projectId"] == self.project_id
-            && row["worktreePath"] == self.worktree_path
-            && row["branch"] == self.branch
+        self.accepts_unprepared(row)
+            || (row["projectId"] == self.project_id
+                && row["worktreePath"] == self.worktree_path
+                && row["branch"] == self.branch)
     }
 
     pub(crate) fn matches_legacy_shard_row(&self, row: &Value, shard: &Self) -> bool {
@@ -379,6 +417,24 @@ impl Wire {
     }
 }
 
+/// The child a revoked run's launch would leave unprepared. Only a terminal
+/// task may accept it. A launch that is not a readable T3 request names none.
+#[must_use]
+pub fn unprepared_child(run: &Run) -> Option<UnpreparedChild> {
+    let wire = Wire::read(run).ok()?;
+    let payload: Value = serde_json::from_str(wire.payload.get()).ok()?;
+    // `Wire::read` has already tied a delegate's thread to its launch instance.
+    let asked_for_checkout =
+        wire.method == Method::Delegate && payload.get("workspaceStrategy").is_some();
+    wire.parent
+        .filter(|_| run.revoked() && asked_for_checkout)
+        .map(|parent| UnpreparedChild {
+            thread: run.launch().thread.clone(),
+            project_id: wire.binding.project_id,
+            parent,
+        })
+}
+
 /// Read the native binding frozen in a T3 reservation.
 ///
 /// # Errors
@@ -446,11 +502,58 @@ mod batch_tests {
     use super::*;
 
     #[test]
+    fn unprepared_allowance_accepts_only_the_recorded_child_without_a_checkout() {
+        let plain = Binding {
+            project_id: "route".into(),
+            branch: "ns-batch-s0".into(),
+            worktree_path: "/fixture/ns-batch/s0".into(),
+            unprepared: None,
+        };
+        let binding = Binding {
+            unprepared: Some(Box::new(UnpreparedChild {
+                thread: "child".into(),
+                project_id: "launch".into(),
+                parent: "parent".into(),
+            })),
+            ..plain.clone()
+        };
+        assert_eq!(binding, plain, "an allowance is not part of the binding");
+        let child = json!({
+            "id": "child", "projectId": "launch", "worktreePath": null, "branch": null,
+            "lineage": {"parentThreadId": "parent", "rootThreadId": "parent",
+                "relationshipToParent": "subagent"}
+        });
+        assert!(binding.matches_shell_row(&child));
+        assert!(!plain.matches_shell_row(&child));
+        for (key, value) in [
+            ("id", json!("other")),
+            ("projectId", json!("route")),
+            ("worktreePath", json!("/fixture/ns-batch/s0")),
+            ("branch", json!("ns-batch-s0")),
+            (
+                "lineage",
+                json!({"parentThreadId": "other", "rootThreadId": "other",
+                "relationshipToParent": "subagent"}),
+            ),
+        ] {
+            let mut other = child.clone();
+            other[key] = value;
+            assert!(!binding.matches_shell_row(&other), "{key}");
+        }
+        for key in ["worktreePath", "branch"] {
+            let mut other = child.clone();
+            other.as_object_mut().unwrap().remove(key);
+            assert!(!binding.matches_shell_row(&other), "missing {key}");
+        }
+    }
+
+    #[test]
     fn shard_turn_delegates_under_its_own_checkout_parent_without_workspace_strategy() {
         let shard = Binding {
             project_id: "fixture".into(),
             branch: "ns-batch-s0".into(),
             worktree_path: "/fixture/ns-batch/s0".into(),
+            unprepared: None,
         };
         let parent_id = parent_thread(Path::new(&shard.worktree_path));
         let mut task = Task::new(
@@ -514,6 +617,10 @@ mod batch_tests {
             },
         )
         .unwrap();
+        // A delegate that asked for no checkout names no unprepared child.
+        let mut revoked = task.clone();
+        revoked.revoke_run();
+        assert_eq!(unprepared_child(revoked.run().unwrap()), None);
         let run = task.run().unwrap();
         assert_eq!(run.launch().role, Role::Worker);
         let wire = Wire::read(run).unwrap();

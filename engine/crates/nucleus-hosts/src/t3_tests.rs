@@ -650,6 +650,7 @@ fn binding(path: &Path) -> Binding {
             .expect("UTF-8 checkout")
             .into(),
         branch: "fixture-branch".into(),
+        unprepared: None,
     }
 }
 
@@ -1944,6 +1945,7 @@ async fn cancellation_stop_uses_launch_binding_while_reconcile_stays_strict() {
         project_id: "moved-project".into(),
         worktree_path: "/moved/worktree/ns-fixture".into(),
         branch: launch_binding.branch.clone(),
+        unprepared: None,
     };
     let (mut task, observation, instance) = reserve(launch_binding.clone());
     task.record_send(&instance, 1).unwrap();
@@ -3572,16 +3574,19 @@ fn legacy_shard_bindings() -> (Binding, Binding, Binding) {
         project_id: "fixture-project".into(),
         worktree_path: "/fixture/ns-batch/s0".into(),
         branch: "ns-batch-s0".into(),
+        unprepared: None,
     };
     let legacy_parent = Binding {
         project_id: shard.project_id.clone(),
         worktree_path: "/fixture/ns-batch".into(),
         branch: "ns-batch".into(),
+        unprepared: None,
     };
     let foreign = Binding {
         project_id: "other-project".into(),
         worktree_path: "/other/ns-other".into(),
         branch: "ns-other".into(),
+        unprepared: None,
     };
     (shard, legacy_parent, foreign)
 }

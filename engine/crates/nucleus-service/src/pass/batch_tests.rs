@@ -1092,7 +1092,10 @@ async fn complete_wave(
         .await
         .unwrap();
     let row = service.task(id).await.unwrap();
-    service.advance(&row, &host(RunState::Ended)).await.unwrap()
+    // Boxed to keep callers under clippy's future size limit.
+    Box::pin(service.advance(&row, &host(RunState::Ended)))
+        .await
+        .unwrap()
 }
 
 async fn review_wave(
@@ -2319,6 +2322,7 @@ async fn shard_launches_bind_per_shard_parent_threads_and_run_on_real_t3_wire() 
             project_id: "local-fixture".into(),
             worktree_path: checkout.to_string_lossy().into_owned(),
             branch: expected_branch.clone(),
+            unprepared: None,
         };
         service.host.fixture_project_shell(
             &json!({
@@ -3460,11 +3464,13 @@ async fn cancel_shard_with_legacy_run(
         project_id: project.host_project.clone(),
         worktree_path: shard_path.to_str().unwrap().into(),
         branch: format!("ns-{id}"),
+        unprepared: None,
     };
     let parent_binding = Binding {
         project_id: binding.project_id.clone(),
         worktree_path: parent_path.to_str().unwrap().into(),
         branch: format!("ns-{PARENT}"),
+        unprepared: None,
     };
     let parent = nucleus_hosts::parent_thread(&parent_path);
     let row = service.task(id).await.unwrap();
@@ -3742,11 +3748,13 @@ async fn reserve_revoked_legacy_shard_run(
         project_id: project.host_project.clone(),
         worktree_path: shard_path.to_str().unwrap().into(),
         branch: format!("ns-{id}"),
+        unprepared: None,
     };
     let parent_binding = Binding {
         project_id: binding.project_id.clone(),
         worktree_path: parent_path.to_str().unwrap().into(),
         branch: format!("ns-{PARENT}"),
+        unprepared: None,
     };
     let parent_id = nucleus_hosts::parent_thread(&parent_path);
     let row = service.task(id).await.unwrap();
@@ -4307,28 +4315,152 @@ async fn terminal_shard_with_foreign_thread_binding_parks_once_without_retrying(
 }
 
 #[derive(Clone, Copy, Debug)]
-enum ShardChildWorkspace {
-    Launch,
-    Unbound,
+enum ShardChild {
+    Unprepared,
+    OtherParent,
+    OtherWorktree,
 }
 
-// A cancelled shard run delegated under the batch parent with a workspace
-// strategy, observed through the real pass. The batch parent is archived and the
-// live shell still lists the interrupted child.
-async fn cancelled_shard_pass_error(workspace: ShardChildWorkspace, moved: bool) -> ServiceError {
-    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
-    let id = &ids[0];
+struct UnpreparedShard {
+    _home: tempfile::TempDir,
+    service: Service,
+    id: String,
+    child: String,
+    archived: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    servers: [tokio::task::JoinHandle<()>; 2],
+}
+
+impl UnpreparedShard {
+    async fn pass(&self) -> Result<Action, ServiceError> {
+        self.service.state.lock().await.schedule.wake(
+            &self.id,
+            tokio::time::Instant::now(),
+            crate::schedule::Priority::Closeout,
+        );
+        self.service
+            .pass()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|outcome| outcome.task == self.id)
+            .expect("the shard should be due")
+            .result
+    }
+
+    fn abort(&self) {
+        for server in &self.servers {
+            server.abort();
+        }
+    }
+}
+
+fn leave_unprepared(child: ShardChild, parent: &serde_json::Value, role: &mut serde_json::Value) {
+    let recorded_parent = match child {
+        ShardChild::OtherParent => json!("thread:nucleus-another-parent"),
+        _ => parent["id"].clone(),
+    };
+    role["worktreePath"] = match child {
+        ShardChild::OtherWorktree => json!("/foreign/checkout"),
+        _ => serde_json::Value::Null,
+    };
+    role["branch"] = serde_json::Value::Null;
+    role["status"] = json!("interrupted");
+    role["activeRunId"] = serde_json::Value::Null;
+    role["latestRunId"] = json!("native-run-1");
+    role["parentThreadId"] = recorded_parent.clone();
+    role["lineage"] = json!({
+        "parentThreadId": recorded_parent, "rootThreadId": recorded_parent,
+        "relationshipToParent": "subagent"
+    });
+}
+
+async fn unprepared_shard_host(
+    parent: serde_json::Value,
+    role: serde_json::Value,
+    message: String,
+    archived: std::sync::Arc<std::sync::atomic::AtomicBool>,
+) -> (nucleus_hosts::T3, tokio::task::JoinHandle<()>) {
+    use std::sync::atomic::Ordering;
+
+    crate::tests::native_fixture_with_traffic(
+        move |request| {
+            let mut child = role.clone();
+            if archived.load(Ordering::SeqCst) {
+                child["archivedAt"] = json!("2026-12-08T09:00:00Z");
+            }
+            let value = match request["tag"].as_str() {
+                Some("orchestration.getArchivedShellSnapshot") => {
+                    let mut threads = vec![parent.clone()];
+                    if archived.load(Ordering::SeqCst) {
+                        threads.push(child);
+                    }
+                    json!({"snapshotSequence": 10, "threads": threads})
+                }
+                Some("orchestration.dispatchCommand") => {
+                    assert_eq!(request["payload"]["type"], "thread.archive");
+                    assert_eq!(request["payload"]["threadId"], child["id"]);
+                    archived.store(true, Ordering::SeqCst);
+                    json!({"sequence": 10})
+                }
+                Some("orchestration.subscribeThread") => {
+                    let thread = &request["payload"]["threadId"];
+                    if thread == &parent["id"] {
+                        return legacy_thread_projection(request, &parent, &[]);
+                    }
+                    if thread != &child["id"] {
+                        return missing_thread_reply(request);
+                    }
+                    return json!({"_tag": "Chunk", "requestId": request["id"], "values": [{
+                        "kind": "snapshot", "snapshotSequence": 6, "projection": {
+                            "thread": child, "runtimeRequests": [],
+                            "messages": [{"id": message, "runId": "native-run-1"}],
+                            "runs": [{"id": "native-run-1", "status": "interrupted",
+                                "requestMessageId": message}]
+                        }
+                    }, {"kind": "synchronized"}]});
+                }
+                other => panic!("unexpected T3 RPC: {other:?}"),
+            };
+            json!({"_tag": "Exit", "requestId": request["id"],
+                "exit": {"_tag": "Success", "value": value}})
+        },
+        None,
+    )
+    .await
+}
+
+// A shard run delegated under the batch parent with a workspace strategy, whose
+// child T3 never prepared: the launch project and parent, no worktree or branch,
+// and an interrupted turn. The batch parent is archived.
+async fn unprepared_shard(child: ShardChild, moved: bool, cancel: bool) -> UnpreparedShard {
+    use std::{
+        os::unix::fs::PermissionsExt,
+        sync::{Arc, atomic::AtomicBool},
+    };
+
+    let (home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = ids[0].clone();
     let project = service.fixture().clone();
-    service
-        .worktrees()
-        .checkout(&project.checkout, REPOSITORY, id)
-        .unwrap()
-        .allocate(&project.start)
+    let (forge, forge_server) = super::tests::publish_checkout_forge(project.start.clone()).await;
+    service.forge = forge;
+    let worktrees = service.worktrees();
+    let checkout = worktrees
+        .checkout(&project.checkout, REPOSITORY, &id)
         .unwrap();
-    let (mut parent, mut role) =
-        cancel_shard_with_legacy_run(&service, id, now_ms() - nucleus_hosts::LATE_REPLY_MS).await;
+    checkout.allocate(&project.start).unwrap();
+    // The process census requires the private modes a live shard checkout has.
+    for path in [checkout.path(), checkout.path().parent().unwrap()] {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700)).unwrap();
+    }
+    let sent_at = now_ms() - nucleus_hosts::LATE_REPLY_MS;
+    let (mut parent, mut role) = if cancel {
+        cancel_shard_with_legacy_run(&service, &id, sent_at).await
+    } else {
+        let (_, _, parent, role) = reserve_revoked_legacy_shard_run(&service, &id, sent_at).await;
+        (parent, role)
+    };
     let instance = service
-        .task(id)
+        .task(&id)
         .await
         .unwrap()
         .task
@@ -4337,99 +4469,113 @@ async fn cancelled_shard_pass_error(workspace: ShardChildWorkspace, moved: bool)
         .launch()
         .instance
         .clone();
+    // A sent run keeps its scratch directory, and the process census reads it.
+    let scratch = service.storage.scratch().path().join(&id).join(&instance);
+    std::fs::create_dir_all(&scratch).unwrap();
+    std::fs::set_permissions(&scratch, std::fs::Permissions::from_mode(0o700)).unwrap();
     parent["archivedAt"] = json!("2026-12-07T22:07:35Z");
-    if matches!(workspace, ShardChildWorkspace::Unbound) {
-        role["worktreePath"] = serde_json::Value::Null;
-        role["branch"] = serde_json::Value::Null;
-    }
-    role["status"] = json!("interrupted");
-    role["latestRunId"] = json!("native-run-1");
-    role["lineage"] = json!({
-        "parentThreadId": parent["id"], "rootThreadId": parent["id"],
-        "relationshipToParent": "subagent"
-    });
+    leave_unprepared(child, &parent, &mut role);
     let host_project = if moved {
         move_repository_to_another_project(&service, "moved-host-project").await;
         "moved-host-project".to_owned()
     } else {
         project.host_project.clone()
     };
-    let message =
-        json!({"id": format!("message:delegated-task:{instance}"), "runId": "native-run-1"});
-    let run = json!({
-        "id": "native-run-1", "status": "interrupted",
-        "requestMessageId": format!("message:delegated-task:{instance}")
-    });
-    let (snapshot_parent, snapshot_role) = (parent.clone(), role.clone());
-    let (native, server) = crate::tests::native_fixture_with_traffic(
-        move |request| match request["tag"].as_str() {
-            Some("orchestration.getArchivedShellSnapshot") => json!({
-                "_tag": "Exit", "requestId": request["id"], "exit": {"_tag": "Success",
-                    "value": {"snapshotSequence": 6, "threads": [snapshot_parent.clone()]}}
-            }),
-            Some("orchestration.subscribeThread") => {
-                let id = &request["payload"]["threadId"];
-                if id == &snapshot_parent["id"] {
-                    legacy_thread_projection(request, &snapshot_parent, &[])
-                } else if id == &snapshot_role["id"] {
-                    json!({"_tag": "Chunk", "requestId": request["id"], "values": [{
-                        "kind": "snapshot", "snapshotSequence": 6, "projection": {
-                            "thread": snapshot_role, "messages": [message], "runs": [run],
-                            "runtimeRequests": []
-                        }
-                    }, {"kind": "synchronized"}]})
-                } else {
-                    missing_thread_reply(request)
-                }
-            }
-            other => json!({
-                "_tag": "Exit", "requestId": request["id"], "exit": {"_tag": "Success",
-                    "value": {"sequence": 10, "unexpected": format!("{other:?}")}}
-            }),
-        },
-        None,
-    )
-    .await;
+    let message = format!("message:delegated-task:{instance}");
+    let archived = Arc::new(AtomicBool::new(false));
+    let (native, server) =
+        unprepared_shard_host(parent, role.clone(), message, archived.clone()).await;
     native.fixture_held_shell(&json!({"kind": "snapshot", "snapshot": {
         "snapshotSequence": 6,
         "projects": [{"id": host_project, "workspaceRoot": project.checkout}],
         "threads": [role], "archivedThreads": []
     }}));
     service.host = native.with_quiet_fixture_processes();
-    service.state.lock().await.schedule.wake(
+    UnpreparedShard {
+        _home: home,
+        service,
         id,
-        tokio::time::Instant::now(),
-        crate::schedule::Priority::Closeout,
-    );
-    let outcome = service
-        .pass()
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|outcome| outcome.task == *id)
-        .expect("cancelled shard should be due");
-    assert!(service.task(id).await.unwrap().task.run().is_some());
-    server.abort();
-    outcome.result.unwrap_err()
+        child: role["id"].as_str().unwrap().to_owned(),
+        archived,
+        servers: [server, forge_server],
+    }
 }
 
-// T3 holds no worktree or branch for a child it never prepared. The pass refuses
-// that child at its own read, whether or not the repository moved. A child that
-// does carry the launch worktree passes every binding check.
 #[tokio::test]
-async fn cancelled_shard_with_an_unprepared_child_fails_the_binding_check() {
-    use ShardChildWorkspace::{Launch, Unbound};
+async fn cancelled_shard_settles_with_its_own_unprepared_child() {
     for moved in [false, true] {
-        let unbound = Box::pin(cancelled_shard_pass_error(Unbound, moved)).await;
-        assert!(
-            matches!(&unbound, ServiceError::Host(HostError::Binding(_)))
-                && unbound.to_string().contains("projection.rs"),
-            "moved={moved}: {unbound}"
+        let shard = Box::pin(unprepared_shard(ShardChild::Unprepared, moved, true)).await;
+        // Stop the run, then archive the child with no run left on the task.
+        assert_eq!(
+            shard.pass().await.unwrap(),
+            Action::Advance(Phase::Cancelled),
+            "moved={moved}"
         );
-        let launch = Box::pin(cancelled_shard_pass_error(Launch, moved)).await;
         assert!(
-            !matches!(launch, ServiceError::Host(HostError::Binding(_))),
-            "moved={moved}: {launch}"
+            shard
+                .service
+                .task(&shard.id)
+                .await
+                .unwrap()
+                .task
+                .run()
+                .is_none()
         );
+        assert_eq!(
+            shard.pass().await.unwrap(),
+            Action::Wait(WaitReason::Stopping),
+            "moved={moved}"
+        );
+        assert!(shard.archived.load(std::sync::atomic::Ordering::SeqCst));
+        shard.service.host.fixture_held_shell(
+            &json!({"kind": "thread.removed", "sequence": 10, "threadId": shard.child}),
+        );
+        // Retirement then reads the archived child and removes the checkout.
+        assert_eq!(
+            shard.pass().await.unwrap(),
+            Action::Nothing,
+            "moved={moved}"
+        );
+        assert!(
+            !nucleus_work::checkout_path(
+                shard.service.storage.work().path(),
+                REPOSITORY,
+                &shard.id
+            )
+            .exists()
+        );
+        Box::pin(assert_cancelled_batch_settled_without_attention(
+            &shard.service,
+            &shard.id,
+        ))
+        .await;
+        shard.abort();
+    }
+}
+
+#[tokio::test]
+async fn unprepared_child_rule_refuses_other_threads_and_live_tasks() {
+    for (child, cancel) in [
+        (ShardChild::OtherParent, true),
+        (ShardChild::OtherWorktree, true),
+        (ShardChild::Unprepared, false),
+    ] {
+        let shard = Box::pin(unprepared_shard(child, false, cancel)).await;
+        let outcome = shard.pass().await;
+        assert!(
+            matches!(outcome, Err(ServiceError::Host(HostError::Binding(_)))),
+            "{child:?} cancel={cancel}: {outcome:?}"
+        );
+        assert!(
+            shard
+                .service
+                .task(&shard.id)
+                .await
+                .unwrap()
+                .task
+                .run()
+                .is_some()
+        );
+        shard.abort();
     }
 }

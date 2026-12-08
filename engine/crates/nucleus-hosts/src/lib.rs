@@ -48,8 +48,9 @@ pub use inbox::{
     InboxWrite,
 };
 pub use launch::{
-    Binding, Dispatch, ModelOption, RoleProfile, RunRequest, child_origin_instance, launch_binding,
-    launch_diagnostic, launch_provider_instance, retained_worker_continuation,
+    Binding, Dispatch, ModelOption, RoleProfile, RunRequest, UnpreparedChild,
+    child_origin_instance, launch_binding, launch_diagnostic, launch_provider_instance,
+    retained_worker_continuation, unprepared_child,
 };
 use launch::{Method, Wire, delegated_child, message_id};
 use nucleus_core::{Host, Launch, LaunchInputs, RetainedThread, Role, Run, RunState, Task};
@@ -906,7 +907,8 @@ impl T3 {
         {
             return Ok(false);
         }
-        let wire = Wire::read(run)?;
+        let mut wire = Wire::read(run)?;
+        wire.binding.unprepared = unprepared_child(run).map(Box::new);
         let Some(parent) = wire.parent.as_deref().filter(|_| wire.is_batch_shard()) else {
             return Ok(false);
         };
@@ -1562,7 +1564,9 @@ impl TaskHost for T3Pass<'_> {
             return Ok(StopProgress::Settled(current(run, RunState::ReadyToSend)));
         }
         let launch = run.launch();
-        let wire = Wire::read(run)?;
+        let mut wire = Wire::read(run)?;
+        // The caller names the unprepared child only for a terminal task.
+        wire.binding.unprepared.clone_from(&expected.unprepared);
         // A cancelled run's terminal stop judges threads against its launch-recorded
         // bindings even if the repository later moved to another project. Live
         // non-terminal stops still require the current project and checkout binding.
@@ -1906,6 +1910,7 @@ mod tests {
             project_id: "fixture-project".into(),
             worktree_path: "/fixture".into(),
             branch: "fixture-branch".into(),
+            unprepared: None,
         };
         let wire = |method| Wire {
             binding: binding.clone(),

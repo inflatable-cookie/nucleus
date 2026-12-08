@@ -534,7 +534,10 @@ impl Service {
         let legacy_parent = self
             .legacy_batch_parent_binding(task, &route.host_project)
             .await?;
-        match self.prepare_terminal_archive(task, &route, legacy_parent.as_ref()) {
+        match self
+            .prepare_terminal_archive(task, &route, legacy_parent.as_ref())
+            .await
+        {
             Ok(nucleus_hosts::DoneArchive::Finished)
             | Err(ServiceError::Host(HostError::Binding(_))) => Ok(None),
             Ok(nucleus_hosts::DoneArchive::Wait(_)) => Ok(retry),

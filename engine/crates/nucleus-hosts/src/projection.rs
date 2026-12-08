@@ -257,6 +257,7 @@ impl Projection {
         legacy_role_binding: Option<&Binding>,
         id: &str,
     ) -> Result<Self, HostError> {
+        let unprepared = binding.accepts_unprepared(&value["projection"]["thread"]);
         let Snapshot {
             mut projection,
             sequence,
@@ -270,7 +271,7 @@ impl Projection {
             return Err(HostError::Protocol);
         }
         let thread = &projection.thread;
-        if thread.id != id || thread.project_id != binding.project_id {
+        if thread.id != id || (!unprepared && thread.project_id != binding.project_id) {
             return Err(HostError::binding());
         }
         let matches_binding = thread.branch.as_ref() == Some(&binding.branch)
@@ -282,7 +283,7 @@ impl Projection {
                     || thread.branch.as_ref() == Some(&binding.branch)
                     || thread.branch.is_none())
         });
-        if thread.deleted_at.is_none() && !matches_binding && !matches_legacy {
+        if thread.deleted_at.is_none() && !matches_binding && !matches_legacy && !unprepared {
             return Err(HostError::binding());
         }
         projection.windowed = has_more_history == Some(true);
