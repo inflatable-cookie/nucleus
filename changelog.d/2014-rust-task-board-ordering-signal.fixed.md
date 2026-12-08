@@ -1,0 +1,1 @@
+Fixed a load-sensitive race in the paired Rust board test by having `RustListRows` emit an ordering signal once committed and arming its priority button before clicking `Demote` or `Promote`, so ordering assertions wait on the emitted signal rather than a short wall-clock poll budget.
