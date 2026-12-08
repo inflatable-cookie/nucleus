@@ -45,6 +45,8 @@ Enrollment leaves service state available during Projects writes and stops
 using a revoked proof before saving the revocation. Enrollment rechecks the
 proof before publishing the route to service state and restores the previous
 registry at the written revision if the proof changed during the write.
+If the restore fails, enrollment reconciles service state with the readable
+registry and reports the storage failure to the waiting request.
 
 A verified thread may work across projects under [Spec 070, ruling 65](../specs/070-small-engine.md#rulings).
 The caller names the target when it differs from the thread's project or the

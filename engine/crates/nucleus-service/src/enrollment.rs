@@ -40,8 +40,18 @@ type Verification = Shared<BoxFuture<'static, Result<(), EnrollmentFailure>>>;
 #[derive(Default)]
 pub(super) struct EnrollmentCache(
     HashMap<String, Contact>,
-    #[cfg(test)] pub(crate) Option<EnrollmentWritePause>,
+    #[cfg(test)] pub(crate) EnrollmentWriteHooks,
 );
+
+#[cfg(test)]
+type PublicationFailureHook = Box<dyn FnOnce(&SettingsFile) -> StorageError + Send>;
+
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct EnrollmentWriteHooks {
+    pub(crate) pause: Option<EnrollmentWritePause>,
+    pub(crate) publication_failure: Option<PublicationFailureHook>,
+}
 
 #[cfg(test)]
 pub(crate) struct EnrollmentWritePause {
@@ -777,10 +787,13 @@ impl EnrollmentAttempt {
             Some(Contact::Checking { observed, .. }) => observed,
             _ => None,
         };
+        // Reconciliation can advance the epoch itself. Surface the storage failure
+        // to the waiting request before a new proof can use the recovered registry.
         let result = if matches!(observed, Some(EnrollmentHint::Closed)) {
             Err(EnrollmentFailure::Refused(CLOSED_THREAD))
         } else if matches!(observed, Some(EnrollmentHint::Reopened))
-            || state.planner_authority_epoch != epoch
+            || (state.planner_authority_epoch != epoch
+                && !matches!(&result, Err(ServiceError::Settings(_))))
         {
             Err(EnrollmentFailure::AuthorityChanged)
         } else {
@@ -1113,7 +1126,7 @@ impl EnrollmentAttempt {
         ServiceError,
     > {
         #[cfg(test)]
-        let pause = self.state.lock().await.enrollment_cache.1.take();
+        let hooks = std::mem::take(&mut self.state.lock().await.enrollment_cache.1);
         let file = self.settings.clone();
         let (before, proposed, write) = tokio::task::spawn_blocking(move || {
             let before = file.read::<Projects>()?;
@@ -1121,13 +1134,18 @@ impl EnrollmentAttempt {
             patch(&mut proposed)?;
             let write = file.edit::<Projects>(&before.revision, |current| {
                 #[cfg(test)]
-                if let Some(pause) = pause {
+                if let Some(pause) = hooks.pause {
                     let _ = pause.entered.send(());
                     let _ = pause.release.blocking_recv();
                 }
                 current.clone_from(&proposed);
                 Ok(())
             });
+            #[cfg(test)]
+            let write = match (write, hooks.publication_failure) {
+                (Ok((_, true)), Some(fail)) => Err(fail(&file)),
+                (write, _) => write,
+            };
             Ok::<_, StorageError>((before.value, proposed, write))
         })
         .await
