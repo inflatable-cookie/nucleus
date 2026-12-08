@@ -1116,6 +1116,10 @@ destructive removal step rechecks Dispatch and the project route.
 
 Adapter reads run outside the store lock. A pass applies its observations under the task's version fence; host activity also checks the run instance. A stale observation is discarded and wakes the current task. Store changes and audit events commit together, including send intent before a native write. Effects and commands take their per-task fence after preflight.
 
+Write fences compare the task version and durable task state. The board's task
+list cache checks the linked papercut title separately so a rename can refresh
+the card at the same task version.
+
 Host request failures defer reads for 15 seconds, doubling up to four minutes. Scheduler retry deadlines and displayed waits stay in memory; durable task rows hold task state, while parent-delivery receipts and deadlines are persisted separately. A free slot allows a launch, and waiting for a slot does not spend an attempt.
 
 Profile selection has its own waits for an unavailable required profile and an empty eligible pool. Missing author models never wait ([Spec 017](017-external-pr-review-entry.md#independence-and-first-revision-worker)). Profile refusals describe the blocking profile or eligibility rules and notify the task's responsible planner. Dispatch pauses and workspace limits have separate waits.
