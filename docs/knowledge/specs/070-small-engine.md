@@ -1225,10 +1225,12 @@ The board's Pause, Dispatch hold and Stop controls write the Dispatch domain's
 `mode` (`running`, `held`, `paused` or `stopped`), which Settings writes and the
 [planner's `dispatch.set`](../contracts/service-boundary.md#planner-actions)
 change. Stop writes `stopped` in one revisioned settings update. The scheduler reads it from the in-memory read model: `held` starts no
-task's first run, `paused` starts no run, and `stopped` also revokes each live
-run so the ordinary stop custody settles it. If the engine can't read its runs to
-wake them, the scheduler retries until it can. A restart under a stored Stop
-wakes them again. A gated launch waits as Capacity.
+task's first run, `paused` starts no run, and `stopped` revokes each live run
+and routes it through stop custody before returning a live wait. The send claim
+checks the current mode under the same lock that publishes Stop. A revoked run
+can still replay its exact request to settle an uncertain send. If the engine
+can't read its runs to wake them, the scheduler retries until it can. A restart
+under a stored Stop wakes them again. A gated launch waits as Capacity.
 Running again relaunches the work; no task carries a hold for it.
 
 The board theme follows the host's settings and published themes. The scheduler's

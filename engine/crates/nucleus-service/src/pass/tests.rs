@@ -1295,6 +1295,91 @@ fn dirty_review_preserves_host_state_and_accepts_provider_limit() {
 }
 
 #[tokio::test]
+async fn stop_during_send_authorization_refuses_unrevoked_claims() {
+    for (previous_send, revoked) in [(None, false), (Some(2), false), (Some(2), true)] {
+        let (_home, mut service) = fixture(GitHub::new("unused-fixture").unwrap());
+        let id = "send-claim";
+        let project = service.fixture();
+        let (row, thread) = {
+            let worktrees = service.worktrees();
+            let checkout = worktrees
+                .checkout(&project.checkout, REPOSITORY, id)
+                .unwrap();
+            seed_reserved_role_launch(&service, id, &checkout).await
+        };
+        let run = row.task.run().unwrap();
+        let launch = run.launch();
+        let wire: serde_json::Value = serde_json::from_str(&launch.input).unwrap();
+        let row = if let Some(previous_send) = previous_send {
+            let mut task = row.task.clone();
+            task.record_send(&launch.instance, previous_send).unwrap();
+            if revoked {
+                task.revoke_run();
+            }
+            service.save(&row, task, &event("fixture")).await.unwrap()
+        } else {
+            row
+        };
+        let state = Arc::clone(&service.state);
+        let writes = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sent = Arc::clone(&writes);
+        let (host, native) = native_fixture(move |req| {
+            let reply = match req["tag"].as_str() {
+                Some("orchestration.subscribeThread") => {
+                    assert_eq!(req["payload"]["threadId"], thread);
+                    let mut state = state.try_lock().expect("authorization holds no state lock");
+                    assert_eq!(state.dispatch_mode(), DispatchMode::Running);
+                    state.settings.dispatch = Some(nucleus_store::DispatchSettings {
+                        mode: DispatchMode::Stopped,
+                        ..Default::default()
+                    });
+                    json!({"_tag": "Failure", "cause": [{"_tag": "Fail", "error": {
+                        "_tag": "OrchestrationV2GetThreadProjectionError", "threadId": thread,
+                        "cause": {"name": "ProjectionStoreThreadNotFoundError",
+                            "message": format!("No orchestration projection exists for thread {thread}.")}
+                    }}]})
+                }
+                Some("orchestration.launchThread") => {
+                    sent.lock().unwrap().push(req["payload"].clone());
+                    json!({"_tag": "Success", "value": {"sequence": 2}})
+                }
+                _ => panic!("unexpected native request: {}", req["tag"]),
+            };
+            json!({"_tag": "Exit", "requestId": req["id"], "exit": reply})
+        })
+        .await;
+        host.fixture_project_shell(
+            &json!({"projects": [{"id": "local-fixture", "workspaceRoot": project.checkout}], "threads": []}),
+            "fixture-acp",
+        );
+        service.host = host;
+        let worktrees = service.worktrees();
+        let checkout = worktrees
+            .checkout(&project.checkout, REPOSITORY, id)
+            .unwrap();
+        let result = service
+            .send(&row, &checkout, &service.host.fixture_pass())
+            .await
+            .unwrap();
+        let current = service.task(id).await.unwrap();
+        if revoked {
+            assert!(matches!(result, SendAttempt::Sent(sent) if sent.1 == SendOutcome::Sent));
+            assert_eq!(*writes.lock().unwrap(), [wire["payload"].clone()]);
+            assert_eq!(current.version, row.version + 1);
+            assert!(current.task.run().unwrap().revoked());
+        } else {
+            assert!(
+                writes.lock().unwrap().is_empty(),
+                "prior send: {previous_send:?}"
+            );
+            assert_eq!(current, row);
+            assert!(matches!(result, SendAttempt::Stopped));
+        }
+        native.abort();
+    }
+}
+
+#[tokio::test]
 async fn an_edit_during_native_authorization_cannot_send_the_review() {
     let (_home, mut service) = registry_fixture(GitHub::new("unused-fixture").expect("client"));
     let head = service.fixture().start.clone();
