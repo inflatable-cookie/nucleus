@@ -808,9 +808,10 @@ fn the_first_pr_seen_between_worker_runs_resets_the_next_launch() {
 
 #[test]
 fn revocation_is_reconciled_without_a_person_even_after_cancellation() {
-    for (command, phase) in [
-        (Command::Cancel, Phase::Cancelled),
-        (Command::Move(Phase::Working), Phase::Working),
+    for (command, phase, stalled) in [
+        (Command::Cancel, Phase::Cancelled, false),
+        (Command::Cancel, Phase::Cancelled, true),
+        (Command::Move(Phase::Working), Phase::Working, false),
     ] {
         let (mut task, obs) = working();
         start(&mut task, &obs, Role::Worker, "worker", "work-1");
@@ -820,6 +821,10 @@ fn revocation_is_reconciled_without_a_person_even_after_cancellation() {
         let idle = retained(obs.clone(), "worker", RetainedThread::Queueable);
         let bearer = start(&mut task, &idle, Role::Worker, "worker", "work-2");
         let old_instance = instance(&task);
+        task.record_send(&old_instance, 3).unwrap();
+        if stalled {
+            task.revoke_stalled_run();
+        }
         task.command(command, &planner(), &obs).expect("revoke");
         assert_eq!(task.phase(), phase);
         assert_eq!(task.attempts(), 0);
@@ -837,6 +842,12 @@ fn revocation_is_reconciled_without_a_person_even_after_cancellation() {
         assert_eq!(task.reconcile(&running), Action::Wait(WaitReason::Stopping));
         assert_eq!(task.question(), None);
         let ended = host(&task, obs, RunState::Ended);
+        if phase == Phase::Cancelled {
+            assert_eq!(
+                task.record_send(&old_instance, 4),
+                Err(CommandError::LaunchNoLongerApplies)
+            );
+        }
         assert_eq!(task.reconcile(&ended), Action::Advance(phase));
         assert!(task.run().is_none());
         assert_eq!(task.threads().get(Role::Worker), Some("worker"));
@@ -850,6 +861,36 @@ fn revocation_is_reconciled_without_a_person_even_after_cancellation() {
             );
         }
     }
+}
+
+#[test]
+fn a_stored_question_cannot_be_answered_after_cancellation() {
+    let (mut task, obs) = working();
+    let bearer = start(&mut task, &obs, Role::Worker, "worker", "work-1");
+    report(
+        &mut task,
+        &bearer,
+        Report::Question {
+            prompt: "Which spelling?".into(),
+            options: vec!["UK".into(), "US".into()],
+        },
+    );
+    let ended = host(&task, obs, RunState::Ended);
+    assert!(matches!(task.reconcile(&ended), Action::Ask(_)));
+    let mut stored = serde_json::to_value(&task).unwrap();
+    stored["phase"] = serde_json::json!("cancelled");
+    let mut cancelled: Task = serde_json::from_value(stored).unwrap();
+    assert_eq!(
+        cancelled.command(
+            Command::Answer(Answer::Work("UK".into())),
+            &planner(),
+            &ended
+        ),
+        Err(CommandError::AnswerDoesNotMatch)
+    );
+    assert_eq!(cancelled.phase(), Phase::Cancelled);
+    assert_eq!(cancelled.brief(), task.brief());
+    assert_eq!(cancelled.reconcile(&ended), Action::Nothing);
 }
 
 #[test]

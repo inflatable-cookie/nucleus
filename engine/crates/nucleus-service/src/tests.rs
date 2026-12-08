@@ -21,7 +21,7 @@ use nucleus_core::{
 };
 use nucleus_hosts::{
     Binding, ControlDispatch, ReplayAuthorization, RunDispatch, RunObservation, SendOutcome,
-    StopProgress, TaskHost,
+    StopMode, StopProgress, TaskHost,
 };
 use nucleus_store::{
     AllowanceObservation, Profiles, ProjectSettings, Projects, RepositorySettings, Store,
@@ -874,7 +874,21 @@ impl TaskHost for Due {
         unreachable!("fixture probes the decision before any native write")
     }
 
-    async fn stop(&self, _: &Run, _: &Binding, _: u64, _: bool) -> Result<StopProgress, HostError> {
+    async fn stop(
+        &self,
+        run: &Run,
+        _: &Binding,
+        _: u64,
+        mode: StopMode,
+    ) -> Result<StopProgress, HostError> {
+        if mode == StopMode::Cancel
+            && let Some(state) = self.1
+        {
+            return Ok(StopProgress::Settled(Host::Current {
+                instance: run.launch().instance.clone(),
+                state,
+            }));
+        }
         Ok(StopProgress::ReplayDue)
     }
 }
