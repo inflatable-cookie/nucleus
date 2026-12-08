@@ -8,6 +8,16 @@ import React, {
   useState,
 } from "react";
 import { View, useWindowDimensions, type ViewStyle, type ViewInstance } from "react-native";
+import { isHTMLElement } from "./dom-element";
+
+type OverlayViewProps = React.ComponentProps<typeof View> & { inert?: boolean };
+const OverlayView = View as React.ComponentType<OverlayViewProps>;
+
+function blurFocusedDescendant(node: unknown) {
+  if (!isHTMLElement(node)) return;
+  const active = node.ownerDocument?.activeElement;
+  if (active && isHTMLElement(active) && node.contains(active)) active.blur();
+}
 
 /*
  * One overlay layer for every popover (Tom, 2026-11-08: "fix the z-index issues
@@ -200,6 +210,8 @@ export function Popover({
 }) {
   const layer = useContext(PopoverContext);
   const [id] = useState(() => nextPopoverId++);
+  const fallbackContentRef = useRef<ViewInstance | null>(null);
+  const overlayRef = contentRef ?? fallbackContentRef;
   const viewport = useWindowDimensions();
   const [rects, setRects] = useState<{ anchor: Rect; layer: Rect } | null>(null);
   const [size, setSize] = useState<Size | null>(null);
@@ -251,18 +263,8 @@ export function Popover({
       layer.refresh?.();
     };
   }, [layer]);
-  if (!layer)
-    return (
-      <View
-        ref={contentRef}
-        pointerEvents={pointerEvents}
-        style={{ position: "absolute", zIndex: 40, ...inlineStyle }}
-      >
-        {children}
-      </View>
-    );
   const placement =
-    rects && size
+    layer && rects && size
       ? placePopover({
           anchor: rects.anchor,
           layer: rects.layer,
@@ -274,12 +276,33 @@ export function Popover({
         })
       : null;
   const shown = Boolean(placement?.visible);
+  const offscreen = placement !== null && !placement.visible;
+  useEffect(() => {
+    if (layer && offscreen) blurFocusedDescendant(overlayRef.current);
+  }, [layer, offscreen, overlayRef]);
+  if (!layer)
+    return (
+      <View
+        ref={contentRef}
+        pointerEvents={pointerEvents}
+        style={{ position: "absolute", zIndex: 40, ...inlineStyle }}
+      >
+        {children}
+      </View>
+    );
   const floor = Math.max(minWidth ?? 0, atLeastAnchorWidth && rects ? rects.anchor.width : 0);
   layer.entries.set(
     id,
-    <View
-      ref={contentRef}
+    <OverlayView
+      ref={overlayRef}
+      inert={!shown}
+      aria-hidden={!shown}
+      accessibilityElementsHidden={!shown}
+      importantForAccessibility={shown ? "auto" : "no-hide-descendants"}
       pointerEvents={shown ? pointerEvents : "none"}
+      onFocus={() => {
+        if (offscreen) blurFocusedDescendant(overlayRef.current);
+      }}
       onLayout={(event) => {
         const { width, height } = event.nativeEvent.layout;
         setSize((previous) =>
@@ -299,7 +322,7 @@ export function Popover({
       }}
     >
       {children}
-    </View>,
+    </OverlayView>,
   );
   layer.written++;
   return null;
