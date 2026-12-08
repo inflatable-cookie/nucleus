@@ -14,7 +14,7 @@ import { build } from "esbuild";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // Source and bundled surfaces share these test provider contexts.
 import { PluginRpcProvider } from "./support/board-shell";
-import { boardShellPlugin, mount, useNativeStubs, type HostNode } from "./support/render";
+import { boardShellPlugin, mount, required, useNativeStubs, type HostNode } from "./support/render";
 
 import { pillWash, planningRead, space, toneSurface, wash } from "../client/design";
 
@@ -397,11 +397,12 @@ async function bundleMainSurface() {
     },
   });
   const compiled = { exports: {} as Record<string, unknown> };
-  new Function("require", "module", "exports", result.outputFiles[0].text)(
-    createRequire(import.meta.url),
-    compiled,
-    compiled.exports,
-  );
+  new Function(
+    "require",
+    "module",
+    "exports",
+    required(result.outputFiles[0], "the built bundle").text,
+  )(createRequire(import.meta.url), compiled, compiled.exports);
   assert.equal(
     typeof compiled.exports.MainSurface,
     "function",
@@ -1152,7 +1153,7 @@ for (const compact of [false, true]) {
         ["Merging", "Merging task"],
         ["Closing", "Closing task"],
         ["History", "History task"],
-      ]) {
+      ] as const) {
         ui.press(new RegExp(`^${name},`));
         assert.match(ui.text(), new RegExp(title));
         assertDarkTheme(ui);
@@ -1166,16 +1167,17 @@ for (const compact of [false, true]) {
 
 test("032 Rust inbox places a work question and a held task in Needs you", async () => {
   const rows = await rustRows();
-  const needs = rows[0];
+  const needs = required(rows[0], "the question task");
   const question: RustTask = {
     ...needs,
     question: {
       work: { prompt: "Choose the next step", options: ["Continue", "Stop"] },
     },
   };
+  const heldRow = required(rows[1], "the held task");
   const held: RustTask = {
-    ...rows[1],
-    identity: { ...rows[1].identity, id: "held", reference: "app#20" },
+    ...heldRow,
+    identity: { ...heldRow.identity, id: "held", reference: "app#20" },
     title: "Held merge",
     attention: "attention",
     hold: { reason: "Awaiting acceptance" },

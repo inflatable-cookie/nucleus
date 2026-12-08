@@ -8,7 +8,7 @@ export function normalizeRepositoryOrigin(value: string): string | null {
     /(?:github\.com[:/]|gitlab\.com[:/]|bitbucket\.org[:/])([^/]+\/[^/#?]+)$/i,
   );
   const slug = hosted ? hosted[1] : trimmed;
-  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(slug)) return null;
+  if (slug === undefined || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(slug)) return null;
   return slug.toLowerCase();
 }
 

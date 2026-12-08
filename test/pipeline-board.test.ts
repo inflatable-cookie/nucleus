@@ -2,7 +2,7 @@ import { taskSchema } from "../shared/schema/tasks";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { rustTaskCard } from "./support/rust-task-card";
 import {
   pipelineBoard,
@@ -324,7 +324,10 @@ test("026-12 a lead promoted for one repository remains actionable for another",
     targets: [{ kind: "task", repository: repo.origin, reference: "app#1" }],
   };
   assert.equal(
-    board({ selection: [], leads: [lead] as unknown as Input["leads"] }).cards.Triage[0].id,
+    required(
+      board({ selection: [], leads: [lead] as unknown as Input["leads"] }).cards.Triage[0],
+      "the triage card",
+    ).id,
     "multi",
   );
 });
@@ -444,7 +447,7 @@ test("papercut decision links scope through tagged lead facts", () => {
     view.cards.Decisions.map((card) => card.id),
     ["d"],
   );
-  assert.deepEqual(view.cards.Decisions[0].lanes, ["second"]);
+  assert.deepEqual(required(view.cards.Decisions[0], "the decision card").lanes, ["second"]);
   const outside = board({
     projects: [project, otherProject],
     selection: ["app"],
@@ -543,7 +546,7 @@ test("032 a stale decision stays on the board, and the age label stays coarse", 
     decisions: [decision("d1", { tasks: ["live"] }, { stale: true })] as Input["decisions"],
   });
   assert.equal(
-    (rows.cards.Decisions[0].value as { stale: boolean }).stale,
+    (required(rows.cards.Decisions[0], "the decision card").value as { stale: boolean }).stale,
     true,
     "stale decisions are shown, never hidden",
   );
@@ -596,8 +599,8 @@ test("026-15 an accepted submission shows queued as submitting until its task ap
   const view = board({ pendingSubmissions: [pending] });
   // It is a Queued card, never a Working or Review card.
   assert.equal(view.counts.Queued, 1);
-  assert.equal(view.cards.Queued[0].kind, "submission");
-  assert.equal(view.cards.Queued[0].id, "op-1");
+  assert.equal(required(view.cards.Queued[0], "the queued card").kind, "submission");
+  assert.equal(required(view.cards.Queued[0], "the queued card").id, "op-1");
   assert.equal(view.cards.Working.length, 0);
   assert.equal(view.cards.Review.length, 0);
   // The task that supersedes it is the only card; the pending card leaves.

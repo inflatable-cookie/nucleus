@@ -123,6 +123,7 @@ const ACTIONS: Record<string, string> = {
 function latestAssess(item: ItemDetail): ItemHistoryEntry | undefined {
   for (let i = item.history.length - 1; i >= 0; i--) {
     const entry = item.history[i];
+    if (entry === undefined) continue;
     if (entry.action === "assess") return entry;
     if (entry.action === "drop" || entry.action === "promote" || entry.action === "reopen")
       return undefined;

@@ -2,7 +2,7 @@ import type { Project } from "../shared/schema/projects";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { projectNameProblem } from "../shared/project-scope";
 
 useNativeStubs();
@@ -403,7 +403,7 @@ test("1432 rendered: in the compact picker, Escape or back cancels a rename befo
   ui.press(/^Projects, /);
   ui.press("Project actions for consumer-b-v2");
   ui.press("Rename consumer-b-v2");
-  const modal = () => ui.ofType("Modal")[0];
+  const modal = () => required(ui.ofType("Modal")[0], "the picker modal");
   modal().props.onRequestClose();
   assert.equal(ui.query("Name for consumer-b-v2"), undefined, "the rename is cancelled");
   assert.ok(ui.get(/^Project consumer-b-v2/), "the label is back");
@@ -444,11 +444,11 @@ test("1432 rendered: the compact modal's Escape keyup after a cancelled rename d
       nativeEvent: { key: "Escape" },
     });
     // The modal's own keyup handler runs before the release listener.
-    ui.ofType("Modal")[0].props.onRequestClose();
+    required(ui.ofType("Modal")[0], "the picker modal").props.onRequestClose();
     doc.release("Escape");
     await new Promise((resolve) => setTimeout(resolve, 0));
     assert.equal(ui.ofType("Modal").length, 1, "the picker stays open");
-    ui.ofType("Modal")[0].props.onRequestClose();
+    required(ui.ofType("Modal")[0], "the picker modal").props.onRequestClose();
     assert.equal(ui.ofType("Modal").length, 0, "the next Escape closes it");
   } finally {
     doc.restore();

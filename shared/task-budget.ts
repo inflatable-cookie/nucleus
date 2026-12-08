@@ -308,7 +308,8 @@ function recordedWaitIntervals(events: BudgetEvent[], at: number): BudgetInterva
       if (prerequisiteWait) add(prerequisiteWait, event.at);
       prerequisiteWait = null;
     } else if (event.kind === "planner_escalation_wait") {
-      const id = event.detail.split(":", 1)[0];
+      const [id] = event.detail.split(":", 1);
+      if (id === undefined) continue;
       let wait: { kind?: string; target?: string } = {};
       try {
         wait = JSON.parse(event.detail.slice(id.length + 2));
@@ -326,7 +327,8 @@ function recordedWaitIntervals(events: BudgetEvent[], at: number): BudgetInterva
         "planner_escalation_refused",
       ].includes(event.kind)
     ) {
-      const id = event.detail.split(":", 1)[0];
+      const [id] = event.detail.split(":", 1);
+      if (id === undefined) continue;
       const wait = escalations.get(id);
       if (wait) {
         const targetAt = Date.parse(wait.target ?? "");
@@ -336,7 +338,8 @@ function recordedWaitIntervals(events: BudgetEvent[], at: number): BudgetInterva
       }
       escalations.delete(id);
     } else if (event.kind === "operator_question" || event.kind === "responsible_question") {
-      const id = event.detail.split(":", 1)[0];
+      const [id] = event.detail.split(":", 1);
+      if (id === undefined) continue;
       if (event.kind === "operator_question" && /kind budget\b/.test(event.detail)) continue;
       questions.set(`${event.kind}:${id}`, { at: event.at });
     } else if (
@@ -347,7 +350,8 @@ function recordedWaitIntervals(events: BudgetEvent[], at: number): BudgetInterva
         "responsible_question_superseded",
       ].includes(event.kind)
     ) {
-      const id = event.detail.split(":", 1)[0];
+      const [id] = event.detail.split(":", 1);
+      if (id === undefined) continue;
       const kind = event.kind.startsWith("operator_question")
         ? "operator_question"
         : "responsible_question";

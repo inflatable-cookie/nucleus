@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { rustTaskCard } from "./support/rust-task-card";
 import { observeIntersections } from "./support/intersection";
 import { groupRustTasks, type RustBoardView, type RustTask } from "../client/web/rust-board";
@@ -75,7 +75,7 @@ test("keyboard focus moving past the last loaded card loads the next page", asyn
   await load();
   observeIntersections(t);
   const tree = mountList(t, list("queue", tasks(60)));
-  const first = sentinel(tree);
+  const first = required(sentinel(tree), "the page sentinel");
   (first.props.onFocus as () => void)();
   assert.equal(cards(tree), 50);
 });

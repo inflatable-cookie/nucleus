@@ -524,6 +524,7 @@ function ProjectOverrides({
       {configuredProjects.sort().map((projectKey) => {
         const projectRecord = state.projects.find((project) => project.key === projectKey);
         const limit = effective.get(projectKey)?.slotLimit ?? overrides[projectKey];
+        if (limit === undefined) return null;
         return (
           <ProjectLimitRow
             key={projectKey}

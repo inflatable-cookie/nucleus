@@ -5,6 +5,7 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { renderToStaticMarkup } from "react-dom/server";
 import { build, type Plugin } from "esbuild";
+import { required } from "./support/render";
 
 /**
  * nucleus#1515 review: the row's PR flag must open the pull request from the keyboard
@@ -46,11 +47,12 @@ async function webBadges() {
     alias: { "react-native": "react-native-web" },
   });
   const compiled = { exports: {} as Record<string, unknown> };
-  new Function("require", "module", "exports", result.outputFiles[0].text)(
-    createRequire(import.meta.url),
-    compiled,
-    compiled.exports,
-  );
+  new Function(
+    "require",
+    "module",
+    "exports",
+    required(result.outputFiles[0], "the built badge bundle").text,
+  )(createRequire(import.meta.url), compiled, compiled.exports);
   return compiled.exports as {
     PullRequestBadge: (props: unknown) => React.ReactElement | null;
   };
@@ -124,11 +126,12 @@ async function webRow() {
     alias: { "react-native": "react-native-web" },
   });
   const compiled = { exports: {} as Record<string, unknown> };
-  new Function("require", "module", "exports", result.outputFiles[0].text)(
-    createRequire(import.meta.url),
-    compiled,
-    compiled.exports,
-  );
+  new Function(
+    "require",
+    "module",
+    "exports",
+    required(result.outputFiles[0], "the built badge bundle").text,
+  )(createRequire(import.meta.url), compiled, compiled.exports);
   return compiled.exports as {
     TaskCard: (props: unknown) => React.ReactElement | null;
     BoardCardVariantContext: React.Context<string>;

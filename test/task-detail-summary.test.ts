@@ -431,10 +431,13 @@ test("the budget reads as two bounded bars and the elapsed clock starts at the f
     bars.map((bar) => bar.key),
     ["tokens", "time"],
   );
-  assert.equal(bars[0].text, "1.3M / 5M");
-  assert.ok(Math.abs(bars[0].ratio - 0.25) < 1e-9);
-  assert.equal(bars[1].text, "3h / 3h");
-  assert.equal(bars[1].ratio, 1);
+  const [tokensBar, timeBar] = bars;
+  assert.ok(tokensBar);
+  assert.ok(timeBar);
+  assert.equal(tokensBar.text, "1.3M / 5M");
+  assert.ok(Math.abs(tokensBar.ratio - 0.25) < 1e-9);
+  assert.equal(timeBar.text, "3h / 3h");
+  assert.equal(timeBar.ratio, 1);
   assert.deepEqual(budgetBars(null), []);
 
   // nucleus#1153: time held on a Nucleus-side cause is named on the time bar, so the
@@ -447,9 +450,11 @@ test("the budget reads as two bounded bars and the elapsed clock starts at the f
       wallMs: { used: 40 * 60_000, limit: 180 * 60_000, pausedMs: 110 * 60_000 },
     }),
   );
-  assert.equal(paused[1].text, "40m / 3h · 1h 50m held on Nucleus faults");
+  const pausedTime = paused[1];
+  assert.ok(pausedTime);
+  assert.equal(pausedTime.text, "40m / 3h · 1h 50m held on Nucleus faults");
   assert.equal(
-    paused[1].used,
+    pausedTime.used,
     40 * 60_000,
     "the bar measures the task's own work, not the held time",
   );
@@ -481,12 +486,14 @@ test("check ticks read the latest recorded results and never invent one", () => 
       { label: "Review", state: "fail" },
     ],
   );
-  assert.equal(checkTicks({ validation: { state: "refused", exitCode: 1 } })[0].state, "fail");
-  assert.equal(
-    checkTicks({ validation: { state: "hold", exitCode: null, capacityUnavailable: true } })[0]
-      .state,
-    "pending",
-  );
+  const refusedTick = checkTicks({ validation: { state: "refused", exitCode: 1 } })[0];
+  assert.ok(refusedTick);
+  assert.equal(refusedTick.state, "fail");
+  const heldTick = checkTicks({
+    validation: { state: "hold", exitCode: null, capacityUnavailable: true },
+  })[0];
+  assert.ok(heldTick);
+  assert.equal(heldTick.state, "pending");
 });
 
 const taskWith = (overrides: Record<string, unknown>) => ({ ...overrides }) as unknown as Task;

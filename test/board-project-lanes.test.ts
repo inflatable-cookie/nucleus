@@ -102,6 +102,7 @@ test("built board keeps same-key lanes and item labels in their project", async 
     const match = path.match(/^\/api\/engine\/planning\/(alpha|beta)\/(.*)$/);
     if (match) {
       const [, id, route] = match;
+      assert.ok(route);
       const title = id === "alpha" ? "Alpha" : "Beta";
       if (route === "plan")
         return Response.json({

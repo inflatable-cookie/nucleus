@@ -8,7 +8,7 @@ import { createRequire } from "node:module";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
 import { PluginRpcProvider } from "./support/board-shell";
-import { boardShellPlugin, mount, useNativeStubs } from "./support/render";
+import { boardShellPlugin, mount, required, useNativeStubs } from "./support/render";
 
 useNativeStubs();
 
@@ -19,20 +19,19 @@ const load = async () => {
   return settings;
 };
 const loadBundle = async () => {
-  const bytes = (
-    await build({
-      stdin: {
-        contents: `export * from "../client/settings-screen.tsx";`,
-        resolveDir: import.meta.dirname,
-      },
-      bundle: true,
-      plugins: [boardShellPlugin],
-      platform: "node",
-      format: "cjs",
-      packages: "external",
-      write: false,
-    })
-  ).outputFiles[0].text;
+  const built = await build({
+    stdin: {
+      contents: `export * from "../client/settings-screen.tsx";`,
+      resolveDir: import.meta.dirname,
+    },
+    bundle: true,
+    plugins: [boardShellPlugin],
+    platform: "node",
+    format: "cjs",
+    packages: "external",
+    write: false,
+  });
+  const bytes = required(built.outputFiles[0], "the built settings bundle").text;
   const compiled = { exports: {} as SettingsModule };
   new Function("require", "module", "exports", bytes)(
     createRequire(import.meta.url),
@@ -955,7 +954,7 @@ test("settings tabs show the short labels and keep full accessible names", async
   for (const [full, short] of [
     ["Profiles", "Profiles"],
     ["Dispatch limits", "Limits"],
-  ]) {
+  ] as const) {
     const tab = ui.get(full);
     assert.ok(
       sections.children.some(
@@ -1631,12 +1630,15 @@ test("a stop slider is one continuous track with stops and labels placed at thei
     const tracks = nodes.filter((node) => node.type === "View");
     assert.equal(tracks.length, 2, "one base track and one fill, nothing between the stops");
     assert.deepEqual(
-      [tracks[0].props.style.left, tracks[0].props.style.right],
+      [
+        required(tracks[0], "the base track").props.style.left,
+        required(tracks[0], "the base track").props.style.right,
+      ],
       [0, 0],
       "the base track spans first to last stop",
     );
     assert.equal(
-      tracks[1].props.style.width,
+      required(tracks[1], "the fill track").props.style.width,
       "75%",
       "the fill reaches the chosen stop (High, 3 of 4)",
     );

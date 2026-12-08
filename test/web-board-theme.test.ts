@@ -1,3 +1,4 @@
+import { required } from "./support/required";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
@@ -108,7 +109,7 @@ test("each built-in T3 palette uses its sidebar for board navigation and shares 
     const computed = window.getComputedStyle(swatch).color;
     const match = computed.match(/^color\(srgb ([^/]+)\)$/);
     assert.ok(match, `${value}: ${computed}`);
-    const channels = match[1].trim().split(/\s+/).map(Number);
+    const channels = required(match[1], "the color channels").trim().split(/\s+/).map(Number);
     return `#${channels
       .map((channel) =>
         Math.round(channel * 255)
@@ -122,7 +123,11 @@ test("each built-in T3 palette uses its sidebar for board navigation and shares 
       const value = Number.parseInt(hex.slice(offset, offset + 2), 16) / 255;
       return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
     });
-    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+    return (
+      0.2126 * required(channels[0], "the red channel") +
+      0.7152 * required(channels[1], "the green channel") +
+      0.0722 * required(channels[2], "the blue channel")
+    );
   };
   const contrast = (a: string, b: string) => {
     const x = luminance(a);

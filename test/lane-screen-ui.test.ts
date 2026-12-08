@@ -4,7 +4,7 @@ import type { Project } from "../shared/schema/projects";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useState } from "react";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { observeIntersections } from "./support/intersection";
 
 import type { LaneDocumentRead, LaneDraft, LaneListRead } from "../client/lane-screen";
@@ -242,8 +242,9 @@ test("saving sends the version the text was written against and clears the draft
     "the editor closes once the save lands",
   );
   assert.equal(log.saved.length, 1, "the completion reports the draft it saved");
-  assert.equal(log.saved[0].base, 3);
-  assert.equal(log.saved[0].text, "# Alpha\n\nRevised.");
+  const saved = required(log.saved[0], "the saved draft");
+  assert.equal(saved.base, 3);
+  assert.equal(saved.text, "# Alpha\n\nRevised.");
 });
 
 test("a refused save reports no completion, so its draft is not cleared", async () => {

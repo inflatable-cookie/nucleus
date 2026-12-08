@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { waitFor } from "./support/budgets";
 import type { RustTaskDetail } from "../client/web/rust-board";
 
@@ -1479,7 +1479,7 @@ test("a retried round with an unrecorded attempt keeps its total unknown and nam
     stateSinceMs: null,
     now: Date.now(),
   })[1];
-  const tip = working.segments.find(
+  const tip = required(working, "the working timeline segment").segments.find(
     (segment) => segment.label === "Working round 2 · in progress",
   )!.hint;
   assert.match(tip, /second-attempt-model · round time not recorded, this attempt [34]m \d+s/);

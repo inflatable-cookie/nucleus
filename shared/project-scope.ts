@@ -112,8 +112,11 @@ export function isAdditivePress(event: ProjectPressEvent): boolean {
 export function selectionLabel(projects: Project[], selection: readonly string[]): string {
   const keys = effectiveSelection(projects, selection);
   if (!keys.length) return "All projects";
-  if (keys.length === 1)
-    return projects.find((project) => project.key === keys[0])?.name ?? keys[0];
+  if (keys.length === 1) {
+    const [key] = keys;
+    if (key === undefined) return "All projects";
+    return projects.find((project) => project.key === key)?.name ?? key;
+  }
   return keys.length === projects.length
     ? `All ${keys.length} projects`
     : `${keys.length} projects`;

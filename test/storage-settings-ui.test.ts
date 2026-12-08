@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import {
   workStorageStateSchema,
   type WorkStorageInput,
@@ -108,13 +108,15 @@ test("saving sends the edited paths, leaves an untouched work root alone, and sa
   ui.press("Save paths");
   for (let i = 0; i < 10 && !calls.length; i++) await tick();
   assert.equal(calls.length, 1);
+  const [call] = calls;
+  assert.ok(call);
   assert.equal(
-    calls[0].workRoot,
+    call.workRoot,
     undefined,
     "an untouched work root is not written, so a portable install stays portable",
   );
-  assert.equal(calls[0].backupRoot, `${ROOT}/custom/snapshots`);
-  assert.equal(calls[0].projectQaRoot, undefined, "an untouched class is not written at all");
+  assert.equal(call.backupRoot, `${ROOT}/custom/snapshots`);
+  assert.equal(call.projectQaRoot, undefined, "an untouched class is not written at all");
   for (let i = 0; i < 10 && !ui.query("Save paths")?.props.disabled; i++) await tick();
   assert.match(ui.text(), /Saved\. Applies on the next service start\./);
   ui.update(h("View"));
@@ -147,17 +149,15 @@ test("an environment-sourced path reads as in force and is never written by a sa
   ui.press("Save paths");
   for (let i = 0; i < 10 && !calls.length; i++) await tick();
   assert.equal(calls.length, 1);
-  assert.equal(calls[0].backupRoot, `${ROOT}/custom/snapshots`);
+  const [call] = calls;
+  assert.ok(call);
+  assert.equal(call.backupRoot, `${ROOT}/custom/snapshots`);
   assert.equal(
-    Object.hasOwn(calls[0], "scratchRoot"),
+    Object.hasOwn(call, "scratchRoot"),
     false,
     "the environment value never becomes a saved path",
   );
-  assert.equal(
-    Object.hasOwn(calls[0], "worktreesRoot"),
-    false,
-    "untouched classes are not written",
-  );
+  assert.equal(Object.hasOwn(call, "worktreesRoot"), false, "untouched classes are not written");
   ui.update(h("View"));
 });
 
@@ -173,7 +173,7 @@ test("a refused path is explained on the page and marks the control that was ref
   const alerts = () => ui.ofType("Text").filter((node) => node.props.accessibilityRole === "alert");
   for (let i = 0; i < 10 && !alerts().length; i++) await tick();
   assert.equal(alerts().length, 1);
-  assert.match(textOf(alerts()[0]), /backupRoot must be inside workRoot/);
+  assert.match(textOf(required(alerts()[0], "the alert")), /backupRoot must be inside workRoot/);
   assert.notEqual(
     ui.get("Database backups").props.style.borderColor,
     ui.get("Run scratch").props.style.borderColor,

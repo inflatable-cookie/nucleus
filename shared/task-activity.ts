@@ -170,6 +170,7 @@ export function coordinatorObservationDeferral(
   const since = run.lastObservedAt ?? run.createdAt;
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index];
+    if (event === undefined) continue;
     if (event.kind !== COORDINATOR_OBSERVATION_DEFERRED_EVENT) continue;
     try {
       const detail: unknown = JSON.parse(event.detail);

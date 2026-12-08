@@ -14,7 +14,8 @@ import { projectDormantByActivity, type ProjectActivity } from "./project-activi
 
 export type PlanHorizon = "now" | "next" | "later";
 export const PLAN_HORIZONS: readonly PlanHorizon[] = ["now", "next", "later"];
-export const horizonTitle = (horizon: PlanHorizon) => horizon[0].toUpperCase() + horizon.slice(1);
+export const horizonTitle = (horizon: PlanHorizon) =>
+  horizon.charAt(0).toUpperCase() + horizon.slice(1);
 /** The one-line hint under each roadmap column. */
 export const HORIZON_HINTS: Record<PlanHorizon, string> = {
   now: "Being worked on",

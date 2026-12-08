@@ -49,6 +49,7 @@ export function splitRunnerArgs(argv: string[]): RunnerArgs {
   let afterSeparator = false;
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index];
+    if (arg === undefined) continue;
     if (afterSeparator) {
       requestedFiles.push(arg);
     } else if (arg === "--") {

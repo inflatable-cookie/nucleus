@@ -14,7 +14,9 @@ const entry = (profileId: string, group = "subscription", weight: ProfileWeight 
   poolSchema.parse({ profileId, group, weight, enabled: true });
 test("profiles in one subscription may carry different weights and a save preserves its own", () => {
   const pool = [entry("a"), entry("b", "subscription", "most"), entry("c", "other")];
-  const saved = saveProfileSettings(pool, { ...pool[0], weight: "more" });
+  const [first] = pool;
+  assert.ok(first);
+  const saved = saveProfileSettings(pool, { ...first, weight: "more" });
   assert.equal(saved.find((p) => p.profileId === "a")?.weight, "more");
   assert.equal(saved.find((p) => p.profileId === "b")?.weight, "most");
   assert.equal(saved.find((p) => p.profileId === "c")?.weight, "default");
@@ -77,7 +79,9 @@ test("a stale entry for a profile gone from Paseo does not block other pool save
   const stored = [entry("a"), stale];
   const known = new Set(["a", "b"]);
   // The live shape: changing 'a' re-sends the whole pool, including the untouched stale entry.
-  const edited = saveProfileSettings(stored, { ...stored[0], weight: "most" });
+  const [firstStored] = stored;
+  assert.ok(firstStored);
+  const edited = saveProfileSettings(stored, { ...firstStored, weight: "most" });
   assert.doesNotThrow(() => checkPoolEntries(edited, known, stored));
   // Key order from a different surface does not make an unchanged entry look changed.
   const reordered = edited.map((e) => Object.fromEntries(Object.entries(e).reverse()) as typeof e);

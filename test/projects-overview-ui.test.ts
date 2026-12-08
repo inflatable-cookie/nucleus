@@ -15,7 +15,7 @@ import { afterEach, test } from "node:test";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { planningEngine, type StoredItem } from "./support/rust-planning-engine";
 import { planningFixture } from "./support/planning-fixture";
 import { planningEntry } from "./support/inbox";
@@ -729,11 +729,14 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
   const rows: unknown = JSON.parse(
     readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
   );
-  const base = (
-    await createRustBoardTransport(async () => Response.json(rows)).list(
-      new AbortController().signal,
-    )
-  )[0];
+  const base = required(
+    (
+      await createRustBoardTransport(async () => Response.json(rows)).list(
+        new AbortController().signal,
+      )
+    )[0],
+    "the first fixture task row",
+  );
   const boardTransport = createRustBoardTransport(async () =>
     Response.json(
       fixture.tasks.map((task) => ({
@@ -750,7 +753,7 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
         lanes: task.lanes,
         phase: task.phase,
         attention: task.phase === "blocked" ? "attention" : "active",
-        stateLabel: task.phase[0].toUpperCase() + task.phase.slice(1),
+        stateLabel: task.phase.charAt(0).toUpperCase() + task.phase.slice(1),
       })),
     ),
   );
@@ -814,7 +817,7 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
   for (let i = 0; i < 400 && ui.all("Close lead").length === 0; i++)
     await new Promise((resolve) => setTimeout(resolve, 5));
   // The close button and the backdrop share the label; either closes the detail.
-  ui.all("Close lead")[0].props.onPress();
+  required(ui.all("Close lead")[0], "the close lead control").props.onPress();
   for (let i = 0; i < 400 && ui.all("Close lead").length > 0; i++)
     await new Promise((resolve) => setTimeout(resolve, 5));
   assert.equal(ui.all("Close lead").length, 0, "the detail closed");
@@ -829,7 +832,7 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
   ui.press("Queue reliability lane");
   await waitFor("Lane detail");
   assert.equal(ui.get("Queue reliability lane").props.accessibilityState.selected, true);
-  ui.all("Close")[0].props.onPress();
+  required(ui.all("Close")[0], "the close control").props.onPress();
   assert.equal(ui.query("Lane detail"), undefined);
   ui.press("Queue reliability lane");
   await waitFor("Lane detail");
@@ -891,7 +894,7 @@ test("project Plan groups milestone members alongside ungrouped lanes", async ()
   assert.match(milestone, /member/);
   assert.match(textOf(ui.get("Acowtancy plan")), /Next.*other/);
   const failed = {
-    ...plan.milestones[0],
+    ...required(plan.milestones[0], "the release milestone"),
     status: "qa_failed" as const,
     waitingState: "qa_failed" as const,
     currentBarrier: {

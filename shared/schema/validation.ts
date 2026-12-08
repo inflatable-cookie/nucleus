@@ -20,7 +20,10 @@ export const projectValidationSchema = z
       .array(z.string().max(4096))
       .min(1)
       .max(32)
-      .refine((argv) => argv[0].length > 0, "Validation executable must not be empty"),
+      .refine(
+        (argv) => argv[0] !== undefined && argv[0].length > 0,
+        "Validation executable must not be empty",
+      ),
     timeoutMs: z.number().int().min(1).max(VALIDATION_TIMEOUT_MAX_MS),
     maxOutputBytes: z.number().int().min(1).max(1048576),
     terminationGraceMs: z

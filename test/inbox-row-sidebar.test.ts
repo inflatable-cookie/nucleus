@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { useNativeStubs, mount, type HostNode } from "./support/render";
+import { useNativeStubs, mount, required, type HostNode } from "./support/render";
 import type { Colors } from "../client/design";
 
 // nucleus#1528: inbox rows read like a sidebar list — no dividers, a dimmed
@@ -66,14 +66,14 @@ function mountRow(c: never, selected: boolean) {
       children: h(cards.BoardCard as never, rowProps(c, selected)),
     }),
   );
-  const pressable = ui.query("Task: an inbox row");
+  const pressable = required(ui.query("Task: an inbox row"), "the row press target");
   const frame = ui.ofType("View").find((node) => node.children.includes(pressable));
   assert.ok(frame, "the row draws a frame around its press target");
   return { ui, pressable, frame: frame };
 }
 
 const frameOf = (ui: ReturnType<typeof mount>, label: string | RegExp) => {
-  const pressable = ui.query(label);
+  const pressable = required(ui.query(label), `the press target for ${String(label)}`);
   const frame = ui.ofType("View").find((node) => node.children.includes(pressable));
   assert.ok(frame, "the row draws a frame around its press target");
   return { pressable, frame: frame };
@@ -107,13 +107,13 @@ for (const [name, c] of [
       );
 
       // Pointer hover dims the row; leaving clears it.
-      ui.query("Task: an inbox row").props.onHoverIn();
+      required(ui.query("Task: an inbox row"), "the row press target").props.onHoverIn();
       assert.equal(
         frameOf(ui, "Task: an inbox row").frame.props.style.backgroundColor,
         expectedHover,
         "hover shows the dimmed surface",
       );
-      ui.query("Task: an inbox row").props.onHoverOut();
+      required(ui.query("Task: an inbox row"), "the row press target").props.onHoverOut();
       assert.equal(
         frameOf(ui, "Task: an inbox row").frame.props.style.backgroundColor,
         "transparent",
@@ -121,13 +121,13 @@ for (const [name, c] of [
       );
 
       // Keyboard focus dims the row the same way; blur clears it.
-      ui.query("Task: an inbox row").props.onFocus();
+      required(ui.query("Task: an inbox row"), "the row press target").props.onFocus();
       assert.equal(
         frameOf(ui, "Task: an inbox row").frame.props.style.backgroundColor,
         expectedHover,
         "keyboard focus shows the dimmed surface",
       );
-      ui.query("Task: an inbox row").props.onBlur();
+      required(ui.query("Task: an inbox row"), "the row press target").props.onBlur();
       assert.equal(
         frameOf(ui, "Task: an inbox row").frame.props.style.backgroundColor,
         "transparent",
@@ -336,55 +336,55 @@ test("menu entries hover and focus dimmed; the selected entry keeps its surface"
   const ui = mountMenu(dark);
   try {
     // Working is selected: the selected surface, kept over hover and focus.
-    const working = ui.query("Working, 3");
+    const working = required(ui.query("Working, 3"), "the Working entry");
     const workingFrame = working;
     assert.equal(workingFrame.props.style.backgroundColor, design.selectedSurface(dark));
     working.props.onHoverIn();
     assert.equal(
-      ui.query("Working, 3").props.style.backgroundColor,
+      required(ui.query("Working, 3"), "the Working entry").props.style.backgroundColor,
       design.selectedSurface(dark),
       "hover keeps the selected entry",
     );
     working.props.onHoverOut();
-    ui.query("Working, 3").props.onFocus();
+    required(ui.query("Working, 3"), "the Working entry").props.onFocus();
     assert.equal(
-      ui.query("Working, 3").props.style.backgroundColor,
+      required(ui.query("Working, 3"), "the Working entry").props.style.backgroundColor,
       design.selectedSurface(dark),
       "focus keeps the selected entry",
     );
-    ui.query("Working, 3").props.onBlur();
+    required(ui.query("Working, 3"), "the Working entry").props.onBlur();
 
     // Papercuts hovers and focuses dimmed, then clears.
-    ui.query("Papercuts, 2").props.onHoverIn();
+    required(ui.query("Papercuts, 2"), "the Papercuts entry").props.onHoverIn();
     assert.equal(
-      ui.query("Papercuts, 2").props.style.backgroundColor,
+      required(ui.query("Papercuts, 2"), "the Papercuts entry").props.style.backgroundColor,
       expectedHover,
       "hover dims the entry",
     );
-    ui.query("Papercuts, 2").props.onHoverOut();
+    required(ui.query("Papercuts, 2"), "the Papercuts entry").props.onHoverOut();
     assert.equal(
-      ui.query("Papercuts, 2").props.style.backgroundColor,
+      required(ui.query("Papercuts, 2"), "the Papercuts entry").props.style.backgroundColor,
       "transparent",
       "leaving clears the entry hover",
     );
-    ui.query("Papercuts, 2").props.onFocus();
+    required(ui.query("Papercuts, 2"), "the Papercuts entry").props.onFocus();
     assert.equal(
-      ui.query("Papercuts, 2").props.style.backgroundColor,
+      required(ui.query("Papercuts, 2"), "the Papercuts entry").props.style.backgroundColor,
       expectedHover,
       "keyboard focus dims the entry",
     );
-    ui.query("Papercuts, 2").props.onBlur();
+    required(ui.query("Papercuts, 2"), "the Papercuts entry").props.onBlur();
     assert.equal(
-      ui.query("Papercuts, 2").props.style.backgroundColor,
+      required(ui.query("Papercuts, 2"), "the Papercuts entry").props.style.backgroundColor,
       "transparent",
       "blur clears the entry focus",
     );
 
     // A dimmed zero-count entry still shows the hover.
-    const leads = ui.query("Leads, 0");
+    const leads = required(ui.query("Leads, 0"), "the Leads entry");
     assert.equal(leads.props.style.opacity, 0.55, "zero counts stay dimmed");
     leads.props.onHoverIn();
-    const hovered = ui.query("Leads, 0");
+    const hovered = required(ui.query("Leads, 0"), "the hovered Leads entry");
     assert.equal(hovered.props.style.backgroundColor, expectedHover, "a dimmed entry still hovers");
     assert.equal(hovered.props.style.opacity, 0.55, "hover keeps the dimmed quiet");
   } finally {
@@ -477,12 +477,12 @@ test("1546 the Planning entry counts the open lanes, dimmed at zero like the res
   const ui = mountMenu(dark);
   try {
     // The accessible label names the unit, so the count reads as open lanes.
-    const planning = ui.query("Planning, 2 open lanes");
+    const planning = required(ui.query("Planning, 2 open lanes"), "the Planning entry");
     assert.equal(planning.props.style.opacity, 1, "a non-zero Planning count never dims");
     // Planning is not highlighted: its count reads in the same muted text as
     // the other unhighlighted entries.
     const countTextOf = (label: string) => {
-      const entry = ui.query(label);
+      const entry = required(ui.query(label), `the ${label} entry`);
       const wanted = label.match(/, (\d+)/)?.[1];
       const count = (entry.children as unknown[]).find(
         (child) =>
@@ -500,7 +500,8 @@ test("1546 the Planning entry counts the open lanes, dimmed at zero like the res
     );
     planning.props.onHoverIn();
     assert.equal(
-      ui.query("Planning, 2 open lanes").props.style.backgroundColor,
+      required(ui.query("Planning, 2 open lanes"), "the Planning entry").props.style
+        .backgroundColor,
       design.hoverSurface(dark),
       "hover dims the Planning entry like a list row",
     );
@@ -520,7 +521,7 @@ test("1546 the Planning entry counts the open lanes, dimmed at zero like the res
   try {
     assert.ok(zero.query("Planning, 0 open lanes"), "the zero count still names its unit");
     assert.equal(
-      zero.query("Planning, 0 open lanes").props.style.opacity,
+      required(zero.query("Planning, 0 open lanes"), "the zero Planning entry").props.style.opacity,
       0.55,
       "a zero Planning count dims",
     );

@@ -1169,6 +1169,7 @@ export function StopSlider<T extends string>({
 }) {
   const r = roles(c);
   const index = value === null ? -1 : stops.indexOf(value);
+  const stop = index >= 0 ? stops[index] : undefined;
   const last = stops.length - 1;
   const at = (i: number) => `${(i / last) * 100}%` as const;
   const half = touchTarget / 2;
@@ -1182,12 +1183,12 @@ export function StopSlider<T extends string>({
     <View style={{ gap: space.xxs, minWidth: 0, opacity: disabled ? 0.45 : 1 }}>
       <View
         accessibilityRole="adjustable"
-        accessibilityLabel={`${a11yLabel} slider, ${index < 0 ? "not set" : labelFor(stops[index])}`}
+        accessibilityLabel={`${a11yLabel} slider, ${stop === undefined ? "not set" : labelFor(stop)}`}
         accessibilityValue={{
           min: 0,
           max: last,
           ...(index < 0 ? {} : { now: index }),
-          text: index < 0 ? "Not set" : labelFor(stops[index]),
+          text: stop === undefined ? "Not set" : labelFor(stop),
         }}
         accessibilityState={{ disabled }}
         accessibilityActions={[{ name: "increment" }, { name: "decrement" }]}
@@ -1199,7 +1200,8 @@ export function StopSlider<T extends string>({
                 ? stops.indexOf(unsetStop)
                 : Math.floor(stops.length / 2)
               : index + (event.nativeEvent.actionName === "increment" ? 1 : -1);
-          if (next >= 0 && next <= last) onChange(stops[next]);
+          const chosen = stops[next];
+          if (next >= 0 && next <= last && chosen !== undefined) onChange(chosen);
         }}
         style={{ height: touchTarget, marginHorizontal: edge }}
       >

@@ -78,8 +78,11 @@ test("866-1 a lane lists its projects and each project orders it separately", ()
     },
   ]);
   // There is no global order: only each project's own position is reported.
-  assert.equal(lanePlaceLabel({ ...lanePlaces(shared, projects, plans)[0] }), "Now");
-  assert.equal(lanePlaceLabel({ ...lanePlaces(shared, projects, plans)[1] }), "Later");
+  const [first, second] = lanePlaces(shared, projects, plans);
+  assert.ok(first);
+  assert.ok(second);
+  assert.equal(lanePlaceLabel({ ...first }), "Now");
+  assert.equal(lanePlaceLabel({ ...second }), "Later");
 });
 
 test("866-2 a project that lists the lane but has not planned it says so; an unlisted lane has no places", () => {
@@ -93,7 +96,9 @@ test("866-2 a project that lists the lane but has not planned it says so; an unl
       size: null,
     },
   ]);
-  assert.equal(lanePlaceLabel(lanePlaces(unplanned, projects, [])[0]), "Not in the plan");
+  const [unplannedPlace] = lanePlaces(unplanned, projects, []);
+  assert.ok(unplannedPlace);
+  assert.equal(lanePlaceLabel(unplannedPlace), "Not in the plan");
   assert.deepEqual(
     lanePlaces(lane("orphan"), projects, []),
     [],
@@ -181,7 +186,7 @@ test("866-4 the scope is the chosen project, or every project (parking is retire
       projects,
       plans: [],
       selection: ["alpha", "beta"],
-    })[0].shared,
+    })[0]?.shared,
     true,
     "a lane two projects list is marked shared",
   );
@@ -191,7 +196,7 @@ test("866-4 the scope is the chosen project, or every project (parking is retire
       projects,
       plans: [],
       selection: ["alpha"],
-    })[0].shared,
+    })[0]?.shared,
     true,
     "the shared flag describes the lane, not the scope",
   );

@@ -1067,7 +1067,7 @@ function usageSummary(usage: TaskUsage | undefined) {
     return `${tokens} · ${totals.turns} ${totals.turns === 1 ? "turn" : "turns"} · wall ${formatTelemetryDuration(totals.wallMs)}`;
   };
   const lines = USAGE_ROLES.filter((role) => usage.byRole[role].turns > 0).map(
-    (role) => `${role[0].toUpperCase()}${role.slice(1)} · ${describe(usage.byRole[role])}`,
+    (role) => `${role.charAt(0).toUpperCase()}${role.slice(1)} · ${describe(usage.byRole[role])}`,
   );
   return {
     evidence:

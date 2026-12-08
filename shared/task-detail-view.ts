@@ -1295,12 +1295,14 @@ export function taskReviewFindings(
     .forEach((line, index) => {
       const match = sevPattern.exec(line);
       if (!match) return;
-      const severity = match[1].toUpperCase();
+      const severity = match[1]?.toUpperCase();
+      const text = match[2];
       if (severity !== "P1" && severity !== "P2" && severity !== "P3") return;
+      if (text === undefined) return;
       items.push({
         id: `finding-${index}`,
         severity,
-        text: clipText(match[2].trim(), 240),
+        text: clipText(text.trim(), 240),
         status: reportNote,
       });
     });
@@ -1656,7 +1658,8 @@ const phaseWords = (phase: unknown) =>
 export function readableEventDetail(detail: string, kind = ""): string {
   const text = detail.trim();
   // Kinds whose payload is only identities read as their plain line.
-  if (kind in IDENTITY_EVENT_SUMMARY) return IDENTITY_EVENT_SUMMARY[kind];
+  const identitySummary = IDENTITY_EVENT_SUMMARY[kind];
+  if (kind in IDENTITY_EVENT_SUMMARY && identitySummary !== undefined) return identitySummary;
   // A detail that is only an identifier (an agent or thread ID, a run ID, a host
   // thread path) says nothing to a reader: summarize the event by its kind.
   const identityOnly =

@@ -636,7 +636,7 @@ function ProjectPlanRows({
     const attention = lane ? laneAttention(lane) : 0;
     const tone = lane?.runway?.stalled || attention > 0 ? "warning" : "muted";
     const color = tone === "warning" ? c.statusWarning : c.foregroundMuted;
-    const summary = `${attention ? `${attention} need you` : lane ? lane.status[0].toUpperCase() + lane.status.slice(1) : "Planned"}${lane?.note || step.note || step.doneWhen ? ` · ${lane?.note || step.note || step.doneWhen}` : ""}`;
+    const summary = `${attention ? `${attention} need you` : lane ? lane.status.charAt(0).toUpperCase() + lane.status.slice(1) : "Planned"}${lane?.note || step.note || step.doneWhen ? ` · ${lane?.note || step.note || step.doneWhen}` : ""}`;
     return (
       <SurfacePress
         key={step.lane}

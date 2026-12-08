@@ -31,14 +31,19 @@ export function planningPlan(
 
 export function reorderPlan(entries: PlanEntry[], lane: string, direction: -1 | 1): PlanEntry[] {
   const index = entries.findIndex((entry) => entry.lane === lane);
-  if (index < 0) return entries;
-  const group = entries.filter((entry) => entry.horizon === entries[index].horizon);
+  const placed = entries[index];
+  if (index < 0 || placed === undefined) return entries;
+  const group = entries.filter((entry) => entry.horizon === placed.horizon);
   const groupIndex = group.findIndex((entry) => entry.lane === lane);
   const neighbor = group[groupIndex + direction];
   if (!neighbor) return entries;
   const result = [...entries];
   const other = result.findIndex((entry) => entry.lane === neighbor.lane);
-  [result[index], result[other]] = [result[other], result[index]];
+  const moved = result[other];
+  const current = result[index];
+  if (other < 0 || moved === undefined || current === undefined) return entries;
+  result[index] = moved;
+  result[other] = current;
   return result;
 }
 
@@ -83,7 +88,10 @@ export function planDraftStale(draftVersion: number, latest: ProjectPlan | undef
 export function sameOrder(a: readonly PlanEntry[], b: readonly PlanEntry[]): boolean {
   return (
     a.length === b.length &&
-    a.every((entry, index) => entry.lane === b[index].lane && entry.horizon === b[index].horizon)
+    a.every((entry, index) => {
+      const other = b[index];
+      return other !== undefined && entry.lane === other.lane && entry.horizon === other.horizon;
+    })
   );
 }
 

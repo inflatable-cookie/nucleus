@@ -43,6 +43,8 @@ export const boardShellPlugin: Plugin = {
   },
 };
 
+export { required } from "./required";
+
 export type HostNode = {
   type: string;
   props: Record<string, any>;
@@ -63,8 +65,12 @@ type Slot = {
   deps?: unknown[];
   cleanup?: () => void;
 };
-const internals = (React as unknown as Record<string, { H: unknown }>)
-  .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+const internals = (() => {
+  const value = (React as unknown as Record<string, { H: unknown }>)
+    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  if (value === undefined) throw new Error("React internals are not available");
+  return value;
+})();
 const changed = (prev: unknown[] | undefined, next: unknown[] | undefined) =>
   !prev ||
   !next ||
@@ -89,11 +95,12 @@ export function mount(initial: React.ReactElement) {
       const at = index++,
         prev = slots[at];
       if (prev && !changed(prev.deps, deps)) return;
-      slots[at] = { deps, cleanup: prev?.cleanup };
+      const slot: Slot = { deps, cleanup: prev?.cleanup };
+      slots[at] = slot;
       effects.push(() => {
-        slots[at].cleanup?.();
+        slot.cleanup?.();
         const cleanup = fn();
-        slots[at].cleanup = typeof cleanup === "function" ? cleanup : undefined;
+        slot.cleanup = typeof cleanup === "function" ? cleanup : undefined;
       });
     };
     const memo = (fn: () => unknown, deps?: unknown[]) => {
@@ -277,11 +284,13 @@ export function mount(initial: React.ReactElement) {
           ? node.props.accessibilityLabel === label
           : label.test(node.props.accessibilityLabel)),
     );
-  const get = (label: string | RegExp) => {
-    const found = byLabel(label);
-    if (found.length !== 1)
-      throw new Error(`Expected one node labelled ${label}, found ${found.length}`);
-    return found[0];
+  const get = (label: string | RegExp): HostNode => {
+    const [found, ...rest] = byLabel(label);
+    if (found === undefined || rest.length !== 0)
+      throw new Error(
+        `Expected one node labelled ${label}, found ${found === undefined ? 0 : rest.length + 1}`,
+      );
+    return found;
   };
 
   render();

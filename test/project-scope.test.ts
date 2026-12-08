@@ -1,6 +1,7 @@
 import type { Project } from "../shared/schema/projects";
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { required } from "./support/render";
 import {
   defaultProjectScope,
   effectiveSelection,
@@ -25,7 +26,7 @@ const project = (key: string, name: string, ...repos: ReturnType<typeof repo>[])
   version: 1,
 
   repositories: repos,
-  primary: repos[0],
+  primary: required(repos[0], "the primary repository"),
   drain: null,
 });
 const consumer = project("consumer-b-v2", "consumer-b-v2", repo("consumer"), repo("consumer-web"));
@@ -232,7 +233,11 @@ test("1426 selector totals include every live phase and hidden queued tasks acro
     ],
     "four rendered live tasks plus four hidden queued tasks; terminal tasks and non-task cards do not affect the task total",
   );
-  assert.equal(rows[0].checked, false, "totals are independent of selection");
+  assert.equal(
+    required(rows[0], "the first totals row").checked,
+    false,
+    "totals are independent of selection",
+  );
 });
 
 test("1421 single-select by default: a plain press replaces, Shift toggles one project", () => {

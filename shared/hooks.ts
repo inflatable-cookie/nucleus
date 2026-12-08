@@ -154,8 +154,11 @@ export function pathIsAllowed(path: string, allowed: readonly string[]): boolean
 }
 
 export function changedPathsAreSortedUnique(paths: readonly string[]): boolean {
-  for (let index = 1; index < paths.length; index++)
-    if (paths[index - 1] >= paths[index]) return false;
+  for (let index = 1; index < paths.length; index++) {
+    const previous = paths[index - 1];
+    const current = paths[index];
+    if (previous === undefined || current === undefined || previous >= current) return false;
+  }
   return true;
 }
 

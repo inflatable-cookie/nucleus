@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { planningLaneLeads, type ProjectScope } from "../shared/project-scope";
 
 useNativeStubs();
@@ -26,7 +26,7 @@ const project = (key: string, ...repos: ReturnType<typeof repo>[]): Project =>
       note: "",
     },
   }) as Project;
-const projects = [
+const projects: [Project, Project, Project] = [
   project("consumer-b-v2", repo("consumer")),
   project("project-a-accelerator", repo("project-a")),
   project("other", repo("other")),
@@ -115,17 +115,16 @@ test("1421 bundled: the Shift modifier survives the real client bundle (RN Web e
   const { build } = await import("esbuild");
   const { createRequire } = await import("node:module");
   const { boardShellPlugin } = await import("./support/render");
-  const bytes = (
-    await build({
-      entryPoints: [new URL("../client/project-scope-controls.tsx", import.meta.url).pathname],
-      bundle: true,
-      plugins: [boardShellPlugin],
-      platform: "node",
-      format: "cjs",
-      packages: "external",
-      write: false,
-    })
-  ).outputFiles[0].text;
+  const built = await build({
+    entryPoints: [new URL("../client/project-scope-controls.tsx", import.meta.url).pathname],
+    bundle: true,
+    plugins: [boardShellPlugin],
+    platform: "node",
+    format: "cjs",
+    packages: "external",
+    write: false,
+  });
+  const bytes = required(built.outputFiles[0], "the built bundle").text;
   // The bundled handler reads the modifier from the press event itself, so it
   // survives whatever React Native Web wraps the event in.
   assert.match(bytes, /shiftKey/, "the bundled selector reads the Shift modifier");

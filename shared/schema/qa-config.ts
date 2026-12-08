@@ -33,7 +33,10 @@ export const projectQaStageSchema = z
       .array(z.string().max(4096))
       .min(1)
       .max(32)
-      .refine((argv) => argv[0].length > 0, "QA stage executable must not be empty"),
+      .refine(
+        (argv) => argv[0] !== undefined && argv[0].length > 0,
+        "QA stage executable must not be empty",
+      ),
     timeoutMs: z.number().int().min(1).max(PROJECT_QA_TIMEOUT_MAX_MS),
     maxOutputBytes: z.number().int().min(1).max(1048576).optional(),
   })
@@ -59,7 +62,10 @@ export const projectQaSchema = z
       .array(z.string().max(4096))
       .min(1)
       .max(32)
-      .refine((argv) => argv[0].length > 0, "QA executable must not be empty")
+      .refine(
+        (argv) => argv[0] !== undefined && argv[0].length > 0,
+        "QA executable must not be empty",
+      )
       .optional(),
     timeoutMs: z.number().int().min(1).max(PROJECT_QA_TIMEOUT_MAX_MS).optional(),
     maxOutputBytes: z

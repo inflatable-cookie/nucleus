@@ -261,6 +261,12 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     const rows = projectRows(all).filter(
       ({ id }) => caller.planningProjects === null || caller.planningProjects.includes(id),
     );
+    const projectLimitOverrides: Record<string, number> = {};
+    for (const { id, board, project } of rows) {
+      if (project.archived || !Object.hasOwn(dispatch.projectSlotOverrides, id)) continue;
+      const limit = dispatch.projectSlotOverrides[id];
+      if (limit !== undefined) projectLimitOverrides[board.key] = limit;
+    }
     revision += 1;
     return {
       revision,
@@ -284,12 +290,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       resumedThreads: 0,
       ...capacityValues(dispatch),
       usage: usageView(dispatch),
-      projectLimitOverrides: Object.fromEntries(
-        rows.flatMap(({ id, board, project }) => {
-          if (project.archived || !Object.hasOwn(dispatch.projectSlotOverrides, id)) return [];
-          return [[board.key, dispatch.projectSlotOverrides[id]]];
-        }),
-      ),
+      projectLimitOverrides,
       projectCapacities: [],
       operationLimit: 64,
       operationBacklog: 0,

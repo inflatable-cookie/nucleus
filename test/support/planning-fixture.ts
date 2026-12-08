@@ -6,19 +6,25 @@ import { taskSummarySchema } from "../../shared/schema/task-view";
 import type { TaskSummary } from "../../shared/schema/task-view";
 import { uiSnapshot } from "../../shared/rpc/state";
 import type { ProjectPlan } from "../../shared/schema/plans";
+import type { Project } from "../../shared/schema/projects";
 import { recentProjectActivity } from "./project-activity";
 
 const projectNames = { roadmap: "roadmap", idle: "idle", dormant: "dormant" };
 const repo = (name: string) => ({ origin: `fixture/${name}`, path: `/fixture/${name}` });
 const roadmap = repo(projectNames.roadmap);
 const idle = repo(projectNames.idle);
-const projects = Object.values(projectNames).map((name) => ({
+const project = (name: string) => ({
   key: name,
   name,
   version: 1,
   primary: repo(name),
   repositories: [repo(name)],
-}));
+});
+const projects: [Project, Project, Project] = [
+  project(projectNames.roadmap) as Project,
+  project(projectNames.idle) as Project,
+  project(projectNames.dormant) as Project,
+];
 
 /** Contract-shaped RPC replies for Planning's read views. */
 export function planningFixture() {

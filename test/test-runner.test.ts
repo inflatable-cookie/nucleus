@@ -369,7 +369,7 @@ test("QA keeps the console reporter on stdout and gives the duration reporter no
       ["--test-reporter-destination=stdout", "--test-reporter-destination=/dev/null"],
     );
     assert.equal(args[0], `--test-reporter=${tty ? "spec" : "tap"}`);
-    assert.match(args[2], /duration-reporter\.mjs$/);
+    assert.match(args[2] ?? "", /duration-reporter\.mjs$/);
   }
 });
 
@@ -420,9 +420,9 @@ test("the duration table lists each file once, slowest first, with failures mark
     else process.env.QUEUE_QA_DURATIONS_FILE = previous;
   }
   const lines = readFileSync(file, "utf8").trim().split("\n");
-  assert.match(lines[0], /^qa-durations: \S+ lane, 2 files, 5\.0 s wall$/);
-  assert.match(lines[1], /4\.2 s  test\/b\.test\.ts  \(failed\)$/);
-  assert.match(lines[2], /1\.5 s  test\/a\.test\.ts$/);
+  assert.match(lines[0] ?? "", /^qa-durations: \S+ lane, 2 files, 5\.0 s wall$/);
+  assert.match(lines[1] ?? "", /4\.2 s  test\/b\.test\.ts  \(failed\)$/);
+  assert.match(lines[2] ?? "", /1\.5 s  test\/a\.test\.ts$/);
   assert.equal(lines.length, 3);
 });
 

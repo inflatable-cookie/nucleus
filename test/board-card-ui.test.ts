@@ -11,7 +11,7 @@ import { recentProjectActivity } from "./support/project-activity";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { observeIntersections } from "./support/intersection";
 import { acrossViews, openPlanning, openView, planningEntry } from "./support/inbox";
 
@@ -439,7 +439,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       ...project,
       planner: { agentId: uuid, setBy: "operator", setAt: at },
     });
-    const escalation = rows[1];
+    const escalation = required(rows[1], "the second card summary");
     rows[1] = {
       ...escalation,
       resolution: {
@@ -453,6 +453,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       },
     };
     const base = visibleTaskSummaries(rows, [plannerProject]);
+    const reasonBase = required(base[4], "the reason card summary");
     const decision = {
       id: "decision-card",
       version: 1,
@@ -482,7 +483,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
     };
     const cards = [
       {
-        ...base[0],
+        ...required(base[0], "the operator-wait summary"),
         waitState: {
           state: "needs_operator_input" as const,
           owner: "operator",
@@ -492,7 +493,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         reason: `Waiting on ${uuid} ${digest}`,
       },
       {
-        ...base[1],
+        ...required(base[1], "the escalation-wait summary"),
         stop: "run" as const,
         stopRecord: {
           reason: "escalated" as const,
@@ -502,7 +503,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         },
       },
       {
-        ...base[2],
+        ...required(base[2], "the source-wait summary"),
         waitState: {
           state: "needs_source_rights" as const,
           owner: "operator",
@@ -510,11 +511,11 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
         },
       },
       {
-        ...base[3],
+        ...required(base[3], "the held-attention summary"),
         holdEscalated: true,
         hold: { owner: uuid, reason: `receipt ${uuid} ${digest}`, since: at },
       },
-      { ...base[4], reason: `Working on ${uuid}; ref ${digest}` },
+      { ...required(base[4], "the working summary"), reason: `Working on ${uuid}; ref ${digest}` },
     ];
     const raw = new RegExp(`(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`, "i");
     const decisionTree = mount(
@@ -574,7 +575,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
     for (const card of cards) assertPlainCard(card);
     for (const state of waitStates)
       assertPlainCard({
-        ...base[4],
+        ...reasonBase,
         waitState: {
           state,
           owner:
@@ -587,7 +588,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       });
     for (const reason of taskStopReasons)
       assertPlainCard({
-        ...base[4],
+        ...reasonBase,
         stop: "run",
         stopRecord: {
           reason,
@@ -601,7 +602,7 @@ test("every task and decision card keeps stored IDs and hashes out of visible an
       });
     for (const kind of ["dispatch", "merge"] as const)
       assertPlainCard({
-        ...base[4],
+        ...reasonBase,
         holds: {
           [kind]: {
             owner: uuid,
@@ -1424,7 +1425,7 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
     await settle(() => Boolean(tree.query(/^Decision: Which repo hosts the badge\?/)));
 
     // A failed recheck wins over a retained approval; the lead row carries its age and full status.
-    const lead = tree.query(/^Lead: Rechecked lead,/);
+    const lead = required(tree.query(/^Lead: Rechecked lead,/), "the rechecked lead");
     assert.equal(
       lead.props.accessibilityLabel,
       "Lead: Rechecked lead, Status: Checks failed · brief needs revising",
@@ -1432,7 +1433,10 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
     assert.match(nodeText(lead), /^\s*AP\s+App\s+\d+d ago\s+Rechecked lead\s+Checks failed\s*$/);
 
     // A decision from a T3-matched repository draws that project's badge.
-    const asked = tree.query(/^Decision: Which repo hosts the badge\?/);
+    const asked = required(
+      tree.query(/^Decision: Which repo hosts the badge\?/),
+      "the decision card",
+    );
     assert.ok(
       nodeHas(asked, (child) => child.type === "Text" && child.children.join("") === "AP"),
       "the decision's asking repository shows its T3 badge",
@@ -1451,7 +1455,7 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
     assert.ok(pane, "the board measures its pane");
     pane.props.onLayout({ nativeEvent: { layout: { width: 390 } } });
     assert.ok(tree.raw.query("Open the board menu"), "the board is in its narrow layout");
-    const wide = tree.raw.query(/^Lead: Spans many projects,/);
+    const wide = required(tree.raw.query(/^Lead: Spans many projects,/), "the many-projects lead");
     const marks = (node: HostNode): number =>
       (node.type === "Text" && /^P\d+$/.test(node.children.join("")) ? 1 : 0) +
       node.children.reduce((sum, child) => sum + (typeof child === "string" ? 0 : marks(child)), 0);

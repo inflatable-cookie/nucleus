@@ -79,6 +79,7 @@ function find(tree: ReturnType<typeof reader>, spec: string, pinned?: string): D
   const colon = spec.lastIndexOf(":");
   const file = colon >= 0 ? spec.slice(0, colon) : pinned;
   const [owner, member] = spec.slice(colon + 1).split(".");
+  if (owner === undefined) return [];
   return (file ? [file] : tree.files)
     .filter((item) => tree.files.includes(item) && tree.read(item).includes(member ?? owner))
     .flatMap((item) => {
@@ -148,12 +149,18 @@ function applyRewrites(list: string[], rewrites: string[]): string[] {
   let current = list;
   for (const rewrite of rewrites) {
     const [from, to] = rewrite.split("=").map(words);
+    if (from === undefined || to === undefined) continue;
     const next: string[] = [];
     for (let at = 0; at < current.length;) {
+      const item = current[at];
+      if (item === undefined) break;
       if (from.length && from.every((word, offset) => current[at + offset] === word)) {
         next.push(...to);
         at += from.length;
-      } else next.push(current[at++]);
+      } else {
+        next.push(item);
+        at += 1;
+      }
     }
     current = next;
   }
@@ -271,24 +278,28 @@ export function checkMoves(input: MoveCheck): {
     input.moves.map((move) => (move.split("=").at(-1) ?? "").split(":").at(-1) ?? ""),
   );
   const results = input.moves.map((move): MoveResult => {
-    const [oldSpec, newSpec = oldSpec] = move.split("=");
+    const [oldSpec, newSpec] = move.split("=");
     const fail = (detail: string) => ({ move, ok: false, detail });
+    if (oldSpec === undefined) return fail(`no declaration spec in ${move}`);
+    const targetSpec = newSpec ?? oldSpec;
     const olds = find(before, oldSpec, input.from);
     if (olds.length !== 1)
       return fail(
         `found ${olds.length} declarations at ${input.before}${olds.length ? `: ${olds.map((item) => item.file).join(", ")}` : ""}`,
       );
-    const old = olds[0];
-    const candidates = find(after, newSpec);
+    const [old] = olds;
+    if (old === undefined) return fail(`no declaration at ${input.before}`);
+    const candidates = find(after, targetSpec);
     if (!candidates.length) return fail(`no declaration at ${input.after}`);
     const elsewhere =
-      newSpec === oldSpec ? candidates.filter((item) => item.file !== old.file) : candidates;
+      targetSpec === oldSpec ? candidates.filter((item) => item.file !== old.file) : candidates;
     if (!elsewhere.length) return fail(`still in ${old.file}; it did not move`);
     if (elsewhere.length > 1)
       return fail(
         `ambiguous at ${input.after}: ${elsewhere.map((item) => item.file).join(", ")}; name the file as old=file:new`,
       );
-    const current = elsewhere[0];
+    const [current] = elsewhere;
+    if (current === undefined) return fail(`no declaration at ${input.after}`);
     const difference =
       firstDifference(
         fingerprint(old),
@@ -355,7 +366,7 @@ export function checkShardMoves(
       !indexes.length ||
       indexes.some(([, count]) => count !== indexes.length) ||
       new Set(indexes.map(([index]) => index)).size !== indexes.length ||
-      indexes.some(([index]) => index < 0 || index >= indexes.length)
+      indexes.some(([index]) => index === undefined || index < 0 || index >= indexes.length)
     )
       throw new Error(`incomplete shard layout for ${family} at ${ref}`);
     return indexes.length;
@@ -381,9 +392,15 @@ function main(argv: string[]): number {
     rewrites: string[] = [];
   let from: string | undefined;
   for (let at = 0; at < argv.length; at++) {
-    if (argv[at] === "--from") from = argv[++at];
-    else if (argv[at] === "--rewrite") rewrites.push(argv[++at]);
-    else positional.push(argv[at]);
+    const arg = argv[at];
+    if (arg === undefined) continue;
+    if (arg === "--from") {
+      const value = argv[++at];
+      if (value !== undefined) from = value;
+    } else if (arg === "--rewrite") {
+      const value = argv[++at];
+      if (value !== undefined) rewrites.push(value);
+    } else positional.push(arg);
   }
   const [before, after, ...moves] = positional;
   if (!before || !after || !moves.length) {

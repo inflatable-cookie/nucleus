@@ -74,7 +74,8 @@ export type PlanSection = {
 export type PlanEdit = PlanDraft;
 
 const HORIZONS = ["now", "next", "later"] as const;
-const horizonTitle = (horizon: PlanEntry["horizon"]) => horizon[0].toUpperCase() + horizon.slice(1);
+const horizonTitle = (horizon: PlanEntry["horizon"]) =>
+  horizon.charAt(0).toUpperCase() + horizon.slice(1);
 const day = (value: string | null) => value?.slice(0, 10) ?? "No activity";
 
 /**

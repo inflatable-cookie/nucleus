@@ -1,3 +1,4 @@
+import { required } from "./support/required";
 import { authorDeclarationSchema } from "../shared/schema/review/acceptance";
 import { availabilitySchema, eventSchema } from "../shared/schema/state";
 import {
@@ -64,8 +65,14 @@ test("one retired-submission rule answers every surface with its own wording", (
     ["responsible", "manualVerification", "reviewVerdicts"],
     "a submission reports one combined verdicts refusal, in submission field order",
   );
-  assert.match(surface[0].message, /^responsible: false is no longer supported/);
-  assert.match(surface[2].message, /^reviewVerdicts and reviewPassGate are no longer available/);
+  assert.match(
+    required(surface[0], "the responsible refusal").message,
+    /^responsible: false is no longer supported/,
+  );
+  assert.match(
+    required(surface[2], "the verdicts refusal").message,
+    /^reviewVerdicts and reviewPassGate are no longer available/,
+  );
 
   const frontmatter = retiredSubmissionRefusals(
     {
@@ -81,8 +88,14 @@ test("one retired-submission rule answers every surface with its own wording", (
     ["responsible", "manualVerification", "reviewVerdicts", "reviewPassGate"],
     "frontmatter names each retired queue key separately",
   );
-  assert.match(frontmatter[0].message, /^queue\.responsible: false is no longer supported/);
-  assert.match(frontmatter[3].message, /^queue\.reviewPassGate is no longer available/);
+  assert.match(
+    required(frontmatter[0], "the frontmatter responsible refusal").message,
+    /^queue\.responsible: false is no longer supported/,
+  );
+  assert.match(
+    required(frontmatter[3], "the frontmatter reviewPassGate refusal").message,
+    /^queue\.reviewPassGate is no longer available/,
+  );
 
   // Review entry applies the same rule to the submission it carries, under the submission path.
   const entry = reviewEntryInputSchema.safeParse({

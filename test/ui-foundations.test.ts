@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 
 useNativeStubs();
 const h = React.createElement;
@@ -293,7 +293,7 @@ test("a long title, note and status wrap in the header row and never run past th
   };
   assert.equal(header.props.style.flexWrap, "wrap", "the header row wraps on narrow layouts");
   // The title group and the title itself may shrink and wrap; a fixed title overflowed the section on a narrow layout.
-  const group = header.children[0];
+  const group = required(header.children[0], "the title group");
   assert.equal(group.props.style.maxWidth, "100%");
   assert.equal(group.props.style.flexShrink, 1);
   const titleNode = ui.ofType("Text").find((node) => node.children.join("") === title);

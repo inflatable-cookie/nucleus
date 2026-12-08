@@ -298,11 +298,10 @@ console.log(JSON.stringify({
       const releases = join(builds, "releases");
       const entries = await readdir(releases);
       assert.equal(entries.length, 1);
-      assert.match(entries[0], /^\.stage-/);
-      assert.equal(
-        await readFile(join(releases, entries[0], "sentinel"), "utf8"),
-        "foreign staging",
-      );
+      const [entry] = entries;
+      assert.ok(entry);
+      assert.match(entry, /^\.stage-/);
+      assert.equal(await readFile(join(releases, entry, "sentinel"), "utf8"), "foreign staging");
       assert.deepEqual(await readdir(join(builds + "-moved", "releases")), []);
     });
 

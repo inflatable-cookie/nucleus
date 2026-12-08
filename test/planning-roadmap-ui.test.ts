@@ -29,7 +29,7 @@ const project = (key: string): Project =>
       note: "",
     },
   }) as Project;
-const projects = [project("alpha"), project("beta"), project("gamma")];
+const projects: [Project, Project, Project] = [project("alpha"), project("beta"), project("gamma")];
 const entry = (lane: string, horizon: "now" | "next" | "later", doneWhen?: string) => ({
   lane,
   note: "",
@@ -230,7 +230,9 @@ test("all-projects rows render each project plan and counts, and Views contain n
       repositories: [repo("beta")],
     },
   ];
-  betaLanes[0] = { ...betaLanes[0], title: longTitle };
+  const [firstBetaLane] = betaLanes;
+  assert.ok(firstBetaLane);
+  betaLanes[0] = { ...firstBetaLane, title: longTitle };
   for (const compact of [false, true]) {
     const { ui } = await mountTab({
       compact,
@@ -486,7 +488,9 @@ test("041-3 rendered: Next to Now writes a new plan version through Save; unplan
   assert.ok(ui.get("Now step x1"));
   assert.equal(ui.query("Next step x1"), undefined);
   ui.press("Save alpha plan");
-  const [name, edit] = log.saves[0];
+  const save = log.saves[0];
+  assert.ok(save);
+  const [name, edit] = save;
   assert.equal(name, "alpha");
   assert.equal(
     edit.version,
@@ -824,7 +828,9 @@ test("a draft based on an older version is kept, cannot be saved, and offers Rea
   );
 
   ui.press("Reapply my changes to alpha plan");
-  const [, rebased] = calls.edits[0];
+  const rebase = calls.edits[0];
+  assert.ok(rebase);
+  const [, rebased] = rebase;
   assert.equal(rebased.version, 5, "reapply moves the draft onto the saved version");
   assert.deepEqual(
     rebased.entries.map((item) => [item.lane, item.horizon]),
@@ -849,7 +855,9 @@ test("a failed save shows why, keeps the draft, and stays retryable", async () =
   assert.ok(ui.get("Draft plan for alpha"));
   assert.equal(ui.get("Save alpha plan").props.disabled, false);
   ui.press("Save alpha plan");
-  assert.equal(calls.saves[0][1].version, 4);
+  const save = calls.saves[0];
+  assert.ok(save);
+  assert.equal(save[1].version, 4);
 });
 
 test("milestones group active members and show barrier and planner waits", async () => {

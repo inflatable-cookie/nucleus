@@ -726,7 +726,7 @@ export function ProjectSelector({
       >
         {rows.map((project, index) => (
           <React.Fragment key={project.key}>
-            {project.dormant && (index === 0 || !rows[index - 1].dormant) && (
+            {project.dormant && (index === 0 || !rows[index - 1]?.dormant) && (
               <Text
                 accessibilityRole="header"
                 accessibilityLabel="Dormant projects"

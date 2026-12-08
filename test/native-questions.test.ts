@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { formatAgentId } from "../shared/agent-identity";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 
 useNativeStubs();
 
@@ -116,7 +116,10 @@ test("the detail answer control submits through the web binding and refuses with
     }),
   );
   try {
-    assert.equal(ui.query("Submit answer").props.accessibilityState.disabled, true);
+    assert.equal(
+      required(ui.query("Submit answer"), "the submit control").props.accessibilityState.disabled,
+      true,
+    );
     const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
     const main = () => ui.get("Answer Question 1: main");
     const release = () => ui.get("Answer Question 1: release");
@@ -137,7 +140,10 @@ test("the detail answer control submits through the web binding and refuses with
       pill(0.045),
       "the other option returns to rest",
     );
-    assert.equal(ui.query("Submit answer").props.accessibilityState.disabled, false);
+    assert.equal(
+      required(ui.query("Submit answer"), "the submit control").props.accessibilityState.disabled,
+      false,
+    );
     ui.press("Submit answer");
     await settle(() => acknowledged);
     assert.deepEqual(submitted, [

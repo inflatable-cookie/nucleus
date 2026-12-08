@@ -305,7 +305,8 @@ export function waitReasonFor(reason: string): WaitReasonEntry | null {
   const matches = waitReasonStates.filter(
     (entry) => reason.startsWith(entry.prefix) && (!entry.matches || entry.matches(reason)),
   );
-  return matches.length ? matches[0] : null;
+  const [match] = matches;
+  return match ?? null;
 }
 
 /** The one state a current waiting reason names, or null for operational detail. */

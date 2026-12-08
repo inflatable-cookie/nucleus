@@ -127,13 +127,10 @@ test("041-1 roadmap view splits bands, counts tasks, leads and activity, and kee
     [view.now.map((s) => s.lane), view.next.map((s) => s.lane), view.later.map((s) => s.lane)],
     [["a", "b"], ["c"], ["d"]],
   );
+  const [firstNow] = view.now;
+  assert.ok(firstNow);
   assert.deepEqual(
-    [
-      view.now[0].tasksLive,
-      view.now[0].tasksDone,
-      view.now[0].openLeads,
-      view.now[0].lastActivityAt,
-    ],
+    [firstNow.tasksLive, firstNow.tasksDone, firstNow.openLeads, firstNow.lastActivityAt],
     [2, 5, 1, "2026-10-02T10:00:00Z"],
   );
   assert.deepEqual(
@@ -141,8 +138,12 @@ test("041-1 roadmap view splits bands, counts tasks, leads and activity, and kee
     [false, true],
     "a now step without doneWhen is marked",
   );
-  assert.equal(view.next[0].doneWhenMissing, true);
-  assert.equal(view.later[0].doneWhenMissing, false);
+  const [firstNext] = view.next;
+  const [firstLater] = view.later;
+  assert.ok(firstNext);
+  assert.ok(firstLater);
+  assert.equal(firstNext.doneWhenMissing, true);
+  assert.equal(firstLater.doneWhenMissing, false);
   assert.deepEqual(
     view.done.map((d) => d.lane),
     ["new", "old"],

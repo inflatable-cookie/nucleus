@@ -92,7 +92,9 @@ test("built board gates an existing session on a new link", async (t) => {
       assert.equal(window.location.pathname, "/settings");
       if (scenario === "success" || scenario === "tokenless") {
         await waitFor(() => calls.some((url) => !url.endsWith("/pair")));
-        assert.equal(calls[0].endsWith("/pair"), scenario === "success");
+        const [firstCall] = calls;
+        assert.ok(firstCall);
+        assert.equal(firstCall.endsWith("/pair"), scenario === "success");
         if (scenario === "success") {
           await waitFor(() => calls.includes("/api/engine/theme"));
           assert.ok(themeSignal, "the theme request receives its cancellation signal");

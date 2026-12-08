@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // entry. A static import keeps them in the same module cache the client bundle's
 // own SDK imports resolve to (one React context instance).
 import { PluginRpcProvider } from "./support/board-shell";
-import { boardShellPlugin, mount, useNativeStubs } from "./support/render";
+import { boardShellPlugin, mount, required, useNativeStubs } from "./support/render";
 import { acrossViews, openView, planningEntry, showInView } from "./support/inbox";
 /** The inbox lists one view at a time; card reads reach every view (support/inbox.ts). */
 const mountInbox = (element: React.ReactElement) => acrossViews(mount(element));
@@ -28,17 +28,16 @@ const load = async () => {
   return queue;
 };
 const loadBundle = async () => {
-  const bytes = (
-    await build({
-      entryPoints: [new URL("../client/queue.tsx", import.meta.url).pathname],
-      bundle: true,
-      plugins: [boardShellPlugin],
-      platform: "node",
-      format: "cjs",
-      packages: "external",
-      write: false,
-    })
-  ).outputFiles[0].text;
+  const built = await build({
+    entryPoints: [new URL("../client/queue.tsx", import.meta.url).pathname],
+    bundle: true,
+    plugins: [boardShellPlugin],
+    platform: "node",
+    format: "cjs",
+    packages: "external",
+    write: false,
+  });
+  const bytes = required(built.outputFiles[0], "the built queue bundle").text;
   const compiled = { exports: {} as QueueModule };
   new Function("require", "module", "exports", bytes)(
     createRequire(import.meta.url),

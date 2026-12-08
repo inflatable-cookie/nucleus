@@ -146,6 +146,8 @@ function srgbColor(context: CanvasRenderingContext2D, value: string): string | u
   context.clearRect(0, 0, 1, 1);
   context.fillRect(0, 0, 1, 1);
   const [red, green, blue, alpha] = context.getImageData(0, 0, 1, 1).data;
+  if (red === undefined || green === undefined || blue === undefined || alpha === undefined)
+    return undefined;
   if (alpha === 255)
     return `#${[red, green, blue].map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
   return `rgba(${red}, ${green}, ${blue}, ${alpha / 255})`;

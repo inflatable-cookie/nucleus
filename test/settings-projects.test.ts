@@ -17,7 +17,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { type ProjectSettings, type ProjectSettingsRow } from "../shared/schema/project-settings";
 
 useNativeStubs();
@@ -62,7 +62,14 @@ function row(
   extra: Partial<ProjectSettingsRow> = {},
 ): ProjectSettingsRow {
   return {
-    project: { key, name, version: 1, repositories: repos, primary: repos[0], drain: null },
+    project: {
+      key,
+      name,
+      version: 1,
+      repositories: repos,
+      primary: required(repos[0], "the first repository"),
+      drain: null,
+    },
     repositories: repos.map((repository, index) => ({
       repository,
       primary: index === 0,
@@ -78,7 +85,7 @@ function row(
 const implicit = (origin: string, extra: Partial<ProjectSettingsRow> = {}) =>
   row(
     `repo-${Buffer.from(origin).toString("hex").padEnd(20, "0").slice(0, 20)}`,
-    origin.split("/")[1],
+    origin.split("/").at(1) ?? origin,
     [repo(origin)],
     extra,
   );
@@ -706,7 +713,7 @@ test("archived project rows show current actor, reason and time, or unavailable 
   assert.match(ui.text(), /The actor, reason, and time of this archive could not be verified\./);
   assert.ok(ui.query("Archive audit help text"), "the help button opens its explanation");
   assert.equal(alerts().length, 1, "only the write refusal uses alert role");
-  assert.match(alerts()[0], /Couldn't archive Nucleus/);
+  assert.match(required(alerts()[0], "the archive alert"), /Couldn't archive Nucleus/);
 
   // 4. Subsequent clean restore works and clears the unavailable audit notice.
   failAuditCommit = false;

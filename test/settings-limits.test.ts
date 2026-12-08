@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { waitFor } from "./support/budgets";
 import { formatLocalDateTime } from "../shared/date-time";
 
@@ -1005,10 +1005,11 @@ test("the link opens the shared picker; Clear and a picked time each save once w
     ui.press("In 3 days");
     ui.press("Done");
     await settle(() => saves.length === 2);
-    assert.equal(saves[1].level, "high");
-    assert.ok(saves[1].until && Date.parse(saves[1].until) > Date.now());
+    const save = required(saves[1], "the second save");
+    assert.equal(save.level, "high");
+    assert.ok(save.until && Date.parse(save.until) > Date.now());
     assert.equal(ui.query("Pick Return to Normal"), undefined, "the picker closes");
-    assert.ok(ui.query(`Return to Normal: until ${formatLocalDateTime(saves[1].until)}`));
+    assert.ok(ui.query(`Return to Normal: until ${formatLocalDateTime(save.until)}`));
   } finally {
     done();
   }
@@ -1044,7 +1045,9 @@ test("a refused save shows Not saved and keeps the picked end time on screen", a
     ui.press("Done");
     await settle(() => saves.length === 1 && /Not saved/.test(ui.text()));
     assert.ok(
-      ui.query(`Return to Normal: until ${formatLocalDateTime(saves[0].until!)}`),
+      ui.query(
+        `Return to Normal: until ${formatLocalDateTime(required(saves[0], "the first save").until!)}`,
+      ),
       "the draft stays, so the operator sees what failed",
     );
   } finally {

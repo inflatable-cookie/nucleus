@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, waitFor } from "./support/budgets";
 
 useNativeStubs();
@@ -34,8 +34,8 @@ test("DevicesSettings shows the short code and countdown after pressing Pair a d
   ui.press("Pair a device");
   await settle(() => ui.text().includes("K7QM-3XRD"));
   assert.equal(requests.length, 1);
-  assert.equal(requests[0].url, "/api/engine/pair/code");
-  assert.equal(requests[0].method, "POST");
+  assert.equal(required(requests[0], "the pair code request").url, "/api/engine/pair/code");
+  assert.equal(required(requests[0], "the pair code request").method, "POST");
   assert.match(ui.text(), /Expires in 5:00/);
 
   nowMs += 300_000;
@@ -82,5 +82,5 @@ test("DevicePairPrompt shows a code field, reports invalid codes, and calls onPa
   ui.press("Pair");
   await settle(() => paired === 1);
   assert.equal(calls.length, 2);
-  assert.equal(calls[1].url, "/api/engine/pair/redeem");
+  assert.equal(required(calls[1], "the redeem request").url, "/api/engine/pair/redeem");
 });

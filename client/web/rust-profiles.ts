@@ -112,12 +112,13 @@ export function boardSubscriptionAvailability(
   const groups = new Set([...paused, ...Object.keys(limited)]);
   return [...groups].map((group) => {
     const manual = paused.includes(group);
+    const until = limited[group];
     return {
       group,
       unavailable: true,
       ...(!manual && fallbackGroups.includes(group) ? { resetUnknown: true as const } : {}),
       reason: manual ? "Paused in Settings" : "Provider usage limit",
-      retryAt: manual ? null : new Date(limited[group]).toISOString(),
+      retryAt: manual || until === undefined ? null : new Date(until).toISOString(),
     };
   });
 }

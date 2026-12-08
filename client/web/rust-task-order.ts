@@ -139,17 +139,19 @@ export function sortRustQueueTasks(
         tasks: list,
       };
     });
-    orderedProjects.sort(
-      (a, b) =>
-        a.active - b.active ||
-        compareQueueAdmission(a.tasks[0], b.tasks[0]) ||
-        a.key.localeCompare(b.key),
-    );
+    orderedProjects.sort((a, b) => {
+      const [firstA] = a.tasks;
+      const [firstB] = b.tasks;
+      const admission =
+        firstA !== undefined && firstB !== undefined ? compareQueueAdmission(firstA, firstB) : 0;
+      return a.active - b.active || admission || a.key.localeCompare(b.key);
+    });
     const maxDepth = Math.max(...orderedProjects.map((entry) => entry.tasks.length));
     for (let rank = 0; rank < maxDepth; rank++) {
       for (const entry of orderedProjects) {
         if (rank < entry.tasks.length) {
-          ordered.push(entry.tasks[rank]);
+          const task = entry.tasks[rank];
+          if (task !== undefined) ordered.push(task);
         }
       }
     }

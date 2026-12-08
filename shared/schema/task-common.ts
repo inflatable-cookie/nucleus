@@ -43,7 +43,8 @@ const retiredNarrowInstead: Record<string, string> = {
 
 /** The owner verb that replaced a retired narrow action, or null when the name is current. */
 export function retiredNarrowActionInstead(name: string): string | null {
-  return Object.hasOwn(retiredNarrowInstead, name) ? retiredNarrowInstead[name] : null;
+  if (!Object.hasOwn(retiredNarrowInstead, name)) return null;
+  return retiredNarrowInstead[name] ?? null;
 }
 
 /** Paseo agent and workspace titles accept at most 200 characters. */

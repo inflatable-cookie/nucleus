@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { hostList } from "../shared/rpc/hosts";
 
 useNativeStubs();
@@ -382,7 +382,7 @@ function renderedNames(ui: { ofType(type: string): HostNode[] }, marker: string)
     .map(text)
     .filter((value) => value.includes(marker));
   assert.equal(values.length, 1, `one dependents row names ${marker}`);
-  const names = values[0].split("\n").at(-1)!;
+  const names = required(values[0], "the host names field").split("\n").at(-1)!;
   return names.replace(/, …$/, "").split(", ");
 }
 

@@ -379,6 +379,11 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace("/api/engine", "");
     assert.equal(new Headers(init?.headers).get("x-nucleus-board"), "1");
+    const readView = (name: string) => {
+      const read = views[name];
+      if (read === undefined) throw new Error(`no fixture view named ${name}`);
+      return json(read());
+    };
     const json = (body: unknown) =>
       new Response(JSON.stringify(body), {
         status: 200,
@@ -396,7 +401,7 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       });
       projects.projects.Orbit_Main.plannerClaim = undefined;
       revisions.projects = (revisions.projects ?? 1) + 1;
-      return json(views.projects());
+      return readView("projects");
     }
     if (path === "/settings/projects/Orbit_Main/removal") {
       const project = projects.projects.Orbit_Main;
@@ -444,9 +449,11 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       )!;
       const repo = from.repositories.find((candidate) => candidate.origin === body.origin)!;
       from.repositories = from.repositories.filter((candidate) => candidate !== repo);
-      all[body.toProject].repositories.push(repo);
+      const destination = all[body.toProject];
+      assert.ok(destination);
+      destination.repositories.push(repo);
       revisions.projects = (revisions.projects ?? 1) + 1;
-      return json(views.projects());
+      return readView("projects");
     }
     const domain = /^\/settings\/(\w+)$/.exec(path)?.[1];
     if (domain && init?.method === "PUT") {
@@ -466,9 +473,10 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
       if (domain === "projects") projects = body.value;
       revisions[domain] = (revisions[domain] ?? 1) + 1;
     }
-    if (domain) return json(views[domain]());
+    if (domain) return readView(domain);
     const [, project, collection] =
-      /^\/planning\/([^/]+)\/(plan|items|decisions|milestones)$/.exec(path.split("?")[0]) ?? [];
+      /^\/planning\/([^/]+)\/(plan|items|decisions|milestones)$/.exec(path.split("?")[0] ?? "") ??
+      [];
     if (
       project &&
       (denied.has(project) ||
@@ -781,8 +789,10 @@ test("an open usage picker retains its draft across expiry and resolves on Done 
           assert.ok(ui.query("Usage level slider, Normal"));
         } else {
           assert.equal(saves.length, 1);
-          assert.equal(saves[0].level, "high");
-          assert.equal(saves[0].until, selected.toISOString());
+          const saved = saves[0];
+          assert.ok(saved);
+          assert.equal(saved.level, "high");
+          assert.equal(saved.until, selected.toISOString());
           finishSave?.();
           for (let i = 0; i < 10; i++) await Promise.resolve();
           assert.ok(
@@ -814,8 +824,10 @@ test("the board snapshot carries the engine's settings and its dispatch mode", a
       ["lantern", "Lantern"],
     ],
   );
+  const [firstProject] = board.projects;
+  assert.ok(firstProject);
   assert.deepEqual(
-    board.projects[0].repositories.map((repo) => repo.origin),
+    firstProject.repositories.map((repo) => repo.origin),
     ["example/orbit", "example/orbit-docs"],
   );
   assert.deepEqual(board.projectLimitOverrides, {
@@ -1524,12 +1536,16 @@ test("a profile write keeps the engine's fields this client does not know", asyn
     weight: "more",
   });
   assert.equal(result.entry?.group, "team-b");
-  const written = fake.writes[0].body.value as {
+  const write = fake.writes[0];
+  assert.ok(write);
+  const written = write.body.value as {
     profiles: Array<Record<string, unknown>>;
   };
-  assert.equal(written.profiles[0].unrated, true);
-  assert.equal(written.profiles[0].providerInstanceId, "codex-1");
-  assert.deepEqual(written.profiles[0].selection, {
+  const writtenProfile = written.profiles[0];
+  assert.ok(writtenProfile);
+  assert.equal(writtenProfile.unrated, true);
+  assert.equal(writtenProfile.providerInstanceId, "codex-1");
+  assert.deepEqual(writtenProfile.selection, {
     id: "w",
     provider: "codex",
     model: "m",
@@ -1750,8 +1766,11 @@ test("Projects shows and clears the claimed planner when another thread is most 
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   const key = projectKey("Orbit_Main");
-  const entry = async () =>
-    (await adapter.rpc(contract_projectSettings, { project: key })).projects[0];
+  const entry = async () => {
+    const [found] = (await adapter.rpc(contract_projectSettings, { project: key })).projects;
+    assert.ok(found);
+    return found;
+  };
   assert.equal((await entry()).project.planner?.agentId, "claimed-thread");
   assert.equal((await entry()).plannerLive, true);
   await adapter.rpc(contract_projectSetPlanner, {
@@ -1765,7 +1784,8 @@ test("Projects shows and clears the claimed planner when another thread is most 
 test("a full-length Rust project name round-trips through the board and Settings beside its sibling", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const entry = (await adapter.rpc(contract_projectSettings, { project: "lantern" })).projects[0];
+  const [entry] = (await adapter.rpc(contract_projectSettings, { project: "lantern" })).projects;
+  assert.ok(entry);
   const name = "x".repeat(238) + "é";
   await adapter.rpc(contract_projectUpsert, {
     key: entry.project.key,
@@ -1815,7 +1835,9 @@ test("the archive control writes the Projects domain and decodes current or unav
   const projects = fake.writes.find((write) => write.domain === "projects")!.body.value as {
     projects: Record<string, { archived: boolean }>;
   };
-  assert.equal(projects.projects.Orbit_Main.archived, true);
+  const storedOrbit = projects.projects.Orbit_Main;
+  assert.ok(storedOrbit);
+  assert.equal(storedOrbit.archived, true);
   const archivedSettings = await adapter.rpc(contract_projectSettings, {
     project: projectKey("Orbit_Main"),
   });
@@ -3712,6 +3734,7 @@ test("a board click and action address the selected project's colliding decision
       );
     if (!match) return fake.fetcher(url, init);
     const project = match[1];
+    if (project === undefined) return fake.fetcher(url, init);
     calls.push(path);
     if (match[2] === "decisions") {
       if (match[4] === "answer") answers.set(project, JSON.parse(String(init?.body)).optionId);
@@ -3951,7 +3974,9 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
     String(ui.all(/^Papercut: /)[0]?.props.accessibilityLabel),
     /^Papercut: Dropped cut, Status: Dropped · completed$/,
   );
-  ui.all(/^Papercut: Fixed, Status: Promoted$/)[0].props.onPress();
+  const promoted = ui.all(/^Papercut: Fixed, Status: Promoted$/)[0];
+  assert.ok(promoted);
+  promoted.props.onPress();
   await waitFor(() => Boolean(ui.query("State: Promoted")), 4000, "promoted detail");
   assert.ok(ui.query("Open task finished"), "the linked task card");
   await press("Papercut: Dropped cut, Status: Dropped · completed");
@@ -4228,7 +4253,9 @@ test("the board reads, edits, and closes the selected project's lane when keys c
   await visible("Task detail");
   assert.match(ui.text(), /lantern#2/);
   assert.match(ui.text(), /Lantern work/);
-  ui.query("Close task").props.onPress();
+  const closeTask = ui.query("Close task");
+  assert.ok(closeTask);
+  closeTask.props.onPress();
 
   ui.press("Edit the Lantern delivery document");
   await visible("Lane document text");

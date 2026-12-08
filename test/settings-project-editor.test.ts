@@ -19,7 +19,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 
 useNativeStubs();
 const h = React.createElement;
@@ -89,7 +89,7 @@ function row(
       version: 3,
 
       repositories: repos,
-      primary: repos[0],
+      primary: required(repos[0], "the first repository"),
       drain: null,
       ...(planner
         ? {
@@ -116,7 +116,7 @@ function row(
 const implicit = (origin: string) =>
   row(
     `repo-${Buffer.from(origin).toString("hex").padEnd(20, "0").slice(0, 20)}`,
-    origin.split("/")[1],
+    origin.split("/").at(1) ?? origin,
     [repo(origin)],
   );
 const settingsOf = (projects: ProjectSettingsRow[]): ProjectSettings => ({
@@ -320,7 +320,8 @@ test("the empty name is held back with its reason and never sent; a repository c
     ui.type("Project name", "Nucleus core");
     ui.get("Project name").props.onBlur();
     await settle(() => app.calls.length === 2, "valid name");
-    assert.equal(app.calls[1][1].name, "Nucleus core");
+    const savedCall = required(app.calls[1], "the valid-name save");
+    assert.equal(savedCall[1].name, "Nucleus core");
     await settle(
       () => ui.query("Nucleus save status")?.children.join("") === "Saved",
       "saved once the name is valid",
@@ -425,8 +426,10 @@ test("Rust Settings opens a project without requesting owner candidates or showi
     if (method === "backup.list") return { snapshots: [], localError: null };
     if (method === "project.upsert") {
       writes.push([method, input]);
+      const [firstProject] = data.projects;
+      assert.ok(firstProject);
       return {
-        ...data.projects[0].project,
+        ...firstProject.project,
         name: (input as { name: string }).name,
         version: 4,
       };
@@ -585,7 +588,8 @@ test("Settings → Projects edits the up-to-date base toggle and pre-merge check
       data: settingsOf([baseRow]),
     });
     assert.equal(ui.get("Up-to-date base").props.accessibilityState?.checked, false);
-    assert.equal(app.calls[3][1].requireUpToDateBase, false);
+    const toggleCall = required(app.calls[3], "the toggle save");
+    assert.equal(toggleCall[1].requireUpToDateBase, false);
   } finally {
     done(ui);
   }
@@ -688,6 +692,12 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       ],
     },
   };
+
+  const alphaProject = () => {
+    const project = storedProjects.alpha;
+    assert.ok(project, "the stored alpha project");
+    return project;
+  };
   const projectsPayload = () => ({
     settings: {
       value: { projects: storedProjects },
@@ -773,7 +783,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       return json(projectsPayload());
     }
     if (path === "/settings/projects/alpha/clear-planner" && method === "POST") {
-      delete storedProjects.alpha.plannerClaim;
+      delete alphaProject().plannerClaim;
       revision++;
       return json(projectsPayload());
     }
@@ -789,7 +799,9 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       )!;
       const movedRepo = from.repositories.find((candidate) => candidate.origin === body.origin)!;
       from.repositories = from.repositories.filter((candidate) => candidate.origin !== body.origin);
-      storedProjects[body.toProject].repositories.push(movedRepo);
+      const destination = storedProjects[body.toProject];
+      assert.ok(destination);
+      destination.repositories.push(movedRepo);
       revision++;
       return json(projectsPayload());
     }
@@ -841,14 +853,11 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
 
     // Premerge configuration saves and reads back from the adapter.
     ui.press("Up-to-date base");
-    await settle(
-      () => storedProjects.alpha.requireUpToDateBase === true,
-      "up-to-date base persisted",
-    );
+    await settle(() => alphaProject().requireUpToDateBase === true, "up-to-date base persisted");
     ui.type("Pre-merge check", "effigy engine:check");
     ui.get("Pre-merge check").props.onBlur();
     await settle(
-      () => storedProjects.alpha.preMergeCheck === "effigy engine:check",
+      () => alphaProject().preMergeCheck === "effigy engine:check",
       "pre-merge check persisted",
     );
 
@@ -878,9 +887,8 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     ui.press("Move acme/beta-docs into Alpha");
     await settle(
       () =>
-        storedProjects.alpha.repositories.some(
-          (candidate) => candidate.origin === "acme/beta-docs",
-        ) && Boolean(ui.query("acme/beta-docs")),
+        alphaProject().repositories.some((candidate) => candidate.origin === "acme/beta-docs") &&
+        Boolean(ui.query("acme/beta-docs")),
       "repository moved",
     );
     assert.equal(rpcCalls.includes("project.merge-check"), false);

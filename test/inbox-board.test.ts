@@ -77,12 +77,16 @@ test("Working, In review and Closing each list their own column, with their own 
     inboxSections(cards, "working").map((section) => section.id),
     ["working"],
   );
+  const [reviewSection] = inboxSections(cards, "review");
+  assert.ok(reviewSection);
   assert.deepEqual(
-    inboxSections(cards, "review")[0].cards.map((card) => card.id),
+    reviewSection.cards.map((card) => card.id),
     ["review"],
   );
+  const [closingSection] = inboxSections(cards, "closing");
+  assert.ok(closingSection);
   assert.deepEqual(
-    inboxSections(cards, "closing")[0].cards.map((card) => card.id),
+    closingSection.cards.map((card) => card.id),
     ["closing"],
   );
   const counts = inboxCounts(cards);
@@ -107,9 +111,11 @@ test("Leads and Papercuts split the Triage column by tag, each with its own tota
   const counts = inboxCounts(triage);
   assert.equal(counts.leads, 2);
   assert.equal(counts.papercuts, 1);
-  assert.equal(inboxSections(triage, "papercuts")[0].label, "Papercuts");
+  const [papercuts] = inboxSections(triage, "papercuts");
+  assert.ok(papercuts);
+  assert.equal(papercuts.label, "Papercuts");
   assert.deepEqual(
-    inboxSections(triage, "papercuts")[0].cards.map((card) => card.id),
+    papercuts.cards.map((card) => card.id),
     ["cut"],
   );
 });
@@ -127,6 +133,7 @@ test("Needs you is one list, newest needing action first, across decisions, hold
     ["hold", "attention", "old-decision", "undated"],
   );
   const [needs] = inboxSections(cards, "needs");
+  assert.ok(needs);
   assert.equal(inboxSections(cards, "needs").length, 1, "one section, so no section headers");
   assert.equal(needs.label, "Needs you");
   assert.equal(inboxCounts(cards).needs, 4);

@@ -26,7 +26,8 @@ export function currentShard(): { index: number; count: number } {
 }
 function register(weight: number, args: Parameters<typeof nodeTest>) {
   const target = loads.indexOf(Math.min(...loads));
-  loads[target] += weight;
+  if (target < 0) return undefined;
+  loads[target] = (loads[target] ?? 0) + weight;
   return target === shard.index ? nodeTest(...args) : undefined;
 }
 export function weightedTiming(
@@ -43,7 +44,8 @@ export function weightedTiming(
       fn: (t: TestContext) => void | Promise<void>,
     ) => {
       const target = loads.indexOf(Math.min(...loads));
-      loads[target] += weight;
+      if (target < 0) return undefined;
+      loads[target] = (loads[target] ?? 0) + weight;
       return target === shard.index ? registerTiming(name, options, fn) : undefined;
     };
 }

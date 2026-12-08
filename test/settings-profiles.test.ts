@@ -7,7 +7,7 @@ import { t3HostCatalog } from "../hosts/t3code/catalog";
 import { configProvider } from "../hosts/t3code/config";
 import { t3codeVocabulary } from "../hosts/t3code/vocabulary";
 import { nightlyProviders } from "./support/pool-shapes";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import type { NucleusProfile } from "../shared/profiles";
 import type { StoredHostCatalog } from "../shared/host";
 import { canonicalCatalog } from "../shared/profile-vocabulary";
@@ -931,14 +931,25 @@ test("model option fields flow two to a row, an odd last one spans the row, and 
         assert.equal(cell.props.style.minWidth, "100%", "stacked on a phone");
     layout(688);
     choose(ui, "Model", "GPT-5 mini, gpt-5-mini", "GPT-5, gpt-5");
-    await settle(() => rows().length === 1 && rows()[0].length === 2);
-    assert.ok(labelsIn(rows()[0][0]).includes("Mode, Host default"));
+    await settle(() => rows().length === 1 && required(rows()[0], "the option row").length === 2);
+    assert.ok(
+      labelsIn(
+        required(required(rows()[0], "the option row")[0], "the first option cell"),
+      ).includes("Mode, Host default"),
+    );
     assert.match(ui.text(), /Host default/, "an empty thinking list stays plain text beside Mode");
     choose(ui, "Provider", "Claude", "Codex");
     choose(ui, "Model", "Claude 1, claude-1", "Choose a model");
     // Mode and Thinking are always one control each (nucleus#1365); the one feature is the odd last.
-    await settle(() => rows().length === 2 && rows()[1].length === 1);
-    assert.equal(rows()[1][0].props.style.flex, 1, "a lone option spans the row");
+    await settle(
+      () => rows().length === 2 && required(rows()[1], "the second option row").length === 1,
+    );
+    assert.equal(
+      required(required(rows()[1], "the second option row")[0], "the lone option cell").props.style
+        .flex,
+      1,
+      "a lone option spans the row",
+    );
   } finally {
     ui.update(h("View", null));
   }
@@ -1102,10 +1113,13 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
     t3HostCatalog(nightlyProviders().map((provider) => configProvider.parse(provider))),
   );
   const pi = host.providers.find((provider) => provider.key === "pi")!;
-  pi.models[0].label = "Muse";
-  pi.models[1].label = "Deepseek";
+  const [firstModel, secondModel] = pi.models;
+  assert.ok(firstModel);
+  assert.ok(secondModel);
+  firstModel.label = "Muse";
+  secondModel.label = "Deepseek";
   pi.models.push({
-    ...pi.models[1],
+    ...secondModel,
     id: "opencode/deepseek-v4.1-flash",
   });
   const claude = host.providers.find((provider) => provider.key === "claude")!;

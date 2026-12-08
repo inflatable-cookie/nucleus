@@ -25,14 +25,15 @@ import { nightlyProviders, poolShapes } from "./support/pool-shapes";
  * Profiles store one canonical vocabulary and the current host translates it
  * through its own table (nucleus#1158).
  */
-const stored = (index: number): NucleusProfile =>
-  nucleusProfileSchema.parse({
+const stored = (index: number): NucleusProfile => {
+  const shape = poolShapes[index];
+  assert.ok(shape);
+  return nucleusProfileSchema.parse({
     id: `shape-${index}`,
-    name: poolShapes[index].profile.label,
-    ...Object.fromEntries(
-      Object.entries(poolShapes[index].profile).filter(([key]) => key !== "label"),
-    ),
+    name: shape.profile.label,
+    ...Object.fromEntries(Object.entries(shape.profile).filter(([key]) => key !== "label")),
   });
+};
 
 const expected: Record<string, LaunchValues | string> = {
   "Codex grind (full-access)": {

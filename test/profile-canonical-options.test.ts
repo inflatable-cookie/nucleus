@@ -45,6 +45,7 @@ test("a speed T3 can't express excludes the profile from T3 selection with a per
   assert.equal(answer.status, "unavailable");
   assert.equal(answer.reason, "T3Code can't express speed Ultrafast for codex");
   const [t3] = routingProfiles([onT3Terra(profile)], catalog, t3codeVocabulary);
+  assert.ok(t3);
   assert.equal(t3.available, false, "selection excludes it on T3");
   assert.equal(t3.problem, "T3Code can't express speed Ultrafast for codex");
 });
@@ -69,6 +70,7 @@ test("the editor shows one Speed control from the T3 catalog and choosing it cle
     ["speed", "cyber-access"],
   );
   const speed = lunaModel.features[0];
+  assert.ok(speed);
   assert.equal(speed.type, "select");
   assert.deepEqual(
     speed.type === "select" ? speed.options.map((option) => [option.id, option.label]) : [],

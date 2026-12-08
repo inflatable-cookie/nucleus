@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 
 useNativeStubs();
 const c = new Proxy({}, { get: () => "#000" }) as never;
@@ -47,7 +47,7 @@ test("Markdown renders CommonMark structure and opens only safe links", async ()
   );
   const links = ui.ofType("Text").filter((node) => node.props.accessibilityRole === "link");
   assert.equal(links.length, 1);
-  await links[0].props.onPress();
+  await required(links[0], "the link").props.onPress();
   // The native stub records the same Linking call as the real component.
   assert.equal(
     (Linking as unknown as { opened: string[] }).opened.at(-1),

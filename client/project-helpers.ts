@@ -16,17 +16,17 @@ export const repositoryLabel = (repo: ProjectRepository) =>
  * project, so only these are offered. A renamed implicit project counts as named.
  */
 export function implicitRepositories(rows: readonly ProjectSettingsRow[]): ProjectRepository[] {
-  return rows
-    .filter(
-      (entry) =>
-        /^repo-[0-9a-f]{20}$/.test(entry.project.key) &&
-        entry.project.repositories.length === 1 &&
-        entry.project.name === folderName(identityOf(entry.project.repositories[0])),
-    )
-    .map((entry) => entry.project.repositories[0])
-    .sort((a, b) =>
-      repositoryLabel(a).localeCompare(repositoryLabel(b), undefined, { sensitivity: "base" }),
-    );
+  const repositories: ProjectRepository[] = [];
+  for (const entry of rows) {
+    if (!/^repo-[0-9a-f]{20}$/.test(entry.project.key)) continue;
+    const [repository] = entry.project.repositories;
+    if (entry.project.repositories.length !== 1 || repository === undefined) continue;
+    if (entry.project.name !== folderName(identityOf(repository))) continue;
+    repositories.push(repository);
+  }
+  return repositories.sort((a, b) =>
+    repositoryLabel(a).localeCompare(repositoryLabel(b), undefined, { sensitivity: "base" }),
+  );
 }
 
 /** The key for a new project: a slug of its name, with a numeric suffix when another project has it. Never shown. */
@@ -66,7 +66,7 @@ export function splitCommand(text: string): { argv: string[] } | { error: string
     inWord = false,
     quote: "'" | '"' | null = null;
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
+    const ch = text.charAt(i);
     if (quote === "'") {
       if (ch === "'") quote = null;
       else word += ch;

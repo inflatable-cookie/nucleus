@@ -5,6 +5,7 @@ import { test } from "node:test";
 
 import { createRustApi } from "../client/web/rust-api";
 import { createRustAdapter } from "../client/web/rust-adapter";
+import { required } from "./support/render";
 
 /**
  * A native plan with more than 200 steps round-trips through the board's
@@ -170,10 +171,11 @@ test("a native plan of 205 steps keeps its exact order, count, version and field
   // change a note and a completion criterion on either side of it, then save.
   const edited = boardEntries(seededPlan(LANE_COUNT));
   const [moved] = edited.splice(10, 1);
+  assert.ok(moved);
   edited.splice(202, 0, moved);
-  edited[199].note = "Edited before the cutoff";
-  edited[201].doneWhen = "Edited across the cutoff";
-  edited[202].horizon = "now";
+  required(edited[199], "the edited entry before the cutoff").note = "Edited before the cutoff";
+  required(edited[201], "the edited entry across the cutoff").doneWhen = "Edited across the cutoff";
+  required(edited[202], "the moved entry").horizon = "now";
 
   const saved = await adapter.rpc(contract_planSet, {
     project: "lantern",
@@ -198,16 +200,19 @@ test("a native plan of 205 steps keeps its exact order, count, version and field
     edited.map((entry) => entry.lane),
   );
   // After moving lane_010 to index 202: index 199 is lane_200, 201 is lane_202, 202 is lane_010.
+  const source = required(seededPlan(LANE_COUNT)[200], "the source entry");
   assert.deepEqual(stored[199], {
     key: laneKey(200),
-    horizon: seededPlan(LANE_COUNT)[200].horizon,
-    doneWhen: seededPlan(LANE_COUNT)[200].doneWhen,
+    horizon: source.horizon,
+    doneWhen: source.doneWhen,
     statusNote: "Edited before the cutoff",
   });
-  assert.equal(stored[201].key, laneKey(202));
-  assert.equal(stored[201].doneWhen, "Edited across the cutoff");
-  assert.equal(stored[202].key, laneKey(10));
-  assert.equal(stored[202].horizon, "now");
+  const across = required(stored[201], "the entry across the cutoff");
+  assert.equal(across.key, laneKey(202));
+  assert.equal(across.doneWhen, "Edited across the cutoff");
+  const movedEntry = required(stored[202], "the moved entry");
+  assert.equal(movedEntry.key, laneKey(10));
+  assert.equal(movedEntry.horizon, "now");
 
   const reread = await adapter.rpc(contract_plans, {});
   assert.equal(reread[0]?.savedEntries?.length, LANE_COUNT);
@@ -222,7 +227,7 @@ test("the board refuses what the native store refuses, and no 205-step save is p
   const adapter = createRustAdapter(createRustApi(native.fetcher));
   const base = boardEntries(seededPlan(LANE_COUNT));
 
-  const duplicate = [...base, { ...base[0] }];
+  const duplicate = [...base, { ...required(base[0], "the first entry") }];
   assert.equal(contract_planEntriesSchema.safeParse(duplicate).success, false);
   await assert.rejects(
     adapter.rpc(contract_planSet, {

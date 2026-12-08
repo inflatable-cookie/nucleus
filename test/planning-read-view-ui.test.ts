@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { createRustBoardTransport } from "../client/web/rust-board";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { planningFixture } from "./support/planning-fixture";
 import { planningEntry } from "./support/inbox";
 import type { BoardTheme } from "../client/shell/types";
@@ -37,11 +37,14 @@ async function mountBoard(
   const rows: unknown = JSON.parse(
     readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
   );
-  const base = (
-    await createRustBoardTransport(async () => Response.json(rows)).list(
-      new AbortController().signal,
-    )
-  )[0];
+  const base = required(
+    (
+      await createRustBoardTransport(async () => Response.json(rows)).list(
+        new AbortController().signal,
+      )
+    )[0],
+    "the first fixture task row",
+  );
   const boardTransport = createRustBoardTransport(async () =>
     Response.json(
       fixture.tasks
@@ -62,7 +65,7 @@ async function mountBoard(
           stateLabel:
             task.phase === "reviewing"
               ? "In review"
-              : task.phase[0].toUpperCase() + task.phase.slice(1),
+              : task.phase.charAt(0).toUpperCase() + task.phase.slice(1),
         }))
         .concat(
           fixture.outcomes.map((outcome, index) => ({

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 
 /*
  * Settings → Projects → Remove (lane `nucleus-ui`, "Projects in Settings", build
@@ -158,7 +158,7 @@ test("the dialog frame: centred, full radius, fading, bounded width; each icon n
   const ui = await sheet({ project: source, rpc });
   await tick();
   const modal = ui.ofType("Modal")[0];
-  assert.equal(modal.props.animationType, "fade");
+  assert.equal(required(modal, "the removal dialog").props.animationType, "fade");
   const frame = ui.get("Remove Frame dialog");
   assert.equal(frame.props.style.maxWidth, 560);
   assert.ok(frame.props.style.borderRadius > 0);

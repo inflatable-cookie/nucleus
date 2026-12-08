@@ -173,7 +173,7 @@ export function laneFinderCount(shown: number, scope: number): string {
 export function lanePlaceLabel(place: LanePlace): string {
   if (!place.horizon) return "Not in the plan";
   // The horizon alone (nucleus#1531): a step counter reads as noise; the plan's order shows in its columns.
-  return place.horizon[0].toUpperCase() + place.horizon.slice(1);
+  return place.horizon.charAt(0).toUpperCase() + place.horizon.slice(1);
 }
 
 /** Projects in the order a chooser shows them: by name. */

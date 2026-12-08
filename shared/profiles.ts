@@ -361,14 +361,17 @@ export function profileCompatibility(
           answer.problem,
         )
       : null;
-  const carried = optionProblem && entry ? optionCarriedBy(entry, optionProblem[1]) : null;
+  const problemOption = optionProblem?.[1];
+  const carried =
+    entry && problemOption !== undefined ? optionCarriedBy(entry, problemOption) : null;
   const carriedOption = carried && entry ? entry.options?.[carried] : undefined;
+  const featureValue =
+    problemOption === undefined ? undefined : launch.featureValues?.[problemOption];
   const optionReason =
     carried && carriedOption && optionProblem
       ? `${vocabulary.label}'s ${launch.model} has no ${CANONICAL_OPTION_DEFINITIONS[carried].label.toLowerCase()} ${canonicalOptionValueLabel(
           carried,
-          canonicalOptionValue(carriedOption, carried, launch.featureValues?.[optionProblem[1]]) ??
-            launch.featureValues?.[optionProblem[1]],
+          canonicalOptionValue(carriedOption, carried, featureValue) ?? featureValue,
         )}`
       : null;
   const reason = answer.available
@@ -443,13 +446,21 @@ function hostReason(
     /^Configured option (\S+) (is not supported|needs a boolean value|does not offer that value)$/.exec(
       problem,
     );
-  if (option && carrier && level && option[1] === carrier && option[2] !== "needs a boolean value")
+  const optionName = option?.[1];
+  if (
+    option &&
+    optionName !== undefined &&
+    carrier &&
+    level &&
+    optionName === carrier &&
+    option[2] !== "needs a boolean value"
+  )
     return `${label}'s ${values.model} has no thinking level ${level}`;
-  if (option)
+  if (option && optionName !== undefined)
     return option[2] === "is not supported"
-      ? `${label}'s ${values.model} has no option ${option[1]}`
+      ? `${label}'s ${values.model} has no option ${optionName}`
       : option[2] === "needs a boolean value"
-        ? `${label}'s ${values.model} option ${option[1]} needs on or off`
-        : `${label}'s ${values.model} option ${option[1]} has no value ${String(values.featureValues?.[option[1]])}`;
+        ? `${label}'s ${values.model} option ${optionName} needs on or off`
+        : `${label}'s ${values.model} option ${optionName} has no value ${String(values.featureValues?.[optionName])}`;
   return problem.replace("this host", label);
 }

@@ -114,7 +114,10 @@ export function NativeQuestionAnswer({
     setBusy(true);
     setError("");
     const values = Object.fromEntries(
-      request.questions.map((question) => [question.header, answers[key(question.header)].trim()]),
+      request.questions.map((question) => [
+        question.header,
+        answers[key(question.header)]?.trim() ?? "",
+      ]),
     );
     answerNativeQuestion(agentId, request.id, values)
       .then(() => onAnswered())

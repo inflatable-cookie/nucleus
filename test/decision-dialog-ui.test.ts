@@ -5,7 +5,7 @@ import React from "react";
 import { JSDOM } from "jsdom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, required, useNativeStubs } from "./support/render";
 import { waitFor } from "./support/budgets";
 
 useNativeStubs();
@@ -115,7 +115,7 @@ test("decision choice, editable answer and replacement", async () => {
     assert.equal(ui.get("Operator answer").props.value, "First");
     ui.press("Answer");
     await waitFor(() => answers.length === 1, 4000, "option answer");
-    assert.equal(answers[0].optionId, "one");
+    assert.equal(required(answers[0], "the option answer").optionId, "one");
     ui.press("Use option: First, recommended");
     ui.type("Operator answer", "First with changes");
     assert.match(ui.text(), /Edited/);
@@ -124,8 +124,9 @@ test("decision choice, editable answer and replacement", async () => {
     ui.press("Keep mine");
     ui.press("Answer");
     await waitFor(() => answers.length === 2, 4000, "custom answer");
-    assert.equal(answers[1].answer, "First with changes");
-    assert.equal(answers[1].basedOnOptionId, "one");
+    const custom = required(answers[1], "the custom answer");
+    assert.equal(custom.answer, "First with changes");
+    assert.equal(custom.basedOnOptionId, "one");
   } finally {
     close();
   }
@@ -182,7 +183,7 @@ test("gate answers stay read-only and use their option", async () => {
     ui.press("Use option: Second");
     ui.press("Answer");
     await waitFor(() => answers.length === 1, 4000, "gate answer");
-    assert.equal(answers[0].optionId, "two");
+    assert.equal(required(answers[0], "the option answer").optionId, "two");
   } finally {
     close();
   }
@@ -234,7 +235,7 @@ test("Enter on an unselected card selects it and never submits another choice", 
     });
     ui.get("Use option: Second").props.onPress();
     await waitFor(() => answers.length === 1, 4000, "keyboard answer");
-    assert.equal(answers[0].optionId, "two");
+    assert.equal(required(answers[0], "the option answer").optionId, "two");
   } finally {
     close();
   }
@@ -249,7 +250,7 @@ test("arrow keys move focus and Enter submits the selected choice", async () => 
       '<div><button role="radio"></button><button role="radio"></button></div>',
     );
     const radios = dom.window.document.querySelectorAll("button");
-    radios[1].focus = () => {
+    required(radios[1], "the second radio").focus = () => {
       focused = true;
     };
     first.props.onKeyDown({ key: "ArrowDown", preventDefault() {}, currentTarget: radios[0] });
@@ -264,7 +265,7 @@ test("arrow keys move focus and Enter submits the selected choice", async () => 
       preventDefault() {},
     });
     await waitFor(() => answers.length === 1, 4000, "keyboard answer");
-    assert.equal(answers[0].optionId, "two");
+    assert.equal(required(answers[0], "the option answer").optionId, "two");
   } finally {
     close();
   }
