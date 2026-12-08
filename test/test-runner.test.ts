@@ -14,15 +14,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import activeTests from "../scripts/active-tests.json";
-import {
-  selectTestFiles,
-  splitRunnerArgs,
-  testRunnerArgs,
-} from "../scripts/run-tests";
+import { selectTestFiles, splitRunnerArgs, testRunnerArgs } from "../scripts/run-tests";
 import { testEnvironmentImport } from "../scripts/test-runner-flags.mjs";
-import durations, {
-  durationReporterArgs,
-} from "../scripts/duration-reporter.mjs";
+import durations, { durationReporterArgs } from "../scripts/duration-reporter.mjs";
 import {
   SERIAL_LANE_MARKER,
   isSerialLaneSource,
@@ -31,7 +25,10 @@ import {
 import { TIMING_PREFIX, serialTestOptions } from "./support/timing";
 
 test("the default TypeScript suite retains board coverage", () => {
-  const files = selectTestFiles([], activeTests.map(file => file.slice("test/".length)));
+  const files = selectTestFiles(
+    [],
+    activeTests.map((file) => file.slice("test/".length)),
+  );
   assert.equal(new Set(files).size, activeTests.length);
   assert.ok(files.every(existsSync));
   for (const retained of ["rust-board-adapter", "inbox-board", "board-card-ui"]) {
@@ -44,10 +41,7 @@ test("the default TypeScript suite retains board coverage", () => {
 
 test("npm test uses explicitly supplied files without expanding the suite", () => {
   assert.deepEqual(
-    selectTestFiles(
-      ["test/selected.test.ts"],
-      ["alpha.test.ts", "selected.test.ts"],
-    ),
+    selectTestFiles(["test/selected.test.ts"], ["alpha.test.ts", "selected.test.ts"]),
     ["test/selected.test.ts"],
   );
 });
@@ -56,13 +50,7 @@ test("npm test orders measured files longest first and unknown files alphabetica
   assert.deepEqual(
     selectTestFiles(
       [],
-      [
-        "z.test.ts",
-        "board-card-ui.test.ts",
-        "settings-pool.test.ts",
-        "notes.md",
-        "a.test.ts",
-      ],
+      ["z.test.ts", "board-card-ui.test.ts", "settings-pool.test.ts", "notes.md", "a.test.ts"],
     ),
     [
       "test/settings-pool.test.ts",
@@ -75,11 +63,7 @@ test("npm test orders measured files longest first and unknown files alphabetica
 
 test("the unit runner keeps its board shape, then options, then the selected files", () => {
   assert.deepEqual(
-    testRunnerArgs(
-      ["--test-skip-pattern=sentinel"],
-      ["test/a.test.ts"],
-      ["--test-reporter=tap"],
-    ),
+    testRunnerArgs(["--test-skip-pattern=sentinel"], ["test/a.test.ts"], ["--test-reporter=tap"]),
     [
       "--test",
       "--test-concurrency=6",
@@ -95,25 +79,16 @@ test("the unit runner keeps its board shape, then options, then the selected fil
 
 test("the runner split separates options from files and keeps an option with its value", () => {
   assert.deepEqual(splitRunnerArgs([]), { options: [], requestedFiles: [] });
+  assert.deepEqual(splitRunnerArgs(["test/a.test.ts", "--test-skip-pattern=sentinel"]), {
+    options: ["--test-skip-pattern=sentinel"],
+    requestedFiles: ["test/a.test.ts"],
+  });
+  assert.deepEqual(splitRunnerArgs(["--test-name-pattern", "steady state", "test/a.test.ts"]), {
+    options: ["--test-name-pattern", "steady state"],
+    requestedFiles: ["test/a.test.ts"],
+  });
   assert.deepEqual(
-    splitRunnerArgs(["test/a.test.ts", "--test-skip-pattern=sentinel"]),
-    {
-      options: ["--test-skip-pattern=sentinel"],
-      requestedFiles: ["test/a.test.ts"],
-    },
-  );
-  assert.deepEqual(
-    splitRunnerArgs(["--test-name-pattern", "steady state", "test/a.test.ts"]),
-    {
-      options: ["--test-name-pattern", "steady state"],
-      requestedFiles: ["test/a.test.ts"],
-    },
-  );
-  assert.deepEqual(
-    splitRunnerArgs([
-      "--test-skip-pattern=sentinel body",
-      "test/space name.test.ts",
-    ]),
+    splitRunnerArgs(["--test-skip-pattern=sentinel body", "test/space name.test.ts"]),
     {
       options: ["--test-skip-pattern=sentinel body"],
       requestedFiles: ["test/space name.test.ts"],
@@ -126,9 +101,7 @@ test("the runner split separates options from files and keeps an option with its
   });
 });
 
-const runnerScript = fileURLToPath(
-  new URL("../scripts/run-tests.ts", import.meta.url),
-);
+const runnerScript = fileURLToPath(new URL("../scripts/run-tests.ts", import.meta.url));
 
 /** A bounded fixture whose files write a marker from their test body. */
 function unitFixture() {
@@ -155,11 +128,7 @@ function unitFixture() {
   return root;
 }
 
-function runUnitSelector(
-  root: string,
-  args: string[],
-  overrides: NodeJS.ProcessEnv = {},
-) {
+function runUnitSelector(root: string, args: string[], overrides: NodeJS.ProcessEnv = {}) {
   // The outer file runs under `node --test`, which marks its children with
   // NODE_TEST_CONTEXT; the selector must start its own run, not inherit the
   // outer one's recursion guard.
@@ -177,10 +146,7 @@ test("each physical test isolates its data home before the module body runs and 
   const home = join(root, "sentinel-home");
   const sentinel = join(home, ".nucleus");
   mkdirSync(sentinel, { recursive: true });
-  writeFileSync(
-    join(sentinel, "queue.sqlite"),
-    "A test must never open this sentinel as SQLite.",
-  );
+  writeFileSync(join(sentinel, "queue.sqlite"), "A test must never open this sentinel as SQLite.");
   for (const name of ["first", "second"]) {
     writeFileSync(
       join(root, "test", `${name}.test.mjs`),
@@ -241,24 +207,17 @@ test("each physical test isolates its data home before the module body runs and 
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
   const first = JSON.parse(readFileSync(join(root, "first.json"), "utf8"));
   const second = JSON.parse(readFileSync(join(root, "second.json"), "utf8"));
-  assert.notEqual(
-    first.home,
-    second.home,
-    "parallel physical files do not share a default store",
-  );
+  assert.notEqual(first.home, second.home, "parallel physical files do not share a default store");
   for (const observed of [first, second]) {
     assert.ok(observed.home.startsWith(`${tmpdir()}/nt-`));
     assert.equal(observed.rootOverride, null);
     assert.equal(observed.pin, null);
   }
-  assert.deepEqual(
-    JSON.parse(readFileSync(join(root, "explicit.json"), "utf8")),
-    {
-      home: explicit,
-      message: { home: helperHome, work: helperWork, pin: "helper-volume" },
-      exit: 0,
-    },
-  );
+  assert.deepEqual(JSON.parse(readFileSync(join(root, "explicit.json"), "utf8")), {
+    home: explicit,
+    message: { home: helperHome, work: helperWork, pin: "helper-volume" },
+    exit: 0,
+  });
   assert.equal(
     readFileSync(join(sentinel, "queue.sqlite"), "utf8"),
     "A test must never open this sentinel as SQLite.",
@@ -304,11 +263,7 @@ test("an option and its separate value reach node in that order", () => {
     "test/other.test.mjs",
   ]);
   assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  assert.equal(
-    existsSync(join(root, "sentinel-ran.txt")),
-    true,
-    "the named test runs",
-  );
+  assert.equal(existsSync(join(root, "sentinel-ran.txt")), true, "the named test runs");
   assert.equal(
     existsSync(join(root, "other-ran.txt")),
     false,
@@ -318,15 +273,9 @@ test("an option and its separate value reach node in that order", () => {
 
 test("an unknown option fails the run instead of being ignored", () => {
   const root = unitFixture();
-  const result = runUnitSelector(root, [
-    "test/other.test.mjs",
-    "--not-a-node-option",
-  ]);
+  const result = runUnitSelector(root, ["test/other.test.mjs", "--not-a-node-option"]);
   assert.notEqual(result.status, 0, "an unrecognized option is not a pass");
-  assert.match(
-    `${result.stdout}${result.stderr}`,
-    /bad option: --not-a-node-option/,
-  );
+  assert.match(`${result.stdout}${result.stderr}`, /bad option: --not-a-node-option/);
   assert.equal(
     existsSync(join(root, "other-ran.txt")),
     false,
@@ -343,10 +292,7 @@ test("a failing selected file still fails the selector run", () => {
       "test('tracked todo', { todo: 'known issue' }, () => { throw new Error('fixture failure'); });",
     ].join("\n"),
   );
-  const result = runUnitSelector(root, [
-    "test/failing.test.mjs",
-    "test/todo.test.mjs",
-  ]);
+  const result = runUnitSelector(root, ["test/failing.test.mjs", "test/todo.test.mjs"]);
   assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
   assert.equal(existsSync(join(root, "failing-ran.txt")), true);
   const output = `${result.stdout}${result.stderr}`;
@@ -375,9 +321,7 @@ test("a sharded failure summary names the runnable shard", () => {
   );
   const result = runUnitSelector(root, ["test/family-2.test.mjs"]);
   assert.equal(result.status, 1, `${result.stdout}${result.stderr}`);
-  const path = `${result.stdout}${result.stderr}`.match(
-    /Failure summary file: (.+)$/m,
-  )?.[1];
+  const path = `${result.stdout}${result.stderr}`.match(/Failure summary file: (.+)$/m)?.[1];
   assert.ok(path);
   const summary = readFileSync(path, "utf8");
   assert.match(summary, /test\/family-2\.test\.mjs: sharded failure/);
@@ -385,14 +329,9 @@ test("a sharded failure summary names the runnable shard", () => {
 });
 
 test("serial wall-clock oracles are classified by the support/timing marker", () => {
+  assert.equal(isSerialLaneSource(`import { timingTest } from '${SERIAL_LANE_MARKER}';`), true);
   assert.equal(
-    isSerialLaneSource(`import { timingTest } from '${SERIAL_LANE_MARKER}';`),
-    true,
-  );
-  assert.equal(
-    isSerialLaneSource(
-      "import { bridgeSupport } from './support/bridge-fixture';",
-    ),
+    isSerialLaneSource("import { bridgeSupport } from './support/bridge-fixture';"),
     false,
   );
 });
@@ -427,10 +366,7 @@ test("QA keeps the console reporter on stdout and gives the duration reporter no
     const args = durationReporterArgs(tty);
     assert.deepEqual(
       args.filter((arg) => arg.startsWith("--test-reporter-destination=")),
-      [
-        "--test-reporter-destination=stdout",
-        "--test-reporter-destination=/dev/null",
-      ],
+      ["--test-reporter-destination=stdout", "--test-reporter-destination=/dev/null"],
     );
     assert.equal(args[0], `--test-reporter=${tty ? "spec" : "tap"}`);
     assert.match(args[2], /duration-reporter\.mjs$/);
@@ -492,8 +428,7 @@ test("the duration table lists each file once, slowest first, with failures mark
 
 test("an unwritable duration file never fails the reporter", async () => {
   const previous = process.env.QUEUE_QA_DURATIONS_FILE;
-  process.env.QUEUE_QA_DURATIONS_FILE =
-    "/nonexistent-dir/qa-durations/table.txt";
+  process.env.QUEUE_QA_DURATIONS_FILE = "/nonexistent-dir/qa-durations/table.txt";
   async function* none() {}
   try {
     for await (const _ of durations(none())) void _;
@@ -510,8 +445,7 @@ test("the timing lane discovers marked oracles and accepts explicit files", () =
     selectTimingFiles([], ["oracle.test.ts", "parallel.test.ts", "notes.md"], read),
     ["test/oracle.test.ts"],
   );
-  assert.deepEqual(
-    selectTimingFiles(["test/explicit.test.ts"], ["oracle.test.ts"], read),
-    ["test/explicit.test.ts"],
-  );
+  assert.deepEqual(selectTimingFiles(["test/explicit.test.ts"], ["oracle.test.ts"], read), [
+    "test/explicit.test.ts",
+  ]);
 });

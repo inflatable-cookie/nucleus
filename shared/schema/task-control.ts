@@ -7,10 +7,7 @@ import { checkTaskControlRules } from "./task-control-rules";
 import { resolutionWarningId } from "./resolution-warnings";
 
 export { TASK_CONTROL_RELAYED_NOTE_ACTIONS } from "./task-control-rules";
-export {
-  taskControlFields,
-  type TaskControlFields,
-} from "./task-control-fields";
+export { taskControlFields, type TaskControlFields } from "./task-control-fields";
 export * from "./task-next";
 
 export const owningDocumentPathsSchema = z
@@ -41,18 +38,12 @@ export const owningDocumentPathsSchema = z
  * accepted or guessed.
  */
 const refuseLegacyRoutingCapability = (raw: unknown): unknown => {
-  if (
-    isRecord(raw) &&
-    "capability" in (raw)
-  )
+  if (isRecord(raw) && "capability" in raw)
     throw new Error(
       'Routing task type is "scope"; the legacy "capability" field is refused on routing writes',
     );
   // Retired Round 4 field: older clients still send it, so it is dropped here rather than refused.
-  if (
-    isRecord(raw) &&
-    "profile" in (raw)
-  ) {
+  if (isRecord(raw) && "profile" in raw) {
     const { profile: _retired, ...rest } = raw;
     return rest;
   }
@@ -61,9 +52,7 @@ const refuseLegacyRoutingCapability = (raw: unknown): unknown => {
 
 /** Task controls whose engine paths may carry an operator ruling in `note`. */
 
-const taskControlSchema = <T extends z.ZodType<number | undefined>>(
-  version: T,
-) =>
+const taskControlSchema = <T extends z.ZodType<number | undefined>>(version: T) =>
   z.preprocess(
     refuseLegacyRoutingCapability,
     taskControlFields(version).superRefine(checkTaskControlRules),
@@ -75,8 +64,7 @@ export const taskControlRequestSchema = z.preprocess((raw) => {
   if (!isRecord(raw)) return raw;
   const { reference, ...input } = raw;
   if (reference === undefined) return input;
-  if (input.taskId !== undefined)
-    throw Error("taskId: pass exactly one of taskId or reference");
+  if (input.taskId !== undefined) throw Error("taskId: pass exactly one of taskId or reference");
   return { ...input, taskId: reference };
 }, taskControlSchema(z.number().optional()));
 export type TaskControlRequest = z.infer<typeof taskControlRequestSchema>;
@@ -88,21 +76,12 @@ const resolutionFields = {
   taskId: resolutionId,
   version: z.number().int().positive(),
   reason: z.string().trim().min(1).max(4000),
-  accept: z
-    .array(resolutionWarningId)
-    .max(resolutionWarningId.options.length)
-    .default([]),
+  accept: z.array(resolutionWarningId).max(resolutionWarningId.options.length).default([]),
   caller: resolutionId.optional(),
 };
 export const explicitResolutionSchema = z.preprocess(
   (raw) => {
-    if (
-      !raw ||
-      typeof raw !== "object" ||
-      Array.isArray(raw) ||
-      !("reference" in raw)
-    )
-      return raw;
+    if (!raw || typeof raw !== "object" || Array.isArray(raw) || !("reference" in raw)) return raw;
     const { reference, ...input } = raw;
     return "taskId" in input ? raw : { ...input, taskId: reference };
   },

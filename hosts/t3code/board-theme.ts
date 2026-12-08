@@ -35,15 +35,11 @@ const themeDefinition = z.object({
   canvas: themeSeedSchema.optional(),
   accent: themeSeedSchema.optional(),
   colors: themeRoles.optional(),
-  variants: z
-    .object({ light: themeRoles.optional(), dark: themeRoles.optional() })
-    .optional(),
+  variants: z.object({ light: themeRoles.optional(), dark: themeRoles.optional() }).optional(),
 });
 export type T3ThemeDefinition = z.infer<typeof themeDefinition>;
 
-function boardColors(
-  roles: z.infer<typeof themeRoles> | undefined,
-): BoardPalette["colors"] {
+function boardColors(roles: z.infer<typeof themeRoles> | undefined): BoardPalette["colors"] {
   if (!roles) return {};
   return {
     surface0: roles.canvas ?? roles.surface,
@@ -85,8 +81,7 @@ export function boardThemeFromT3(inputs: T3ThemeInputs): BoardThemeSnapshot | nu
   const settings = parsed.data;
   const id = settings.defaultTheme || null;
   const appearance =
-    settings.defaultAppearance ||
-    (id === "light" || id === "dark" ? id : "system");
+    settings.defaultAppearance || (id === "light" || id === "dark" ? id : "system");
   const snapshot: BoardThemeSnapshot = { appearance, themeId: id };
   if (id === "light" || id === "dark" || id === "system") return snapshot;
   const definition =
@@ -96,9 +91,7 @@ export function boardThemeFromT3(inputs: T3ThemeInputs): BoardThemeSnapshot | nu
 
   const { appearance: base, canvas, accent, colors, variants } = definition;
   const seeds = canvas && accent ? { canvas, accent } : undefined;
-  snapshot.light =
-    base === "light" ? palette(colors, seeds) : palette(variants?.light);
-  snapshot.dark =
-    base === "dark" ? palette(colors, seeds) : palette(variants?.dark);
+  snapshot.light = base === "light" ? palette(colors, seeds) : palette(variants?.light);
+  snapshot.dark = base === "dark" ? palette(colors, seeds) : palette(variants?.dark);
   return snapshot;
 }

@@ -1,7 +1,6 @@
 import type { Project } from "./schema/projects";
 import { z } from "zod";
 
-
 /**
  * Spec 026 (nucleus#1446, brief v3): one activity rule for the board project selector and
  * Planning. A project is active when at least two distinct substantive work items have activity
@@ -105,11 +104,7 @@ export const projectActivitySchema = z
   .object({
     key: z.string(),
     /** The recent work items in the project, by identity. Distinct ids are counted once. */
-    items: z.array(
-      z
-        .object({ id: z.string(), at: z.string(), executing: z.boolean() })
-        .strict(),
-    ),
+    items: z.array(z.object({ id: z.string(), at: z.string(), executing: z.boolean() }).strict()),
     /** The project's newest substantive item time with no window (nucleus#1531); absent from older reads. */
     lastAt: z.string().nullable().optional(),
   })
@@ -117,15 +112,9 @@ export const projectActivitySchema = z
 
 export type ProjectActivity = z.infer<typeof projectActivitySchema>;
 
-const owns = (
-  project: Project,
-  origin: string | null | undefined,
-  path: string,
-): boolean =>
+const owns = (project: Project, origin: string | null | undefined, path: string): boolean =>
   project.repositories.some((repo) =>
-    origin && repo.origin
-      ? repo.origin === origin
-      : Boolean(path && repo.path === path),
+    origin && repo.origin ? repo.origin === origin : Boolean(path && repo.path === path),
   );
 
 /** Each project's recent items, read from the store-wide facts. A repository belongs to a project by origin when both sides know one, else by path. */
@@ -135,19 +124,14 @@ export function projectActivityRows(
 ): ProjectActivity[] {
   return projects.map((project) => {
     const items = facts.items
-      .filter((item) =>
-        item.repositories.some((repo) => owns(project, repo.origin, repo.path)),
-      )
+      .filter((item) => item.repositories.some((repo) => owns(project, repo.origin, repo.path)))
       .map(({ id, at, executing }) => ({ id, at, executing }));
     const lastAt = [
       ...(facts.latest ?? [])
         .filter((repo) => owns(project, repo.origin, repo.path))
         .map((repo) => repo.at),
       ...items.map((item) => item.at),
-    ].reduce<string | null>(
-      (latest, at) => (!latest || at > latest ? at : latest),
-      null,
-    );
+    ].reduce<string | null>((latest, at) => (!latest || at > latest ? at : latest), null);
     return { key: project.key, items, lastAt };
   });
 }
@@ -160,19 +144,13 @@ export function projectActiveItemCount(
   if (!activity) return 0;
   const recent = new Set<string>();
   for (const item of activity.items)
-    if (
-      item.executing ||
-      nowMs - Date.parse(item.at) < PROJECT_ACTIVITY_WINDOW_MS
-    )
+    if (item.executing || nowMs - Date.parse(item.at) < PROJECT_ACTIVITY_WINDOW_MS)
       recent.add(item.id);
   return recent.size;
 }
 
 /** Whether a project is active at `nowMs`: at least two distinct recent work items. */
-export function projectActive(
-  activity: ProjectActivity | undefined,
-  nowMs: number,
-): boolean {
+export function projectActive(activity: ProjectActivity | undefined, nowMs: number): boolean {
   return projectActiveItemCount(activity, nowMs) >= PROJECT_ACTIVE_ITEM_COUNT;
 }
 
@@ -219,7 +197,11 @@ export function activityItems() {
   function add(key: string, value: ItemInfo) {
     const target = requireEntry(info, root(key));
     for (const repo of value.repositories) {
-      if (!target.repositories.some(known => known.origin === repo.origin && known.path === repo.path))
+      if (
+        !target.repositories.some(
+          (known) => known.origin === repo.origin && known.path === repo.path,
+        )
+      )
         target.repositories.push(repo);
     }
     if (value.at && (!target.at || value.at > target.at)) target.at = value.at;
@@ -227,7 +209,8 @@ export function activityItems() {
   }
 
   function join(a: string, b: string) {
-    const left = root(a), right = root(b);
+    const left = root(a),
+      right = root(b);
     if (left === right) return;
     add(left, requireEntry(info, right));
     parent.set(right, left);

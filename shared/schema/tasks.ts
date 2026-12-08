@@ -36,11 +36,7 @@ import {
 import { transientProviderRetrySchema } from "./runs";
 import { resolutionSchema } from "./resolution";
 import { dispositionSchema } from "./disposition";
-import {
-  briefVersionSchema,
-  laneDocumentPinSchema,
-  laneDocumentRefSchema,
-} from "./briefs";
+import { briefVersionSchema, laneDocumentPinSchema, laneDocumentRefSchema } from "./briefs";
 import { laneContextSchema } from "./lanes";
 import { waitStateViewSchema } from "../wait-state";
 import { heavyRunViewSchema } from "../schema/task-view";
@@ -102,13 +98,8 @@ export const taskSchema = submissionSchema
       .nullable()
       .default(null),
     creatorCompletionRecipients: z.array(completionRecipientSchema).default([]),
-    completionSubscriptionOverrides: z
-      .array(completionSubscriptionSchema)
-      .default([]),
-    completionNotificationCohort: z
-      .array(completionCohortMemberSchema)
-      .nullable()
-      .default(null),
+    completionSubscriptionOverrides: z.array(completionSubscriptionSchema).default([]),
+    completionNotificationCohort: z.array(completionCohortMemberSchema).nullable().default(null),
     removedAt: z.string().nullable().default(null),
     finishedAt: z.string().nullable().default(null),
     queuePriority: z.number().int().nonnegative().default(0),
@@ -241,11 +232,7 @@ export const taskSchema = submissionSchema
     // Brief-mode tasks only: every pinned version, oldest first, and the version each worker run was given.
     briefVersions: z.array(briefVersionSchema).default([]),
     briefRuns: z
-      .array(
-        z
-          .object({ runId: z.string(), version: z.number().int().positive() })
-          .strict(),
-      )
+      .array(z.object({ runId: z.string(), version: z.number().int().positive() }).strict())
       .default([]),
     // Spec 026: linked lane documents as pinned at first dispatch, and what each worker run was given.
     laneDocumentPins: z.array(laneDocumentPinSchema).optional(),
@@ -344,9 +331,7 @@ export const taskRegistrationBindingSchema = z
   })
   .strict();
 
-export type TaskRegistrationBinding = z.infer<
-  typeof taskRegistrationBindingSchema
->;
+export type TaskRegistrationBinding = z.infer<typeof taskRegistrationBindingSchema>;
 
 export const taskRegistrationResultSchema = z.object({
   task: taskSchema,
@@ -361,6 +346,4 @@ export const taskRegistrationResultSchema = z.object({
   binding: taskRegistrationBindingSchema.nullable().default(null),
 });
 
-export type TaskRegistrationResult = z.infer<
-  typeof taskRegistrationResultSchema
->;
+export type TaskRegistrationResult = z.infer<typeof taskRegistrationResultSchema>;

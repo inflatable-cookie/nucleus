@@ -47,24 +47,21 @@ const canonicalProvider = z
   .min(1)
   .max(240)
   .refine(isCanonicalProvider, {
-    error: (issue) =>
-      `Provider ${String(issue.input)} is not in Nucleus's vocabulary`,
+    error: (issue) => `Provider ${String(issue.input)} is not in Nucleus's vocabulary`,
   });
 const canonicalMode = z
   .string()
   .min(1)
   .max(240)
   .refine(isRuntimeMode, {
-    error: (issue) =>
-      `Runtime mode ${String(issue.input)} is not in Nucleus's vocabulary`,
+    error: (issue) => `Runtime mode ${String(issue.input)} is not in Nucleus's vocabulary`,
   });
 const canonicalThinking = z
   .string()
   .min(1)
   .max(240)
   .refine(isThinkingLevel, {
-    error: (issue) =>
-      `Thinking level ${String(issue.input)} is not in Nucleus's vocabulary`,
+    error: (issue) => `Thinking level ${String(issue.input)} is not in Nucleus's vocabulary`,
   });
 
 /** A profile as a caller creates one: the id is generated when absent; values are canonical. */
@@ -117,10 +114,7 @@ export const profileImportRecordSchema = z
 export type ProfileImportRecord = z.infer<typeof profileImportRecordSchema>;
 
 /** The provider of a host catalog with this host key, or null. */
-export function hostProviderFor(
-  key: string,
-  catalog: HostCatalog,
-): HostProvider | null {
+export function hostProviderFor(key: string, catalog: HostCatalog): HostProvider | null {
   return catalog.providers.find((candidate) => candidate.key === key) ?? null;
 }
 
@@ -128,8 +122,7 @@ export function hostProviderFor(
 export function hostModelFor(model: string, provider: HostProvider) {
   return (
     provider.models.find(
-      (candidate) =>
-        candidate.id === model || candidate.aliases.includes(model),
+      (candidate) => candidate.id === model || candidate.aliases.includes(model),
     ) ?? null
   );
 }
@@ -156,11 +149,7 @@ export function profileAvailability(
   profile: AvailabilityFields,
   catalog: HostCatalog,
 ): ProfileAvailability {
-  return availabilityOn(
-    profile,
-    hostProviderFor(profile.provider, catalog),
-    catalog,
-  );
+  return availabilityOn(profile, hostProviderFor(profile.provider, catalog), catalog);
 }
 
 type AvailabilityFields = Pick<
@@ -183,9 +172,7 @@ function availabilityOn(
   if (!provider.available)
     return {
       available: false,
-      problem:
-        provider.problem ||
-        `Provider ${profile.provider} is not available on this host`,
+      problem: provider.problem || `Provider ${profile.provider} is not available on this host`,
       supportedThinking: [],
     };
   if (!profile.model)
@@ -228,9 +215,7 @@ function availabilityOn(
       // ineligible with its reason visible, never silently changed at launch
       // (nucleus#1143).
       problem: `Configured runtime mode ${profile.modeId} is not one of this host's modes${
-        model.modes.length
-          ? ` (${model.modes.map((mode) => mode.id).join(", ")})`
-          : ""
+        model.modes.length ? ` (${model.modes.map((mode) => mode.id).join(", ")})` : ""
       }`,
       supportedThinking,
     };
@@ -245,13 +230,10 @@ function availabilityOn(
       // host spellings; only a canonical catalog read sees the canonical key.
       if (
         isCanonicalOption(option) &&
-        (value == null ||
-          value === CANONICAL_OPTION_DEFINITIONS[option].defaultValue)
+        (value == null || value === CANONICAL_OPTION_DEFINITIONS[option].defaultValue)
       )
         continue;
-      const feature = model.features.find(
-        (candidate) => candidate.id === option,
-      );
+      const feature = model.features.find((candidate) => candidate.id === option);
       if (!feature)
         return {
           available: false,
@@ -300,9 +282,7 @@ export function routingProfiles(
       ...(answer.launch.thinkingOptionId
         ? { thinkingOptionId: answer.launch.thinkingOptionId }
         : {}),
-      ...(answer.launch.featureValues
-        ? { featureValues: answer.launch.featureValues }
-        : {}),
+      ...(answer.launch.featureValues ? { featureValues: answer.launch.featureValues } : {}),
       notes: profile.notes,
       available: answer.available,
       problem: answer.problem,
@@ -347,10 +327,7 @@ export function profileCompatibility(
     vocabulary,
   );
   const withLevels = (
-    answer: Omit<
-      ProfileCompatibility,
-      "status" | "reason" | "translated" | "launch"
-    >,
+    answer: Omit<ProfileCompatibility, "status" | "reason" | "translated" | "launch">,
   ) => (supportedThinking ? { ...answer, supportedThinking } : answer);
   const translation = translateProfile(vocabulary, profile);
   if (!translation.ok)
@@ -384,18 +361,14 @@ export function profileCompatibility(
           answer.problem,
         )
       : null;
-  const carried =
-    optionProblem && entry ? optionCarriedBy(entry, optionProblem[1]) : null;
+  const carried = optionProblem && entry ? optionCarriedBy(entry, optionProblem[1]) : null;
   const carriedOption = carried && entry ? entry.options?.[carried] : undefined;
   const optionReason =
     carried && carriedOption && optionProblem
       ? `${vocabulary.label}'s ${launch.model} has no ${CANONICAL_OPTION_DEFINITIONS[carried].label.toLowerCase()} ${canonicalOptionValueLabel(
           carried,
-          canonicalOptionValue(
-            carriedOption,
-            carried,
+          canonicalOptionValue(carriedOption, carried, launch.featureValues?.[optionProblem[1]]) ??
             launch.featureValues?.[optionProblem[1]],
-          ) ?? launch.featureValues?.[optionProblem[1]],
         )}`
       : null;
   const reason = answer.available
@@ -415,8 +388,7 @@ export function profileCompatibility(
     answer.problem === "Configured thinking level is not supported" ||
     (Boolean(carrier) &&
       Boolean(profile.thinkingOptionId) &&
-      (answer.problem ===
-        `Configured option ${carrier} does not offer that value` ||
+      (answer.problem === `Configured option ${carrier} does not offer that value` ||
         // A model that reports no carrier at all: the level is the operator's
         // fact, not the option's spelling (nucleus#1375).
         answer.problem === `Configured option ${carrier} is not supported`));
@@ -426,10 +398,7 @@ export function profileCompatibility(
     // A level the carrier does not offer is reported as the thinking level the
     // host lacks, on the profile the board and selection read, not only on the
     // compatibility row.
-    problem:
-      !answer.available && (thinkingProblem || optionReason)
-        ? reason
-        : answer.problem,
+    problem: !answer.available && (thinkingProblem || optionReason) ? reason : answer.problem,
     reason,
     translated: translation.translated,
     launch,
@@ -445,8 +414,7 @@ function canonicalThinkingLevelsOn(
 ) {
   if (!isCanonicalProvider(provider)) return null;
   const entry = vocabulary.providers[provider];
-  const host =
-    entry && catalog.providers.find((candidate) => candidate.key === entry.key);
+  const host = entry && catalog.providers.find((candidate) => candidate.key === entry.key);
   const model = host && hostModelFor(modelId, host);
   return entry && model ? canonicalThinkingLevels(entry, model) : null;
 }
@@ -460,14 +428,11 @@ function hostReason(
   carrier?: string,
   level?: string,
 ): string {
-  const missing = /^Provider (\S+) is not available on this host$/.exec(
+  const missing = /^Provider (\S+) is not available on this host$/.exec(problem);
+  if (missing) return `${label} has no ${missing[1]} provider`;
+  const mode = /^Configured runtime mode (\S+) is not one of this host's modes(?: \((.*)\))?$/.exec(
     problem,
   );
-  if (missing) return `${label} has no ${missing[1]} provider`;
-  const mode =
-    /^Configured runtime mode (\S+) is not one of this host's modes(?: \((.*)\))?$/.exec(
-      problem,
-    );
   if (mode)
     return `${label}'s ${providerKey} has no mode ${mode[1]}${mode[2] ? ` (it offers ${mode[2]})` : ""}`;
   if (problem === "Configured thinking level is not supported")
@@ -478,13 +443,7 @@ function hostReason(
     /^Configured option (\S+) (is not supported|needs a boolean value|does not offer that value)$/.exec(
       problem,
     );
-  if (
-    option &&
-    carrier &&
-    level &&
-    option[1] === carrier &&
-    option[2] !== "needs a boolean value"
-  )
+  if (option && carrier && level && option[1] === carrier && option[2] !== "needs a boolean value")
     return `${label}'s ${values.model} has no thinking level ${level}`;
   if (option)
     return option[2] === "is not supported"

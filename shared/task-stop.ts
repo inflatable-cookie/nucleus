@@ -52,26 +52,20 @@ export const DISPATCH_WAIT_REASON = "Waiting for dispatch";
  * `endsStopOnReason` is spread into a resolution literal the write already
  * carries; `stopClearedPatch` is spread into a write that carries none.
  */
-export function endsStopOnReason(
-  current: { reason: string },
-  reason: string,
-): { stop?: null } {
+export function endsStopOnReason(current: { reason: string }, reason: string): { stop?: null } {
   return reason !== current.reason ? { stop: null } : {};
 }
 export function stopClearedPatch<R extends { stop: unknown }>(
   current: { reason: string; resolution: R },
   reason: string,
 ): { resolution?: R } {
-  return reason !== current.reason
-    ? { resolution: { ...current.resolution, stop: null } }
-    : {};
+  return reason !== current.reason ? { resolution: { ...current.resolution, stop: null } } : {};
 }
 /**
  * The words a task with no stop or wait reads with. It is prose, not a fault: no
  * writer may turn it into a stop (nucleus#1437). A settled wait leaves it behind.
  */
-export const TASK_PROGRESSING_REASON =
-  "No stop or wait; the task is progressing.";
+export const TASK_PROGRESSING_REASON = "No stop or wait; the task is progressing.";
 /** The explicit unknown a blocked phase names when no recorded cause says why it is blocked. */
 export const UNKNOWN_TASK_ATTENTION_REASON = "Task needs attention";
 /** Whether a reason is the settled-wait prose, which can never be a stop's cause. */
@@ -124,9 +118,7 @@ export const isMechanicalStallStop = (reason: TaskStopReason): boolean =>
   (mechanicalStallStopReasons as readonly string[]).includes(reason);
 export const isUncertainCreationStop = (
   stop: Pick<TaskStopRecord, "fact"> | null | undefined,
-): boolean =>
-  stop?.fact?.code === "creation_lookup" ||
-  stop?.fact?.code === "worker_lookup";
+): boolean => stop?.fact?.code === "creation_lookup" || stop?.fact?.code === "worker_lookup";
 
 /**
  * A read-only GitHub or git probe that failed for a reason that clears on its
@@ -137,11 +129,7 @@ export const isUncertainCreationStop = (
  * merge past its proof window) stays a real stop.
  */
 export function isTransientExternalFailure(detail: string): boolean {
-  if (
-    /\s(?:-X|--method)\s*(?!GET\b)[A-Z]+\b|\bgh pr merge\b|\bgit push\b/.test(
-      detail,
-    )
-  )
+  if (/\s(?:-X|--method)\s*(?!GET\b)[A-Z]+\b|\bgh pr merge\b|\bgit push\b/.test(detail))
     return false;
   const readOnly =
     /^(?:External merge check: )?(?:Command failed: (?:gh api|gh pr view|git fetch)\b|Integration checkout changed while fetching)/.test(
@@ -185,8 +173,7 @@ export const taskStopVerbsFor = (reason: TaskStopReason): TaskStopVerb[] =>
  * attention, not a quiet wait. The detail this prefix opens names the blocking
  * effects, and the owner's one exit is the observation-first `retry_effect`.
  */
-export const BLOCKED_EFFECT_ATTENTION_PREFIX =
-  "An uncertain side effect blocks review";
+export const BLOCKED_EFFECT_ATTENTION_PREFIX = "An uncertain side effect blocks review";
 export const taskStopVerbSchema = z.enum(taskStopVerbs);
 export type TaskStopVerb = z.infer<typeof taskStopVerbSchema>;
 
@@ -252,10 +239,13 @@ export const taskDecisionFactSchema = z
       "workspace_lookup",
     ]),
     subject: z.string().min(1).max(240).optional(),
-    escalationWait: z.object({
-      kind: z.enum(["planner", "decision", "time"]),
-      target: z.string().min(1).max(240),
-    }).strict().optional(),
+    escalationWait: z
+      .object({
+        kind: z.enum(["planner", "decision", "time"]),
+        target: z.string().min(1).max(240),
+      })
+      .strict()
+      .optional(),
   })
   .strict();
 export type TaskDecisionFact = z.infer<typeof taskDecisionFactSchema>;
@@ -273,10 +263,7 @@ const decisionPatterns: ReadonlyArray<[TaskDecisionFact["code"], RegExp]> = [
     /^(?:Exact worker creation lookup is unavailable|Worker creation lookup is partial)/,
   ],
   ["callback_expired", /^The (\w+) callback reminder expired$/],
-  [
-    "callback_missing",
-    /^The (\w+) thread stopped without a callback; inspect the thread$/,
-  ],
+  ["callback_missing", /^The (\w+) thread stopped without a callback; inspect the thread$/],
   [
     "callback_attention",
     /^The (\w+) (?:thread stopped and its one callback reminder expired|callback reminder expired)/,
@@ -291,17 +278,11 @@ const decisionPatterns: ReadonlyArray<[TaskDecisionFact["code"], RegExp]> = [
     "host_read_exhausted",
     /could not read host state after \d+ attempts|Owner: host-read recovery\./,
   ],
-  [
-    "coordinator_unavailable",
-    /^No coordinator profile is available for recovery/,
-  ],
+  ["coordinator_unavailable", /^No coordinator profile is available for recovery/],
   ["provider_retry", /^Transient provider error/],
   ["provider_refusal", /^Reviewer run (\S+) provider refusal is unverified/],
   ["external_merge_check", /^External merge check:/],
-  [
-    "external_merge_recovered",
-    /^External merge check recovered; resuming task$/,
-  ],
+  ["external_merge_recovered", /^External merge check recovered; resuming task$/],
   ["check_deadline", /has been pending past its deadline.*job URL:/s],
   ["review_effect_wait", /^(?:Ordinary review|Review-entry) waits for /],
   ["hook_hold", /^Repository hook .+ holds this transition: /s],
@@ -309,10 +290,7 @@ const decisionPatterns: ReadonlyArray<[TaskDecisionFact["code"], RegExp]> = [
   ["pr_identity", /PR must be open/],
   ["accepted_pr", /^Operator requested accepted-PR workspace reconciliation$/],
   ["closeout_base_refresh", /^Refreshing main before retrying closeout$/],
-  [
-    "review_delivery",
-    /^Reviewer delivery (ns-review-[a-f0-9]{64}) (?:is reserved|is uncertain)/,
-  ],
+  ["review_delivery", /^Reviewer delivery (ns-review-[a-f0-9]{64}) (?:is reserved|is uncertain)/],
   [
     "deferred_verb",
     /^Owner (\w+) recorded; it is delivered once Nucleus is (?:unpaused|released)$/,
@@ -322,15 +300,9 @@ const decisionPatterns: ReadonlyArray<[TaskDecisionFact["code"], RegExp]> = [
   ["slot_capacity", /^Waiting for a project slot…/],
   ["dispatch", /^Waiting for dispatch$/],
   ["dispatch_hold", /^Dispatch held(?:[ ;]|$)/],
-  [
-    "usage_gate",
-    /^Waiting for the operator: the Low usage level needs permission/,
-  ],
+  ["usage_gate", /^Waiting for the operator: the Low usage level needs permission/],
   ["progressing", /^No stop or wait; the task is progressing\.$/],
-  [
-    "bb_connect",
-    /^BB host operation was not sent: Service socket connect failed: /,
-  ],
+  ["bb_connect", /^BB host operation was not sent: Service socket connect failed: /],
   ["pre_send_refused", /refused before send/i],
   [
     "escalation",
@@ -349,10 +321,10 @@ export function taskDecisionFact(text: string): TaskDecisionFact | null {
         code,
         ...(match[1]
           ? {
-              subject: (code === "callback_missing"
-                ? match[1].toLowerCase()
-                : match[1]
-              ).slice(0, 240),
+              subject: (code === "callback_missing" ? match[1].toLowerCase() : match[1]).slice(
+                0,
+                240,
+              ),
             }
           : {}),
       };
@@ -412,9 +384,7 @@ const stopFamilies: readonly StopFamily[] = [
     reason: "origin_busy",
     suggestedVerbs: [],
     matches: (detail) =>
-      /Origin author thread .+ (active|uncertain) turn|origin author.*busy/i.test(
-        detail,
-      ),
+      /Origin author thread .+ (active|uncertain) turn|origin author.*busy/i.test(detail),
   },
   {
     reason: "capacity",
@@ -457,9 +427,7 @@ const stopFamilies: readonly StopFamily[] = [
     reason: "pr_head_lag",
     suggestedVerbs: [],
     matches: (detail) =>
-      /pr (?:head|branch).*(?:lag|behind|not yet)|head lag|waiting for .*pr head/i.test(
-        detail,
-      ),
+      /pr (?:head|branch).*(?:lag|behind|not yet)|head lag|waiting for .*pr head/i.test(detail),
   },
   // A live or unverified worktree QA/validation process is the task's own work
   // still finishing, not absence and not a fault: it waits with no owner verb
@@ -487,18 +455,14 @@ const stopFamilies: readonly StopFamily[] = [
   {
     reason: "escalated",
     suggestedVerbs: [],
-    matches: (detail) =>
-      /waiting with the (?:retained reviewer|planner|operator)/i.test(detail),
+    matches: (detail) => /waiting with the (?:retained reviewer|planner|operator)/i.test(detail),
   },
   // The one host wait (`shared/host-outage.ts`). Older text paths that restore a
   // reason never invent a different owner for a host that is away.
   {
     reason: "host_unavailable",
     suggestedVerbs: [],
-    matches: (detail) =>
-      /^Waiting on .{1,120} host .{1,120} since \d{4}-\d{2}-\d{2}T/.test(
-        detail,
-      ),
+    matches: (detail) => /^Waiting on .{1,120} host .{1,120} since \d{4}-\d{2}-\d{2}T/.test(detail),
   },
 ];
 
@@ -507,10 +471,7 @@ const stopFamilies: readonly StopFamily[] = [
  * never a quiet wait, so an unrecognised fault stays visible instead of clearing
  * on its own. It is named once here rather than implied by the end of a chain.
  */
-export const unclassifiedTaskStop = (): Pick<
-  TaskStopRecord,
-  "reason" | "suggestedVerbs"
-> => ({
+export const unclassifiedTaskStop = (): Pick<TaskStopRecord, "reason" | "suggestedVerbs"> => ({
   reason: "operator_needed",
   suggestedVerbs: taskStopVerbsFor("operator_needed"),
 });
@@ -529,9 +490,7 @@ export function taskStopClassification(
  * Whether a recorded stop is a wait. The typed reason decides, including for
  * older rows that carry a reason. The detail stays display text.
  */
-export function recordedStopIsWait(
-  record: Pick<TaskStopRecord, "reason">,
-): boolean {
+export function recordedStopIsWait(record: Pick<TaskStopRecord, "reason">): boolean {
   return isWaitingTaskStop(record.reason);
 }
 
@@ -541,20 +500,14 @@ export function recordedStopIsWait(
  * never read this way: its own writer recorded the holder, and the sentence stays
  * display text.
  */
-export function legacyStopHolderAgentId(
-  detail: string | null | undefined,
-): string | undefined {
+export function legacyStopHolderAgentId(detail: string | null | undefined): string | undefined {
   return (
-    detail?.match(
-      /Waiting with the planner or task owner\s+([0-9a-f-]{36})\s*:/i,
-    )?.[1] ?? undefined
+    detail?.match(/Waiting with the planner or task owner\s+([0-9a-f-]{36})\s*:/i)?.[1] ?? undefined
   );
 }
 
 /** Whether a recorded stop is a hold; read exactly like `recordedStopIsWait`. */
-export function recordedStopIsHeld(
-  record: Pick<TaskStopRecord, "reason">,
-): boolean {
+export function recordedStopIsHeld(record: Pick<TaskStopRecord, "reason">): boolean {
   return record.reason === "held";
 }
 
@@ -624,8 +577,6 @@ export function stopNamesRun(
   if (stop.fact?.subject === runId) return true;
   return (
     stop.reason === "run_stalled" &&
-    (task.resolution.incident?.runId === runId ||
-      task.resolution.stalledTurnStop?.runId === runId)
+    (task.resolution.incident?.runId === runId || task.resolution.stalledTurnStop?.runId === runId)
   );
 }
-

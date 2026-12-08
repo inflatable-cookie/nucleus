@@ -22,8 +22,15 @@ export const HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS = 60_000;
 export const ANSWERING_WINDOW_MS = 30_000;
 
 /** Poll a condition every 25 ms until it holds or the ceiling passes. */
-export async function waitFor(check: () => boolean, timeoutMs = HOOK_TEST_TIMEOUT_MS, message = "condition"): Promise<void> {
+export async function waitFor(
+  check: () => boolean,
+  timeoutMs = HOOK_TEST_TIMEOUT_MS,
+  message = "condition",
+): Promise<void> {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) { if (check()) return; await new Promise(resolve => setTimeout(resolve, 25)); }
+  while (Date.now() < deadline) {
+    if (check()) return;
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
   assert.fail(`Timed out waiting for ${message}`);
 }

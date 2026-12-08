@@ -18,21 +18,10 @@ import {
   row,
   type Colors,
 } from "./controls";
-import {
-  control,
-  roles,
-  space,
-  type as typeScale,
-  radius,
-  usageStripColor,
-} from "./design";
+import { control, roles, space, type as typeScale, radius, usageStripColor } from "./design";
 import { Popover } from "./popover";
 import { createAutoSave } from "../shared/autosave";
-import {
-  hostModelFor,
-  profileAvailability,
-  type NucleusProfile,
-} from "../shared/profiles";
+import { hostModelFor, profileAvailability, type NucleusProfile } from "../shared/profiles";
 import { BRACKET_LABELS, PROFILE_CAPABILITY_LEVELS } from "../shared/pool";
 import {
   RUNTIME_MODES,
@@ -40,16 +29,8 @@ import {
   THINKING_LABELS,
   THINKING_LEVELS,
 } from "../shared/profile-vocabulary";
-import type {
-  HostCatalog,
-  HostFeature,
-  HostModel,
-} from "../shared/host";
-import type {
-  PoolEntry,
-  Profile,
-  UiQueueState,
-} from "../shared/board-contracts";
+import type { HostCatalog, HostFeature, HostModel } from "../shared/host";
+import type { PoolEntry, Profile, UiQueueState } from "../shared/board-contracts";
 import {
   WEIGHT_STOP_LABELS,
   WEIGHT_STOP_SPEECH,
@@ -225,9 +206,12 @@ export function ProfileRow({
     saveRef = useRef(poolSave),
     entryRef = useRef(entry),
     savedGroup = useRef(original?.group);
-  useLayoutEffect(() => { saveRef.current = poolSave; }, [poolSave]);
+  useLayoutEffect(() => {
+    saveRef.current = poolSave;
+  }, [poolSave]);
   // oxlint-disable-next-line react/refs -- Autosave invokes these callbacks only after enqueue.
-  const [saver] = useState(() => createAutoSave<PoolEntry>(
+  const [saver] = useState(() =>
+    createAutoSave<PoolEntry>(
       async (value) => {
         const group = value.group.trim();
         await saveRef.current(value, group !== savedGroup.current);
@@ -235,11 +219,10 @@ export function ProfileRow({
       },
       (status) => {
         if (mounted.current)
-          setSaveStatus(
-            entryRef.current?.group.trim() ? status : "Subscription is required",
-          );
+          setSaveStatus(entryRef.current?.group.trim() ? status : "Subscription is required");
       },
-    ));
+    ),
+  );
   const originalJson = JSON.stringify(original);
   useEffect(() => {
     if (
@@ -280,9 +263,7 @@ export function ProfileRow({
           problem: "",
           supportedThinking: [] as string[],
         });
-  const status = state && entry
-    ? profileRowStatus(availability, entry, state)
-    : { problem: "" };
+  const status = state && entry ? profileRowStatus(availability, entry, state) : { problem: "" };
   const usage = profileUsage(usageReady ? state : null, profile.id, visibleProfileIds, usageRole);
   const hostNote = hostCompatibilityNote(compatibility, profile.id);
   const attention = status.problem
@@ -334,9 +315,11 @@ export function ProfileRow({
               text={entry.enabled ? "On" : "Off"}
               selected={entry.enabled}
               disabled={!canEdit || busy || !state || !storedEntry}
-              label={canEdit
-                ? `${entry.enabled ? "Disable" : "Enable"} ${profile.name}`
-                : `${profile.name}: ${entry.enabled ? "On" : "Off"}`}
+              label={
+                canEdit
+                  ? `${entry.enabled ? "Disable" : "Enable"} ${profile.name}`
+                  : `${profile.name}: ${entry.enabled ? "On" : "Off"}`
+              }
               onPress={() => change({ enabled: !entry.enabled })}
             />
           )}
@@ -443,7 +426,8 @@ export function ProfileEditor({
     createdRef.current = onCreated;
   }, [createProfile, updateProfile, onCreated]);
   // oxlint-disable-next-line react/refs -- Autosave invokes these callbacks only after enqueue.
-  const [identitySaver] = useState(() => createAutoSave<ProfileDraft>(
+  const [identitySaver] = useState(() =>
+    createAutoSave<ProfileDraft>(
       async (value) => {
         if (idRef.current) {
           await updateRef.current({
@@ -468,7 +452,8 @@ export function ProfileEditor({
       (status) => {
         if (mounted.current) setIdentityStatus(status);
       },
-    ));
+    ),
+  );
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -493,17 +478,14 @@ export function ProfileEditor({
   }
   const providers = catalog?.providers ?? [];
   const provider = namedProvider(draft.provider, catalog);
-  const model =
-    provider && draft.model ? hostModelFor(draft.model, provider) : null;
+  const model = provider && draft.model ? hostModelFor(draft.model, provider) : null;
   const availability =
     catalog && draft.provider && draft.model
       ? profileAvailability(
           {
             provider: draft.provider,
             model: draft.model,
-            ...(draft.thinkingOptionId
-              ? { thinkingOptionId: draft.thinkingOptionId }
-              : {}),
+            ...(draft.thinkingOptionId ? { thinkingOptionId: draft.thinkingOptionId } : {}),
             ...(draft.modeId ? { modeId: draft.modeId } : {}),
           },
           catalog,
@@ -514,8 +496,7 @@ export function ProfileEditor({
       value: candidate.key,
       label: providerOptionLabel(candidate),
     })),
-    ...(draft.provider &&
-    !providers.some((candidate) => candidate.key === draft.provider)
+    ...(draft.provider && !providers.some((candidate) => candidate.key === draft.provider)
       ? [{ value: draft.provider, label: `${draft.provider} · unavailable` }]
       : []),
   ];
@@ -528,8 +509,7 @@ export function ProfileEditor({
     })),
     ...(draft.model &&
     !(provider?.models ?? []).some(
-      (candidate) =>
-        candidate.id === draft.model || candidate.aliases.includes(draft.model),
+      (candidate) => candidate.id === draft.model || candidate.aliases.includes(draft.model),
     )
       ? [{ value: draft.model, label: draft.model }]
       : []),
@@ -560,10 +540,7 @@ export function ProfileEditor({
   // its one Mode and one Thinking control in canonical values and no features, so a
   // retained value stays shown and repairable without resetting the other feature
   // values a model change would (nucleus#1365).
-  const optionModel: Pick<
-    HostModel,
-    "modes" | "thinkingOptions" | "features"
-  > | null =
+  const optionModel: Pick<HostModel, "modes" | "thinkingOptions" | "features"> | null =
     model ??
     (draft.provider && draft.model
       ? {
@@ -579,18 +556,12 @@ export function ProfileEditor({
         }
       : null);
   const hiddenThinking = optionModel
-    ? hiddenThinkingValues(
-        draft.provider,
-        draft.featureValues,
-        optionModel.features,
-      )
+    ? hiddenThinkingValues(draft.provider, draft.featureValues, optionModel.features)
     : [];
   const unlistedThinking = Boolean(
     optionModel &&
-      draft.thinkingOptionId &&
-      !optionModel.thinkingOptions.some(
-        (option) => option.id === draft.thinkingOptionId,
-      ),
+    draft.thinkingOptionId &&
+    !optionModel.thinkingOptions.some((option) => option.id === draft.thinkingOptionId),
   );
   const chooseThinking = (value: string) =>
     applyIdentity({
@@ -599,8 +570,7 @@ export function ProfileEditor({
         ? {
             featureValues: Object.fromEntries(
               Object.entries(draft.featureValues).filter(
-                ([option]) =>
-                  !hiddenThinking.some(([hidden]) => hidden === option),
+                ([option]) => !hiddenThinking.some(([hidden]) => hidden === option),
               ),
             ),
           }
@@ -612,12 +582,7 @@ export function ProfileEditor({
       : feature.value;
   const setFeature = (feature: HostFeature, value: unknown) =>
     applyIdentity({
-      featureValues: withCanonicalOption(
-        draft.provider,
-        draft.featureValues,
-        feature.id,
-        value,
-      ),
+      featureValues: withCanonicalOption(draft.provider, draft.featureValues, feature.id, value),
     });
   const identityQuiet = quietSaveStatus(identityStatus);
   const poolQuiet = quietSaveStatus(poolSaveStatus);
@@ -648,10 +613,7 @@ export function ProfileEditor({
     <View style={{ gap: space.xxs }}>
       <FieldCaption c={c} text={label} />
       <View style={{ minHeight: control.height, justifyContent: "center" }}>
-        <Text
-          accessibilityLabel={`${label}, Host default`}
-          style={controlText(c)}
-        >
+        <Text accessibilityLabel={`${label}, Host default`} style={controlText(c)}>
           Host default
         </Text>
       </View>
@@ -683,9 +645,7 @@ export function ProfileEditor({
         {
           key: "thinking",
           node:
-            optionModel.thinkingOptions.length ||
-            hiddenThinking.length ||
-            unlistedThinking ? (
+            optionModel.thinkingOptions.length || hiddenThinking.length || unlistedThinking ? (
               <View style={{ gap: space.xxs }}>
                 <DropdownSelect
                   label="Thinking"
@@ -765,11 +725,7 @@ export function ProfileEditor({
             ) : (
               <DropdownSelect
                 label={feature.label}
-                value={
-                  featureValue(feature) == null
-                    ? ""
-                    : String(featureValue(feature))
-                }
+                value={featureValue(feature) == null ? "" : String(featureValue(feature))}
                 options={[
                   HOST_DEFAULT,
                   ...feature.options.map((option) => ({
@@ -785,9 +741,8 @@ export function ProfileEditor({
         })),
       ]
     : [];
-  const optionRows = Array.from(
-    { length: Math.ceil(options.length / 2) },
-    (_, i) => options.slice(i * 2, i * 2 + 2),
+  const optionRows = Array.from({ length: Math.ceil(options.length / 2) }, (_, i) =>
+    options.slice(i * 2, i * 2 + 2),
   );
   /** A slider field's label row: the name and its (?), then the chosen value at the right. */
   const sliderLabel = (
@@ -820,10 +775,7 @@ export function ProfileEditor({
       }}
     >
       {/* Name shares its row with the card actions (Tom, 2026-11-08); the placeholder and accessible label carry "Name". */}
-      <View
-        accessibilityLabel="Profile name row"
-        style={{ ...row, flexWrap: "nowrap" }}
-      >
+      <View accessibilityLabel="Profile name row" style={{ ...row, flexWrap: "nowrap" }}>
         <View style={{ flex: 1, minWidth: 0 }}>
           <Field
             hideLabel
@@ -845,12 +797,7 @@ export function ProfileEditor({
           </Text>
         ) : null}
         {onClose && (
-          <ActionButton
-            c={c}
-            action="close"
-            label="Close new profile"
-            onPress={onClose}
-          />
+          <ActionButton c={c} action="close" label="Close new profile" onPress={onClose} />
         )}
         {initial && onDuplicate && (
           <ActionButton
@@ -904,11 +851,7 @@ export function ProfileEditor({
             c={c}
             disabled={busy}
             placeholder="Choose a provider"
-            emptyText={
-              catalog
-                ? "No host reports a provider."
-                : "Reading providers and models…"
-            }
+            emptyText={catalog ? "No host reports a provider." : "Reading providers and models…"}
           />
         </View>
         <View style={half}>
@@ -921,9 +864,7 @@ export function ProfileEditor({
             disabled={busy || !draft.provider}
             placeholder="Choose a model"
             emptyText={
-              provider
-                ? "No host reports a model for this provider."
-                : "Choose a provider first."
+              provider ? "No host reports a model for this provider." : "Choose a provider first."
             }
           />
         </View>

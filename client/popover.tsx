@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { View, useWindowDimensions, type ViewStyle, type ViewInstance } from "react-native";
 
 /*
@@ -33,14 +41,34 @@ const EDGE_MARGIN = 8;
  * popover aligned to its anchor's end is positioned by `right` and one above by
  * `bottom`, so neither depends on a measured size that the position itself could change.
  */
-export function placePopover({ anchor, layer, size, viewport, align = "start", gap = 4, matchAnchorWidth = false }: {
-  anchor: Rect; layer: Rect; size: Size; viewport: Size; align?: PopoverAlign; gap?: number; matchAnchorWidth?: boolean;
+export function placePopover({
+  anchor,
+  layer,
+  size,
+  viewport,
+  align = "start",
+  gap = 4,
+  matchAnchorWidth = false,
+}: {
+  anchor: Rect;
+  layer: Rect;
+  size: Size;
+  viewport: Size;
+  align?: PopoverAlign;
+  gap?: number;
+  matchAnchorWidth?: boolean;
 }): PopoverPlacement {
   const bounds = {
-    left: Math.max(layer.x, 0), top: Math.max(layer.y, 0),
-    right: Math.min(layer.x + layer.width, viewport.width), bottom: Math.min(layer.y + layer.height, viewport.height),
+    left: Math.max(layer.x, 0),
+    top: Math.max(layer.y, 0),
+    right: Math.min(layer.x + layer.width, viewport.width),
+    bottom: Math.min(layer.y + layer.height, viewport.height),
   };
-  const visible = anchor.y + anchor.height > bounds.top && anchor.y < bounds.bottom && anchor.x + anchor.width > bounds.left && anchor.x < bounds.right;
+  const visible =
+    anchor.y + anchor.height > bounds.top &&
+    anchor.y < bounds.bottom &&
+    anchor.x + anchor.width > bounds.left &&
+    anchor.x < bounds.right;
   const width = matchAnchorWidth ? anchor.width : size.width;
   const startFits = anchor.x + width <= bounds.right - EDGE_MARGIN;
   const endFits = anchor.x + anchor.width - width >= bounds.left + EDGE_MARGIN;
@@ -48,11 +76,15 @@ export function placePopover({ anchor, layer, size, viewport, align = "start", g
   if (edge === "start" && !startFits && endFits) edge = "end";
   else if (edge === "end" && !endFits && startFits) edge = "start";
   const style: PopoverPlacement["style"] = matchAnchorWidth ? { width } : {};
-  if (edge === "end" && endFits) style.right = layer.x + layer.width - Math.min(anchor.x + anchor.width, bounds.right - EDGE_MARGIN);
+  if (edge === "end" && endFits)
+    style.right =
+      layer.x + layer.width - Math.min(anchor.x + anchor.width, bounds.right - EDGE_MARGIN);
   else {
     edge = "start";
     // Neither edge fits: hold the popover inside the column, its left edge first.
-    style.left = Math.max(bounds.left + EDGE_MARGIN, Math.min(anchor.x, bounds.right - EDGE_MARGIN - width)) - layer.x;
+    style.left =
+      Math.max(bounds.left + EDGE_MARGIN, Math.min(anchor.x, bounds.right - EDGE_MARGIN - width)) -
+      layer.x;
   }
   const belowTop = anchor.y + anchor.height + gap;
   const roomBelow = bounds.bottom - EDGE_MARGIN - belowTop;
@@ -67,7 +99,8 @@ type Layer = {
   /** Each open popover's latest content, by id. Written during the owner's render, read by the layer's. */
   entries: Map<number, React.ReactNode>;
   /** Writes and layer renders, counted: an owner asks the layer to render again only when it missed a write. */
-  written: number; rendered: number;
+  written: number;
+  rendered: number;
   refresh: (() => void) | null;
   node: React.RefObject<ViewInstance | null>;
 };
@@ -83,23 +116,47 @@ export const POPOVER_LAYER_ID = "nucleus-popover-layer";
  */
 export function PopoverHost({ children, style }: { children: React.ReactNode; style?: ViewStyle }) {
   const node = useRef<ViewInstance | null>(null);
-  const [layer] = useState<Layer>(() => ({ entries: new Map(), written: 0, rendered: 0, refresh: null, node }));
-  return <PopoverContext.Provider value={layer}>
-    <View style={{ flex: 1, minWidth: 0, minHeight: 0, ...style }}>
-      {children}
-      <PopoverLayer layer={layer} />
-    </View>
-  </PopoverContext.Provider>;
+  const [layer] = useState<Layer>(() => ({
+    entries: new Map(),
+    written: 0,
+    rendered: 0,
+    refresh: null,
+    node,
+  }));
+  return (
+    <PopoverContext.Provider value={layer}>
+      <View style={{ flex: 1, minWidth: 0, minHeight: 0, ...style }}>
+        {children}
+        <PopoverLayer layer={layer} />
+      </View>
+    </PopoverContext.Provider>
+  );
 }
 
 function PopoverLayer({ layer }: { layer: Layer }) {
   const [, setTick] = useState(0);
-  layer.refresh = () => setTick(tick => tick + 1);
+  layer.refresh = () => setTick((tick) => tick + 1);
   layer.rendered = layer.written;
-  return <View ref={layer.node} testID={POPOVER_LAYER_ID} pointerEvents="box-none"
-    style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0, zIndex: 1000, elevation: 1000 }}>
-    {[...layer.entries].map(([id, content]) => <React.Fragment key={id}>{content}</React.Fragment>)}
-  </View>;
+  return (
+    <View
+      ref={layer.node}
+      testID={POPOVER_LAYER_ID}
+      pointerEvents="box-none"
+      style={{
+        position: "absolute",
+        top: 0,
+        right: 0,
+        bottom: 0,
+        left: 0,
+        zIndex: 1000,
+        elevation: 1000,
+      }}
+    >
+      {[...layer.entries].map(([id, content]) => (
+        <React.Fragment key={id}>{content}</React.Fragment>
+      ))}
+    </View>
+  );
 }
 
 /** Hosts with a DOM (the Paseo settings page, the web board) report scrolls of any element and resizes; native hosts follow window size only. */
@@ -107,7 +164,8 @@ type ListenerHost = {
   addEventListener: (type: string, listener: () => void, options?: boolean) => void;
   removeEventListener: (type: string, listener: () => void, options?: boolean) => void;
 };
-const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+const sameRect = (a: Rect, b: Rect) =>
+  a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 
 /**
  * A popover anchored to `anchor`. Mount it only while open. Inside a `PopoverHost`
@@ -115,12 +173,30 @@ const sameRect = (a: Rect, b: Rect) => a.x === b.x && a.y === b.y && a.width ===
  * `inlineStyle` placing it as before. `contentRef` reaches the content's box, so an
  * outside-press check can tell a press on the popover from one outside it.
  */
-export function Popover({ anchor, children, align = "start", gap = 4, matchAnchorWidth = false, minWidth, atLeastAnchorWidth = false, maxWidth, inlineStyle, contentRef, pointerEvents }: {
-  anchor: React.RefObject<ViewInstance | null>; children: React.ReactNode; align?: PopoverAlign; gap?: number;
+export function Popover({
+  anchor,
+  children,
+  align = "start",
+  gap = 4,
+  matchAnchorWidth = false,
+  minWidth,
+  atLeastAnchorWidth = false,
+  maxWidth,
+  inlineStyle,
+  contentRef,
+  pointerEvents,
+}: {
+  anchor: React.RefObject<ViewInstance | null>;
+  children: React.ReactNode;
+  align?: PopoverAlign;
+  gap?: number;
   /** As wide as the anchor. */ matchAnchorWidth?: boolean;
-  minWidth?: number; /** Never narrower than the anchor. */ atLeastAnchorWidth?: boolean; maxWidth?: number;
+  minWidth?: number;
+  /** Never narrower than the anchor. */ atLeastAnchorWidth?: boolean;
+  maxWidth?: number;
   /** Where the content sits outside a host, relative to the owner's own box. */ inlineStyle?: ViewStyle;
-  contentRef?: React.RefObject<ViewInstance | null>; pointerEvents?: "none" | "auto" | "box-none";
+  contentRef?: React.RefObject<ViewInstance | null>;
+  pointerEvents?: "none" | "auto" | "box-none";
 }) {
   const layer = useContext(PopoverContext);
   const [id] = useState(() => nextPopoverId++);
@@ -128,13 +204,23 @@ export function Popover({ anchor, children, align = "start", gap = 4, matchAncho
   const [rects, setRects] = useState<{ anchor: Rect; layer: Rect } | null>(null);
   const [size, setSize] = useState<Size | null>(null);
   const measure = useCallback(() => {
-    const target = anchor.current, base = layer?.node.current;
+    const target = anchor.current,
+      base = layer?.node.current;
     if (!target?.measureInWindow || !base?.measureInWindow) return;
     const measureBase = base.measureInWindow.bind(base);
-    target.measureInWindow((x, y, width, height) => measureBase((lx, ly, lwidth, lheight) => {
-      const next = { anchor: { x, y, width, height }, layer: { x: lx, y: ly, width: lwidth, height: lheight } };
-      setRects(previous => previous && sameRect(previous.anchor, next.anchor) && sameRect(previous.layer, next.layer) ? previous : next);
-    }));
+    target.measureInWindow((x, y, width, height) =>
+      measureBase((lx, ly, lwidth, lheight) => {
+        const next = {
+          anchor: { x, y, width, height },
+          layer: { x: lx, y: ly, width: lwidth, height: lheight },
+        };
+        setRects((previous) =>
+          previous && sameRect(previous.anchor, next.anchor) && sameRect(previous.layer, next.layer)
+            ? previous
+            : next,
+        );
+      }),
+    );
   }, [anchor, layer]);
   // Measured on open, on every scroll (captured, so a scroll inside any container counts) and on resize.
   useEffect(() => {
@@ -144,28 +230,77 @@ export function Popover({ anchor, children, align = "start", gap = 4, matchAncho
     if (!host?.addEventListener) return;
     host.addEventListener("scroll", measure, true);
     host.addEventListener("resize", measure);
-    return () => { host.removeEventListener("scroll", measure, true); host.removeEventListener("resize", measure); };
+    return () => {
+      host.removeEventListener("scroll", measure, true);
+      host.removeEventListener("resize", measure);
+    };
   }, [layer, measure]);
-  useEffect(() => { if (layer) measure(); }, [viewport.width, viewport.height]);
+  useEffect(() => {
+    if (layer) measure();
+  }, [viewport.width, viewport.height]);
   // A write the layer has not rendered asks it to render; one it already rendered in the same pass does not.
-  useLayoutEffect(() => { if (layer && layer.rendered < layer.written) layer.refresh?.(); });
+  useLayoutEffect(() => {
+    if (layer && layer.rendered < layer.written) layer.refresh?.();
+  });
   useEffect(() => {
     if (!layer) return;
     const key = id;
-    return () => { layer.entries.delete(key); layer.written++; layer.refresh?.(); };
+    return () => {
+      layer.entries.delete(key);
+      layer.written++;
+      layer.refresh?.();
+    };
   }, [layer]);
-  if (!layer) return <View ref={contentRef} pointerEvents={pointerEvents} style={{ position: "absolute", zIndex: 40, ...inlineStyle }}>{children}</View>;
-  const placement = rects && size ? placePopover({ anchor: rects.anchor, layer: rects.layer, size, viewport, align, gap, matchAnchorWidth }) : null;
+  if (!layer)
+    return (
+      <View
+        ref={contentRef}
+        pointerEvents={pointerEvents}
+        style={{ position: "absolute", zIndex: 40, ...inlineStyle }}
+      >
+        {children}
+      </View>
+    );
+  const placement =
+    rects && size
+      ? placePopover({
+          anchor: rects.anchor,
+          layer: rects.layer,
+          size,
+          viewport,
+          align,
+          gap,
+          matchAnchorWidth,
+        })
+      : null;
   const shown = Boolean(placement?.visible);
   const floor = Math.max(minWidth ?? 0, atLeastAnchorWidth && rects ? rects.anchor.width : 0);
-  layer.entries.set(id, <View ref={contentRef} pointerEvents={shown ? pointerEvents : "none"}
-    onLayout={event => {
-      const { width, height } = event.nativeEvent.layout;
-      setSize(previous => previous && Math.round(previous.width) === Math.round(width) && Math.round(previous.height) === Math.round(height) ? previous : { width, height });
-    }}
-    style={{ position: "absolute", ...(placement ? placement.style : { top: 0, left: 0 }), opacity: shown ? 1 : 0, ...(floor ? { minWidth: floor } : {}), ...(maxWidth ? { maxWidth } : {}) }}>
-    {children}
-  </View>);
+  layer.entries.set(
+    id,
+    <View
+      ref={contentRef}
+      pointerEvents={shown ? pointerEvents : "none"}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout;
+        setSize((previous) =>
+          previous &&
+          Math.round(previous.width) === Math.round(width) &&
+          Math.round(previous.height) === Math.round(height)
+            ? previous
+            : { width, height },
+        );
+      }}
+      style={{
+        position: "absolute",
+        ...(placement ? placement.style : { top: 0, left: 0 }),
+        opacity: shown ? 1 : 0,
+        ...(floor ? { minWidth: floor } : {}),
+        ...(maxWidth ? { maxWidth } : {}),
+      }}
+    >
+      {children}
+    </View>,
+  );
   layer.written++;
   return null;
 }

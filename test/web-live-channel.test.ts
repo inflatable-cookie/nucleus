@@ -35,19 +35,24 @@ test("carriage returns are normalised before a frame is split", () => {
 test("only valid native task notifications invalidate the projection", () => {
   const received: Array<[string | undefined, boolean | undefined]> = [];
   const invalidate = (id?: string, detailOnly?: boolean) => received.push([id, detailOnly]);
-  const { frames } = readLiveFrames([
-    ": keepalive",
-    "retry: 3000",
-    "event: future-event\ndata: {}",
-    "event: invalidate\ndata: not json",
-    'event: invalidate\ndata: {"taskId":"fixture","version":"wrong"}',
-    'event: invalidate\ndata: {"taskId":"fixture","version":7,"detailOnly":true}',
-    "event: refresh\ndata: {}",
-  ].join("\n\n") + "\n\n");
+  const { frames } = readLiveFrames(
+    [
+      ": keepalive",
+      "retry: 3000",
+      "event: future-event\ndata: {}",
+      "event: invalidate\ndata: not json",
+      'event: invalidate\ndata: {"taskId":"fixture","version":"wrong"}',
+      'event: invalidate\ndata: {"taskId":"fixture","version":7,"detailOnly":true}',
+      "event: refresh\ndata: {}",
+    ].join("\n\n") + "\n\n",
+  );
 
   for (const frame of frames) rustInvalidationFromFrame(frame, invalidate);
 
-  assert.deepEqual(received, [["fixture", true], [undefined, undefined]]);
+  assert.deepEqual(received, [
+    ["fixture", true],
+    [undefined, undefined],
+  ]);
 });
 
 for (const precedingRead of ["fulfills", "rejects"] as const) {
@@ -97,24 +102,40 @@ for (const precedingRead of ["fulfills", "rejects"] as const) {
 
 test("stalled streams reconnect after complete frames stop, and teardown cancels the attempt", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { createRustBoardTransport, listenForRustChanges } = await import("../client/web/rust-board");
+  const { createRustBoardTransport, listenForRustChanges } =
+    await import("../client/web/rust-board");
   const controllers: ReadableStreamDefaultController<Uint8Array>[] = [];
   const signals: AbortSignal[] = [];
   const states: string[] = [];
   let refreshes = 0;
   const fetcher: typeof fetch = async (_url, init) => {
     if (init?.signal) signals.push(init.signal);
-    return new Response(new ReadableStream({ start: (controller) => controllers.push(controller) }), {
-      headers: { "content-type": "text/event-stream" },
-    });
+    return new Response(
+      new ReadableStream({ start: (controller) => controllers.push(controller) }),
+      {
+        headers: { "content-type": "text/event-stream" },
+      },
+    );
   };
   const abort = new AbortController();
-  const listening = listenForRustChanges(() => {}, abort.signal, {
-    resync: () => { refreshes++; },
-    settingsChanged: () => {}, storageChanged: () => {}, planningChanged: () => {},
-    profileUsageChanged: () => {}, connection: (state) => states.push(state),
-  }, createRustBoardTransport(fetcher));
-  const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  const listening = listenForRustChanges(
+    () => {},
+    abort.signal,
+    {
+      resync: () => {
+        refreshes++;
+      },
+      settingsChanged: () => {},
+      storageChanged: () => {},
+      planningChanged: () => {},
+      profileUsageChanged: () => {},
+      connection: (state) => states.push(state),
+    },
+    createRustBoardTransport(fetcher),
+  );
+  const flush = async () => {
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+  };
   const send = (value: string) => controllers.at(-1)!.enqueue(new TextEncoder().encode(value));
   try {
     await flush();
@@ -141,7 +162,11 @@ test("stalled streams reconnect after complete frames stop, and teardown cancels
     await flush();
     t.mock.timers.tick(1);
     await flush();
-    assert.equal(states.at(-1), "retrying", "an incomplete frame cannot keep a stalled stream alive");
+    assert.equal(
+      states.at(-1),
+      "retrying",
+      "an incomplete frame cannot keep a stalled stream alive",
+    );
     t.mock.timers.tick(3000);
     await flush();
     assert.equal(controllers.length, 3);
@@ -157,7 +182,8 @@ test("stalled streams reconnect after complete frames stop, and teardown cancels
 
 test("a stalled request times out, while an authentication failure does not reconnect", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
-  const { createRustBoardTransport, listenForRustChanges } = await import("../client/web/rust-board");
+  const { createRustBoardTransport, listenForRustChanges } =
+    await import("../client/web/rust-board");
   const states: string[] = [];
   let calls = 0;
   let firstSignal: AbortSignal | null | undefined;
@@ -170,12 +196,22 @@ test("a stalled request times out, while an authentication failure does not reco
     return Promise.resolve(new Response(null, { status: 401 }));
   };
   const abort = new AbortController();
-  const listening = listenForRustChanges(() => {}, abort.signal, {
-    resync: () => {}, settingsChanged: () => {}, storageChanged: () => {},
-    planningChanged: () => {}, profileUsageChanged: () => {},
-    connection: (state) => states.push(state),
-  }, createRustBoardTransport(fetcher));
-  const flush = async () => { for (let i = 0; i < 12; i++) await Promise.resolve(); };
+  const listening = listenForRustChanges(
+    () => {},
+    abort.signal,
+    {
+      resync: () => {},
+      settingsChanged: () => {},
+      storageChanged: () => {},
+      planningChanged: () => {},
+      profileUsageChanged: () => {},
+      connection: (state) => states.push(state),
+    },
+    createRustBoardTransport(fetcher),
+  );
+  const flush = async () => {
+    for (let i = 0; i < 12; i++) await Promise.resolve();
+  };
   t.mock.timers.tick(45_000);
   await flush();
   assert.equal(firstSignal?.aborted, true);

@@ -20,8 +20,6 @@ export type LeadPark = z.infer<typeof leadParkSchema>;
  * planner once; the lead shows "Due for a recheck" until its next park, unpark, edit,
  * promotion or drop clears it.
  */
-export const leadRecheckSchema = z
-  .object({ reason: z.string().min(1), at: z.string() })
-  .strict();
+export const leadRecheckSchema = z.object({ reason: z.string().min(1), at: z.string() }).strict();
 
 export type LeadRecheck = z.infer<typeof leadRecheckSchema>;

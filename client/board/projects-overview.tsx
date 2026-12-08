@@ -1,13 +1,7 @@
 import { LaneRunwayProgress } from "../lane-runway";
 import React, { useEffect, useRef, useState } from "react";
 import { LaneMilestoneList } from "../lane-milestone-list";
-import {
-  Pressable,
-  ScrollView,
-  Text,
-  View,
-  type ViewInstance,
-} from "react-native";
+import { Pressable, ScrollView, Text, View, type ViewInstance } from "react-native";
 import type {
   BoardLead,
   LeadListFacts,
@@ -17,16 +11,9 @@ import type {
   TaskSummary,
 } from "../../shared/board-contracts";
 import { roadmapView, type RoadmapStep } from "../../shared/planning-tab";
-import {
-  PLAN_HORIZONS,
-  horizonTitle,
-  laneAttention,
-} from "../../shared/planning-read";
+import { PLAN_HORIZONS, horizonTitle, laneAttention } from "../../shared/planning-read";
 import type { ProjectActivity } from "../../shared/project-activity";
-import {
-  projectHasRepository,
-  projectSelectorRows,
-} from "../../shared/project-scope";
+import { projectHasRepository, projectSelectorRows } from "../../shared/project-scope";
 import {
   inboxViews,
   projectColumnWidth,
@@ -34,13 +21,7 @@ import {
   type InboxView,
 } from "../../shared/inbox-board";
 import type { ProjectBadge } from "../../shared/t3/project-badge";
-import {
-  SurfacePress,
-  muted,
-  noOutline,
-  popover,
-  type Colors,
-} from "../controls";
+import { SurfacePress, muted, noOutline, popover, type Colors } from "../controls";
 import { Popover } from "../popover";
 import { Icon } from "../shell";
 import { localStore, type ScopeStorage } from "../project-scope-controls";
@@ -69,12 +50,7 @@ import { TriageLeadCard } from "./triage-lead-card";
 
 /** A column's tabs (nucleus#1667), in header order. Active is the default. */
 /** Tab order in each column header. Active sits last but is the default (Tom, 2026-11-28). */
-export const projectColumnTabs = [
-  "leads",
-  "papercuts",
-  "queue",
-  "active",
-] as const;
+export const projectColumnTabs = ["leads", "papercuts", "queue", "active"] as const;
 export type ProjectColumnTab = (typeof projectColumnTabs)[number] | "plan";
 
 /** Active stages, in the order a column lists them: queued and finished tasks stay out. */
@@ -152,9 +128,7 @@ export function projectOverviewColumns({
       plan,
       plansLoaded: plans !== undefined,
       lanes: plan?.laneViews ?? [],
-      active: own
-        ?.filter((task) => activeStages.has(rustTaskColumn(task)))
-        .sort(compareRustTasks),
+      active: own?.filter((task) => activeStages.has(rustTaskColumn(task))).sort(compareRustTasks),
       leads: triage?.leads,
       papercuts: triage?.papercuts,
       queue: own && groupRustTasks(own, [project]).queue,
@@ -184,8 +158,7 @@ export type ProjectItemRows = {
   onSelectPapercut: (id: string, project: string) => void;
 };
 
-const tabStorageKey = (project: string) =>
-  `nucleus.projects-overview.tab.${project}`;
+const tabStorageKey = (project: string) => `nucleus.projects-overview.tab.${project}`;
 
 /** A column's stored tab; Active when storage is missing, unreadable or holds something else. */
 export function readColumnTab(
@@ -194,9 +167,7 @@ export function readColumnTab(
 ): ProjectColumnTab {
   try {
     const value = storage()?.getItem(tabStorageKey(project));
-    return value === "plan"
-      ? "plan"
-      : (projectColumnTabs.find((tab) => tab === value) ?? "active");
+    return value === "plan" ? "plan" : (projectColumnTabs.find((tab) => tab === value) ?? "active");
   } catch {
     return "active";
   }
@@ -258,9 +229,7 @@ export function ProjectsOverview({
       }}
     >
       {!columns ? (
-        <Text style={{ ...muted(c), padding: space.md }}>
-          Loading projects…
-        </Text>
+        <Text style={{ ...muted(c), padding: space.md }}>Loading projects…</Text>
       ) : columns.length === 0 ? (
         <Text style={{ ...muted(c), padding: space.md }}>Nothing to show.</Text>
       ) : (
@@ -346,9 +315,7 @@ function ProjectColumn({
   storage: () => ScopeStorage | undefined;
 }) {
   const { project } = column;
-  const [tab, setTab] = useState<ProjectColumnTab>(() =>
-    readColumnTab(storage, project.key),
-  );
+  const [tab, setTab] = useState<ProjectColumnTab>(() => readColumnTab(storage, project.key));
   useEffect(
     () => writeColumnTab(storage, project.key, tab),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -363,13 +330,7 @@ function ProjectColumn({
       accessibilityLabel={`${project.name} column`}
       style={{ width, minHeight: 0, gap: space.xs, padding: inset }}
     >
-      <ProjectHeaderCard
-        c={c}
-        column={column}
-        badge={badge}
-        tab={tab}
-        onTab={setTab}
-      />
+      <ProjectHeaderCard c={c} column={column} badge={badge} tab={tab} onTab={setTab} />
       <ScrollView
         accessibilityLabel={`${project.name} ${tabLabels[tab].toLowerCase()}`}
         style={{ flex: 1, minHeight: 0 }}
@@ -397,10 +358,7 @@ function ProjectColumn({
               lead={lead}
               c={c}
               repositoryBadges={items.repositoryBadges}
-              selected={
-                items.selected?.id === lead.id &&
-                items.selected.project === project.key
-              }
+              selected={items.selected?.id === lead.id && items.selected.project === project.key}
               onSelectLead={(id) => items.onSelectLead(id, project.key)}
               onSelectPapercut={(id) => items.onSelectPapercut(id, project.key)}
               showKindWord={false}
@@ -408,9 +366,7 @@ function ProjectColumn({
             />
           ))
         ) : (
-          <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
-            Loading…
-          </Text>
+          <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>Loading…</Text>
         )}
       </ScrollView>
     </View>
@@ -460,19 +416,9 @@ function ProjectHeaderCard({
             gap: space.xxs,
           }}
         >
-          <CardProject
-            c={c}
-            name={project.name}
-            projectKey={project.key}
-            badge={badge}
-          />
+          <CardProject c={c} name={project.name} projectKey={project.key} badge={badge} />
         </View>
-        <PlanTab
-          c={c}
-          project={project}
-          selected={tab === "plan"}
-          onPress={() => onTab("plan")}
-        />
+        <PlanTab c={c} project={project} selected={tab === "plan"} onPress={() => onTab("plan")} />
       </View>
       <View
         accessibilityLabel={`${project.name} tabs`}
@@ -518,9 +464,7 @@ function ProjectTabTooltip({
           borderRadius: radius.control,
         }}
       >
-        <Text style={{ ...typeScale.metadata, color: roles(c).foreground }}>
-          {label}
-        </Text>
+        <Text style={{ ...typeScale.metadata, color: roles(c).foreground }}>{label}</Text>
       </View>
     </Popover>
   );
@@ -562,9 +506,7 @@ function CountTab({
       accessibilityState={{ selected }}
       aria-selected={selected}
       accessibilityLabel={
-        value === null
-          ? `${label} in ${project.name}`
-          : `${value} ${label} in ${project.name}`
+        value === null ? `${label} in ${project.name}` : `${value} ${label} in ${project.name}`
       }
       onPress={onPress}
       onHoverIn={() => setHovered(true)}
@@ -582,10 +524,7 @@ function CountTab({
         paddingBottom: space.xxs,
         paddingHorizontal: space.xxs,
         borderRadius: radius.control,
-        backgroundColor: pillSurface(
-          c,
-          selected ? "selected" : highlighted ? "hover" : "rest",
-        ),
+        backgroundColor: pillSurface(c, selected ? "selected" : highlighted ? "hover" : "rest"),
         ...noOutline(),
       }}
     >
@@ -606,12 +545,7 @@ function CountTab({
       >
         {value ?? "–"}
       </Text>
-      <ProjectTabTooltip
-        c={c}
-        anchor={anchor}
-        label={label}
-        open={hovered || focus.visible}
-      />
+      <ProjectTabTooltip c={c} anchor={anchor} label={label} open={hovered || focus.visible} />
     </Pressable>
   );
 }
@@ -660,12 +594,7 @@ function PlanTab({
           color={cardTitleColor(c, selected || hovered || focus.visible)}
         />
       )}
-      <ProjectTabTooltip
-        c={c}
-        anchor={anchor}
-        label="Plan"
-        open={hovered || focus.visible}
-      />
+      <ProjectTabTooltip c={c} anchor={anchor} label="Plan" open={hovered || focus.visible} />
     </Pressable>
   );
 }
@@ -683,19 +612,12 @@ function ProjectPlanRows({
   };
 }) {
   if (!column.plansLoaded)
-    return (
-      <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
-        Loading…
-      </Text>
-    );
+    return <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>Loading…</Text>;
   const entries = column.plan?.entries ?? [];
   const roadmap = roadmapView({
     entries,
     unplanned: column.lanes
-      .filter(
-        (lane) =>
-          lane.runway && !entries.some((entry) => entry.lane === lane.key),
-      )
+      .filter((lane) => lane.runway && !entries.some((entry) => entry.lane === lane.key))
       .map((lane) => ({ lane: lane.key, note: "", horizon: "later" })),
     lanes: column.lanes,
     leads: [],
@@ -705,15 +627,12 @@ function ProjectPlanRows({
   );
   if (!entries.length && !roadmap.unplanned.length && !milestones.length)
     return (
-      <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
-        No planned lanes
-      </Text>
+      <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>No planned lanes</Text>
     );
   const row = (step: RoadmapStep) => {
     const lane = column.lanes.find((item) => item.key === step.lane);
     const selected =
-      selection.selected?.key === step.lane &&
-      selection.selected.project === column.project.key;
+      selection.selected?.key === step.lane && selection.selected.project === column.project.key;
     const attention = lane ? laneAttention(lane) : 0;
     const tone = lane?.runway?.stalled || attention > 0 ? "warning" : "muted";
     const color = tone === "warning" ? c.statusWarning : c.foregroundMuted;
@@ -801,11 +720,7 @@ function ProjectPlanRows({
           lanes: column.lanes,
           leads: [],
         });
-        return [
-          ...memberRoadmap.now,
-          ...memberRoadmap.next,
-          ...memberRoadmap.later,
-        ];
+        return [...memberRoadmap.now, ...memberRoadmap.next, ...memberRoadmap.later];
       }}
       renderMember={(_member, step) => (step ? row(step) : null)}
     >
@@ -822,9 +737,7 @@ function ProjectPlanRows({
             .filter((group) => group.steps.length > 0)
             .map(({ title, steps }) => (
               <View key={title} style={{ gap: space.xxs }}>
-                <Text style={{ ...muted(c), paddingHorizontal: space.xs }}>
-                  {title}
-                </Text>
+                <Text style={{ ...muted(c), paddingHorizontal: space.xs }}>{title}</Text>
                 {steps.map(row)}
               </View>
             ))}

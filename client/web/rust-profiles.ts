@@ -33,9 +33,7 @@ function poolGroupDefault(profile: RustNamedProfile) {
   return (
     profile.group ??
     profile.providerInstanceId ??
-    (isCanonicalProvider(provider)
-      ? t3codeVocabulary.providers[provider]?.key
-      : undefined) ??
+    (isCanonicalProvider(provider) ? t3codeVocabulary.providers[provider]?.key : undefined) ??
     provider
   );
 }
@@ -83,9 +81,7 @@ export function boardProfile(
 }
 
 function profileCounts(counts: Record<string, number>) {
-  return Object.fromEntries(
-    Object.entries(counts).map(([id, count]) => [`profile:${id}`, count]),
-  );
+  return Object.fromEntries(Object.entries(counts).map(([id, count]) => [`profile:${id}`, count]));
 }
 
 export function boardProfileUsage(usage: RustProfileUsage) {
@@ -131,10 +127,9 @@ export function createRustProfiles(rust: RustApi) {
   // this board so the second edit reads the revision the first edit saved.
   let writes = Promise.resolve();
 
-  function editProfiles(edit: (
-    value: RustProfilesValue,
-    effectiveGroups: Record<string, string>,
-  ) => RustProfilesValue) {
+  function editProfiles(
+    edit: (value: RustProfilesValue, effectiveGroups: Record<string, string>) => RustProfilesValue,
+  ) {
     const next = writes.then(async () => {
       const current = await rust.domain(profilesSnapshot, "profiles");
       return rust.saveDomain(
@@ -152,22 +147,22 @@ export function createRustProfiles(rust: RustApi) {
   }
 
   const handlers: Record<string, Handler> = {
-    "profile.vocabulary": route(api.readProfileVocabulary.input, async (input: { refresh?: boolean }) => {
-      const cached = await rust.catalog();
-      if (input.refresh && cached.status !== "current") {
-        throw new Error(
-          cached.status === "pending"
-            ? "T3 has not published a catalog yet"
-            : "T3's catalog is temporarily unavailable",
-        );
-      }
-      return vocabularyCatalog(cached);
-    }),
+    "profile.vocabulary": route(
+      api.readProfileVocabulary.input,
+      async (input: { refresh?: boolean }) => {
+        const cached = await rust.catalog();
+        if (input.refresh && cached.status !== "current") {
+          throw new Error(
+            cached.status === "pending"
+              ? "T3 has not published a catalog yet"
+              : "T3's catalog is temporarily unavailable",
+          );
+        }
+        return vocabularyCatalog(cached);
+      },
+    ),
     "profile.compatibility": route(api.readProfileCompatibility.input, async () => {
-      const [cached, current] = await Promise.all([
-        rust.catalog(),
-        rust.storedProfiles(),
-      ]);
+      const [cached, current] = await Promise.all([rust.catalog(), rust.storedProfiles()]);
       const instances = cachedInstances(cached);
       const label = t3codeVocabulary.label;
       return {
@@ -191,16 +186,8 @@ export function createRustProfiles(rust: RustApi) {
               translated: [],
               launch: null,
             };
-          const native = profileInstanceCatalog(
-            instances,
-            profile,
-            entry.providerInstanceId,
-          );
-          const answer = profileCompatibility(
-            profile,
-            native,
-            t3codeVocabulary,
-          );
+          const native = profileInstanceCatalog(instances, profile, entry.providerInstanceId);
+          const answer = profileCompatibility(profile, native, t3codeVocabulary);
           return {
             profileId: profile.id,
             hostId: "t3",
@@ -215,9 +202,7 @@ export function createRustProfiles(rust: RustApi) {
     "profile.list": route(api.listNucleusProfiles.input, async () => {
       const current = await rust.storedProfiles();
       return {
-        profiles: current.value.profiles.map(
-          (entry) => boardProfile(entry).profile,
-        ),
+        profiles: current.value.profiles.map((entry) => boardProfile(entry).profile),
       };
     }),
     // A new profile starts off. Its subscription defaults to the T3 instance
@@ -246,9 +231,7 @@ export function createRustProfiles(rust: RustApi) {
         };
         return { ...value, profiles: [...value.profiles, profile] };
       });
-      const entry = saved.value.profiles.find(
-        (profile) => profile.selection.id === id,
-      );
+      const entry = saved.value.profiles.find((profile) => profile.selection.id === id);
       if (!entry) throw new Error("The engine did not keep that profile.");
       return { profile: boardProfile(entry).profile };
     }),
@@ -265,9 +248,7 @@ export function createRustProfiles(rust: RustApi) {
             name: input.name ?? entry.name,
             selection: {
               ...entry.selection,
-              provider:
-                providers.optional().parse(input.provider) ??
-                entry.selection.provider,
+              provider: providers.optional().parse(input.provider) ?? entry.selection.provider,
               model: input.model ?? entry.selection.model,
               effort:
                 input.thinkingOptionId === undefined
@@ -283,10 +264,7 @@ export function createRustProfiles(rust: RustApi) {
             else next.modeId = input.modeId;
           }
           if (input.featureValues !== undefined) {
-            if (
-              input.featureValues === null ||
-              !Object.keys(input.featureValues).length
-            )
+            if (input.featureValues === null || !Object.keys(input.featureValues).length)
               delete next.featureValues;
             else next.featureValues = input.featureValues;
           }
@@ -298,9 +276,7 @@ export function createRustProfiles(rust: RustApi) {
         }),
       }));
       if (!found) throw new Error(`Profile ${input.id} is not stored.`);
-      const entry = saved.value.profiles.find(
-        (profile) => profile.selection.id === input.id,
-      );
+      const entry = saved.value.profiles.find((profile) => profile.selection.id === input.id);
       if (!entry) throw new Error("The engine did not keep that profile.");
       return { profile: boardProfile(entry).profile };
     }),
@@ -317,49 +293,58 @@ export function createRustProfiles(rust: RustApi) {
       return { removed };
     }),
     // An unrelated edit leaves the resolved subscription at its default.
-    "queue.profile": route(api.configureProfile.input, async (input: api.PoolEntry & { groupChanged?: boolean }) => {
-      const saved = await editProfiles((value, groups) => ({
-        ...value,
-        profiles: value.profiles.map((entry) => {
-          if (entry.selection.id !== input.profileId) return entry;
-          const shown = boardProfile(entry, groups).pool;
-          const next: RustNamedProfile = {
-            ...entry,
-            enabled: input.enabled,
-            selection: {
-              ...entry.selection,
-              capability: input.capability ?? entry.selection.capability,
-              weight: input.weight,
-            },
-          };
-          if (input.groupChanged !== false && input.group !== shown.group)
-            next.group = input.group;
-          return next;
-        }),
-      }));
-      const entry = saved.value.profiles.find(
-        (profile) => profile.selection.id === input.profileId,
-      );
-      return { ok: true, entry: entry ? boardProfile(entry, saved.effectiveGroups).pool : undefined };
-    }),
-    "queue.availability": route(api.availabilityControl.input, async (
-      input:
-        | { group: string; unavailable?: boolean; retryAt?: string | null; resetUnknown?: true }
-        | { action: "remove"; group: string },
-    ) => {
-      if (!("action" in input) && input.unavailable === false && input.resetUnknown) {
-        if (!input.retryAt) throw new Error("Refresh Profiles to read the current pause.");
-        return rust.clearFallbackPause(input.group, Date.parse(input.retryAt));
-      }
-      const pause = !("action" in input) && input.unavailable !== false;
-      await editProfiles((value) => {
-        const groups = new Set(value.pausedGroups ?? []);
-        if (pause) groups.add(input.group);
-        else groups.delete(input.group);
-        return { ...value, pausedGroups: [...groups].sort() };
-      });
-      return { ok: true };
-    }),
+    "queue.profile": route(
+      api.configureProfile.input,
+      async (input: api.PoolEntry & { groupChanged?: boolean }) => {
+        const saved = await editProfiles((value, groups) => ({
+          ...value,
+          profiles: value.profiles.map((entry) => {
+            if (entry.selection.id !== input.profileId) return entry;
+            const shown = boardProfile(entry, groups).pool;
+            const next: RustNamedProfile = {
+              ...entry,
+              enabled: input.enabled,
+              selection: {
+                ...entry.selection,
+                capability: input.capability ?? entry.selection.capability,
+                weight: input.weight,
+              },
+            };
+            if (input.groupChanged !== false && input.group !== shown.group)
+              next.group = input.group;
+            return next;
+          }),
+        }));
+        const entry = saved.value.profiles.find(
+          (profile) => profile.selection.id === input.profileId,
+        );
+        return {
+          ok: true,
+          entry: entry ? boardProfile(entry, saved.effectiveGroups).pool : undefined,
+        };
+      },
+    ),
+    "queue.availability": route(
+      api.availabilityControl.input,
+      async (
+        input:
+          | { group: string; unavailable?: boolean; retryAt?: string | null; resetUnknown?: true }
+          | { action: "remove"; group: string },
+      ) => {
+        if (!("action" in input) && input.unavailable === false && input.resetUnknown) {
+          if (!input.retryAt) throw new Error("Refresh Profiles to read the current pause.");
+          return rust.clearFallbackPause(input.group, Date.parse(input.retryAt));
+        }
+        const pause = !("action" in input) && input.unavailable !== false;
+        await editProfiles((value) => {
+          const groups = new Set(value.pausedGroups ?? []);
+          if (pause) groups.add(input.group);
+          else groups.delete(input.group);
+          return { ...value, pausedGroups: [...groups].sort() };
+        });
+        return { ok: true };
+      },
+    ),
   };
 
   return { handlers };

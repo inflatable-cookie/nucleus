@@ -21,33 +21,50 @@ export const BACKUP_HEALTH_REFRESH_MS = 30 * 1000;
  * verified scheduled snapshot, or null when there is none; `localError` is the last
  * failure recorded for the one backup location, or null.
  */
-export const backupHealthSchema = z.object({
-  newestSnapshotAt: z.string().nullable(),
-  localError: z.string().nullable(),
-}).strict();
+export const backupHealthSchema = z
+  .object({
+    newestSnapshotAt: z.string().nullable(),
+    localError: z.string().nullable(),
+  })
+  .strict();
 
 export type BackupHealth = z.infer<typeof backupHealthSchema>;
 
 /** A failed scheduled snapshot is not retried sooner than this within one service lifetime. */
 export const BACKUP_FAILURE_RETRY_MS = 60 * 60 * 1000;
 
-export const backupEntrySchema = z.object({
-  name: z.string(), kind: z.enum(['hourly', 'daily', 'weekly']), at: z.string(),
-  size: z.number().int().nonnegative(), verified: z.literal(true),
-  /** Taken by the operator's Back up now rather than the schedule; absent for scheduled and pre-migration snapshots. */
-  manual: z.literal(true).optional(),
-}).strict();
+export const backupEntrySchema = z
+  .object({
+    name: z.string(),
+    kind: z.enum(["hourly", "daily", "weekly"]),
+    at: z.string(),
+    size: z.number().int().nonnegative(),
+    verified: z.literal(true),
+    /** Taken by the operator's Back up now rather than the schedule; absent for scheduled and pre-migration snapshots. */
+    manual: z.literal(true).optional(),
+  })
+  .strict();
 
 /**
  * `dir` is the one live backup directory and `retention` how many of each tier rotation
  * keeps (nucleus#965: the Backups page names both in its help without a second source).
  */
-export const backupListSchema = z.object({
-  snapshots: z.array(backupEntrySchema), localError: z.string().nullable(),
-  dir: z.string().optional(),
-  /** Resolved placement for worktrees, QA checkouts, backups and run scratch. */
-  workRoot: z.string().optional(),
-  retention: z.object({ hourly: z.number().int().nonnegative(), daily: z.number().int().nonnegative(), weekly: z.number().int().nonnegative() }).strict().optional(),
-}).strict();
+export const backupListSchema = z
+  .object({
+    snapshots: z.array(backupEntrySchema),
+    localError: z.string().nullable(),
+    dir: z.string().optional(),
+    /** Resolved placement for worktrees, QA checkouts, backups and run scratch. */
+    workRoot: z.string().optional(),
+    retention: z
+      .object({
+        hourly: z.number().int().nonnegative(),
+        daily: z.number().int().nonnegative(),
+        weekly: z.number().int().nonnegative(),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 
 export type BackupList = z.infer<typeof backupListSchema>;

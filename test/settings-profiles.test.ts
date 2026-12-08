@@ -99,9 +99,7 @@ const catalog: StoredHostCatalog = {
           thinkingOptions: [],
           defaultThinkingOptionId: null,
           modes: [],
-          features: [
-            { type: "toggle", id: "fast", label: "Fast", value: false },
-          ],
+          features: [{ type: "toggle", id: "fast", label: "Fast", value: false }],
         },
       ],
     },
@@ -125,26 +123,20 @@ const catalog: StoredHostCatalog = {
   ],
 };
 
-function choose(
-  ui: ReturnType<typeof mount>,
-  label: string,
-  option: string,
-  current: string,
-) {
+function choose(ui: ReturnType<typeof mount>, label: string, option: string, current: string) {
   ui.press(`${label}, ${current}`);
   ui.press(`${label}: ${option}`);
 }
 
 /** A profile imported from a host that had Anthropic: unavailable here, with the reason. */
-const imported = (): NucleusProfile =>
-  ({
-    id: "imported",
-    name: "Imported Sol",
-    provider: "anthropic",
-    model: "opus",
-    notes: "Kept from Paseo",
-    featureValues: undefined,
-  });
+const imported = (): NucleusProfile => ({
+  id: "imported",
+  name: "Imported Sol",
+  provider: "anthropic",
+  model: "opus",
+  notes: "Kept from Paseo",
+  featureValues: undefined,
+});
 
 const profileUsage = {
   availability: [],
@@ -192,10 +184,7 @@ interface Fixture {
   /** `profile.compatibility`'s answer; no hosts when unset. */
   compatibility?: { hosts: unknown[]; rows: unknown[] };
   /** Answers `profile.vocabulary` instead of the fixed catalog when set. */
-  catalogAnswer?: (input: {
-    cwd?: string;
-    refresh?: boolean;
-  }) => Promise<unknown>;
+  catalogAnswer?: (input: { cwd?: string; refresh?: boolean }) => Promise<unknown>;
   profileSave?: (entry: import("../shared/schema/settings/pool").PoolEntry) => Promise<unknown>;
 }
 
@@ -221,8 +210,7 @@ function screenTree(fixture: Fixture, compact = false) {
         },
       ];
     if (method === "profile.list") return { profiles: fixture.profiles };
-    if (method === "profile.compatibility")
-      return fixture.compatibility ?? { hosts: [], rows: [] };
+    if (method === "profile.compatibility") return fixture.compatibility ?? { hosts: [], rows: [] };
     if (method === "profile.vocabulary") {
       fixture.catalogReads.push(input as { cwd?: string });
       return fixture.catalogAnswer
@@ -243,9 +231,7 @@ function screenTree(fixture: Fixture, compact = false) {
     if (method === "profile.update") {
       fixture.updates.push(input);
       const patch = input as Partial<NucleusProfile> & { id: string };
-      const current = fixture.profiles.find(
-        (profile) => profile.id === patch.id,
-      )!;
+      const current = fixture.profiles.find((profile) => profile.id === patch.id)!;
       const merged = { ...current } as Record<string, unknown>;
       for (const [key, value] of Object.entries(patch)) {
         if (key === "id") continue;
@@ -253,9 +239,7 @@ function screenTree(fixture: Fixture, compact = false) {
         else if (value !== undefined) merged[key] = value;
       }
       fixture.profiles = fixture.profiles.map((profile) =>
-        profile.id === patch.id
-          ? (merged as unknown as NucleusProfile)
-          : profile,
+        profile.id === patch.id ? (merged as unknown as NucleusProfile) : profile,
       );
       return { profile: merged };
     }
@@ -288,7 +272,6 @@ const fixture = (): Fixture => ({
   removes: [],
   catalogReads: [],
 });
-
 
 test("Settings Profiles keeps a draft on a refused save and names the reason", async () => {
   await load();
@@ -324,8 +307,7 @@ test("Settings Profiles keeps a draft on a refused save and names the reason", a
           if (method === "rust.profile-usage") return profileUsage;
           if (method === "queue.ui-snapshot") return board();
           if (method === "rust.profile-usage") return profileUsage;
-          if (method === "backup.list")
-            return { snapshots: [], localError: null };
+          if (method === "backup.list") return { snapshots: [], localError: null };
           if (method === "repositories")
             return [
               {
@@ -354,15 +336,11 @@ test("Settings Profiles keeps a draft on a refused save and names the reason", a
   try {
     await settle(() => ui.text().includes("Profiles"));
     ui.press("Profiles");
-    await settle(
-      () =>
-        ui.text().includes("Imported Sol") && Boolean(ui.query("Add profile")),
-    );
+    await settle(() => ui.text().includes("Imported Sol") && Boolean(ui.query("Add profile")));
     ui.press("Add profile");
     await settle(
       () =>
-        Boolean(ui.query("Close new profile")) &&
-        Boolean(ui.query("Provider, Choose a provider")),
+        Boolean(ui.query("Close new profile")) && Boolean(ui.query("Provider, Choose a provider")),
     );
     ui.type("Name", "Doomed");
     ui.press("Provider, Choose a provider");
@@ -370,32 +348,19 @@ test("Settings Profiles keeps a draft on a refused save and names the reason", a
     ui.press("Provider: Codex");
     await settle(() => Boolean(ui.query("Model, Choose a model")));
     choose(ui, "Model", "GPT-5, gpt-5", "Choose a model");
-    await settle(() =>
-      /Not saved: the profile store is unavailable/.test(ui.text()),
-    );
-    assert.equal(
-      ui.get("Name").props.value,
-      "Doomed",
-      "the draft survives the refusal",
-    );
+    await settle(() => /Not saved: the profile store is unavailable/.test(ui.text()));
+    assert.equal(ui.get("Name").props.value, "Doomed", "the draft survives the refusal");
     assert.equal(state.creates.length, 0);
     // A failure needs room: it takes its own line under the Name row, not a squeeze beside the field.
     const failure = ui.get("Profile save status");
-    assert.match(
-      failure.children.join(""),
-      /^Not saved: the profile store is unavailable/,
-    );
+    assert.match(failure.children.join(""), /^Not saved: the profile store is unavailable/);
     assert.equal(
-      labelsIn(ui.get("Profile name row")).includes(
-        "Profile save status",
-      ),
+      labelsIn(ui.get("Profile name row")).includes("Profile save status"),
       false,
       "the failure is off the Name row",
     );
     assert.equal(
-      labelsIn(ui.get("New profile editor")).includes(
-        "Profile save status",
-      ),
+      labelsIn(ui.get("New profile editor")).includes("Profile save status"),
       true,
       "the failure stays inside the editor",
     );
@@ -408,16 +373,12 @@ test("Settings Profiles keeps a draft on a refused save and names the reason", a
     ui.type("Name", "Doomed again");
     for (
       const deadline = Date.now() + 3_000;
-      Date.now() < deadline &&
-      ui.query("Profile save status")?.children.join("") !== "Saved";
-
+      Date.now() < deadline && ui.query("Profile save status")?.children.join("") !== "Saved";
     )
       await new Promise((resolve) => setTimeout(resolve, 20));
     assert.equal(ui.get("Profile save status").children.join(""), "Saved");
     assert.equal(
-      labelsIn(ui.get("Profile name row")).includes(
-        "Profile save status",
-      ),
+      labelsIn(ui.get("Profile name row")).includes("Profile save status"),
       true,
       "a brief Saved sits inline on the Name row",
     );
@@ -435,10 +396,7 @@ test("the add flow uses dropdowns, Host default plain text, and a short unavaila
   try {
     await settle(() => ui.text().includes("Profiles"));
     ui.press("Profiles");
-    await settle(
-      () =>
-        ui.text().includes("Imported Sol") && Boolean(ui.query("Add profile")),
-    );
+    await settle(() => ui.text().includes("Imported Sol") && Boolean(ui.query("Add profile")));
     ui.press("Add profile");
     await settle(() => Boolean(ui.query("Provider, Choose a provider")));
     ui.press("Provider, Choose a provider");
@@ -481,9 +439,7 @@ test("the add flow uses dropdowns, Host default plain text, and a short unavaila
 
 test("Profiles shows loading, an empty list, a catalog error, and long names without truncation", async () => {
   await load();
-  let resolveList:
-    | ((value: { profiles: NucleusProfile[] }) => void)
-    | undefined;
+  let resolveList: ((value: { profiles: NucleusProfile[] }) => void) | undefined;
   const pending = new Promise<{ profiles: NucleusProfile[] }>((resolve) => {
     resolveList = resolve;
   });
@@ -497,8 +453,7 @@ test("Profiles shows loading, an empty list, a catalog error, and long names wit
           if (method === "rust.profile-usage") return profileUsage;
           if (method === "queue.ui-snapshot") return board();
           if (method === "rust.profile-usage") return profileUsage;
-          if (method === "backup.list")
-            return { snapshots: [], localError: null };
+          if (method === "backup.list") return { snapshots: [], localError: null };
           if (method === "profile.list") return pending;
           if (method === "profile.vocabulary") return catalog;
           if (method === "repositories") return [];
@@ -523,9 +478,7 @@ test("Profiles shows loading, an empty list, a catalog error, and long names wit
     );
     resolveList!({ profiles: [] });
     await settle(() =>
-      loading
-        .text()
-        .includes("No profiles yet. Add one from what your hosts can run."),
+      loading.text().includes("No profiles yet. Add one from what your hosts can run."),
     );
     assert.equal(
       loading.get("Stored profiles").props.style.borderBottomWidth ?? 0,
@@ -546,12 +499,9 @@ test("Profiles shows loading, an empty list, a catalog error, and long names wit
           if (method === "rust.profile-usage") return profileUsage;
           if (method === "queue.ui-snapshot") return board();
           if (method === "rust.profile-usage") return profileUsage;
-          if (method === "backup.list")
-            return { snapshots: [], localError: null };
-          if (method === "profile.list")
-            throw new Error("profile store offline");
-          if (method === "profile.vocabulary")
-            throw new Error("catalog offline");
+          if (method === "backup.list") return { snapshots: [], localError: null };
+          if (method === "profile.list") throw new Error("profile store offline");
+          if (method === "profile.vocabulary") throw new Error("catalog offline");
           return {};
         },
         children: h(settings.QueueSettingsScreen as never, {
@@ -565,13 +515,8 @@ test("Profiles shows loading, an empty list, a catalog error, and long names wit
   try {
     await settle(() => failed.text().includes("Profiles"));
     failed.press("Profiles");
-    await settle(() =>
-      failed.text().includes("Could not read profiles: profile store offline"),
-    );
-    assert.match(
-      failed.text(),
-      /The providers and models could not be read: catalog offline/,
-    );
+    await settle(() => failed.text().includes("Could not read profiles: profile store offline"));
+    assert.match(failed.text(), /The providers and models could not be read: catalog offline/);
     assert.equal(
       failed.get("Stored profiles").props.style.borderBottomWidth ?? 0,
       0,
@@ -599,14 +544,8 @@ test("Profiles shows loading, an empty list, a catalog error, and long names wit
     await settle(() => ui.text().includes("Profiles"));
     ui.press("Profiles");
     await settle(() => ui.text().includes(longName));
-    const name = ui
-      .ofType("Text")
-      .find((node) => node.children.join("") === longName)!;
-    assert.equal(
-      name.props.numberOfLines,
-      undefined,
-      "a long name is not ellipsised",
-    );
+    const name = ui.ofType("Text").find((node) => node.children.join("") === longName)!;
+    assert.equal(name.props.numberOfLines, undefined, "a long name is not ellipsised");
     assert.ok(ui.get(`Edit ${longName}`));
     assert.ok(ui.get("Add profile"));
     assert.doesNotMatch(ui.text(), /secret|Profile notes/);
@@ -647,18 +586,13 @@ test("nucleus#998: Profiles and Subscriptions are separated by a gap, not a seco
         0,
         `${compact ? "narrow" : "wide"}: the last row's divider is the only line`,
       );
-      assert.equal(
-        section.paddingBottom,
-        24,
-        "a wider gap before Subscriptions",
-      );
+      assert.equal(section.paddingBottom, 24, "a wider gap before Subscriptions");
       assert.ok(ui.get("Subscriptions"));
     } finally {
       ui.update(h("View", null));
     }
   }
 });
-
 
 test("removing a profile added this session leaves no ghost row", async () => {
   await load();
@@ -667,15 +601,11 @@ test("removing a profile added this session leaves no ghost row", async () => {
   try {
     await settle(() => ui.text().includes("Profiles"));
     ui.press("Profiles");
-    await settle(
-      () =>
-        ui.text().includes("Imported Sol") && Boolean(ui.query("Add profile")),
-    );
+    await settle(() => ui.text().includes("Imported Sol") && Boolean(ui.query("Add profile")));
     ui.press("Add profile");
     await settle(
       () =>
-        Boolean(ui.query("Close new profile")) &&
-        Boolean(ui.query("Provider, Choose a provider")),
+        Boolean(ui.query("Close new profile")) && Boolean(ui.query("Provider, Choose a provider")),
     );
     ui.type("Name", "Fast worker");
     choose(ui, "Provider", "Codex", "Choose a provider");
@@ -723,11 +653,7 @@ for (const compact of [false, true])
     try {
       await settle(() => ui.text().includes("Profiles"));
       ui.press("Profiles");
-      await settle(
-        () =>
-          ui.text().includes("Imported Sol") &&
-          Boolean(ui.query("Add profile")),
-      );
+      await settle(() => ui.text().includes("Imported Sol") && Boolean(ui.query("Add profile")));
       // The list-level actions sit in the section heading, refresh then add.
       assert.equal(iconOf(ui.get("Add profile")), "Plus");
       assert.equal(iconOf(ui.get("Refresh providers and models")), "RefreshCw");
@@ -738,15 +664,9 @@ for (const compact of [false, true])
       );
       assert.equal(iconOf(ui.get("Edit Imported Sol")), "Pencil");
       const toggle = ui.get(/^(Disable|Enable) Imported Sol$/);
-      assert.equal(
-        iconOf(toggle),
-        undefined,
-        "the on/off toggle is a word, its state",
-      );
+      assert.equal(iconOf(toggle), undefined, "the on/off toggle is a word, its state");
       assert.ok(
-        ["On", "Off"].includes(
-          JSON.stringify(toggle).match(/"(On|Off)"/)?.[1] ?? "",
-        ),
+        ["On", "Off"].includes(JSON.stringify(toggle).match(/"(On|Off)"/)?.[1] ?? ""),
         "it reads On or Off",
       );
       ui.press("Edit Imported Sol");
@@ -757,11 +677,7 @@ for (const compact of [false, true])
       assert.equal(iconOf(remove), "Trash2");
       ui.press("Remove Imported Sol");
       await settle(() => Boolean(ui.query("Confirm removing Imported Sol")));
-      assert.match(
-        ui.text(),
-        /Remove profile/,
-        "the danger confirm keeps its words",
-      );
+      assert.match(ui.text(), /Remove profile/, "the danger confirm keeps its words");
       ui.press("Keep Imported Sol");
       ui.press("Close Imported Sol");
       ui.press("Add profile");
@@ -798,8 +714,7 @@ test("a refused Remove or Duplicate names the reason and keeps the profile", asy
           if (method === "rust.profile-usage") return profileUsage;
           if (method === "queue.ui-snapshot") return board();
           if (method === "rust.profile-usage") return profileUsage;
-          if (method === "backup.list")
-            return { snapshots: [], localError: null };
+          if (method === "backup.list") return { snapshots: [], localError: null };
           if (method === "repositories")
             return [
               {
@@ -850,9 +765,7 @@ test("a refused Remove or Duplicate names the reason and keeps the profile", asy
     ui.press("Edit Imported Sol");
     await settle(() => Boolean(ui.query("Duplicate Imported Sol")));
     ui.press("Duplicate Imported Sol");
-    await settle(() =>
-      /Not saved: the profile store is unavailable/.test(ui.text()),
-    );
+    await settle(() => /Not saved: the profile store is unavailable/.test(ui.text()));
     assert.equal(state.creates.length, 0, "a refused Duplicate writes nothing");
     assert.match(ui.text(), /Imported Sol/);
     ui.press("Remove Imported Sol");
@@ -860,14 +773,12 @@ test("a refused Remove or Duplicate names the reason and keeps the profile", asy
     ui.press("Confirm removing Imported Sol");
     await settle(
       () =>
-        /Not saved: the profile store is unavailable/.test(ui.text()) &&
-        state.removes.length === 0,
+        /Not saved: the profile store is unavailable/.test(ui.text()) && state.removes.length === 0,
     );
     assert.equal(state.removes.length, 0, "a refused Remove writes nothing");
     assert.match(ui.text(), /Imported Sol/);
     assert.ok(
-      ui.query("Remove Imported Sol") ||
-        ui.query("Confirm removing Imported Sol"),
+      ui.query("Remove Imported Sol") || ui.query("Confirm removing Imported Sol"),
       "the editor stays open after a refused Remove",
     );
   } finally {
@@ -912,10 +823,7 @@ test("task 1158: a profile shows one quiet icon naming the hosts it cannot run o
     },
   ];
   assert.equal(
-    hostCompatibilityNote(
-      { hosts: hosts.slice(0, 1), rows } as never,
-      "imported",
-    ),
+    hostCompatibilityNote({ hosts: hosts.slice(0, 1), rows } as never, "imported"),
     "",
     "one host it runs on shows nothing",
   );
@@ -929,10 +837,7 @@ test("task 1158: a profile shows one quiet icon naming the hosts it cannot run o
     "Not on T3Code: T3Code can't run claude in mode plan",
   );
   assert.equal(
-    hostCompatibilityNote(
-      { hosts, rows: rows.slice(0, 1) } as never,
-      "imported",
-    ),
+    hostCompatibilityNote({ hosts, rows: rows.slice(0, 1) } as never, "imported"),
     "",
     "works everywhere shows nothing",
   );
@@ -952,30 +857,17 @@ test("task 1158: a profile shows one quiet icon naming the hosts it cannot run o
     await settle(() => ui.text().includes("Profiles"));
     ui.press("Profiles");
     await settle(() =>
-      Boolean(
-        ui.query(
-          "Imported Sol: Not on T3Code: T3Code can't run claude in mode plan",
-        ),
-      ),
+      Boolean(ui.query("Imported Sol: Not on T3Code: T3Code can't run claude in mode plan")),
     );
-    assert.equal(
-      ui.query("Imported Sol hosts"),
-      undefined,
-      "no per-host chips",
-    );
+    assert.equal(ui.query("Imported Sol hosts"), undefined, "no per-host chips");
     ui.press("Edit Imported Sol");
     await settle(() => Boolean(ui.query("Imported Sol editor")));
-    assert.equal(
-      ui.query("Profile hosts"),
-      undefined,
-      "no host mapping in the editor",
-    );
+    assert.equal(ui.query("Profile hosts"), undefined, "no host mapping in the editor");
     assert.equal(ui.query("T3Code mapping"), undefined);
   } finally {
     ui.update(h("View", null));
   }
 });
-
 
 type Node = {
   type: string;
@@ -996,10 +888,7 @@ test("model option fields flow two to a row, an odd last one spans the row, and 
   try {
     await settle(() => ui.text().includes("Profiles"));
     ui.press("Profiles");
-    await settle(
-      () =>
-        ui.text().includes("Imported Sol") && Boolean(ui.query("Add profile")),
-    );
+    await settle(() => ui.text().includes("Imported Sol") && Boolean(ui.query("Add profile")));
     ui.press("Add profile");
     await settle(() => Boolean(ui.query("Provider, Choose a provider")));
     const editor = () => ui.get("New profile editor");
@@ -1044,20 +933,12 @@ test("model option fields flow two to a row, an odd last one spans the row, and 
     choose(ui, "Model", "GPT-5 mini, gpt-5-mini", "GPT-5, gpt-5");
     await settle(() => rows().length === 1 && rows()[0].length === 2);
     assert.ok(labelsIn(rows()[0][0]).includes("Mode, Host default"));
-    assert.match(
-      ui.text(),
-      /Host default/,
-      "an empty thinking list stays plain text beside Mode",
-    );
+    assert.match(ui.text(), /Host default/, "an empty thinking list stays plain text beside Mode");
     choose(ui, "Provider", "Claude", "Codex");
     choose(ui, "Model", "Claude 1, claude-1", "Choose a model");
     // Mode and Thinking are always one control each (nucleus#1365); the one feature is the odd last.
     await settle(() => rows().length === 2 && rows()[1].length === 1);
-    assert.equal(
-      rows()[1][0].props.style.flex,
-      1,
-      "a lone option spans the row",
-    );
+    assert.equal(rows()[1][0].props.style.flex, 1, "a lone option spans the row");
   } finally {
     ui.update(h("View", null));
   }
@@ -1081,10 +962,7 @@ test("host option values read as plain words", async () => {
     "Bypass permissions",
     "a camelCase key is spelled out",
   );
-  assert.equal(
-    settings.plainWords("acceptEdits", "acceptEdits"),
-    "Accept edits",
-  );
+  assert.equal(settings.plainWords("acceptEdits", "acceptEdits"), "Accept edits");
   assert.equal(settings.plainWords("GPT-5 high", "gpt-5-high"), "GPT-5 high");
 });
 
@@ -1109,8 +987,7 @@ test("a Profiles card uses shared field heights, slider targets and captions at 
               },
             ],
           };
-        if (method === "backup.list")
-          return { snapshots: [], localError: null };
+        if (method === "backup.list") return { snapshots: [], localError: null };
         if (method === "repositories") return [];
         if (method === "profile.list") return { profiles: state.profiles };
         if (method === "profile.vocabulary") return catalog;
@@ -1147,41 +1024,23 @@ test("a Profiles card uses shared field heights, slider targets and captions at 
         assert.equal(height, control.height, `${field} at ${width} points`);
       for (const name of ["Weight slider, Most", "Capability slider, not set"]) {
         const slider = ui.get(name);
-        assert.equal(
-          slider.props.style.height,
-          touchTarget,
-          `${name} at ${width} points`,
-        );
-        const column = ui.ofType("View").findLast(
-          (node) => node.props.style?.flex === 1 && labelsIn(node).includes(name),
-        );
+        assert.equal(slider.props.style.height, touchTarget, `${name} at ${width} points`);
+        const column = ui
+          .ofType("View")
+          .findLast((node) => node.props.style?.flex === 1 && labelsIn(node).includes(name));
         assert.equal(
           column?.props.style.minWidth,
           width === 358 ? "100%" : 0,
           `${name} column at ${width} points`,
         );
       }
-      for (const text of [
-        "Subscription",
-        "Weight",
-        "Capability",
-        "Provider",
-        "Model",
-      ]) {
-        const style = (ui.ofType("Text") as Node[]).find(
-          (node) => node.children.join("") === text,
-        )?.props.style;
-        assert.equal(
-          style?.fontSize,
-          caption.fontSize,
-          `${text} caption at ${width} points`,
-        );
+      for (const text of ["Subscription", "Weight", "Capability", "Provider", "Model"]) {
+        const style = (ui.ofType("Text") as Node[]).find((node) => node.children.join("") === text)
+          ?.props.style;
+        assert.equal(style?.fontSize, caption.fontSize, `${text} caption at ${width} points`);
       }
       assert.equal(ui.get("Name").props.style.fontSize, control.text.fontSize);
-      assert.equal(
-        ui.get("Subscription").props.style.fontSize,
-        control.text.fontSize,
-      );
+      assert.equal(ui.get("Subscription").props.style.fontSize, control.text.fontSize);
     }
     assert.ok(labelsIn(ui.get("Profile dispatch row")).includes("Subscription"));
     assert.equal(ui.query("Selection by request"), undefined);
@@ -1207,44 +1066,40 @@ test("nucleus#970: the Refresh tooltip names the stored catalog's age", async ()
 });
 
 for (const compact of [false, true])
-test("nucleus#970: while the first catalog read is in flight, no row reads unavailable", async () => {
-  await load();
-  const state = fixture();
-  state.profiles = [
-    {
-      id: "sol",
-      name: "Sol",
-      provider: "codex",
-      model: "gpt-5",
-      notes: "",
-    },
-  ];
-  state.catalogAnswer = () => new Promise(() => {});
-  const ui = mount(screenTree(state));
-  try {
-    await settle(() => ui.text().includes("Profiles"));
-    ui.press("Profiles");
-    await settle(
-      () => ui.text().includes("Sol") && state.catalogReads.length > 0,
-    );
-    assert.equal(ui.query("Sol: Unavailable"), undefined);
-    assert.equal(
-      ui.get("Refresh providers and models").props.accessibilityHint,
-      "Refresh providers and models",
-    );
-  } finally {
-    ui.update(h("View", null));
-  }
-});
+  test("nucleus#970: while the first catalog read is in flight, no row reads unavailable", async () => {
+    await load();
+    const state = fixture();
+    state.profiles = [
+      {
+        id: "sol",
+        name: "Sol",
+        provider: "codex",
+        model: "gpt-5",
+        notes: "",
+      },
+    ];
+    state.catalogAnswer = () => new Promise(() => {});
+    const ui = mount(screenTree(state));
+    try {
+      await settle(() => ui.text().includes("Profiles"));
+      ui.press("Profiles");
+      await settle(() => ui.text().includes("Sol") && state.catalogReads.length > 0);
+      assert.equal(ui.query("Sol: Unavailable"), undefined);
+      assert.equal(
+        ui.get("Refresh providers and models").props.accessibilityHint,
+        "Refresh providers and models",
+      );
+    } finally {
+      ui.update(h("View", null));
+    }
+  });
 
 test("nucleus#1322: the model picker shows each model's name and its model ID, once when they match", async () => {
   await load();
   // A synthetic second upstream shares the Deepseek label, so only the ID tells them apart.
   const host = canonicalCatalog(
     t3codeVocabulary,
-    t3HostCatalog(
-      nightlyProviders().map((provider) => configProvider.parse(provider)),
-    ),
+    t3HostCatalog(nightlyProviders().map((provider) => configProvider.parse(provider))),
   );
   const pi = host.providers.find((provider) => provider.key === "pi")!;
   pi.models[0].label = "Muse";
@@ -1253,9 +1108,7 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
     ...pi.models[1],
     id: "opencode/deepseek-v4.1-flash",
   });
-  const claude = host.providers.find(
-    (provider) => provider.key === "claude",
-  )!;
+  const claude = host.providers.find((provider) => provider.key === "claude")!;
   claude.models.forEach((model) => (model.label = model.id));
   const state = fixture();
   state.catalogAnswer = async () => ({
@@ -1287,31 +1140,21 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
   ];
   const ui = mount(screenTree(state));
   const lines = (node: Node) =>
-    (
-      node.children.filter((child) => typeof child !== "string") as Node[]
-    ).flatMap(function texts(child: Node): string[] {
+    (node.children.filter((child) => typeof child !== "string") as Node[]).flatMap(function texts(
+      child: Node,
+    ): string[] {
       return child.type === "Text"
         ? [child.children.join("")]
-        : (
-            child.children.filter(
-              (inner) => typeof inner !== "string",
-            ) as Node[]
-          ).flatMap(texts);
+        : (child.children.filter((inner) => typeof inner !== "string") as Node[]).flatMap(texts);
     });
   try {
     await settle(() => ui.text().includes("Profiles"));
     ui.press("Profiles");
-    await settle(
-      () => ui.text().includes("Pi deepseek") && state.catalogReads.length > 0,
-    );
+    await settle(() => ui.text().includes("Pi deepseek") && state.catalogReads.length > 0);
 
     ui.press("Edit Pi deepseek");
-    await settle(() =>
-      Boolean(ui.query("Model, Deepseek, opencode-go/deepseek-v4.1-flash")),
-    );
-    const trigger = ui.get(
-      "Model, Deepseek, opencode-go/deepseek-v4.1-flash",
-    );
+    await settle(() => Boolean(ui.query("Model, Deepseek, opencode-go/deepseek-v4.1-flash")));
+    const trigger = ui.get("Model, Deepseek, opencode-go/deepseek-v4.1-flash");
     assert.deepEqual(
       lines(trigger),
       ["Deepseek", "opencode-go/deepseek-v4.1-flash"],
@@ -1340,9 +1183,7 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
       "a label equal to the ID shows once",
     );
     ui.press("Model, claude-opus-5-5");
-    assert.deepEqual(lines(ui.get("Model: claude-haiku-5-5")), [
-      "claude-haiku-5-5",
-    ]);
+    assert.deepEqual(lines(ui.get("Model: claude-haiku-5-5")), ["claude-haiku-5-5"]);
     ui.press("Model, claude-opus-5-5");
     ui.press("Close Opus");
 
@@ -1361,22 +1202,15 @@ test("nucleus#1322: the model picker shows each model's name and its model ID, o
 /** The track inside the usage strip labelled `label`. */
 const usageTrack = (ui: ReturnType<typeof mount>, label: string): Node => {
   const container = ui.get(label);
-  const track = container.children.find(
-    (child): child is Node => typeof child !== "string",
-  );
+  const track = container.children.find((child): child is Node => typeof child !== "string");
   assert.ok(track);
   return track;
 };
 
 /** The fill width inside the usage strip labelled `label`. */
-const usageFillWidth = (
-  ui: ReturnType<typeof mount>,
-  label: string,
-): unknown => {
+const usageFillWidth = (ui: ReturnType<typeof mount>, label: string): unknown => {
   const track = usageTrack(ui, label);
-  const fill = track.children.find(
-    (child): child is Node => typeof child !== "string",
-  );
+  const fill = track.children.find((child): child is Node => typeof child !== "string");
   assert.ok(fill);
   return fill.props.style.width;
 };
@@ -1452,20 +1286,11 @@ function usageTree(
 for (const compact of [false, true])
   test(`nucleus#1501: rows scale recent-assignment strips to visible leaders (${compact ? "narrow" : "wide"})`, async () => {
     await load();
-    const { profileUsage, RECENT_ASSIGNMENT_WINDOW } = await import(
-      "../client/settings-profile-helpers"
-    );
+    const { profileUsage, RECENT_ASSIGNMENT_WINDOW } =
+      await import("../client/settings-profile-helpers");
     const { usageStripColor } = await import("../client/design");
-    assert.equal(
-      RECENT_ASSIGNMENT_WINDOW,
-      50,
-      "the bar reads the rotation window",
-    );
-    assert.equal(
-      usageStripColor(0),
-      "rgb(82, 182, 209)",
-      "positive usage starts cool",
-    );
+    assert.equal(RECENT_ASSIGNMENT_WINDOW, 50, "the bar reads the rotation window");
+    assert.equal(usageStripColor(0), "rgb(82, 182, 209)", "positive usage starts cool");
     assert.equal(usageStripColor(1), "rgb(224, 126, 151)", "leaders end warm");
     assert.deepEqual(
       profileUsage(
@@ -1510,10 +1335,7 @@ for (const compact of [false, true])
       );
       assert.ok(ui.query(/Sol B, all roles: 16 of 50 recent assignments/));
       assert.ok(ui.query(/Sol C, all roles: 13 of 50 recent assignments/));
-      assert.equal(
-        usageFillWidth(ui, "Sol A, all roles: 16 of 50 recent assignments"),
-        "100%",
-      );
+      assert.equal(usageFillWidth(ui, "Sol A, all roles: 16 of 50 recent assignments"), "100%");
       assert.equal(
         usageFillWidth(ui, "Sol B, all roles: 16 of 50 recent assignments"),
         "100%",
@@ -1530,8 +1352,7 @@ for (const compact of [false, true])
         "zero is a neutral empty track",
       );
       assert.equal(
-        usageTrack(ui, "Sol A, all roles: 16 of 50 recent assignments").props
-          .style.height,
+        usageTrack(ui, "Sol A, all roles: 16 of 50 recent assignments").props.style.height,
         36,
         "the track matches adjacent controls",
       );
@@ -1549,7 +1370,7 @@ for (const compact of [false, true])
       for (const name of ["Sol A", "Sol B", "Sol C"])
         assert.ok(ui.query(`Edit ${name}`), `${name} stays editable`);
       assert.match(
-        String((ui.get("Profiles help")).props.accessibilityHint ?? ""),
+        String(ui.get("Profiles help").props.accessibilityHint ?? ""),
         /full strip means that profile is busiest in the list.*up to its last 50 recorded/s,
         "the section help names the scale and sample window once",
       );
@@ -1564,25 +1385,16 @@ test("nucleus#1501: an all-zero sample keeps neutral empty strips", async () => 
   try {
     await settle(() => ui.text().includes("Profiles"));
     ui.press("Profiles");
-    await settle(() =>
-      Boolean(ui.query(/Sol A, all roles: 0 of 0 recent assignments/)),
-    );
+    await settle(() => Boolean(ui.query(/Sol A, all roles: 0 of 0 recent assignments/)));
     for (const name of ["Sol A", "Sol B", "Sol C", "Sol D"])
       assert.equal(
         usageFillWidth(ui, `${name}, all roles: 0 of 0 recent assignments`),
         "0%",
         `${name} has no fill`,
       );
-    assert.doesNotMatch(
-      ui.text(),
-      /(?:0|1)\/50/,
-      "an empty sample has no inline fraction",
-    );
+    assert.doesNotMatch(ui.text(), /(?:0|1)\/50/, "an empty sample has no inline fraction");
     const flat = ui.text();
-    assert.ok(
-      flat.indexOf("Sol B") < flat.indexOf("Sol A"),
-      "row order holds with no data either",
-    );
+    assert.ok(flat.indexOf("Sol B") < flat.indexOf("Sol A"), "row order holds with no data either");
   } finally {
     ui.update(h("View", null));
   }
@@ -1595,9 +1407,7 @@ const ALL_WINDOW = {
   "profile:c": 13,
   "profile:d": 0,
 };
-const ROLE_WINDOWS: Partial<
-  Record<"worker" | "reviewer" | "coordinator", RoleWindow>
-> = {
+const ROLE_WINDOWS: Partial<Record<"worker" | "reviewer" | "coordinator", RoleWindow>> = {
   // Partial sample: 15 worker charges, a tied leader pair and an empty profile.
   worker: {
     counts: { "profile:a": 5, "profile:b": 5, "profile:c": 5, "profile:d": 0 },
@@ -1610,34 +1420,30 @@ const ROLE_WINDOWS: Partial<
 };
 
 for (const compact of [false, true])
-test("nucleus#1502: the usage view strip shows its count and view in a tooltip on hover", async () => {
-  await load();
-  const ui = mount(
-    usageTree(ALL_WINDOW, false, {
-      sample: 50,
-      roles: { ...ROLE_WINDOWS, reviewer: { counts: {}, sample: 0 } },
-    }),
-  );
-  try {
-    await settle(() => ui.text().includes("Profiles"));
-    ui.press("Profiles");
-    await settle(() => Boolean(ui.query("Workers")));
-    ui.press("Workers");
-    await settle(() =>
-      Boolean(ui.query(/Sol A, workers: 5 of 15 recent assignments/)),
+  test("nucleus#1502: the usage view strip shows its count and view in a tooltip on hover", async () => {
+    await load();
+    const ui = mount(
+      usageTree(ALL_WINDOW, false, {
+        sample: 50,
+        roles: { ...ROLE_WINDOWS, reviewer: { counts: {}, sample: 0 } },
+      }),
     );
-    ui.get("Sol A, workers: 5 of 15 recent assignments").props.onHoverIn();
-    await settle(() =>
-      ui.text().includes("Sol A, workers: 5 of 15 recent assignments"),
-    );
-    assert.ok(
-      ui.text().includes("Sol A, workers: 5 of 15 recent assignments"),
-      "the tooltip names the view, count and sample",
-    );
-  } finally {
-    ui.update(h("View", null));
-  }
-});
+    try {
+      await settle(() => ui.text().includes("Profiles"));
+      ui.press("Profiles");
+      await settle(() => Boolean(ui.query("Workers")));
+      ui.press("Workers");
+      await settle(() => Boolean(ui.query(/Sol A, workers: 5 of 15 recent assignments/)));
+      ui.get("Sol A, workers: 5 of 15 recent assignments").props.onHoverIn();
+      await settle(() => ui.text().includes("Sol A, workers: 5 of 15 recent assignments"));
+      assert.ok(
+        ui.text().includes("Sol A, workers: 5 of 15 recent assignments"),
+        "the tooltip names the view, count and sample",
+      );
+    } finally {
+      ui.update(h("View", null));
+    }
+  });
 
 test("Settings Profiles creates a profile from the host catalog and shows the unavailable one with its reason", async () => {
   await load();
@@ -1653,16 +1459,9 @@ test("Settings Profiles creates a profile from the host catalog and shows the un
     );
     await settle(() => state.catalogReads.length > 0);
     await settle(() => Boolean(ui.query("Imported Sol: Unavailable")));
-    assert.equal(
-      ui.get("Imported Sol: Unavailable").props.accessibilityHint,
-      "Unavailable",
-    );
+    assert.equal(ui.get("Imported Sol: Unavailable").props.accessibilityHint, "Unavailable");
     assert.equal(ui.query("Availability for Imported Sol"), undefined);
-    assert.equal(
-      ui.query("Remove Imported Sol"),
-      undefined,
-      "Remove stays off the list row",
-    );
+    assert.equal(ui.query("Remove Imported Sol"), undefined, "Remove stays off the list row");
 
     ui.press("Edit Imported Sol");
     await settle(() => Boolean(ui.query("Profile availability preview")));
@@ -1697,10 +1496,7 @@ test("Settings Profiles creates a profile from the host catalog and shows the un
         ui.text().includes("Fast worker") &&
         Boolean(ui.query("Edit Fast worker") || ui.query("Close Fast worker")),
     );
-    assert.doesNotMatch(
-      ui.text(),
-      /Available on this host|Mode: Plan|Web search: on/,
-    );
+    assert.doesNotMatch(ui.text(), /Available on this host|Mode: Plan|Web search: on/);
 
     choose(ui, "Mode", "Plan", "Host default");
     choose(ui, "Thinking", "Low", "High");
@@ -1725,10 +1521,7 @@ test("Settings Profiles creates a profile from the host catalog and shows the un
       undefined,
       "one host and an empty map show no provider map",
     );
-    assert.doesNotMatch(
-      ui.text(),
-      /Provider map|Every host key maps to itself|Host provider key/,
-    );
+    assert.doesNotMatch(ui.text(), /Provider map|Every host key maps to itself|Host provider key/);
 
     ui.press("Edit Imported Sol");
     await settle(() => Boolean(ui.query("Remove Imported Sol")));
@@ -1744,8 +1537,6 @@ test("Settings Profiles creates a profile from the host catalog and shows the un
   }
 });
 
-
-
 test("nucleus#1502: an empty role view says so and keeps every row editable", async () => {
   await load();
   const ui = mount(
@@ -1759,14 +1550,9 @@ test("nucleus#1502: an empty role view says so and keeps every row editable", as
     ui.press("Profiles");
     await settle(() => Boolean(ui.query("Reviewers")));
     ui.press("Reviewers");
-    await settle(() =>
-      ui.text().includes("No recorded reviewer assignments yet."),
-    );
+    await settle(() => ui.text().includes("No recorded reviewer assignments yet."));
     for (const name of ["Sol A", "Sol B", "Sol C", "Sol D"])
-      assert.ok(
-        ui.query(`Edit ${name}`),
-        `${name} stays editable with no history`,
-      );
+      assert.ok(ui.query(`Edit ${name}`), `${name} stays editable with no history`);
   } finally {
     ui.update(h("View", null));
   }
@@ -1785,11 +1571,7 @@ test("nucleus#998: Subscriptions ending in group rows is the last section, with 
       0,
       "the last section has no divider",
     );
-    assert.equal(
-      ui.query("Provider map"),
-      undefined,
-      "the provider map is retired (task 1158)",
-    );
+    assert.equal(ui.query("Provider map"), undefined, "the provider map is retired (task 1158)");
   } finally {
     ui.update(h("View", null));
   }
@@ -1841,9 +1623,7 @@ test("the Edit control and the dispatch row wait for the live board: no Edit whi
     );
     resolveBoard!({
       ...board(),
-      pool: [
-        { profileId: "imported", group: "anthropic", weight: "most", enabled: true },
-      ],
+      pool: [{ profileId: "imported", group: "anthropic", weight: "most", enabled: true }],
     });
     await settle(() => Boolean(ui.query("Edit Imported Sol")));
     ui.press("Edit Imported Sol");
@@ -1861,9 +1641,7 @@ test("the Edit control and the dispatch row wait for the live board: no Edit whi
 
 test("a board that cannot edit settings shows no Edit control on the profile rows", async () => {
   await load();
-  const ui = mount(
-    liveBoardTree(Promise.resolve({ ...board(), canEditSettings: false })),
-  );
+  const ui = mount(liveBoardTree(Promise.resolve({ ...board(), canEditSettings: false })));
   try {
     await settle(() => ui.text().includes("Profiles"));
     ui.press("Profiles");
@@ -1894,22 +1672,14 @@ test("1909 the feature On/Off segments are soft pills at rest, hover and selecti
     const on = () => ui.get("Feature Web search on");
     const off = () => ui.get("Feature Web search off");
     assert.equal(on().props.style.borderWidth, undefined, "no border at rest");
-    assert.equal(
-      on().props.style.backgroundColor,
-      pill(0.045),
-      "Off is selected, so On rests",
-    );
+    assert.equal(on().props.style.backgroundColor, pill(0.045), "Off is selected, so On rests");
     assert.equal(
       off().props.style.backgroundColor,
       pill(0.145),
       "the stored Off takes the selected pill",
     );
     on().props.onHoverIn();
-    assert.equal(
-      on().props.style.backgroundColor,
-      pill(0.08),
-      "hover steps the pill up",
-    );
+    assert.equal(on().props.style.backgroundColor, pill(0.08), "hover steps the pill up");
     on().props.onHoverOut();
     ui.press("Feature Web search on");
     assert.equal(

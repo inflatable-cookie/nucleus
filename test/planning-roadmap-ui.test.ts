@@ -30,11 +30,12 @@ const project = (key: string): Project =>
     },
   }) as Project;
 const projects = [project("alpha"), project("beta"), project("gamma")];
-const entry = (
-  lane: string,
-  horizon: "now" | "next" | "later",
-  doneWhen?: string,
-) => ({ lane, note: "", horizon, ...(doneWhen ? { doneWhen } : {}) });
+const entry = (lane: string, horizon: "now" | "next" | "later", doneWhen?: string) => ({
+  lane,
+  note: "",
+  horizon,
+  ...(doneWhen ? { doneWhen } : {}),
+});
 const lane = (key: string) =>
   ({
     key,
@@ -72,16 +73,7 @@ const latest: ProjectPlan = {
   ],
 };
 const saved: ProjectPlan = { ...latest, entries: latest.entries.slice(0, 4) };
-const lanes = [
-  "n1",
-  "n2",
-  "x1",
-  "l1",
-  "joined",
-  "unplanned",
-  "d-old",
-  "d-new",
-].map(lane);
+const lanes = ["n1", "n2", "x1", "l1", "joined", "unplanned", "d-old", "d-new"].map(lane);
 
 const liveTask = (id: string, phase: string, laneKeys: string[]) =>
   ({
@@ -128,11 +120,11 @@ async function mountTab(over: MountOver = {}) {
       lanePanel: null,
       onStep: () => {},
       onOpenLane: () => {},
-      onEdit: (p: string, edit: PlanEdit) =>
-        setEdits((prev) => ({ ...prev, [p]: edit })),
+      onEdit: (p: string, edit: PlanEdit) => setEdits((prev) => ({ ...prev, [p]: edit })),
       onSave: (p: string, edit: PlanEdit) => log.saves.push([p, edit]),
       onCancel: () => setEdits({}),
-      onCloseLane: (lane: string, project: string, note: string) => log.closed.push(`${project}/${lane}: ${note}`),
+      onCloseLane: (lane: string, project: string, note: string) =>
+        log.closed.push(`${project}/${lane}: ${note}`),
       onReopenLane: (l: string) => log.reopened.push(l),
       c,
       projectActivity: recentProjectActivity(projects),
@@ -176,9 +168,7 @@ test("041-1 / 1531 rendered: one project shows its roadmap; several list as rows
     "the first project opens beside the list",
   );
   assert.ok(
-    many.get(
-      "Status for alpha: 2 need you · 3 active lanes · 2 queued lanes · 3 tasks live",
-    ),
+    many.get("Status for alpha: 2 need you · 3 active lanes · 2 queued lanes · 3 tasks live"),
     "the row says where the project stands in words",
   );
   assert.doesNotMatch(
@@ -186,20 +176,13 @@ test("041-1 / 1531 rendered: one project shows its roadmap; several list as rows
     /\d+ now · \d+ next · \d+ later · \d+ live/,
     "the row does not lead with repeated counts",
   );
-  assert.equal(
-    many.query(/^Plan project /),
-    undefined,
-    "no selector in the tab",
-  );
+  assert.equal(many.query(/^Plan project /), undefined, "no selector in the tab");
   many.press("Project row beta");
   assert.deepEqual(
     many.all(/^Plan for /).map((node) => node.props.accessibilityLabel),
     ["Plan for beta"],
   );
-  assert.equal(
-    many.get("Project row beta").props.accessibilityState.selected,
-    true,
-  );
+  assert.equal(many.get("Project row beta").props.accessibilityState.selected, true);
 });
 
 test("stalled runways keep a quiet project active and add to its attention count", async () => {
@@ -217,11 +200,7 @@ test("stalled runways keep a quiet project active and add to its attention count
   });
   assert.ok(ui.get("Active projects"));
   assert.ok(ui.get("Dormant projects"));
-  assert.ok(
-    ui.get(
-      "Status for alpha: 3 need you · 3 active lanes · 2 queued lanes · 1 task live",
-    ),
-  );
+  assert.ok(ui.get("Status for alpha: 3 need you · 3 active lanes · 2 queued lanes · 1 task live"));
   assert.ok(ui.get("Plan for alpha"));
 });
 
@@ -280,10 +259,7 @@ test("all-projects rows render each project plan and counts, and Views contain n
 });
 
 test("all-projects rows keep loading and failed reads distinct from an empty plan", async () => {
-  const sections: PlanSection[] = [
-    { project: projects[0] },
-    { project: projects[1] },
-  ];
+  const sections: PlanSection[] = [{ project: projects[0] }, { project: projects[1] }];
   const loading = (await mountTab({ sections })).ui;
   assert.equal(loading.all(/^Loading plan for /).length, 2);
   assert.doesNotMatch(loading.text(), /No now step|0 now · 0 next/);
@@ -334,20 +310,14 @@ test("all-projects rows keep loading and failed reads distinct from an empty pla
     })
   ).ui;
   assert.equal(laneFailure.all(/^Plan unavailable for /).length, 2);
-  assert.match(
-    laneFailure.text(),
-    /Couldn’t load lanes: queue\.snapshot failed/,
-  );
+  assert.match(laneFailure.text(), /Couldn’t load lanes: queue\.snapshot failed/);
   assert.doesNotMatch(laneFailure.text(), /No now step|0 now · 0 next/);
 });
 
 test("041-2 / 1531 rendered: Now, Next and Later columns, finished lanes collapsed, unplanned lanes under History", async () => {
   const { ui } = await mountTab();
   const text = (label: string) => JSON.stringify(ui.get(label));
-  assert.match(
-    text("Now column"),
-    /Title n1[\s\S]*Title n2[\s\S]*Title joined/,
-  );
+  assert.match(text("Now column"), /Title n1[\s\S]*Title n2[\s\S]*Title joined/);
   assert.match(text("Next column"), /Title x1/);
   assert.match(text("Later column"), /Title l1/);
   assert.match(ui.text(), /Aim n1/);
@@ -360,9 +330,7 @@ test("041-2 / 1531 rendered: Now, Next and Later columns, finished lanes collaps
   );
   ui.press("Finished lanes, 2");
   assert.deepEqual(
-    ui
-      .all(/, (finished|abandoned)$/)
-      .map((node) => node.props.accessibilityLabel),
+    ui.all(/, (finished|abandoned)$/).map((node) => node.props.accessibilityLabel),
     ["Open lane Title d-new, abandoned", "Open lane Title d-old, finished"],
   );
   ui.press("Finished lanes, 2");
@@ -394,18 +362,14 @@ test("1599 rendered: side by side, each column scrolls its own lanes under its h
   const { ui } = await mountTab();
   const within = (root: HostNode, target: HostNode): boolean =>
     root.children.some(
-      (child) =>
-        typeof child !== "string" &&
-        (child === target || within(child, target)),
+      (child) => typeof child !== "string" && (child === target || within(child, target)),
     );
   const descendants = (root: HostNode): HostNode[] =>
     root.children.flatMap((child) =>
       typeof child === "string" ? [] : [child, ...descendants(child)],
     );
   const textOf = (node: HostNode | string): string =>
-    typeof node === "string"
-      ? node
-      : node.children.map((child) => textOf(child)).join("");
+    typeof node === "string" ? node : node.children.map((child) => textOf(child)).join("");
   const resize = (width: number) =>
     ui.get("Planning project").props.onLayout({
       nativeEvent: { layout: { width } },
@@ -460,11 +424,7 @@ test("1599 rendered: side by side, each column scrolls its own lanes under its h
     "ScrollView",
     "a narrow pane keeps one scrolling pane",
   );
-  assert.equal(
-    ui.query("Now lanes"),
-    undefined,
-    "stacked columns have no scroll of their own",
-  );
+  assert.equal(ui.query("Now lanes"), undefined, "stacked columns have no scroll of their own");
   assert.ok(
     within(ui.get("Planning project"), ui.get("Focus")),
     "stacked, the Focus scrolls with the pane",
@@ -518,11 +478,7 @@ test("1531 History reads the selected project's own versions, and switching proj
 
 test("041-3 rendered: Next to Now writes a new plan version through Save; unplanned lanes add or close", async () => {
   const { ui, log } = await mountTab();
-  assert.equal(
-    ui.query("Move x1 to Now in alpha"),
-    undefined,
-    "reading shows no move controls",
-  );
+  assert.equal(ui.query("Move x1 to Now in alpha"), undefined, "reading shows no move controls");
   ui.press("Edit alpha plan");
   ui.press("Move Title x1 in alpha");
   ui.press("Move Title x1 to Now in alpha");
@@ -545,10 +501,7 @@ test("041-3 rendered: Next to Now writes a new plan version through Save; unplan
   );
   ui.press("1 unplanned lanes");
   ui.press("Mark done Title unplanned");
-  assert.ok(
-    ui.get("Mark Title unplanned done"),
-    "marking done asks first",
-  );
+  assert.ok(ui.get("Mark Title unplanned done"), "marking done asks first");
   assert.match(ui.text(), /No plan lists this lane yet/);
   assert.match(ui.text(), /1 live task/);
   assert.deepEqual(log.closed, [], "the confirmation writes nothing until it is confirmed");
@@ -560,11 +513,7 @@ test("041-3 rendered: Next to Now writes a new plan version through Save; unplan
   ui.press("Mark Title unplanned done");
   assert.deepEqual(log.closed, ["alpha/unplanned: Landed."]);
   ui.press("Add unplanned to alpha plan");
-  assert.equal(
-    ui.query("1 unplanned lanes"),
-    undefined,
-    "added lanes leave the unplanned list",
-  );
+  assert.equal(ui.query("1 unplanned lanes"), undefined, "added lanes leave the unplanned list");
   assert.ok(ui.get("Later step unplanned"), "and join Later");
 });
 
@@ -598,7 +547,6 @@ test("041 Drained flag stays hidden until part 2 computes it", async () => {
   assert.doesNotMatch(ui.text(), /Drained/);
 });
 
-
 test("Planning renders the current plan while saved membership lags, but waits for the plan itself", async () => {
   const waiting = await mountTab({ sections: [{ project: projects[0] }] });
   assert.match(waiting.ui.text(), /Loading plan…/);
@@ -609,9 +557,7 @@ test("Planning renders the current plan while saved membership lags, but waits f
   );
   // Saved membership can lag: current plan entries still drive every roadmap group.
   const stale = await mountTab({
-    sections: [
-      { project: projects[0], latest, saved: { ...saved, version: 3 } },
-    ],
+    sections: [{ project: projects[0], latest, saved: { ...saved, version: 3 } }],
   });
   assert.ok(stale.ui.get("Roadmap"));
   assert.ok(stale.ui.get("Open lane Title joined"));
@@ -698,11 +644,7 @@ test("reading shows no move or save controls at either size; Edit plan opens a d
     assert.ok(ui.get("Draft plan for alpha"));
     assert.ok(ui.get("Move Title n1 in alpha"));
     assert.ok(ui.get("Save alpha plan"));
-    assert.match(
-      ui.text(),
-      /No changes yet/,
-      "an unchanged draft says so and cannot be saved",
-    );
+    assert.match(ui.text(), /No changes yet/, "an unchanged draft says so and cannot be saved");
     assert.equal(ui.get("Save alpha plan").props.disabled, true);
     assert.equal(
       ui.query("Edit alpha plan"),
@@ -728,18 +670,12 @@ test("an empty plan says so; unplanned lanes start it in edit mode, and no lanes
     lanes: [],
   });
   assert.match(bare.ui.text(), /No lanes for this project yet\./);
-  assert.ok(
-    bare.ui.get("Edit alpha plan"),
-    "a project with no plan can still start one",
-  );
+  assert.ok(bare.ui.get("Edit alpha plan"), "a project with no plan can still start one");
   const withLanes = await mountTab({
     sections: [{ project: projects[0], latest: empty, saved: empty }],
     lanes: [lane("joined")],
   });
-  assert.match(
-    withLanes.ui.text(),
-    /No lanes in the plan yet\. Edit plan to start one\./,
-  );
+  assert.match(withLanes.ui.text(), /No lanes in the plan yet\. Edit plan to start one\./);
   assert.equal(
     withLanes.ui.query("Add joined to alpha plan"),
     undefined,
@@ -799,7 +735,10 @@ test("a kept plan whose refresh failed takes no writes: Edit, Reopen and Save ar
     onRetryPlans,
   });
   assert.equal(kept.ui.get("Edit alpha plan").props.disabled, true);
-  assert.ok(kept.ui.query(/^Status for alpha: Plan may be out of date/), "the row marks the kept plan");
+  assert.ok(
+    kept.ui.query(/^Status for alpha: Plan may be out of date/),
+    "the row marks the kept plan",
+  );
   assert.match(kept.ui.text(), /Edit and Reopen wait until it reads again/);
   kept.ui.press("Finished lanes, 2");
   assert.equal(kept.ui.get("Reopen lane Title d-old").props.disabled, true);
@@ -846,7 +785,11 @@ test("an open Mark done confirmation closes when the plan goes stale and cannot 
   ui.press("Mark done Title unplanned");
   assert.ok(ui.all("Mark Title unplanned done confirmation").length > 0);
   ui.update(page("Timed out"));
-  assert.equal(ui.all("Mark Title unplanned done confirmation").length, 0, "the confirmation closes");
+  assert.equal(
+    ui.all("Mark Title unplanned done confirmation").length,
+    0,
+    "the confirmation closes",
+  );
   assert.equal(ui.all("Mark Title unplanned done").length, 0, "its confirm button goes with it");
   assert.deepEqual(closed, []);
 });
@@ -882,11 +825,7 @@ test("a draft based on an older version is kept, cannot be saved, and offers Rea
 
   ui.press("Reapply my changes to alpha plan");
   const [, rebased] = calls.edits[0];
-  assert.equal(
-    rebased.version,
-    5,
-    "reapply moves the draft onto the saved version",
-  );
+  assert.equal(rebased.version, 5, "reapply moves the draft onto the saved version");
   assert.deepEqual(
     rebased.entries.map((item) => [item.lane, item.horizon]),
     [
@@ -903,15 +842,10 @@ test("a draft based on an older version is kept, cannot be saved, and offers Rea
 });
 
 test("a failed save shows why, keeps the draft, and stays retryable", async () => {
-  const { ui, calls } = await mountDraft(
-    [{ project: projects[0], latest, saved }],
-    movedDraft,
-    { saveErrors: { alpha: "Lane n1 is not in this repository" } },
-  );
-  assert.match(
-    ui.text(),
-    /Not saved: Lane n1 is not in this repository\. Your draft is kept\./,
-  );
+  const { ui, calls } = await mountDraft([{ project: projects[0], latest, saved }], movedDraft, {
+    saveErrors: { alpha: "Lane n1 is not in this repository" },
+  });
+  assert.match(ui.text(), /Not saved: Lane n1 is not in this repository\. Your draft is kept\./);
   assert.ok(ui.get("Draft plan for alpha"));
   assert.equal(ui.get("Save alpha plan").props.disabled, false);
   ui.press("Save alpha plan");
@@ -920,16 +854,31 @@ test("a failed save shows why, keeps the draft, and stays retryable", async () =
 
 test("milestones group active members and show barrier and planner waits", async () => {
   const milestone = {
-    projectId: "alpha", id: "m1", revision: 1, title: "Release scope", scope: "",
-    targetKind: "release" as const, status: "qa_failed" as const, waitingState: "qa_failed" as const,
+    projectId: "alpha",
+    id: "m1",
+    revision: 1,
+    title: "Release scope",
+    scope: "",
+    targetKind: "release" as const,
+    status: "qa_failed" as const,
+    waitingState: "qa_failed" as const,
     members: [
       { laneKey: "n1", state: "active" as const, laneStatus: "open" as const },
       { laneKey: "d-old", state: "active" as const, laneStatus: "done" as const },
       { laneKey: "x1", state: "ended" as const, laneStatus: "open" as const },
     ],
-    currentBarrier: { attempt: 2, state: "closed" as const, phase: "qa" as const, verdict: "fail" as const, pinSha: "0123456789abcdef", qaResult: { verdict: "fail" as const, faults: ["Tests failed"] } },
+    currentBarrier: {
+      attempt: 2,
+      state: "closed" as const,
+      phase: "qa" as const,
+      verdict: "fail" as const,
+      pinSha: "0123456789abcdef",
+      qaResult: { verdict: "fail" as const, faults: ["Tests failed"] },
+    },
   };
-  const { ui } = await mountTab({ sections: [{ project: projects[0], latest: { ...latest, milestones: [milestone] }, saved }] });
+  const { ui } = await mountTab({
+    sections: [{ project: projects[0], latest: { ...latest, milestones: [milestone] }, saved }],
+  });
   const group = JSON.stringify(ui.get("Milestone Release scope"));
   assert.match(group, /Title n1/);
   assert.match(group, /Title d-old/);
@@ -940,7 +889,18 @@ test("milestones group active members and show barrier and planner waits", async
   assert.match(group, /Tests failed/);
   assert.doesNotMatch(JSON.stringify(ui.get("Now column")), /Title n1/);
   assert.match(JSON.stringify(ui.get("Next column")), /Title x1/);
-  const waiting = await mountTab({ sections: [{ project: projects[0], latest: { ...latest, milestones: [{ ...milestone, status: "check_in", waitingState: "operator_conversation" }] }, saved }] });
+  const waiting = await mountTab({
+    sections: [
+      {
+        project: projects[0],
+        latest: {
+          ...latest,
+          milestones: [{ ...milestone, status: "check_in", waitingState: "operator_conversation" }],
+        },
+        saved,
+      },
+    ],
+  });
   assert.match(waiting.ui.text(), /Waiting for planner conversation/);
   assert.doesNotMatch(waiting.ui.text(), /Approve release/);
 });

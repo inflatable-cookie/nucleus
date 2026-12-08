@@ -6,26 +6,15 @@ import { leadActionHints } from "./support/lead-actions";
 import assert from "node:assert/strict";
 import React from "react";
 import { readFileSync } from "node:fs";
-import {
-  createRustBoardTransport,
-  type RustTask,
-} from "../client/web/rust-board";
-import {
-  generatedProjectBadge,
-  projectBadgeWebStyle,
-} from "../shared/t3/project-badge";
+import { createRustBoardTransport, type RustTask } from "../client/web/rust-board";
+import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/project-badge";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { build } from "esbuild";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // Source and bundled surfaces share these test provider contexts.
 import { PluginRpcProvider } from "./support/board-shell";
-import {
-  boardShellPlugin,
-  mount,
-  useNativeStubs,
-  type HostNode,
-} from "./support/render";
+import { boardShellPlugin, mount, useNativeStubs, type HostNode } from "./support/render";
 
 import { pillWash, planningRead, space, toneSurface, wash } from "../client/design";
 
@@ -46,12 +35,7 @@ const dark = {
   statusWarning: "#f0883e",
   statusDanger: "#f85149",
 } as const;
-const fixedLiterals = new Set([
-  "#000",
-  "rgba(0, 0, 0, 0.68)",
-  "rgba(0,0,0,0.68)",
-  "transparent",
-]);
+const fixedLiterals = new Set(["#000", "rgba(0, 0, 0, 0.68)", "rgba(0,0,0,0.68)", "transparent"]);
 const c = dark as never;
 
 const repo = { origin: "owner/app", path: "/app" };
@@ -119,12 +103,7 @@ const phases = [
   "syncing",
   "closing",
 ] as const;
-const summary = (
-  id: string,
-  title: string,
-  lanes: string[],
-  phase: string,
-) => ({
+const summary = (id: string, title: string, lanes: string[], phase: string) => ({
   id,
   title,
   repoPath: "/app",
@@ -138,12 +117,7 @@ const summary = (
   held: false,
   dependsOn: [],
   queuePriority: 0,
-  parked: [
-    "needs_attention",
-    "awaiting_review",
-    "changes_requested",
-    "verifying",
-  ].includes(phase),
+  parked: ["needs_attention", "awaiting_review", "changes_requested", "verifying"].includes(phase),
   profile: null,
   prUrl: null,
   resumePrNumber: null,
@@ -171,9 +145,7 @@ type VisualTaskSummary = ReturnType<typeof summary> & {
   };
 };
 const tasks: VisualTaskSummary[] = [
-  ...phases.map((phase) =>
-    summary(`task-${phase}`, `Task ${phase}`, ["first"], phase),
-  ),
+  ...phases.map((phase) => summary(`task-${phase}`, `Task ${phase}`, ["first"], phase)),
   summary("shared", "Shared task", ["first", "second"], "working"),
   summary("unlaned", "Unlaned task", [], "queued"),
 ];
@@ -257,9 +229,7 @@ const boardCards = <
   rows.filter(
     (row) =>
       row.state === "open" ||
-      (row.targets.some(
-        (target) => target.kind === "draft" || target.kind === "task",
-      ) &&
+      (row.targets.some((target) => target.kind === "draft" || target.kind === "task") &&
         row.repositories.some(
           (repo) =>
             !row.targets.some(
@@ -394,8 +364,7 @@ const invoke = async (method: string, input: unknown): Promise<unknown> => {
       }),
     };
   }
-  if (method === "queue.plans")
-    return [{ ...plan, savedEntries: plan.entries }];
+  if (method === "queue.plans") return [{ ...plan, savedEntries: plan.entries }];
   if (method === "plan.get") return plan;
   return {};
 };
@@ -438,9 +407,7 @@ async function bundleMainSurface() {
     "function",
     "the client bundle must export MainSurface",
   );
-  bundledMainSurface = compiled.exports.MainSurface as (
-    props: unknown,
-  ) => React.ReactNode;
+  bundledMainSurface = compiled.exports.MainSurface as (props: unknown) => React.ReactNode;
   return bundledMainSurface;
 }
 
@@ -480,9 +447,7 @@ function assertHeaderMenuInTopLayer(
   // Queue #1391: the open menu renders in the shell's popover layer, above
   // the list and detail panes, instead of climbing a z-index ladder inside the
   // header. The bundled surface carries its own copy of the layer id string.
-  const layer = ui
-    .ofType("View")
-    .find((node) => node.props.testID === "nucleus-popover-layer");
+  const layer = ui.ofType("View").find((node) => node.props.testID === "nucleus-popover-layer");
   assert.ok(layer, "the board shell mounts one popover layer");
   assert.ok(
     ancestorsOf(layer, menu).length > 0,
@@ -519,10 +484,7 @@ for (const compact of [false, true])
         () => ui.query("Queue controls menu")?.props.disabled === false,
         "split button not ready",
       );
-      assert.equal(
-        ui.get("Queue controls menu").props.accessibilityState.expanded,
-        false,
-      );
+      assert.equal(ui.get("Queue controls menu").props.accessibilityState.expanded, false);
       assert.equal(
         ui.query("Pause"),
         undefined,
@@ -541,10 +503,7 @@ for (const compact of [false, true])
         "resume did not release pause",
       );
       ui.press("Queue controls menu");
-      assert.equal(
-        ui.get("Queue controls menu").props.accessibilityState.expanded,
-        true,
-      );
+      assert.equal(ui.get("Queue controls menu").props.accessibilityState.expanded, true);
       assert.equal(ui.get("Pause").props.accessibilityRole, "menuitem");
       assert.equal(ui.get("Dispatch hold").props.accessibilityRole, "menuitem");
       assert.equal(ui.get("Stop").props.accessibilityRole, "menuitem");
@@ -552,9 +511,7 @@ for (const compact of [false, true])
       ui.press("Dispatch hold");
       await settleUntil(
         ui,
-        () =>
-          ui.query("Queue controls") === undefined &&
-          ui.text().includes("Dispatch held"),
+        () => ui.query("Queue controls") === undefined && ui.text().includes("Dispatch held"),
         "hold has no one-click release",
       );
       assert.equal(ui.query("Confirm stop"), undefined);
@@ -566,9 +523,7 @@ for (const compact of [false, true])
       releaseItem.props.onPress();
       await settleUntil(
         ui,
-        () =>
-          ui.query("Queue controls") === undefined &&
-          !ui.text().includes("Dispatch held"),
+        () => ui.query("Queue controls") === undefined && !ui.text().includes("Dispatch held"),
         "release did not clear hold",
       );
       ui.press("Queue controls menu");
@@ -590,16 +545,8 @@ for (const compact of [false, true])
       const beforeRetry = calls.length;
       ui.press("Stop");
       await settleUntil(ui, () => board.paused, "Stop did not take effect");
-      assert.equal(
-        ui.query("Confirm stop"),
-        undefined,
-        "Stop has no arm or confirm step",
-      );
-      assert.equal(
-        ui.query("Queue controls"),
-        undefined,
-        "selecting a row closes the menu",
-      );
+      assert.equal(ui.query("Confirm stop"), undefined, "Stop has no arm or confirm step");
+      assert.equal(ui.query("Queue controls"), undefined, "selecting a row closes the menu");
       assert.deepEqual(
         calls.slice(beforeRetry).map((call) => [call.method, call.input]),
         [["queue.stop-threads", { caller: "operator (board)" }]],
@@ -632,9 +579,7 @@ function tree(
         ...(rustRows
           ? {
               rustBoard: () => {},
-              boardTransport: createRustBoardTransport(async () =>
-                Response.json(rustRows),
-              ),
+              boardTransport: createRustBoardTransport(async () => Response.json(rustRows)),
             }
           : {}),
       }),
@@ -651,11 +596,7 @@ async function settle(ui: ReturnType<typeof mount>) {
   assert.fail("the inbox board did not render");
 }
 
-async function settleUntil(
-  ui: ReturnType<typeof mount>,
-  probe: () => boolean,
-  message: string,
-) {
+async function settleUntil(ui: ReturnType<typeof mount>, probe: () => boolean, message: string) {
   for (let attempt = 0; attempt < 400; attempt++) {
     if (probe()) return;
     await tick();
@@ -673,8 +614,7 @@ const navigationButtons = (ui: ReturnType<typeof mount>) =>
   ui
     .get("Nucleus navigation")
     .children.filter(
-      (node): node is HostNode =>
-        typeof node !== "string" && node.type === "Pressable",
+      (node): node is HostNode => typeof node !== "string" && node.type === "Pressable",
     );
 const navigationLabels = (ui: ReturnType<typeof mount>) =>
   navigationButtons(ui).map((node) => String(node.props.accessibilityLabel));
@@ -691,13 +631,7 @@ const navigationButton = (ui: ReturnType<typeof mount>, name: string) => {
 const openView = (ui: ReturnType<typeof mount>, name: string) =>
   navigationButton(ui, name).props.onPress();
 /** The views that list task and decision cards. */
-const cardViews = [
-  "Needs you",
-  "Queue",
-  "Working",
-  "In review",
-  "Closing",
-] as const;
+const cardViews = ["Needs you", "Queue", "Working", "In review", "Closing"] as const;
 /** A text's count summed over the card views; each card lives in exactly one. */
 const countAcross = (
   ui: ReturnType<typeof mount>,
@@ -743,14 +677,10 @@ function assertDarkTheme(ui: ReturnType<typeof mount>) {
       planningRead.bannerAlpha,
       ...Object.values(wash),
       ...Object.values(pillWash),
-    ].flatMap((alpha) =>
-      Object.values(dark).map((value) => toneSurface(value, value, alpha)),
-    ),
+    ].flatMap((alpha) => Object.values(dark).map((value) => toneSurface(value, value, alpha))),
   ]);
   const visit = (node: HostNode) => {
-    const styles = Array.isArray(node.props.style)
-      ? node.props.style
-      : [node.props.style];
+    const styles = Array.isArray(node.props.style) ? node.props.style : [node.props.style];
     for (const style of styles) {
       if (!style || typeof style !== "object") continue;
       for (const key of [
@@ -771,8 +701,7 @@ function assertDarkTheme(ui: ReturnType<typeof mount>) {
         );
       }
     }
-    for (const child of node.children)
-      if (typeof child !== "string") visit(child);
+    for (const child of node.children) if (typeof child !== "string") visit(child);
   };
   for (const node of ui.ofType("View")) visit(node);
   for (const node of ui.ofType("Text")) visit(node);
@@ -795,33 +724,14 @@ async function verifyViewport(compact: boolean) {
       "Closing",
     ]);
     assert.ok(ui.get("Needs you list"), "the inbox opens on Needs you");
-    assert.equal(
-      ui.query(/^Tasks( \(|$|, )/),
-      undefined,
-      "no Tasks tab remains",
-    );
-    assert.equal(
-      ui.query(/^QA runs/),
-      undefined,
-      "QA runs is retired as a board surface",
-    );
-    assert.equal(
-      ui.query("Board mode"),
-      undefined,
-      "the inbox has no Pipeline/Lanes mode toggle",
-    );
+    assert.equal(ui.query(/^Tasks( \(|$|, )/), undefined, "no Tasks tab remains");
+    assert.equal(ui.query(/^QA runs/), undefined, "QA runs is retired as a board surface");
+    assert.equal(ui.query("Board mode"), undefined, "the inbox has no Pipeline/Lanes mode toggle");
     assert.equal(ui.all("Lanes").length, 0, "nothing is labelled Lanes");
     openView(ui, "Planning");
     assert.ok(ui.get("Find lanes"), "Planning carries lane discovery");
-    assert.equal(
-      ui.query(/^Project: /),
-      undefined,
-      "Planning has no chooser of its own",
-    );
-    assert.ok(
-      ui.query(/^Projects, /),
-      "the header project selector scopes Planning",
-    );
+    assert.equal(ui.query(/^Project: /), undefined, "Planning has no chooser of its own");
+    assert.ok(ui.query(/^Projects, /), "the header project selector scopes Planning");
     openView(ui, "Queue");
     assert.equal(ui.query("Find lanes"), undefined);
     assert.equal(
@@ -831,54 +741,24 @@ async function verifyViewport(compact: boolean) {
     );
     // Each task card renders once, in exactly one view, whatever its lane count.
     for (const phase of phases)
-      assert.equal(
-        countAcross(ui, `Task ${phase}`),
-        1,
-        `${phase} renders once`,
-      );
-    assert.equal(
-      countAcross(ui, "Shared task"),
-      1,
-      "a card in two lanes renders once",
-    );
+      assert.equal(countAcross(ui, `Task ${phase}`), 1, `${phase} renders once`);
+    assert.equal(countAcross(ui, "Shared task"), 1, "a card in two lanes renders once");
     openView(ui, "Queue");
     assert.equal(countText(ui, "Task queued"), 1, "queued work is in Queue");
     openView(ui, "Working");
-    assert.equal(
-      countText(ui, "Task working"),
-      1,
-      "working tasks open in Working",
-    );
+    assert.equal(countText(ui, "Task working"), 1, "working tasks open in Working");
     openView(ui, "Closing");
-    assert.equal(
-      countText(ui, "Task closing"),
-      1,
-      "closing work is in Closing",
-    );
-    assert.equal(
-      countText(ui, "Task working"),
-      0,
-      "an entry shows only its own cards",
-    );
+    assert.equal(countText(ui, "Task closing"), 1, "closing work is in Closing");
+    assert.equal(countText(ui, "Task working"), 0, "an entry shows only its own cards");
     assert.equal(countText(ui, "Task closing"), 1);
     // This fixture has no decisions: Needs you is one list with one empty state and a real zero.
     openView(ui, "Needs you");
     assert.ok(ui.query("Needs you list"), "Needs you is one list");
-    assert.equal(
-      ui.query(/ section, \d+$/),
-      undefined,
-      "Needs you has no section headers",
-    );
+    assert.equal(ui.query(/ section, \d+$/), undefined, "Needs you has no section headers");
     const needs = Number(
-      String(ui.get(/^Needs you, \d+$/).props.accessibilityLabel).split(
-        ", ",
-      )[1],
+      String(ui.get(/^Needs you, \d+$/).props.accessibilityLabel).split(", ")[1],
     );
-    assert.equal(
-      countText(ui, `${needs} items`),
-      1,
-      "the list counts its real total",
-    );
+    assert.equal(countText(ui, `${needs} items`), 1, "the list counts its real total");
     assert.equal(
       ui.text().includes("Nothing here."),
       needs === 0,
@@ -890,39 +770,19 @@ async function verifyViewport(compact: boolean) {
       "no separate filter switch on the board",
     );
     assert.equal(
-      ui
-        .ofType("Pressable")
-        .filter((node) => node.props.accessibilityRole === "switch").length,
+      ui.ofType("Pressable").filter((node) => node.props.accessibilityRole === "switch").length,
       0,
       "the board holds no switch",
     );
     // Leads and Papercuts are menu entries of their own; only Leads has the tag filter (Tom, 2026-11-21).
     openView(ui, "Leads");
-    await settleUntil(
-      ui,
-      () => countText(ui, "Lead one") === 1,
-      "the Leads list did not render",
-    );
-    assert.equal(
-      countText(ui, "Cut one"),
-      0,
-      "papercuts sit in their own menu view",
-    );
-    assert.equal(
-      ui.query(/^(Leads|Papercuts) tab, /),
-      undefined,
-      "no tab switch remains",
-    );
+    await settleUntil(ui, () => countText(ui, "Lead one") === 1, "the Leads list did not render");
+    assert.equal(countText(ui, "Cut one"), 0, "papercuts sit in their own menu view");
+    assert.equal(ui.query(/^(Leads|Papercuts) tab, /), undefined, "no tab switch remains");
     for (const label of ["Promote", "Approve", "Drop", "Check again"])
-      assert.equal(
-        ui.query(label),
-        undefined,
-        `list rows render no ${label} button`,
-      );
+      assert.equal(ui.query(label), undefined, `list rows render no ${label} button`);
     assert.equal(
-      ui
-        .ofType("Pressable")
-        .filter((node) => node.props.accessibilityRole === "toolbar").length,
+      ui.ofType("Pressable").filter((node) => node.props.accessibilityRole === "toolbar").length,
       0,
       "no row action toolbar",
     );
@@ -932,26 +792,17 @@ async function verifyViewport(compact: boolean) {
     ui.press("Filter leads by tag: All tags (1)");
     openView(ui, "Papercuts");
     assert.equal(countText(ui, "Cut one"), 1);
-    assert.equal(
-      ui.query(/^Filter leads by tag/),
-      undefined,
-      "papercuts have no tag filter",
-    );
+    assert.equal(ui.query(/^Filter leads by tag/), undefined, "papercuts have no tag filter");
     openView(ui, "Leads");
     assert.equal(countText(ui, "Lead one"), 1);
     ui.press(/^Lead: Lead one, Status: /);
     await settleUntil(
       ui,
-      () =>
-        ui.query("Lead detail") !== undefined &&
-        ui.query("Check the brief") !== undefined,
+      () => ui.query("Lead detail") !== undefined && ui.query("Check the brief") !== undefined,
       "the lead detail did not load",
     );
     assert.ok(ui.get("Leads list"), "opening a lead keeps the Leads list");
-    assert.equal(
-      ui.get("Approve the checked version").props.accessibilityState.disabled,
-      true,
-    );
+    assert.equal(ui.get("Approve the checked version").props.accessibilityState.disabled, true);
     assert.match(ui.text(), /Lead has no brief to approve/);
     assertDarkTheme(ui);
     closeRecord(ui, "Close lead detail");
@@ -961,8 +812,7 @@ async function verifyViewport(compact: boolean) {
     await settleUntil(
       ui,
       () =>
-        ui.query("Papercut detail") !== undefined &&
-        ui.query("Close as completed") !== undefined,
+        ui.query("Papercut detail") !== undefined && ui.query("Close as completed") !== undefined,
       "the papercut detail did not load",
     );
     assert.ok(ui.get("Promote"));
@@ -1002,11 +852,7 @@ test("026-14/A2 the bundled Planning tab renders its roadmap in the dark theme",
       `the bundled Planning tab did not render its roadmap: ${ui.text().slice(0, 600)}`,
     );
     assert.ok(ui.get("Focus"));
-    assert.doesNotMatch(
-      ui.text(),
-      /Version 1/,
-      "the read view never shows the version number",
-    );
+    assert.doesNotMatch(ui.text(), /Version 1/, "the read view never shows the version number");
     assert.doesNotMatch(
       ui.text(),
       /Loading plan/,
@@ -1074,9 +920,7 @@ for (const compact of [false, true]) {
   const viewport = compact ? "medium" : "wide";
   test(`finding 1 a board still loading reads loading, never empty, at the ${viewport} viewport`, async () => {
     const pending = async (method: string, input: unknown) =>
-      method === "queue.ui-snapshot"
-        ? new Promise(() => {})
-        : invoke(method, input);
+      method === "queue.ui-snapshot" ? new Promise(() => {}) : invoke(method, input);
     const MainSurface = await bundleMainSurface();
     const ui = mount(tree(MainSurface, compact, pending));
     try {
@@ -1091,31 +935,14 @@ for (const compact of [false, true]) {
         false,
         "loading is not reported as an empty list",
       );
-      assert.equal(
-        ui.text().includes("0 items"),
-        false,
-        "the list count is not a zero total",
-      );
+      assert.equal(ui.text().includes("0 items"), false, "the list count is not a zero total");
       assert.deepEqual(
         navigationLabels(ui),
-        [
-          "Planning",
-          "Needs you",
-          "Leads",
-          "Papercuts",
-          "Queue",
-          "Working",
-          "In review",
-          "Closing",
-        ],
+        ["Planning", "Needs you", "Leads", "Papercuts", "Queue", "Working", "In review", "Closing"],
         "menu counts stay hidden until the board loads",
       );
       for (const button of navigationButtons(ui))
-        assert.equal(
-          button.props.style.opacity,
-          1,
-          "no entry dims before its count loads",
-        );
+        assert.equal(button.props.style.opacity, 1, "no entry dims before its count loads");
       assertDarkTheme(ui);
     } finally {
       unmount(ui);
@@ -1124,8 +951,7 @@ for (const compact of [false, true]) {
 
   test(`finding 1 a failed board read says not loaded, never empty, at the ${viewport} viewport`, async () => {
     const failing = async (method: string, input: unknown) => {
-      if (method === "queue.ui-snapshot")
-        throw new Error("Snapshot read refused");
+      if (method === "queue.ui-snapshot") throw new Error("Snapshot read refused");
       return invoke(method, input);
     };
     const MainSurface = await bundleMainSurface();
@@ -1133,21 +959,11 @@ for (const compact of [false, true]) {
     try {
       await settleUntil(
         ui,
-        () =>
-          ui
-            .text()
-            .includes("The board could not be read; see the error above."),
+        () => ui.text().includes("The board could not be read; see the error above."),
         "the failed list did not render",
       );
-      assert.ok(
-        ui.text().includes("Not loaded"),
-        "the list count says not loaded",
-      );
-      assert.equal(
-        ui.text().includes("Nothing here"),
-        false,
-        "a failed read never reads empty",
-      );
+      assert.ok(ui.text().includes("Not loaded"), "the list count says not loaded");
+      assert.equal(ui.text().includes("Nothing here"), false, "a failed read never reads empty");
       assert.ok(
         ui.text().includes("Snapshot read refused"),
         "the failure is shown with the error banner",
@@ -1183,23 +999,19 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
     return invoke(method, input);
   };
   const MainSurface = await bundleMainSurface();
-  const rows = (await rustRows()).filter((task) => task.phase === "working" || task.phase === "reviewing");
+  const rows = (await rustRows()).filter(
+    (task) => task.phase === "working" || task.phase === "reviewing",
+  );
   const ui = mount(tree(MainSurface, false, respond, false, rows));
   try {
     await settleUntil(ui, () => Boolean(ui.query("Working, 1")), "Rust task counts did not load");
     // A 600-point panel folds the menu into a drawer behind a menu button.
-    const panel = ui
-      .ofType("View")
-      .find((node) => typeof node.props.onLayout === "function");
+    const panel = ui.ofType("View").find((node) => typeof node.props.onLayout === "function");
     assert.ok(panel, "the board measures its panel");
-    (panel).props.onLayout({
+    panel.props.onLayout({
       nativeEvent: { layout: { width: 600, height: 800 } },
     });
-    assert.equal(
-      ui.query("Nucleus navigation"),
-      undefined,
-      "the drawer starts closed",
-    );
+    assert.equal(ui.query("Nucleus navigation"), undefined, "the drawer starts closed");
     assert.ok(ui.query("Open the board menu"), "the header offers the menu");
     ui.press("Open the board menu");
     assert.ok(ui.get("Board menu"), "the drawer opens");
@@ -1247,21 +1059,13 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
     // Each entry opens its own list and closes the drawer.
     openView(ui, "Working");
     assert.ok(ui.query("Working list"), "Working opens its own list");
-    assert.equal(
-      ui.query("Board menu"),
-      undefined,
-      "picking an entry closes the drawer",
-    );
+    assert.equal(ui.query("Board menu"), undefined, "picking an entry closes the drawer");
     assert.equal(countText(ui, "1 item"), 1);
     assert.ok(ui.text().includes("Working task"));
     ui.press("Open the board menu");
     openView(ui, "Closing");
     assert.ok(ui.query("Closing list"), "Closing opens its own list");
-    assert.equal(
-      ui.query("Board menu"),
-      undefined,
-      "picking an entry closes the drawer",
-    );
+    assert.equal(ui.query("Board menu"), undefined, "picking an entry closes the drawer");
     assert.equal(countText(ui, "0 items"), 1);
     assertDarkTheme(ui);
   } finally {
@@ -1272,14 +1076,11 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
 /** Rows captured from the Rust /v1/tasks endpoint, with synthetic project names. */
 async function rustRows(): Promise<RustTask[]> {
   const raw: unknown = JSON.parse(
-    readFileSync(
-      new URL("./fixtures/rust-task-order-rows.json", import.meta.url),
-      "utf8",
-    ),
+    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
   );
-  const rows = await createRustBoardTransport(async () =>
-    Response.json(raw),
-  ).list(new AbortController().signal);
+  const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
+    new AbortController().signal,
+  );
   return rows.map((row) => ({
     ...row,
     identity: { ...row.identity, repository: repo.origin },
@@ -1291,15 +1092,9 @@ for (const compact of [false, true]) {
     const rows = await rustRows();
     const previous = board.tasks;
     board.tasks = [];
-    const ui = mount(
-      tree(await bundleMainSurface(), compact, invoke, false, rows),
-    );
+    const ui = mount(tree(await bundleMainSurface(), compact, invoke, false, rows));
     try {
-      await settleUntil(
-        ui,
-        () => Boolean(ui.query("History, 1")),
-        "Rust task counts did not load",
-      );
+      await settleUntil(ui, () => Boolean(ui.query("History, 1")), "Rust task counts did not load");
       // nucleus#1667: Projects tops the menu, with Planning under it.
       assert.deepEqual(navigationLabels(ui).map(viewName), [
         "Projects",
@@ -1321,14 +1116,11 @@ for (const compact of [false, true]) {
         (node) => node.type === "View" && node.props.style?.height === space.md,
       );
       assert.equal(gaps.length, 2);
-      for (const gap of gaps)
-        assert.equal(gap.props.style.backgroundColor, undefined);
+      for (const gap of gaps) assert.equal(gap.props.style.backgroundColor, undefined);
       // A gap after Planning and before Working.
       assert.deepEqual(
         menu.map((node) =>
-          gaps.includes(node)
-            ? "gap"
-            : viewName(String(node.props.accessibilityLabel)),
+          gaps.includes(node) ? "gap" : viewName(String(node.props.accessibilityLabel)),
         ),
         [
           "Projects",
@@ -1390,15 +1182,9 @@ test("032 Rust inbox places a work question and a held task in Needs you", async
   };
   const previous = board.tasks;
   board.tasks = [];
-  const ui = mount(
-    tree(await bundleMainSurface(), false, invoke, false, [question, held]),
-  );
+  const ui = mount(tree(await bundleMainSurface(), false, invoke, false, [question, held]));
   try {
-    await settleUntil(
-      ui,
-      () => Boolean(ui.query("Needs you, 2")),
-      "Needs you did not load",
-    );
+    await settleUntil(ui, () => Boolean(ui.query("Needs you, 2")), "Needs you did not load");
     ui.press("Needs you, 2");
     assert.match(ui.text(), /Choose the next step/);
     assert.match(ui.text(), /Held merge/);
@@ -1411,9 +1197,7 @@ test("032 Rust inbox places a work question and a held task in Needs you", async
 test("queue controls default to the current Rust menu", async () => {
   const previous = board.tasks;
   board.tasks = [];
-  const ui = mount(
-    tree(await bundleMainSurface(), false, invoke, false, await rustRows()),
-  );
+  const ui = mount(tree(await bundleMainSurface(), false, invoke, false, await rustRows()));
   try {
     await settleUntil(
       ui,
@@ -1456,7 +1240,8 @@ test("026-15a bundled records show the result of an action in their detail", asy
   };
   let dropped = false;
   const rpc = async (method: string, input: unknown): Promise<unknown> => {
-    if (method === "item.get") return dropped ? { ...item, state: "dropped", disposition: "deprecated", version: 2 } : item;
+    if (method === "item.get")
+      return dropped ? { ...item, state: "dropped", disposition: "deprecated", version: 2 } : item;
     if (method === "item.drop") {
       writes.push(input);
       dropped = true;
@@ -1466,15 +1251,9 @@ test("026-15a bundled records show the result of an action in their detail", asy
   };
   const previous = board.tasks;
   board.tasks = [];
-  const ui = mount(
-    tree(await bundleMainSurface(), false, rpc, false, await rustRows()),
-  );
+  const ui = mount(tree(await bundleMainSurface(), false, rpc, false, await rustRows()));
   try {
-    await settleUntil(
-      ui,
-      () => Boolean(ui.query(/^Leads, /)),
-      "Leads did not load",
-    );
+    await settleUntil(ui, () => Boolean(ui.query(/^Leads, /)), "Leads did not load");
     openView(ui, "Leads");
     await settleUntil(
       ui,
@@ -1529,15 +1308,9 @@ for (const compact of [false, true]) {
     }));
     const previous = board.tasks;
     board.tasks = [];
-    const ui = mount(
-      tree(await bundleMainSurface(), compact, invoke, false, many),
-    );
+    const ui = mount(tree(await bundleMainSurface(), compact, invoke, false, many));
     try {
-      await settleUntil(
-        ui,
-        () => Boolean(ui.query("Working, 40")),
-        "working total did not load",
-      );
+      await settleUntil(ui, () => Boolean(ui.query("Working, 40")), "working total did not load");
       ui.press("Needs you, 0");
       assert.ok(ui.get("Needs you, 0"));
       assert.match(ui.text(), /Nothing here\./);

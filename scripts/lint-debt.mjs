@@ -11,9 +11,13 @@ export function countDiagnostics(diagnostics) {
 /** Return increases and reductions separately; absent entries count as zero. */
 export function compareDebt(baseline, counts) {
   const keys = new Set([...Object.keys(baseline), ...Object.keys(counts)]);
-  const changes = [...keys].sort().flatMap(key => {
-    const before = baseline[key] ?? 0, after = counts[key] ?? 0;
+  const changes = [...keys].sort().flatMap((key) => {
+    const before = baseline[key] ?? 0,
+      after = counts[key] ?? 0;
     return before === after ? [] : [{ key, before, after }];
   });
-  return { increased: changes.filter(change => change.after > change.before), reduced: changes.filter(change => change.after < change.before) };
+  return {
+    increased: changes.filter((change) => change.after > change.before),
+    reduced: changes.filter((change) => change.after < change.before),
+  };
 }

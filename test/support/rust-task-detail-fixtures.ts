@@ -20,7 +20,11 @@ export type Step = {
 };
 
 const labels: Record<string, string> = {
-  queued: "Queued", working: "Working", review: "Review", merge: "Merge", close: "Close",
+  queued: "Queued",
+  working: "Working",
+  review: "Review",
+  merge: "Merge",
+  close: "Close",
 };
 
 export function steps(...defs: Step[]) {
@@ -31,7 +35,9 @@ export function steps(...defs: Step[]) {
       key: step.key,
       label: labels[step.key],
       state: step.state,
-      tone: step.tone ?? (step.state === "done" ? "success" : step.state === "todo" ? "muted" : "accent"),
+      tone:
+        step.tone ??
+        (step.state === "done" ? "success" : step.state === "todo" ? "muted" : "accent"),
       note: step.note ?? null,
       roundLabel: null,
       elapsedMs: step.elapsedMs ?? null,
@@ -64,8 +70,16 @@ export function card(role: "worker" | "reviewer", round: number, fields: Json) {
   };
 }
 
-export const review = (decision: "approve" | "changes", summary: string, findings: string[] = []) => ({
-  kind: "review", decision, summary, finding_titles: findings, change_url: null,
+export const review = (
+  decision: "approve" | "changes",
+  summary: string,
+  findings: string[] = [],
+) => ({
+  kind: "review",
+  decision,
+  summary,
+  finding_titles: findings,
+  change_url: null,
 });
 export const work = (revision: boolean) => ({ kind: "work", url: prUrl, summary: null, revision });
 
@@ -98,7 +112,8 @@ export type Fixture = {
 export function engineTask(id: string, fixture: Fixture) {
   const transcript = {
     cards: fixture.cards ?? [],
-    completedReviews: (fixture.cards ?? []).filter((c) => c.role === "reviewer" && c.outcome).length,
+    completedReviews: (fixture.cards ?? []).filter((c) => c.role === "reviewer" && c.outcome)
+      .length,
     merged: fixture.phase === "done",
     question: fixture.question ?? null,
     questionUrl: null,
@@ -122,9 +137,19 @@ export function engineTask(id: string, fixture: Fixture) {
     nextCheckAt: fixture.nextCheckAt ?? null,
     question: fixture.question ?? null,
   };
-  const allowance = fixture.allowance ?? { usedMs: 51 * MINUTE, limitMs: 3 * HOUR, exhausted: false };
+  const allowance = fixture.allowance ?? {
+    usedMs: 51 * MINUTE,
+    limitMs: 3 * HOUR,
+    exhausted: false,
+  };
   const detail = {
-    identity: { id, reference: `board-fixture#${id.length}`, repository, base: "main", entry: "brief" },
+    identity: {
+      id,
+      reference: `board-fixture#${id.length}`,
+      repository,
+      base: "main",
+      entry: "brief",
+    },
     title: `Fixture task ${id}`,
     number: 233,
     reference: "board-fixture#233",
@@ -145,7 +170,11 @@ export function engineTask(id: string, fixture: Fixture) {
     dependencyStatus,
     dependencyEdits: { setDependencies: fixture.phase === "queued", setPrerequisiteWait: false },
     createdAtMs: now - 18 * HOUR,
-    brief: { text: "# Fixture brief\n\nMove lesson exports.", version: 3, digest: Array(32).fill(1) },
+    brief: {
+      text: "# Fixture brief\n\nMove lesson exports.",
+      version: 3,
+      digest: Array(32).fill(1),
+    },
     operatorInbox: true,
     pullRequest: fixture.pullRequest ?? null,
     verdict: fixture.verdict ?? null,
@@ -154,6 +183,12 @@ export function engineTask(id: string, fixture: Fixture) {
     ...(fixture.batch ? { batch: fixture.batch } : {}),
     ...(fixture.shards ? { shards: fixture.shards } : {}),
   };
-  const next = { ...current, allowance, dependencyStatus, dependencyEdits: detail.dependencyEdits, commands: fixture.commands };
+  const next = {
+    ...current,
+    allowance,
+    dependencyStatus,
+    dependencyEdits: detail.dependencyEdits,
+    commands: fixture.commands,
+  };
   return { detail, next, history: fixture.history ?? [] };
 }

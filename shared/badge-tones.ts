@@ -1,5 +1,5 @@
 import { taskPhaseSchema } from "./schema/task-primitives";
-import { phaseNeedsAttention } from './pipeline-board';
+import { phaseNeedsAttention } from "./pipeline-board";
 
 /**
  * Card badge colours (Tom, 2026-09-28). Papercuts red and leads green matter most;
@@ -34,13 +34,28 @@ export function recordBadgeTone(label: string): BadgeTone {
 }
 
 /** A task's phase badge tone: attention red, needs-a-hand amber, in progress blue, on its way to done green. */
-export function phaseBadgeTone(task: { held: boolean; phase: string; disposition?: { status: string } | null }): BadgeTone {
+export function phaseBadgeTone(task: {
+  held: boolean;
+  phase: string;
+  disposition?: { status: string } | null;
+}): BadgeTone {
   if (task.disposition && task.disposition.status !== "complete") return "danger";
   const phase = taskPhaseSchema.safeParse(task.phase);
   if (phase.success && phaseNeedsAttention(phase.data)) return "danger";
   if (task.phase === "changes_requested") return "warning";
   if (["dispatching", "working"].includes(task.phase)) return "accent";
-  if (["awaiting_review", "report_ready", "reviewing", "verifying", "merging", "syncing", "closing"].includes(task.phase)) return "success";
+  if (
+    [
+      "awaiting_review",
+      "report_ready",
+      "reviewing",
+      "verifying",
+      "merging",
+      "syncing",
+      "closing",
+    ].includes(task.phase)
+  )
+    return "success";
   return "neutral";
 }
 
@@ -49,6 +64,8 @@ export function holdBadgeTone(kind: "dispatch" | "merge"): BadgeTone {
   return kind === "dispatch" ? "warning" : "accent";
 }
 /** Spec 050 stop badge: an incident is red, coordinator recovery keeps the Queue-raised accent, a stopped run is amber like a hold. */
-export function stopBadgeTone(kind: "hold" | "incident" | "recovery" | "attention" | "wait" | "run"): BadgeTone {
+export function stopBadgeTone(
+  kind: "hold" | "incident" | "recovery" | "attention" | "wait" | "run",
+): BadgeTone {
   return kind === "incident" ? "danger" : kind === "recovery" ? "accent" : "warning";
 }

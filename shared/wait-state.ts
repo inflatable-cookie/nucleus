@@ -40,15 +40,11 @@ export const PREREQUISITE_WAIT_PREFIX = "Waiting for prerequisites:";
 export const CAPACITY_WAIT_PREFIX = "Waiting for a project slot…";
 export const PROJECT_IN_FLIGHT_WAIT_PREFIX = "Waiting: ";
 /** `Resolution.slotAdmissionReason` when in-flight requests rank ahead of this wait. */
-export const inFlightSlotWaitReason = (
-  count: number,
-  tasks: readonly string[] = [],
-) =>
+export const inFlightSlotWaitReason = (count: number, tasks: readonly string[] = []) =>
   `${CAPACITY_WAIT_PREFIX} waiting behind ${count} in-flight${tasks.length ? `: ${tasks.join(", ")}` : ""}`;
 /** The reason a project-validation host run writes while it waits in the QA queue. */
 export const QA_CAPACITY_WAIT_PREFIX = "Waiting for QA capacity (position ";
-export const qaCapacityWaitReason = (position: number) =>
-  `${QA_CAPACITY_WAIT_PREFIX}${position})`;
+export const qaCapacityWaitReason = (position: number) => `${QA_CAPACITY_WAIT_PREFIX}${position})`;
 /** The sentence each slot limit is written as after `CAPACITY_WAIT_PREFIX` (`capacityReason` in core). */
 export const CAPACITY_LIMIT_SENTENCES = {
   global: "Global concurrent task-slot limit reached",
@@ -80,9 +76,7 @@ export type CapacityWaitCause =
   | { kind: "in_flight_cap"; inFlight: number; limit: number }
   | { kind: "qa"; position: number | null };
 
-export function capacityWaitCause(
-  reason: string | null | undefined,
-): CapacityWaitCause | null {
+export function capacityWaitCause(reason: string | null | undefined): CapacityWaitCause | null {
   const text = (reason ?? "").trim();
   if (text.startsWith(QA_CAPACITY_WAIT_PREFIX)) {
     const position = Number(/position (\d+)/.exec(text)?.[1]);
@@ -91,9 +85,7 @@ export function capacityWaitCause(
       position: Number.isFinite(position) ? position : null,
     };
   }
-  const cap = /^Waiting: (\d+) of (\d+) tasks in flight for this project$/.exec(
-    text,
-  );
+  const cap = /^Waiting: (\d+) of (\d+) tasks in flight for this project$/.exec(text);
   if (cap)
     return {
       kind: "in_flight_cap",
@@ -107,9 +99,7 @@ export function capacityWaitCause(
   const limit = counts ? Number(counts[2]) : null;
   const ahead = /^waiting behind (\d+) in-flight/i.exec(rest);
   if (ahead) return { kind: "in_flight_ahead", ahead: Number(ahead[1]) };
-  const reservations = /^Waiting behind (\d+) earlier queued reservations/.exec(
-    rest,
-  );
+  const reservations = /^Waiting behind (\d+) earlier queued reservations/.exec(rest);
   if (reservations)
     return {
       kind: "reservations",
@@ -117,11 +107,8 @@ export function capacityWaitCause(
       occupied,
       limit,
     };
-  if (rest.startsWith(CAPACITY_LIMIT_SENTENCES.global))
-    return { kind: "global", occupied, limit };
-  const reserved = Number(
-    /(\d+) reserved by earlier requests/.exec(rest)?.[1] ?? 0,
-  );
+  if (rest.startsWith(CAPACITY_LIMIT_SENTENCES.global)) return { kind: "global", occupied, limit };
+  const reserved = Number(/(\d+) reserved by earlier requests/.exec(rest)?.[1] ?? 0);
   if (rest.startsWith(CAPACITY_LIMIT_SENTENCES.papercut))
     return { kind: "papercut", occupied, limit, reserved };
   if (rest.startsWith(CAPACITY_LIMIT_SENTENCES.project))
@@ -131,8 +118,7 @@ export function capacityWaitCause(
 
 export const RETAINED_PREREQUISITE_WAIT_ACTION =
   "Wait for the listed prerequisites; Nucleus will notify the owner. Explicitly revise or retry a changes-requested task after the notice";
-export const RETAINED_PREREQUISITE_FIX_ACTION =
-  "Clear or replace this wait with set_dependencies";
+export const RETAINED_PREREQUISITE_FIX_ACTION = "Clear or replace this wait with set_dependencies";
 
 /**
  * Every current waiting reason Queue writes that is one of the five declared
@@ -173,8 +159,7 @@ export const PREREQUISITE_MISSING_STATUS = "missing";
  */
 export const PREREQUISITE_GOAL_UNMET_STATUS = "goal unmet";
 /** A prerequisite task id, the only token `Store.dependencyWait` writes before a missing status. */
-const PREREQUISITE_ID =
-  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PREREQUISITE_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /**
  * The generated status of one entry of a `dependencyWait` reason. A present
  * prerequisite is `${title} (${id}): ${status}`, so the status is the text after
@@ -261,9 +246,7 @@ export const WAIT_OWNER_LIMIT = 240;
  * from the task itself: `dependsOn` and the dependency-wait reason keep every
  * identity, and dispatch still reads the full list.
  */
-export function boundedPrerequisiteOwner(
-  owner: string | null | undefined,
-): string | null {
+export function boundedPrerequisiteOwner(owner: string | null | undefined): string | null {
   const text = (owner ?? "").trim();
   if (!text || text.length <= WAIT_OWNER_LIMIT) return text || null;
   const entries = text
@@ -285,30 +268,26 @@ export const waitReasonStates: ReadonlyArray<WaitReasonEntry> = [
     owner: "operator",
     nextAction:
       "Wait for in-flight tasks to finish; Nucleus starts work when the project is under its cap",
-    matches: (reason) =>
-      /^Waiting: \d+ of \d+ tasks in flight for this project$/.test(reason),
+    matches: (reason) => /^Waiting: \d+ of \d+ tasks in flight for this project$/.test(reason),
   },
   {
     prefix: CAPACITY_WAIT_PREFIX,
     state: "waiting_capacity",
     owner: "operator",
-    nextAction:
-      "Free a task slot or raise the limit; Nucleus dispatches when capacity allows",
+    nextAction: "Free a task slot or raise the limit; Nucleus dispatches when capacity allows",
   },
   {
     prefix: QA_CAPACITY_WAIT_PREFIX,
     state: "waiting_capacity",
     owner: "Queue QA scheduler",
-    nextAction:
-      "Waits for machine-wide QA capacity; it starts automatically when admitted",
+    nextAction: "Waits for machine-wide QA capacity; it starts automatically when admitted",
   },
   // A prerequisite that can still finish: Queue resumes this task automatically.
   {
     prefix: PREREQUISITE_WAIT_PREFIX,
     state: "waiting_prerequisite",
     owner: "Queue",
-    nextAction:
-      "Wait for the prerequisite to finish; Nucleus dispatches this task automatically",
+    nextAction: "Wait for the prerequisite to finish; Nucleus dispatches this task automatically",
     matches: (reason) => !prerequisiteCannotComplete(reason),
   },
   // A prerequisite that can never finish: the operator corrects the dependency list.
@@ -324,9 +303,7 @@ export const waitReasonStates: ReadonlyArray<WaitReasonEntry> = [
 /** The one current waiting reason entry a reason matches, or null for operational detail. */
 export function waitReasonFor(reason: string): WaitReasonEntry | null {
   const matches = waitReasonStates.filter(
-    (entry) =>
-      reason.startsWith(entry.prefix) &&
-      (!entry.matches || entry.matches(reason)),
+    (entry) => reason.startsWith(entry.prefix) && (!entry.matches || entry.matches(reason)),
   );
   return matches.length ? matches[0] : null;
 }
@@ -336,9 +313,7 @@ export function waitStateForReason(reason: string): WaitState | null {
   // Only the separate project-validation scheduler uses its own current wait
   // reason as the fact. Task-slot and prerequisite waits require read-boundary
   // evidence and must not be revived by stale task.reason text.
-  return reason.startsWith(QA_CAPACITY_WAIT_PREFIX)
-    ? (waitReasonFor(reason)?.state ?? null)
-    : null;
+  return reason.startsWith(QA_CAPACITY_WAIT_PREFIX) ? (waitReasonFor(reason)?.state ?? null) : null;
 }
 
 /**
@@ -449,9 +424,7 @@ export function deriveWaitState(
   // The declaration is revalidated here, not merely forwarded: an invalid shape
   // (needs_operator_input without its decision, or an id on another state) is a
   // caller error and must never reach the board.
-  const declaration = context.declaration
-    ? waitDeclarationSchema.parse(context.declaration)
-    : null;
+  const declaration = context.declaration ? waitDeclarationSchema.parse(context.declaration) : null;
   if (context.decisionId)
     return {
       state: "needs_operator_input",
@@ -459,9 +432,7 @@ export function deriveWaitState(
       nextAction: `Answer decision ${context.decisionId}`,
       decisionId: context.decisionId,
     };
-  const dependency = context.dependencyWait
-    ? waitReasonFor(context.dependencyWait)
-    : null;
+  const dependency = context.dependencyWait ? waitReasonFor(context.dependencyWait) : null;
   if (dependency?.state === "waiting_prerequisite" && context.dependencyWait) {
     const cannotComplete = prerequisiteCannotComplete(context.dependencyWait);
     const retained = Boolean(context.prerequisiteReason);
@@ -469,8 +440,7 @@ export function deriveWaitState(
       state: "waiting_prerequisite",
       owner: cannotComplete
         ? "operator"
-        : boundedPrerequisiteOwner(context.prerequisiteOwner) ||
-          dependency.owner,
+        : boundedPrerequisiteOwner(context.prerequisiteOwner) || dependency.owner,
       nextAction: cannotComplete
         ? retained
           ? RETAINED_PREREQUISITE_FIX_ACTION
@@ -481,9 +451,7 @@ export function deriveWaitState(
       ...(context.prerequisiteReason ? { reason: context.prerequisiteReason } : {}),
     };
   }
-  const capacity = context.slotAdmissionReason
-    ? waitReasonFor(context.slotAdmissionReason)
-    : null;
+  const capacity = context.slotAdmissionReason ? waitReasonFor(context.slotAdmissionReason) : null;
   if (capacity?.state === "waiting_capacity")
     return {
       state: capacity.state,
@@ -509,9 +477,7 @@ export function deriveWaitState(
   // scheduler. Task-slot capacity is read only from the current admission check.
   const schedulerWait =
     task.reasonFact?.code === "qa_capacity"
-      ? waitReasonStates.find(
-          (entry) => entry.prefix === QA_CAPACITY_WAIT_PREFIX,
-        )
+      ? waitReasonStates.find((entry) => entry.prefix === QA_CAPACITY_WAIT_PREFIX)
       : null;
   if (schedulerWait)
     return {

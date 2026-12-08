@@ -2,7 +2,6 @@ import type { Task } from "./schema/tasks";
 import { z } from "zod";
 import { incidentRoleSchema } from "./incident";
 
-
 export const telemetryStageKeySchema = z.enum([
   "prerequisite_wait",
   "held_wait",
@@ -29,23 +28,13 @@ export const telemetryStageCategorySchema = z.enum([
   "intervention",
   "terminal",
 ]);
-export const closeoutAuthoritySchema = z.enum([
-  "repository_hook",
-  "agent",
-  "pending",
-  "none",
-]);
+export const closeoutAuthoritySchema = z.enum(["repository_hook", "agent", "pending", "none"]);
 /**
  * Spec 058 slice 1: per-task usage, summed over every run's observed turns. Effective
  * tokens = uncached input + output + 10% of cached input. A provider that reports no
  * tokens contributes turns and wall time only, never an invented token count.
  */
-export const USAGE_ROLES = [
-  "worker",
-  "reviewer",
-  "recovery",
-  "closeout",
-] as const;
+export const USAGE_ROLES = ["worker", "reviewer", "recovery", "closeout"] as const;
 export type UsageRole = (typeof USAGE_ROLES)[number];
 export const usageTotalsSchema = z
   .object({
@@ -110,13 +99,7 @@ export const counterSchema = z
   .strict();
 export const recoveryCounterSchema = z
   .object({
-    targetRole: z.enum([
-      "worker",
-      "reviewer",
-      "coordinator",
-      "closeout",
-      "unknown",
-    ]),
+    targetRole: z.enum(["worker", "reviewer", "coordinator", "closeout", "unknown"]),
     provider: z.string().nullable(),
     profileGroup: z.string().nullable(),
     status: z.string(),
@@ -290,10 +273,7 @@ export function headlineFacts(
     semanticReview: interventions.revisions,
     operatorAdministration:
       interventions.administrativeRevisions +
-      interventions.operatorActions.reduce(
-        (sum, action) => sum + action.count,
-        0,
-      ),
+      interventions.operatorActions.reduce((sum, action) => sum + action.count, 0),
   };
 }
 
@@ -319,23 +299,22 @@ export const shadowReviewPlanSchema = z
   })
   .strict();
 export type ShadowReviewPlan = z.infer<typeof shadowReviewPlanSchema>;
-export const disabledShadowReviewPlan: ShadowReviewPlan =
-  shadowReviewPlanSchema.parse({
-    experimentId: "pending-operator-authorization",
-    name: "Reviewer shadow-review calibration experiment",
-    enabled: false,
-    mode: "non_authoritative_read_only",
-    shadowsPerTask: 1,
-    independentProfile: true,
-    startsAt: null,
-    endsAt: null,
-    authority: "separate_operator_decision",
-    // Eligibility, fixed start and end are defined only when an operator authorizes a named
-    // experiment; the disabled default records that deferral explicitly (Spec 011).
-    eligibility: "deferred_to_operator_authorization",
-    dailyCap: 5,
-    maxSampleRate: 0.1,
-  });
+export const disabledShadowReviewPlan: ShadowReviewPlan = shadowReviewPlanSchema.parse({
+  experimentId: "pending-operator-authorization",
+  name: "Reviewer shadow-review calibration experiment",
+  enabled: false,
+  mode: "non_authoritative_read_only",
+  shadowsPerTask: 1,
+  independentProfile: true,
+  startsAt: null,
+  endsAt: null,
+  authority: "separate_operator_decision",
+  // Eligibility, fixed start and end are defined only when an operator authorizes a named
+  // experiment; the disabled default records that deferral explicitly (Spec 011).
+  eligibility: "deferred_to_operator_authorization",
+  dailyCap: 5,
+  maxSampleRate: 0.1,
+});
 
 /**
  * Incident cause families that describe accepted work identity rather than operational
@@ -369,9 +348,7 @@ export const reviewerCalibrationRowSchema = z
     postMergeIncidents: z.number().int().nonnegative(),
   })
   .strict();
-export type ReviewerCalibrationRow = z.infer<
-  typeof reviewerCalibrationRowSchema
->;
+export type ReviewerCalibrationRow = z.infer<typeof reviewerCalibrationRowSchema>;
 export const reviewerCalibrationSchema = z
   .object({
     verdicts: z.number().int().nonnegative(),
@@ -482,13 +459,9 @@ export const telemetryGroupSchema = z
         none: z.number().int().nonnegative(),
       })
       .strict(),
-    qaAdmission: qaValidationAdmissionSchema.default(
-      emptyQaValidationAdmission,
-    ),
+    qaAdmission: qaValidationAdmissionSchema.default(emptyQaValidationAdmission),
     evidence: z.enum(["exact", "mixed", "partial"]),
-    reviewerCalibration: reviewerCalibrationSchema.default(
-      emptyReviewerCalibration,
-    ),
+    reviewerCalibration: reviewerCalibrationSchema.default(emptyReviewerCalibration),
   })
   .strict();
 export const telemetryFilterSchema = z
@@ -507,13 +480,7 @@ export const telemetryFilterSchema = z
     reviewerProfile: z.string().optional(),
     reviewerProfileGroup: z.string().optional(),
     groupBy: z
-      .enum([
-        "none",
-        "repository",
-        "scope",
-        "profile_group",
-        "closeout_authority",
-      ])
+      .enum(["none", "repository", "scope", "profile_group", "closeout_authority"])
       .default("none"),
   })
   .strict();
@@ -547,15 +514,16 @@ const admissionLatencyFields = {
   p95Ms: z.number().nonnegative().nullable(),
   maxMs: z.number().nonnegative().nullable(),
 };
-export const admissionClassStateSchema = z
-  .object(admissionClassStateFields)
-  .strict();
+export const admissionClassStateSchema = z.object(admissionClassStateFields).strict();
 export const admissionLatencySchema = z.object(admissionLatencyFields).strict();
 const emptySlotWindow = { samples: 0, p50Ms: null, p95Ms: null, maxMs: null };
 const emptySlotWait: Record<AdmissionClass, typeof emptySlotWindow> = {
-  callback: { ...emptySlotWindow }, control: { ...emptySlotWindow },
-  observation: { ...emptySlotWindow }, title: { ...emptySlotWindow },
-  cleanup: { ...emptySlotWindow }, inventory: { ...emptySlotWindow },
+  callback: { ...emptySlotWindow },
+  control: { ...emptySlotWindow },
+  observation: { ...emptySlotWindow },
+  title: { ...emptySlotWindow },
+  cleanup: { ...emptySlotWindow },
+  inventory: { ...emptySlotWindow },
   workspace: { ...emptySlotWindow },
 };
 const emptyAdmissionTotal = {
@@ -1001,12 +969,9 @@ export function telemetryStageForTask(task: Task): TelemetryStageKey {
   if (task.phase === "cancelled") return "cancelled";
   if (task.held) return "held_wait";
   if (task.phase === "queued")
-    return task.reasonFact?.code === "prerequisite"
-      ? "prerequisite_wait"
-      : "capacity_wait";
+    return task.reasonFact?.code === "prerequisite" ? "prerequisite_wait" : "capacity_wait";
   if (task.phase === "dispatching") return "creation";
-  if (task.phase === "working")
-    return task.completion ? "worker_release_wait" : "worker_active";
+  if (task.phase === "working") return task.completion ? "worker_release_wait" : "worker_active";
   if (task.phase === "awaiting_review") return "review_wait";
   if (task.phase === "report_ready") return "planner_acceptance_wait";
   if (task.phase === "reviewing") return "review";
@@ -1021,8 +986,7 @@ export function telemetryStageForTask(task: Task): TelemetryStageKey {
 export function formatTelemetryDuration(ms: number): string {
   if (ms < 60_000) return `${Math.max(0, Math.round(ms / 1000))}s`;
   if (ms < 3_600_000) return `${Math.round(ms / 60_000)}m`;
-  if (ms < 86_400_000)
-    return `${(ms / 3_600_000).toFixed(ms < 10_800_000 ? 1 : 0)}h`;
+  if (ms < 86_400_000) return `${(ms / 3_600_000).toFixed(ms < 10_800_000 ? 1 : 0)}h`;
   return `${(ms / 86_400_000).toFixed(1)}d`;
 }
 
@@ -1103,8 +1067,7 @@ function usageSummary(usage: TaskUsage | undefined) {
     return `${tokens} · ${totals.turns} ${totals.turns === 1 ? "turn" : "turns"} · wall ${formatTelemetryDuration(totals.wallMs)}`;
   };
   const lines = USAGE_ROLES.filter((role) => usage.byRole[role].turns > 0).map(
-    (role) =>
-      `${role[0].toUpperCase()}${role.slice(1)} · ${describe(usage.byRole[role])}`,
+    (role) => `${role[0].toUpperCase()}${role.slice(1)} · ${describe(usage.byRole[role])}`,
   );
   return {
     evidence:

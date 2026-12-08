@@ -91,15 +91,8 @@ test("the web board renders the PR flag as a keyboard-activatable anchor to the 
     ),
   );
   const anchor = html.match(/<a\b[^>]*>/)?.[0];
-  assert.ok(
-    anchor,
-    `the flag is an anchor, so Enter activates it natively: ${html}`,
-  );
-  assert.match(
-    anchor,
-    new RegExp(`href="${url}"`),
-    "it links to the pull request",
-  );
+  assert.ok(anchor, `the flag is an anchor, so Enter activates it natively: ${html}`);
+  assert.match(anchor, new RegExp(`href="${url}"`), "it links to the pull request");
   assert.match(anchor, /target="_blank"/, "it opens beside the board");
   assert.match(anchor, /rel="noopener noreferrer"/);
   assert.match(anchor, /aria-label="Pull request #41, [^"]*, open on GitHub"/);
@@ -110,8 +103,7 @@ test("the web board renders the PR flag as a keyboard-activatable anchor to the 
 async function webRow() {
   const result = await build({
     stdin: {
-      contents:
-        'export { TaskCard, BoardCardVariantContext } from "./client/board/cards";',
+      contents: 'export { TaskCard, BoardCardVariantContext } from "./client/board/cards";',
       resolveDir: root,
       loader: "ts",
     },
@@ -188,19 +180,7 @@ test("in a complete web row, the PR link and the task button are separate contro
     '[role="button"][aria-label^="app, Row with a pull request"]',
   );
   assert.ok(button, "the row renders its task button");
-  assert.equal(
-    button.contains(link),
-    false,
-    "the link is not inside the task button",
-  );
-  assert.equal(
-    link.closest('[role="button"]'),
-    null,
-    "no button wraps the link",
-  );
-  assert.equal(
-    button.querySelector("a, [href]"),
-    null,
-    "the task button holds no link",
-  );
+  assert.equal(button.contains(link), false, "the link is not inside the task button");
+  assert.equal(link.closest('[role="button"]'), null, "no button wraps the link");
+  assert.equal(button.querySelector("a, [href]"), null, "the task button holds no link");
 });

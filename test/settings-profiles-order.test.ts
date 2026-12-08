@@ -10,7 +10,6 @@ import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
 import { nucleusProfileSchema, type NucleusProfile } from "../shared/profiles";
 
-
 /**
  * nucleus#1398: the Profiles list in Settings displays profiles in
  * capability-bracket order (`profileCapabilityLevels`: Mechanical, Worker,
@@ -50,10 +49,7 @@ function storedProfile(
   });
 }
 
-function storedPoolEntry(
-  profileId: string,
-  capability?: PoolEntry["capability"],
-): PoolEntry {
+function storedPoolEntry(profileId: string, capability?: PoolEntry["capability"]): PoolEntry {
   return poolSchema.parse({
     profileId,
     enabled: true,

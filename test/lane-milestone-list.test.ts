@@ -1,10 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import React from "react";
-import {
-  milestoneSchema,
-  planningPlanSnapshotSchema,
-} from "../shared/board-contracts";
+import { milestoneSchema, planningPlanSnapshotSchema } from "../shared/board-contracts";
 import { roadmapView } from "../shared/planning-tab";
 import { mount, useNativeStubs } from "./support/render";
 
@@ -55,10 +52,7 @@ test("shared list groups active milestone members and leaves other lanes in thei
   const ui = mount(
     React.createElement(LaneMilestoneList, {
       roadmap,
-      milestones: [
-        milestone,
-        { ...milestone, id: "old", title: "Old", status: "settled" },
-      ],
+      milestones: [milestone, { ...milestone, id: "old", title: "Old", status: "settled" }],
       c: colors,
       renderMember: (member, step) =>
         React.createElement("Text", null, step?.title ?? member.laneKey),
@@ -70,9 +64,7 @@ test("shared list groups active milestone members and leaves other lanes in thei
           React.createElement(
             "Text",
             { accessibilityLabel: "Remaining" },
-            [...list.roadmap.now, ...list.roadmap.next]
-              .map((step) => step.lane)
-              .join(","),
+            [...list.roadmap.now, ...list.roadmap.next].map((step) => step.lane).join(","),
           ),
         ),
     }),

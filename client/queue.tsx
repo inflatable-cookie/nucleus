@@ -10,17 +10,9 @@ import { Dialog, muted, type Colors } from "./controls";
 import { useBoardState } from "./board-state";
 import { PopoverHost } from "./popover";
 import { PlanningTab, type PlanEdit } from "./planning-panel";
-import {
-  ProjectSelector,
-  usePanelScope,
-  useProjectScope,
-} from "./project-scope-controls";
+import { ProjectSelector, usePanelScope, useProjectScope } from "./project-scope-controls";
 import { useProjectSelectorActions } from "./project-selector-actions";
-import {
-  rustLaneRunwayRead,
-  rustLaneRunwayResume,
-  rustPlanningProjects,
-} from "./rust-contracts";
+import { rustLaneRunwayRead, rustLaneRunwayResume, rustPlanningProjects } from "./rust-contracts";
 import { ProjectManagementView } from "./project-management-view";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "../shared/board-contracts";
@@ -31,32 +23,15 @@ import {
   matchesRepository,
   scopeContains,
 } from "../shared/project-scope";
-import {
-  initialBoardView,
-  type SettingsTarget,
-} from "../shared/queue-navigation";
-import {
-  inboxLayout,
-  inboxListWidth,
-  inboxMenuWidth,
-} from "../shared/inbox-board";
+import { initialBoardView, type SettingsTarget } from "../shared/queue-navigation";
+import { inboxLayout, inboxListWidth, inboxMenuWidth } from "../shared/inbox-board";
 import { normalizeRepositoryOrigin } from "../shared/lanes";
 import { laneProjects } from "../shared/lane-finder";
 import { errorText, readErrorText, storedBoardErrorText } from "./error-text";
-import {
-  LaneScreen,
-  draftAfterSave,
-  isPapercut,
-  type LaneDraft,
-} from "./lane-screen";
+import { LaneScreen, draftAfterSave, isPapercut, type LaneDraft } from "./lane-screen";
 import { projectName } from "./board/text";
 import { BoardHeader } from "./board/header";
-import {
-  InboxList,
-  RustListRows,
-  useInboxBoard,
-  usePipelineState,
-} from "./board/inbox-list";
+import { InboxList, RustListRows, useInboxBoard, usePipelineState } from "./board/inbox-list";
 import { InboxMenu, type BoardView } from "./board/inbox-menu";
 import {
   ProjectsOverview,
@@ -96,9 +71,7 @@ export type WorkspaceBoardScope = { key: string; name: string };
  * client entry registers the host's `openSettings` here before any surface renders.
  * A section (the project chooser's settings icon passes Projects) rides as a hint. */
 let settingsOpener: ((section?: SettingsTarget) => void) | null = null;
-export function registerSettingsOpener(
-  open: (section?: SettingsTarget) => void,
-): void {
+export function registerSettingsOpener(open: (section?: SettingsTarget) => void): void {
   settingsOpener = open;
 }
 
@@ -109,9 +82,7 @@ function useSavedScope(rust: boolean) {
     () =>
       rust
         ? {
-            projects: bindings
-              .filter((key) => key.startsWith("rust:"))
-              .map((key) => key.slice(5)),
+            projects: bindings.filter((key) => key.startsWith("rust:")).map((key) => key.slice(5)),
           }
         : stored,
     [bindings, rust, stored],
@@ -120,9 +91,7 @@ function useSavedScope(rust: boolean) {
     surfaceScope,
     unresolvedScope: rust && surfaceScope.projects.length !== bindings.length,
     saveSurfaceScope: (value: { projects: string[] }) =>
-      save(
-        rust ? { projects: value.projects.map((key) => "rust:" + key) } : value,
-      ),
+      save(rust ? { projects: value.projects.map((key) => "rust:" + key) } : value),
   };
 }
 
@@ -175,9 +144,7 @@ export function MainSurface({
   // The revisioned board read (Contract 007) lives in the shared board-state
   // hook, so every surface hydrates from one projection and panel mounts never
   // wait for their own poll.
-  const { stateQuery, state } = useBoardState(
-    !(rustBoard && view === "planning"),
-  );
+  const { stateQuery, state } = useBoardState(!(rustBoard && view === "planning"));
   const fetchProjects = useRpc(rustPlanningProjects);
   const resumeRunway = useRpc(rustLaneRunwayResume);
   const readRunway = useRpc(rustLaneRunwayRead);
@@ -187,9 +154,7 @@ export function MainSurface({
     enabled: Boolean(rustBoard && view === "planning"),
     staleTime: Infinity,
   });
-  const planningProjectRows = rustBoard
-    ? planningProjectQuery.data?.projects
-    : state?.projects;
+  const planningProjectRows = rustBoard ? planningProjectQuery.data?.projects : state?.projects;
   const planningActive = Boolean(rustBoard && view === "planning");
   const projectPermissions = planningActive
     ? planningProjectQuery.data?.canEditSettings
@@ -197,14 +162,9 @@ export function MainSurface({
   const repositoryBadges = planningActive
     ? planningProjectQuery.data?.repositoryBadges
     : state?.repositoryBadges;
-  const { surfaceScope, saveSurfaceScope, unresolvedScope } =
-    useSavedScope(!workspaceBoard);
-  const [panelScope, setPanelScope] = usePanelScope(
-    workspaceBoard?.key ?? null,
-  );
-  const scope = workspaceBoard
-    ? (panelScope ?? { projects: [workspaceBoard.key] })
-    : surfaceScope;
+  const { surfaceScope, saveSurfaceScope, unresolvedScope } = useSavedScope(!workspaceBoard);
+  const [panelScope, setPanelScope] = usePanelScope(workspaceBoard?.key ?? null);
+  const scope = workspaceBoard ? (panelScope ?? { projects: [workspaceBoard.key] }) : surfaceScope;
   const setScope = workspaceBoard ? setPanelScope : saveSurfaceScope;
   const [, setScopeOpen] = useState(false);
   const {
@@ -229,26 +189,18 @@ export function MainSurface({
   const planWrites = useRef(new Set<string>());
   const [savingPlans, setSavingPlans] = useState<Set<string>>(new Set());
   const [planEdits, setPlanEdits] = useState<Record<string, PlanEdit>>({});
-  const [planSavedVersions, setPlanSavedVersions] = useState<
-    Record<string, number>
-  >({});
+  const [planSavedVersions, setPlanSavedVersions] = useState<Record<string, number>>({});
   // The last failed save per project. The draft stays; the section says why it was not saved.
-  const [planSaveErrors, setPlanSaveErrors] = useState<Record<string, string>>(
-    {},
-  );
+  const [planSaveErrors, setPlanSaveErrors] = useState<Record<string, string>>({});
   // The open lane's unsaved document text. Leaving the lane or Planning keeps it until it is saved or discarded.
   const [laneDraft, setLaneDraft] = useState<LaneDraft | null>(null);
-  const [recordNotice, setRecordNotice] = useState<RecordNoticeValue | null>(
-    null,
-  );
+  const [recordNotice, setRecordNotice] = useState<RecordNoticeValue | null>(null);
   const rustTasks = useRustTasks(Boolean(rustBoard), boardTransport);
   const rustColumns = useMemo(() => {
     if (!rustTasks.data) return undefined;
     const contains = scopeContains(state?.projects ?? [], scope.projects);
     return groupRustTasks(
-      rustTasks.data.filter(({ identity }) =>
-        contains(identity.repository, identity.repository),
-      ),
+      rustTasks.data.filter(({ identity }) => contains(identity.repository, identity.repository)),
       state?.projects,
     );
   }, [rustTasks.data, state?.projects, scope.projects]);
@@ -270,36 +222,19 @@ export function MainSurface({
             rustTasks.data,
           )
         : (state?.queuedCounts ?? []),
-    [
-      rustTasks.data,
-      state?.projects,
-      state?.queuedCounts,
-      planningActive,
-      planningProjectRows,
-    ],
+    [rustTasks.data, state?.projects, state?.queuedCounts, planningActive, planningProjectRows],
   );
   // The selector's row actions (nucleus#1430) refresh the board after each save; Remove opens the shared removal dialog below.
   const projectSelector = useProjectSelectorActions(
-    () =>
-      planningActive ? planningProjectQuery.refetch() : stateQuery.refetch(),
+    () => (planningActive ? planningProjectQuery.refetch() : stateQuery.refetch()),
     projectPermissions === true,
   );
-  const [removingProject, setRemovingProject] = useState<api.Project | null>(
-    null,
-  );
+  const [removingProject, setRemovingProject] = useState<api.Project | null>(null);
   const records = useRecordQueries();
-  const {
-    leadsQuery,
-    decisionsQuery,
-    planQuery,
-    staleRead,
-    boardLeads,
-    leadLinks,
-  } = records;
+  const { leadsQuery, decisionsQuery, planQuery, staleRead, boardLeads, leadLinks } = records;
   const projectActivity = useMemo(
     () =>
-      (view === "planning" ? planningProjectRows : state?.projects) &&
-      rustTasks.data
+      (view === "planning" ? planningProjectRows : state?.projects) && rustTasks.data
         ? rustProjectActivity(
             (view === "planning" ? planningProjectRows : state?.projects) ?? [],
             rustTasks.data,
@@ -357,10 +292,8 @@ export function MainSurface({
               ...plan,
               laneViews: plan.laneViews?.map(
                 (lane) =>
-                  lanes.find(
-                    (item) =>
-                      item.key === lane.key && item.project === plan.project,
-                  ) ?? lane,
+                  lanes.find((item) => item.key === lane.key && item.project === plan.project) ??
+                  lane,
               ),
             })),
           })
@@ -400,8 +333,7 @@ export function MainSurface({
   // Stale saved keys (a removed project) drop out, so every view treats them alike.
   // The selection is the only filter state (nucleus#1476): an empty selection shows
   // all projects in every scoped view, and clearing the last project restores them.
-  const scopeProjects =
-    (planningActive ? planningProjectRows : state?.projects) ?? [];
+  const scopeProjects = (planningActive ? planningProjectRows : state?.projects) ?? [];
   const selection = effectiveSelection(scopeProjects, scope.projects);
   const projectForRepository = (repoPath: string, origin?: string | null) =>
     (planningActive ? planningProjectRows : state?.projects)?.find((project) =>
@@ -430,10 +362,7 @@ export function MainSurface({
       : undefined,
     project: ({ identity }: RustTask) => {
       const origin = normalizeRepositoryOrigin(identity.repository);
-      const project = projectForRepository(
-        identity.repository,
-        identity.repository,
-      );
+      const project = projectForRepository(identity.repository, identity.repository);
       const repo = project?.repositories.find((candidate) =>
         matchesRepository(candidate, identity.repository, identity.repository),
       );
@@ -455,18 +384,13 @@ export function MainSurface({
     triageTag: pipeline.triageTag,
   });
   /** A read or save failure's message; undefined when there was no failure. */
-  const planMessage = (error: unknown) =>
-    error == null ? undefined : errorText(error);
+  const planMessage = (error: unknown) => (error == null ? undefined : errorText(error));
   const dropPlanEdit = (key: string) => {
     setPlanEdits((edits) =>
-      Object.fromEntries(
-        Object.entries(edits).filter(([project]) => project !== key),
-      ),
+      Object.fromEntries(Object.entries(edits).filter(([project]) => project !== key)),
     );
     setPlanSaveErrors((errors) =>
-      Object.fromEntries(
-        Object.entries(errors).filter(([project]) => project !== key),
-      ),
+      Object.fromEntries(Object.entries(errors).filter(([project]) => project !== key)),
     );
   };
   const selectPlanningLane = (key: string, project?: string) => {
@@ -496,15 +420,13 @@ export function MainSurface({
     lanes.find(
       (lane) =>
         lane.key === key &&
-        laneProjects(lane, scopeProjects).some(
-          (owner) => owner.key === project,
-        ),
+        laneProjects(lane, scopeProjects).some((owner) => owner.key === project),
     )?.title ?? key;
   /** A project's T3 badge, from its first repository with one. */
   const itemBadge = (key: string) => {
-    const project = (
-      planningActive ? planningProjectRows : state?.projects
-    )?.find((candidate) => candidate.key === key);
+    const project = (planningActive ? planningProjectRows : state?.projects)?.find(
+      (candidate) => candidate.key === key,
+    );
     const path = project?.repositories.find(
       (repo) => repo.path && repositoryBadges?.[repo.path],
     )?.path;
@@ -515,14 +437,8 @@ export function MainSurface({
   // A raw schema dump never reaches the header (nucleus#1141).
   const failedRead = (
     [
-      [
-        "Board state",
-        rustBoard && view === "planning" ? null : stateQuery.error,
-      ],
-      [
-        "Projects",
-        rustBoard && view === "planning" ? planningProjectQuery.error : null,
-      ],
+      ["Board state", rustBoard && view === "planning" ? null : stateQuery.error],
+      ["Projects", rustBoard && view === "planning" ? planningProjectQuery.error : null],
       ["Leads", leadsQuery.error],
       ["Decisions", decisionsQuery.error],
       ["Plans", planQuery.error],
@@ -538,9 +454,7 @@ export function MainSurface({
   // holds the lane and Projects fills the width, so a record opened from either is a
   // modal, as on a narrower board.
   const inlineDetail = wide && view !== "planning" && view !== "projects";
-  const anyRecord = Boolean(
-    rustTaskId || selectedLeadId || openPapercutId || openDecisionId,
-  );
+  const anyRecord = Boolean(rustTaskId || selectedLeadId || openPapercutId || openDecisionId);
   const lanePanel = (showProject: (project: string) => boolean) =>
     planningLaneRecord && planningLaneRef ? (
       <LaneScreen
@@ -548,20 +462,15 @@ export function MainSurface({
         lane={planningLaneRecord}
         project={planningLaneRef.project}
         compact={compact}
-        projects={
-          (planningActive ? planningProjectRows : state?.projects) ?? []
-        }
+        projects={(planningActive ? planningProjectRows : state?.projects) ?? []}
         plans={(planQuery.data ?? []).filter(
-          ({ project }) =>
-            !planningLaneRecord.project || project === planningLaneRef.project,
+          ({ project }) => !planningLaneRecord.project || project === planningLaneRef.project,
         )}
         busy={busy}
         canEdit
         doc={{
           data: documentQuery.data,
-          error: documentQuery.error
-            ? planMessage(documentQuery.error)
-            : undefined,
+          error: documentQuery.error ? planMessage(documentQuery.error) : undefined,
         }}
         draft={laneDraft}
         onDraft={setLaneDraft}
@@ -577,9 +486,7 @@ export function MainSurface({
             queryKey: ["nucleus", "lane-document"],
           });
         }}
-        onSaved={(saved) =>
-          setLaneDraft((current) => draftAfterSave(current, saved))
-        }
+        onSaved={(saved) => setLaneDraft((current) => draftAfterSave(current, saved))}
         onOpenTask={selectRustTask}
         onRunwayResume={async (gateId) => {
           await resumeRunway({ ...planningLaneRef, gateId });
@@ -592,9 +499,7 @@ export function MainSurface({
           void queryClient.invalidateQueries({
             queryKey: ["nucleus", "plans"],
           });
-          const current = runway.items.find(
-            (item) => item.status === "current",
-          );
+          const current = runway.items.find((item) => item.status === "current");
           return runway.state === "waiting_at_gate" && current?.id === gateId;
         }}
         onRetryDocument={() => void documentQuery.refetch()}
@@ -608,17 +513,11 @@ export function MainSurface({
           total: rustLaneTasks?.length,
           error: Boolean(rustTasks.error),
           rows: rustBoard ? (
-            <RustListRows
-              c={c}
-              view="working"
-              rust={{ ...rustListProps, tasks: rustLaneTasks }}
-            />
+            <RustListRows c={c} view="working" rust={{ ...rustListProps, tasks: rustLaneTasks }} />
           ) : undefined,
         }}
         leads={{
-          items: leadsQuery.data
-            ? boardLeads.filter((lead) => laneCards.has(lead))
-            : undefined,
+          items: leadsQuery.data ? boardLeads.filter((lead) => laneCards.has(lead)) : undefined,
           error: leadsQuery.error ? planMessage(leadsQuery.error) : undefined,
         }}
         onRetryLeads={() => void leadsQuery.refetch()}
@@ -664,9 +563,7 @@ export function MainSurface({
       <RustTaskDialog
         key={`rust:${rustTaskId}`}
         id={rustTaskId}
-        summary={rustTasks.data?.find(
-          ({ identity }) => identity.id === rustTaskId,
-        )}
+        summary={rustTasks.data?.find(({ identity }) => identity.id === rustTaskId)}
         project={rustListProps.project}
         onOpenTask={selectRustTask}
         inline={inlineDetail}
@@ -687,9 +584,7 @@ export function MainSurface({
         c={c}
         laneName={laneName}
         badge={itemBadge}
-        task={(id) =>
-          rustTasks.data?.find(({ identity }) => identity.id === id)
-        }
+        task={(id) => rustTasks.data?.find(({ identity }) => identity.id === id)}
         onOpenTask={selectRustTask}
         onClose={() => {
           setLeadLane(null);
@@ -712,11 +607,9 @@ export function MainSurface({
           const task = state?.tasks.find((item) => item.id === id);
           if (!task) return null;
           const reference =
-            task.reference ??
-            (task.number ? api.taskNumberLabel(task, true) : null);
+            task.reference ?? (task.number ? api.taskNumberLabel(task, true) : null);
           const project =
-            projectForRepository(task.repoPath, task.repository)?.name ??
-            projectName(task);
+            projectForRepository(task.repoPath, task.repository)?.name ?? projectName(task);
           return [reference, task.title, project].filter(Boolean).join(" · ");
         }}
         onOpenTask={(id) => {
@@ -770,10 +663,7 @@ export function MainSurface({
         rustBoard
           ? {
               totals: Object.fromEntries(
-                Object.entries(rustColumns ?? {}).map(([column, tasks]) => [
-                  column,
-                  tasks.length,
-                ]),
+                Object.entries(rustColumns ?? {}).map(([column, tasks]) => [column, tasks.length]),
               ),
             }
           : undefined
@@ -783,17 +673,13 @@ export function MainSurface({
   );
   const filter = (
     <ProjectSelector
-      projects={
-        (view === "planning" ? planningProjectRows : state?.projects) ?? []
-      }
+      projects={(view === "planning" ? planningProjectRows : state?.projects) ?? []}
       {...selectorInputs}
       value={scope.projects}
       // The picker commits the selection it reports, and an empty pick
       // (Clear, or Shift-clearing the last project) restores all projects.
       onChange={(projects) => setScope({ projects })}
-      onSettings={
-        settingsOpener ? () => settingsOpener?.("projects") : undefined
-      }
+      onSettings={settingsOpener ? () => settingsOpener?.("projects") : undefined}
       projectActions={{
         ...projectSelector.actions,
         ...(projectPermissions === true ? { remove: setRemovingProject } : {}),
@@ -830,36 +716,27 @@ export function MainSurface({
           c={c}
           workspaceName={workspaceBoard?.name}
           state={state}
-          activeWorkers={
-            rustTasks.data?.filter((task) => task.wait === "running").length ??
-            null
-          }
+          activeWorkers={rustTasks.data?.filter((task) => task.wait === "running").length ?? null}
           refetchState={stateQuery.refetch}
           busy={busy}
           act={act}
           error={error}
           onDismissError={() => setError("")}
-          readError={
-            [readError, planningIssues].filter(Boolean).join("\n") || null
-          }
+          readError={[readError, planningIssues].filter(Boolean).join("\n") || null}
           staleRead={staleRead}
           inset={inset}
           settingsOpener={settingsOpener}
           filter={filter}
           onMenu={narrow ? () => setMenuOpen(true) : undefined}
         >
-          <View
-            style={{ flex: 1, minHeight: 0, flexDirection: "row", zIndex: 0 }}
-          >
+          <View style={{ flex: 1, minHeight: 0, flexDirection: "row", zIndex: 0 }}>
             {!narrow && (
               <View
                 style={{
                   width: menuWidth,
                   minHeight: 0,
                   backgroundColor: navigationFill,
-                  ...(wide
-                    ? { borderRightWidth: 1, borderColor: roles(c).hairline }
-                    : {}),
+                  ...(wide ? { borderRightWidth: 1, borderColor: roles(c).hairline } : {}),
                 }}
               >
                 {menu}
@@ -873,19 +750,14 @@ export function MainSurface({
                   listWidth: wide ? inboxListWidth : null,
                   laneModal: !wide,
                   listFill,
-                  listSurface:
-                    narrow && canvas !== section ? "canvas" : "section",
+                  listSurface: narrow && canvas !== section ? "canvas" : "section",
                 }}
                 leads={boardLeads}
                 onCloseLane={(key, project, note) =>
-                  void act(() =>
-                    changeLaneStatus({ key, project, status: "done", note }),
-                  )
+                  void act(() => changeLaneStatus({ key, project, status: "done", note }))
                 }
                 onReopenLane={(key, project) =>
-                  void act(() =>
-                    changeLaneStatus({ key, project, status: "active" }),
-                  )
+                  void act(() => changeLaneStatus({ key, project, status: "active" }))
                 }
                 busy={busy}
                 step={planningStep}
@@ -901,9 +773,7 @@ export function MainSurface({
                 plansError={planMessage(planQuery.error ?? planQuery.stale)}
                 lanesLoading={
                   planQuery.isLoading ||
-                  (rustBoard
-                    ? planningProjectQuery.isLoading
-                    : !state && !stateQuery.error) ||
+                  (rustBoard ? planningProjectQuery.isLoading : !state && !stateQuery.error) ||
                   Boolean(rustBoard && rustTasks.isLoading)
                 }
                 lanesError={planMessage(
@@ -918,20 +788,15 @@ export function MainSurface({
                 }}
                 onOpenTask={selectRustTask}
                 sections={planningProjects.map((project) => {
-                  const latest = planQuery.data?.find(
-                    (plan) => plan.project === project.key,
-                  );
+                  const latest = planQuery.data?.find((plan) => plan.project === project.key);
                   return {
                     project,
                     latest,
-                    saved: latest
-                      ? { ...latest, entries: latest.savedEntries }
-                      : undefined,
+                    saved: latest ? { ...latest, entries: latest.savedEntries } : undefined,
                     // A failed refresh marks only the projects it failed for; a whole-list
                     // failure marks every project, and each keeps its last version.
                     error:
-                      failedPlans?.[project.key] ??
-                      planMessage(planQuery.error ?? planQuery.stale),
+                      failedPlans?.[project.key] ?? planMessage(planQuery.error ?? planQuery.stale),
                   };
                 })}
                 edits={planEdits}
@@ -943,9 +808,7 @@ export function MainSurface({
                   if (rustBoard) void planningProjectQuery.refetch();
                   else void stateQuery.refetch();
                 }}
-                onEdit={(project, edit) =>
-                  setPlanEdits((edits) => ({ ...edits, [project]: edit }))
-                }
+                onEdit={(project, edit) => setPlanEdits((edits) => ({ ...edits, [project]: edit }))}
                 onSave={(project, edit) => {
                   if (planWrites.current.has(project)) return;
                   planWrites.current.add(project);
@@ -980,9 +843,7 @@ export function MainSurface({
                 tasks={state?.tasks ?? []}
                 taskCounts={taskCounts}
                 queuedCounts={state?.queuedCounts ?? []}
-                readPlanVersion={(project, version) =>
-                  readPlan({ project, version })
-                }
+                readPlanVersion={(project, version) => readPlan({ project, version })}
                 lanePanel={({ showProject }) => lanePanel(showProject)}
               />
             ) : view === "projects" ? (
@@ -1084,31 +945,23 @@ export function MainSurface({
             )}
           </View>
           {!inlineDetail && detail}
-          {view === "projects" &&
-            planningStep === "lane" &&
-            planningLaneRef &&
-            !detail && (
-              <Dialog
-                c={c}
-                title="Lane"
-                label="Lane detail"
-                closeLabel="Close"
-                bodyLabel="Planning lane"
-                backdropLabel="Close detail"
-                wide
-                onClose={() => setPlanningStep("plan")}
-              >
-                {lanePanel(() => false)}
-              </Dialog>
-            )}
+          {view === "projects" && planningStep === "lane" && planningLaneRef && !detail && (
+            <Dialog
+              c={c}
+              title="Lane"
+              label="Lane detail"
+              closeLabel="Close"
+              bodyLabel="Planning lane"
+              backdropLabel="Close detail"
+              wide
+              onClose={() => setPlanningStep("plan")}
+            >
+              {lanePanel(() => false)}
+            </Dialog>
+          )}
         </BoardHeader>
         {narrow && menuOpen && (
-          <Modal
-            visible
-            transparent
-            animationType="fade"
-            onRequestClose={() => setMenuOpen(false)}
-          >
+          <Modal visible transparent animationType="fade" onRequestClose={() => setMenuOpen(false)}>
             <View style={{ flex: 1, flexDirection: "row" }}>
               <View
                 accessibilityViewIsModal
@@ -1169,9 +1022,7 @@ export function MainSurface({
 export function QueueBoardPanel(props: BoardWorkspacePanelProps) {
   const c = props.theme.colors;
   const workspace = useWorkspace(props.workspaceId, (w) => w);
-  const root = workspace
-    ? workspace.projectRootPath || workspace.directory
-    : null;
+  const root = workspace ? workspace.projectRootPath || workspace.directory : null;
   const fetchProject = useRpc(api.projectGet);
   const [resolution, setResolution] = useState<
     "loading" | "outside" | "error" | WorkspaceBoardScope
@@ -1182,10 +1033,7 @@ export function QueueBoardPanel(props: BoardWorkspacePanelProps) {
     setResolution("loading");
     fetchProject({ repository: { origin: null, path: root } })
       .then((project) => {
-        if (live)
-          setResolution(
-            project ? { key: project.key, name: project.name } : "outside",
-          );
+        if (live) setResolution(project ? { key: project.key, name: project.name } : "outside");
       })
       .catch(() => {
         if (live) setResolution("error");
@@ -1227,9 +1075,7 @@ export function QueueBoardPanel(props: BoardWorkspacePanelProps) {
         root &&
         resolution !== "loading" &&
         resolution !== "outside" &&
-        resolution !== "error" && (
-          <MainSurface {...props} workspaceBoard={resolution} />
-        )}
+        resolution !== "error" && <MainSurface {...props} workspaceBoard={resolution} />}
     </View>
   );
 }

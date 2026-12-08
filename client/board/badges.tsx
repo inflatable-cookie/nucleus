@@ -1,20 +1,9 @@
 import { Linking, Platform, Pressable, Text, View } from "react-native";
 import { Icon } from "../shell";
 import React, { useState } from "react";
-import {
-  FocusRing,
-  StateWash,
-  muted,
-  noOutline,
-  row,
-  type Colors,
-} from "../controls";
+import { FocusRing, StateWash, muted, noOutline, row, type Colors } from "../controls";
 import { useFocusVisible } from "../focus-modality";
-import type {
-  HeavyRunView,
-  HoldKind,
-  TaskSummary,
-} from "../../shared/board-contracts";
+import type { HeavyRunView, HoldKind, TaskSummary } from "../../shared/board-contracts";
 import {
   holdBadgeTone,
   recordBadgeTone,
@@ -22,10 +11,7 @@ import {
   type BadgeTone,
 } from "../../shared/badge-tones";
 import { waitStateLabels } from "../../shared/wait-state";
-import {
-  taskWaitCardLabel,
-  waitOwnerLabel,
-} from "../../shared/task-detail-summary";
+import { taskWaitCardLabel, waitOwnerLabel } from "../../shared/task-detail-summary";
 import {
   plainCardText,
   type DisplayTask,
@@ -55,9 +41,7 @@ import {
 
 export function HoldBadge({ kind, c }: { kind: HoldKind; c: Colors }) {
   const label = holdKindLabel(kind);
-  return (
-    <Badge label={label} tone={holdBadgeTone(kind)} c={c} bold a11y={label} />
-  );
+  return <Badge label={label} tone={holdBadgeTone(kind)} c={c} bold a11y={label} />;
 }
 export function HoldChips({
   task,
@@ -74,9 +58,7 @@ export function HoldChips({
   );
   return (
     <>
-      {wait ? (
-        <WaitBadge wait={wait} c={c} decisionTitle={decisionTitle} />
-      ) : null}
+      {wait ? <WaitBadge wait={wait} c={c} decisionTitle={decisionTitle} /> : null}
       {kinds.map((kind) => (
         <HoldBadge key={kind} kind={kind} c={c} />
       ))}
@@ -101,8 +83,7 @@ function WaitBadge({
   const plainWait = taskWaitCardLabel(wait, decisionTitle);
   const label = plainWait ? "Waiting on you" : waitStateLabels[wait.state];
   const tone: BadgeTone =
-    wait.state === "needs_operator_input" ||
-    wait.state === "needs_source_rights"
+    wait.state === "needs_operator_input" || wait.state === "needs_source_rights"
       ? "warning"
       : wait.state === "merge_hold"
         ? "accent"
@@ -165,19 +146,14 @@ export function PullRequestBadge({
       : "completion" in task
         ? (task.completion?.prNumber ?? undefined)
         : undefined;
-  const number =
-    task.resumePrNumber ??
-    completionNumber ??
-    task.prUrl.match(/\/pull\/(\d+)/)?.[1];
+  const number = task.resumePrNumber ?? completionNumber ?? task.prUrl.match(/\/pull\/(\d+)/)?.[1];
   const label = pullRequestBadgeLabel(number, badge);
   const content = (
     <>
       <Icon name={badge.icon} size={small ? 12 : 14} color={color} />
       <Text
         style={{
-          fontSize: small
-            ? typeScale.metadata.fontSize
-            : typeScale.body.fontSize,
+          fontSize: small ? typeScale.metadata.fontSize : typeScale.body.fontSize,
           color,
         }}
       >
@@ -334,31 +310,12 @@ export function RecordChips({ chips, c }: { chips: string[]; c: Colors }) {
     </View>
   );
 }
-export function StopBadge({
-  task,
-  c,
-}: {
-  task: Pick<TaskSummary, "stop">;
-  c: Colors;
-}) {
+export function StopBadge({ task, c }: { task: Pick<TaskSummary, "stop">; c: Colors }) {
   const label = stopBadgeLabel(task.stop);
   if (!label || !task.stop) return null;
-  return (
-    <Badge
-      label={label}
-      tone={stopBadgeTone(task.stop)}
-      c={c}
-      a11y={`Stop: ${label}`}
-    />
-  );
+  return <Badge label={label} tone={stopBadgeTone(task.stop)} c={c} a11y={`Stop: ${label}`} />;
 }
-export function BudgetBadge({
-  task,
-  c,
-}: {
-  task: Pick<TaskSummary, "budget">;
-  c: Colors;
-}) {
+export function BudgetBadge({ task, c }: { task: Pick<TaskSummary, "budget">; c: Colors }) {
   if (!task.budget) return null;
   const exhausted = budgetFields(task.budget).exhausted;
   const label = `Budget ${budgetSummary(task.budget)}`;
@@ -399,10 +356,7 @@ export function HeavyRunStatus({
         {run.holder ? ` · behind ${run.holder}` : ""}
       </Text>
       {!detail && (
-        <Text
-          numberOfLines={1}
-          style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}
-        >
+        <Text numberOfLines={1} style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}>
           {run.selector}
         </Text>
       )}

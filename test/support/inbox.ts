@@ -84,9 +84,8 @@ export function acrossViews<T extends Mounted>(tree: T): T & { raw: T } {
       ? INBOX_LIST_VIEWS.some((name) => menuEntry(name).test(label)) ||
         label === "Planning" ||
         planningEntry.test(label)
-      : INBOX_LIST_VIEWS.some(
-          (name) => label.source === menuEntry(name).source,
-        ) || label.source === planningEntry.source;
+      : INBOX_LIST_VIEWS.some((name) => label.source === menuEntry(name).source) ||
+        label.source === planningEntry.source;
   const recordOpen = () => pinned || tree.all(DETAIL).length > 0;
   const reveal = (label: string | RegExp) => {
     if (tree.all(label).length || recordOpen()) return;
@@ -114,9 +113,7 @@ export function acrossViews<T extends Mounted>(tree: T): T & { raw: T } {
       reveal(label);
       tree.press(label, event);
       // Closing a record unpins too: nothing is left loading.
-      pinned =
-        !isMenuEntry(label) &&
-        !(typeof label === "string" && /^Close /.test(label));
+      pinned = !isMenuEntry(label) && !(typeof label === "string" && /^Close /.test(label));
     },
   };
 }

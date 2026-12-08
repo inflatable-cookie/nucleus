@@ -1,5 +1,5 @@
-import { test as nodeTest } from 'node:test';
-import type { TestContext } from 'node:test';
+import { test as nodeTest } from "node:test";
+import type { TestContext } from "node:test";
 
 /**
  * Runs one shard of a long case file. A case file imports `test` from here
@@ -14,22 +14,41 @@ import type { TestContext } from 'node:test';
  * so aggregate fixture work stays inside the parallel unit file's 120 s budget at
  * `--test-concurrency=6`.
  */
-let shard = { index: 0, count: 1 }, loads = [0];
-export function useShard(index: number, count: number) { shard = { index, count }; loads = new Array(count).fill(0); }
+let shard = { index: 0, count: 1 },
+  loads = [0];
+export function useShard(index: number, count: number) {
+  shard = { index, count };
+  loads = new Array(count).fill(0);
+}
 /** The shard this physical file registered; prefix-isolated fixtures append it. */
-export function currentShard(): { index: number; count: number } { return shard; }
+export function currentShard(): { index: number; count: number } {
+  return shard;
+}
 function register(weight: number, args: Parameters<typeof nodeTest>) {
   const target = loads.indexOf(Math.min(...loads));
   loads[target] += weight;
   return target === shard.index ? nodeTest(...args) : undefined;
 }
-export function weightedTiming(registerTiming: (name: string, options: { timeout?: number; skip?: string | false }, fn: (t: TestContext) => void | Promise<void>) => void) {
-  return (weight: number) => (name: string, options: { timeout?: number; skip?: string | false }, fn: (t: TestContext) => void | Promise<void>) => {
-    const target = loads.indexOf(Math.min(...loads));
-    loads[target] += weight;
-    return target === shard.index ? registerTiming(name, options, fn) : undefined;
-  };
+export function weightedTiming(
+  registerTiming: (
+    name: string,
+    options: { timeout?: number; skip?: string | false },
+    fn: (t: TestContext) => void | Promise<void>,
+  ) => void,
+) {
+  return (weight: number) =>
+    (
+      name: string,
+      options: { timeout?: number; skip?: string | false },
+      fn: (t: TestContext) => void | Promise<void>,
+    ) => {
+      const target = loads.indexOf(Math.min(...loads));
+      loads[target] += weight;
+      return target === shard.index ? registerTiming(name, options, fn) : undefined;
+    };
 }
-export const test = ((...args: Parameters<typeof nodeTest>) => register(1, args)) as typeof nodeTest;
+export const test = ((...args: Parameters<typeof nodeTest>) =>
+  register(1, args)) as typeof nodeTest;
 /** A case that costs about `weight` ordinary cases of its family. */
-export const weighted = (weight: number) => ((...args: Parameters<typeof nodeTest>) => register(weight, args)) as typeof nodeTest;
+export const weighted = (weight: number) =>
+  ((...args: Parameters<typeof nodeTest>) => register(weight, args)) as typeof nodeTest;

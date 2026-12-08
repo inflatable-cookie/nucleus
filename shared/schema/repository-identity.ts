@@ -10,19 +10,30 @@ import { z } from "zod";
  */
 export const RETIRED_VALIDATION_POLICY_FIELD = "validationPolicy";
 
-export const papercutRepositorySchema = z.object({ origin: z.string().min(1), path: z.string().min(1) }).strict();
+export const papercutRepositorySchema = z
+  .object({ origin: z.string().min(1), path: z.string().min(1) })
+  .strict();
 
 /** Stored records keep `{origin, path}`. Callers may name a repository as that object or as the origin string `papercut.list` takes; an empty path is filled from the registered checkout. */
 export const REPOSITORY_IDENTITY_SHAPE = "owner/name origin or {origin, path}";
 
-export const repositoryIdentityInputSchema = z.union([
-  z.string().trim().min(1),
-  z.object({ origin: z.string().trim().min(1), path: z.string().default("") }).strict(),
-], { error: `expected ${REPOSITORY_IDENTITY_SHAPE}` }).transform((value): { origin: string; path: string } =>
-  typeof value === "string" ? { origin: value, path: "" } : value);
+export const repositoryIdentityInputSchema = z
+  .union(
+    [
+      z.string().trim().min(1),
+      z.object({ origin: z.string().trim().min(1), path: z.string().default("") }).strict(),
+    ],
+    { error: `expected ${REPOSITORY_IDENTITY_SHAPE}` },
+  )
+  .transform((value): { origin: string; path: string } =>
+    typeof value === "string" ? { origin: value, path: "" } : value,
+  );
 
 /** Copy `repository` onto `repositories` or the reverse, then drop the alias so `.strict()` still holds. */
-export function aliasRepositoryField(value: unknown, canonical: "repository" | "repositories"): unknown {
+export function aliasRepositoryField(
+  value: unknown,
+  canonical: "repository" | "repositories",
+): unknown {
   if (!isRecord(value)) return value;
   const alias = canonical === "repository" ? "repositories" : "repository";
   const rec = value;

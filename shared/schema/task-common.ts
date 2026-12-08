@@ -43,9 +43,7 @@ const retiredNarrowInstead: Record<string, string> = {
 
 /** The owner verb that replaced a retired narrow action, or null when the name is current. */
 export function retiredNarrowActionInstead(name: string): string | null {
-  return Object.hasOwn(retiredNarrowInstead, name)
-    ? retiredNarrowInstead[name]
-    : null;
+  return Object.hasOwn(retiredNarrowInstead, name) ? retiredNarrowInstead[name] : null;
 }
 
 /** Paseo agent and workspace titles accept at most 200 characters. */
@@ -55,4 +53,3 @@ export const taskTitleSchema = z
   .string()
   .min(1)
   .max(MAX_TITLE_LENGTH, "Title must be 200 characters or fewer");
-

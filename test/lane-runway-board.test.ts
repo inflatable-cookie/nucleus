@@ -59,9 +59,7 @@ test("the built dark Board shows runways and resumes operator gates", async () =
             intent: "Later",
           })),
         ],
-        history: [
-          { actor: "Planner", atMs: 1000, summary: "Changed the plan" },
-        ],
+        history: [{ actor: "Planner", atMs: 1000, summary: "Changed the plan" }],
         stalled: key === "gate",
         churn: key === "gate",
         tasks: [
@@ -147,8 +145,7 @@ test("the built dark Board shows runways and resumes operator gates", async () =
         runways,
       });
     }
-    if (path.startsWith("/planning/nucleus/history/lane/"))
-      return Response.json([]);
+    if (path.startsWith("/planning/nucleus/history/lane/")) return Response.json([]);
     if (path.startsWith("/planning/nucleus/decisions")) {
       decisionReads += 1;
       return Response.json([...decisions.values()]);
@@ -156,8 +153,7 @@ test("the built dark Board shows runways and resumes operator gates", async () =
     if (path === "/planning/nucleus/lanes/gate/runway") {
       assert.equal(options?.cache, "no-store");
       runwayReads += 1;
-      if (runwayReads === 1)
-        return Response.json({ error: "Read unavailable" }, { status: 503 });
+      if (runwayReads === 1) return Response.json({ error: "Read unavailable" }, { status: 503 });
       return Response.json(runways.gate);
     }
     if (path.endsWith("/runway/resume")) {
@@ -176,10 +172,7 @@ test("the built dark Board shows runways and resumes operator gates", async () =
     assert.ok(check(), `${label}: ${dom.window.document.body.textContent}`);
   };
   const click = async (label: string, root?: ParentNode) => {
-    await eventually(
-      () => control(label, root)?.matches(':not([aria-disabled="true"])'),
-      label,
-    );
+    await eventually(() => control(label, root)?.matches(':not([aria-disabled="true"])'), label);
     control(label, root)?.click();
   };
   // Issue one click only once the press responder is armed. Button marks
@@ -187,45 +180,29 @@ test("the built dark Board shows runways and resumes operator gates", async () =
   // runs after the press responder's passive effect, so
   // `data-testid="resume-armed"` proves one click will register.
   const clickArmed = async (label: string) => {
-    await eventually(
-      () => control(label)?.closest('[data-testid="resume-armed"]'),
-      label,
-    );
+    await eventually(() => control(label)?.closest('[data-testid="resume-armed"]'), label);
     control(label)?.click();
   };
 
   try {
-    await promisify(execFile)(process.execPath, [
-      "scripts/build-web.mjs",
-      assets,
-    ]);
+    await promisify(execFile)(process.execPath, ["scripts/build-web.mjs", assets]);
     Object.assign(dom.window, {
       innerWidth: 1280,
-      matchMedia: () =>
-        Object.assign(new dom.window.EventTarget(), { matches: true }),
+      matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
       fetch: fetcher,
       TextDecoder,
       TextEncoder,
       AbortController,
     });
     Object.defineProperty(dom.window, "crypto", { value: webcrypto });
-    dom.window.eval(
-      `(() => { ${await readFile(join(assets, "app.js"), "utf8")} })()`,
-    );
+    dom.window.eval(`(() => { ${await readFile(join(assets, "app.js"), "utf8")} })()`);
     await click("Projects");
     await click("Plan in Nucleus");
     const plan = () => control("Nucleus plan")?.textContent ?? "";
     await eventually(() => plan().includes("Waiting at gate"), "runway states");
-    for (const state of [
-      "Ready",
-      "Running",
-      "Waiting at gate",
-      "Paused",
-      "Drained",
-    ])
+    for (const state of ["Ready", "Running", "Waiting at gate", "Paused", "Drained"])
       assert.ok(plan().includes(state), state);
-    for (const badge of ["Gate", "Stalled", "Churn"])
-      assert.ok(plan().includes(badge), badge);
+    for (const badge of ["Gate", "Stalled", "Churn"]) assert.ok(plan().includes(badge), badge);
     assert.ok(plan().includes("fixture#1"));
     assert.ok(plan().includes("Next 3"));
     assert.ok(!plan().includes("Next 4"));
@@ -235,10 +212,7 @@ test("the built dark Board shows runways and resumes operator gates", async () =
       () => control("Lane runway")?.textContent?.includes("Changed the plan"),
       "history",
     );
-    assert.match(
-      control("Lane runway")?.textContent ?? "",
-      /Planner.*Changed the plan/,
-    );
+    assert.match(control("Lane runway")?.textContent ?? "", /Planner.*Changed the plan/);
     assert.ok(control("Lane runway")?.textContent?.includes("Next 4"));
     await clickArmed("Resume lane at gate");
     await eventually(() => runwayReads === 1, "failed direct runway read");
@@ -246,18 +220,12 @@ test("the built dark Board shows runways and resumes operator gates", async () =
       () => Boolean(control("Refresh lane after resume")),
       "refresh offered after failed read",
     );
-    assert.equal(
-      control("Resume lane at gate")?.getAttribute("aria-disabled"),
-      "true",
-    );
+    assert.equal(control("Resume lane at gate")?.getAttribute("aria-disabled"), "true");
     assert.equal(writes.length, 1, "retained plan cannot rearm the gate");
     await click("Refresh lane after resume");
     await eventually(() => runwayReads === 2, "fresh runway read");
     await clickArmed("Resume lane at gate");
-    await eventually(
-      () => writes.length === 2,
-      "resume rearmed after direct read",
-    );
+    await eventually(() => writes.length === 2, "resume rearmed after direct read");
     assert.deepEqual(writes[0], {
       path: "/planning/nucleus/lanes/gate/runway/resume",
       body: { expectedGateId: "current" },

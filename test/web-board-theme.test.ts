@@ -11,10 +11,7 @@ const themes: {
   ember: unknown;
   seeded: unknown;
 } = JSON.parse(
-  readFileSync(
-    new URL("./fixtures/t3code-board-themes.json", import.meta.url),
-    "utf8",
-  ),
+  readFileSync(new URL("./fixtures/t3code-board-themes.json", import.meta.url), "utf8"),
 );
 test("the board maps cached T3 settings and published themes to its palette", () => {
   const stock = boardThemeFromT3({ settings: themes.stock, theme: null });
@@ -29,22 +26,21 @@ test("the board maps cached T3 settings and published themes to its palette", ()
   const palette = (id: string, appearance: string, theme: unknown = null) =>
     boardThemeFromT3({ settings: { defaultTheme: id, defaultAppearance: appearance }, theme });
   assert.deepEqual(palette("t3-code", "system"), {
-    ...stock, themeId: "t3-code", appearance: "system",
+    ...stock,
+    themeId: "t3-code",
+    appearance: "system",
   });
   const builtInEmber = palette("ember", "dark");
   assert.equal(builtInEmber?.themeId, "ember");
   assert.equal(builtInEmber?.appearance, "dark");
-  assert.equal(
-    builtInEmber?.light?.colors.surface0,
-    "oklch(0.976527 0.002685 60.725)",
-  );
-  assert.equal(
-    builtInEmber?.dark?.colors.accent,
-    "oklch(0.762174 0.124117 52.082)",
-  );
+  assert.equal(builtInEmber?.light?.colors.surface0, "oklch(0.976527 0.002685 60.725)");
+  assert.equal(builtInEmber?.dark?.colors.accent, "oklch(0.762174 0.124117 52.082)");
 
   assert.deepEqual(palette("t3-ember", "dark"), { ...builtInEmber, themeId: "t3-ember" });
-  assert.deepEqual(palette("unknown-theme", "dark"), { themeId: "unknown-theme", appearance: "dark" });
+  assert.deepEqual(palette("unknown-theme", "dark"), {
+    themeId: "unknown-theme",
+    appearance: "dark",
+  });
   const ember = palette("ember", "dark", themes.ember);
   assert.partialDeepStrictEqual(ember?.dark?.colors, {
     surface0: "#241c1a",
@@ -114,7 +110,11 @@ test("each built-in T3 palette uses its sidebar for board navigation and shares 
     assert.ok(match, `${value}: ${computed}`);
     const channels = match[1].trim().split(/\s+/).map(Number);
     return `#${channels
-      .map((channel) => Math.round(channel * 255).toString(16).padStart(2, "0"))
+      .map((channel) =>
+        Math.round(channel * 255)
+          .toString(16)
+          .padStart(2, "0"),
+      )
       .join("")}`;
   };
   const luminance = (hex: string) => {
@@ -137,9 +137,7 @@ test("each built-in T3 palette uses its sidebar for board navigation and shares 
     assert.ok(builtIn);
     for (const appearance of ["light", "dark"] as const) {
       const palette: T3ThemeDefinition["colors"] =
-        builtIn.appearance === appearance
-          ? builtIn.colors
-          : builtIn.variants?.[appearance];
+        builtIn.appearance === appearance ? builtIn.colors : builtIn.variants?.[appearance];
       assert.ok(palette?.canvas && palette.sidebar && palette.text);
       const theme = resolvePalette(
         appearance,
@@ -160,19 +158,12 @@ test("each built-in T3 palette uses its sidebar for board navigation and shares 
       assert.equal(list, canvas, variant);
       assert.equal(header, color(palette.sidebar), variant);
       assert.equal(navigation, header, variant);
-      assert.ok(
-        contrast(foreground, navigation) >= 3,
-        `${variant} selection marker against menu`,
-      );
+      assert.ok(contrast(foreground, navigation) >= 3, `${variant} selection marker against menu`);
       const hover = tint(navigation, foreground, wash.hover);
       const selected = tint(navigation, foreground, wash.selected);
+      assert.ok(contrast(foreground, selected) >= 4.5, `${variant} selected menu text`);
       assert.ok(
-        contrast(foreground, selected) >= 4.5,
-        `${variant} selected menu text`,
-      );
-      assert.ok(
-        contrast(tint(hover, foreground, navigationTextOpacity.dimmed), hover) >=
-          4.5,
+        contrast(tint(hover, foreground, navigationTextOpacity.dimmed), hover) >= 4.5,
         `${variant} dimmed menu text on hover`,
       );
     }
@@ -181,11 +172,7 @@ test("each built-in T3 palette uses its sidebar for board navigation and shares 
 
 test("a published palette without a sidebar shade uses its canvas for all board panes", () => {
   const canvas = "#162720";
-  const theme = resolvePalette(
-    "dark",
-    { colors: { surface0: canvas } },
-    (color) => color,
-  );
+  const theme = resolvePalette("dark", { colors: { surface0: canvas } }, (color) => color);
   assert.ok(theme);
   const fills = roles(theme.colors);
   assert.equal(fills.header, canvas);

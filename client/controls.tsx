@@ -43,13 +43,7 @@ export const muted = (c: Colors) => ({
 });
 
 /** A passive row surface that follows the pointer without becoming clickable. */
-export function HoverRow({
-  c,
-  children,
-}: {
-  c: Colors;
-  children: React.ReactNode;
-}) {
+export function HoverRow({ c, children }: { c: Colors; children: React.ReactNode }) {
   const [hovered, setHovered] = useState(false);
   return (
     <View
@@ -201,11 +195,7 @@ export function SurfacePress({
 }) {
   const [hovered, setHovered] = useState(false);
   const focus = useFocusVisible();
-  const state = selected
-    ? "selected"
-    : !disabled && (hovered || focus.visible)
-      ? "hover"
-      : "rest";
+  const state = selected ? "selected" : !disabled && (hovered || focus.visible) ? "hover" : "rest";
   return (
     <Pressable
       accessibilityRole={role}
@@ -218,10 +208,18 @@ export function SurfacePress({
             : { selected, disabled }
       }
       // react-native-web passes the DOM keyboard event through; RN's type describes a native one.
-      {...(onKeyDown ? { onKeyDown: (event) => {
-        if ("key" in event && typeof event.key === "string")
-          onKeyDown({ key: event.key, currentTarget: event.currentTarget, preventDefault: () => event.preventDefault() });
-      } } : {})}
+      {...(onKeyDown
+        ? {
+            onKeyDown: (event) => {
+              if ("key" in event && typeof event.key === "string")
+                onKeyDown({
+                  key: event.key,
+                  currentTarget: event.currentTarget,
+                  preventDefault: () => event.preventDefault(),
+                });
+            },
+          }
+        : {})}
       aria-checked={role === "radio" ? selected : undefined}
       disabled={disabled}
       hitSlop={hitSlop}
@@ -240,11 +238,7 @@ export function SurfacePress({
       {!stateFill && (
         <StateWash
           c={c}
-          hovered={
-            !disabled &&
-            (hovered || focus.visible) &&
-            (selectionWash || !selected)
-          }
+          hovered={!disabled && (hovered || focus.visible) && (selectionWash || !selected)}
           selected={selectionWash && selected}
           corners={{ borderRadius: corner }}
         />
@@ -284,8 +278,7 @@ export function controlFrame(
     minHeight: size.height,
     paddingHorizontal: size.paddingX,
     paddingVertical:
-      (size.height - (space.xxs / 2) * control.border - size.text.lineHeight) /
-      (space.xxs / 2),
+      (size.height - (space.xxs / 2) * control.border - size.text.lineHeight) / (space.xxs / 2),
     borderRadius: control.radius,
     borderWidth: control.border,
     borderColor: invalid ? r.danger : focused ? r.focus : r.border,
@@ -383,8 +376,7 @@ export function Button({
         ? r.onAccent
         : r.foreground;
   // The visual stays compact; hitSlop lifts the responder to the 44-point target.
-  const height =
-    matchField || iconOnly ? control.height : small ? 30 : touchTarget;
+  const height = matchField || iconOnly ? control.height : small ? 30 : touchTarget;
   const corners =
     joined === "start"
       ? {
@@ -408,9 +400,7 @@ export function Button({
       accessibilityRole={checked === undefined ? "button" : "switch"}
       accessibilityLabel={label ?? text}
       accessibilityHint={iconOnly ? text : hint}
-      accessibilityState={
-        checked === undefined ? { selected, disabled } : { checked, disabled }
-      }
+      accessibilityState={checked === undefined ? { selected, disabled } : { checked, disabled }}
       disabled={disabled}
       onPress={() => {
         if (hint) setShowHint(true);
@@ -453,9 +443,7 @@ export function Button({
           ...(wrap ? { maxWidth: "100%", flexShrink: 1 } : {}),
         }}
       >
-        {icon && (
-          <Icon name={icon} size={small ? 14 : 16} color={foregroundColor} />
-        )}
+        {icon && <Icon name={icon} size={small ? 14 : 16} color={foregroundColor} />}
         {!iconOnly && (
           <Text
             style={{
@@ -606,10 +594,7 @@ export function TabRow<Id extends string>({
   nowrap?: boolean;
 }) {
   return (
-    <View
-      accessibilityLabel={label}
-      style={nowrap ? { ...row, flexWrap: "nowrap" } : row}
-    >
+    <View accessibilityLabel={label} style={nowrap ? { ...row, flexWrap: "nowrap" } : row}>
       {tabs.map((tab) => (
         <Button
           key={tab.id}
@@ -785,15 +770,7 @@ export function HelpTip({
   );
 }
 /** The explanation a `HelpTip` opens: as wide as its text, never past 420 points or the column. */
-export function HelpPanel({
-  c,
-  label,
-  text,
-}: {
-  c: Colors;
-  label: string;
-  text: string;
-}) {
+export function HelpPanel({ c, label, text }: { c: Colors; label: string; text: string }) {
   return (
     <View
       accessibilityLabel={`${label} help text`}
@@ -858,21 +835,11 @@ export function LabelHelp({
     <View ref={anchor} style={{ ...row, flexWrap: "nowrap" }}>
       <Text
         accessibilityRole={color ? "alert" : undefined}
-        style={
-          color
-            ? { color, fontSize: type.body.fontSize, flexShrink: 1 }
-            : muted(c)
-        }
+        style={color ? { color, fontSize: type.body.fontSize, flexShrink: 1 } : muted(c)}
       >
         {label}
       </Text>
-      <HelpTip
-        c={c}
-        label={label}
-        text={text}
-        open={open}
-        onOpenChange={setOpen}
-      />
+      <HelpTip c={c} label={label} text={text} open={open} onOpenChange={setOpen} />
       {open && <HelpPopover c={c} anchor={anchor} label={label} text={text} />}
     </View>
   );
@@ -881,42 +848,19 @@ export function LabelHelp({
  * The caption above a field: one size whether or not a (?) sits beside it, and the
  * (?)'s height even without one, so captions on the same row line up.
  */
-export function FieldCaption({
-  c,
-  text,
-  help,
-}: {
-  c: Colors;
-  text: string;
-  help?: string;
-}) {
+export function FieldCaption({ c, text, help }: { c: Colors; text: string; help?: string }) {
   const [open, setOpen] = useState(false);
   const anchor = useRef<ViewInstance | null>(null);
   return (
     <View ref={anchor} style={{ ...row, flexWrap: "nowrap", minHeight: 18 }}>
       <Text style={{ ...captionText(c), flexShrink: 1 }}>{text}</Text>
-      {help && (
-        <HelpTip
-          c={c}
-          label={text}
-          text={help}
-          open={open}
-          onOpenChange={setOpen}
-        />
-      )}
-      {open && help && (
-        <HelpPopover c={c} anchor={anchor} label={text} text={help} />
-      )}
+      {help && <HelpTip c={c} label={text} text={help} open={open} onOpenChange={setOpen} />}
+      {open && help && <HelpPopover c={c} anchor={anchor} label={text} text={help} />}
     </View>
   );
 }
 /** A text input's box: the shared control frame and value font. Focus shows on the border, so the field keeps its size. */
-const fieldBox = (
-  c: Colors,
-  focused: boolean,
-  multiline = false,
-  invalid = false,
-) => ({
+const fieldBox = (c: Colors, focused: boolean, multiline = false, invalid = false) => ({
   ...controlFrame(c, { focused, invalid }),
   ...controlText(c),
   ...noOutline(),
@@ -960,9 +904,7 @@ export function NumberStepper({
 }: {
   c: Colors;
   a11yLabel: string;
-  /** Null only with `onClear`: empty, showing `placeholder`. */ value:
-    | number
-    | null;
+  /** Null only with `onClear`: empty, showing `placeholder`. */ value: number | null;
   min: number;
   max: number;
   onChange: (value: number) => void;
@@ -973,9 +915,7 @@ export function NumberStepper({
   /** Explained under a (?) beside the label, for a value whose meaning the label cannot carry. */ help?: string;
   card?: boolean;
   /** The label on its own line, the control below it. */ stacked?: boolean;
-  /** How the number reads at rest, e.g. a signed offset. */ format?: (
-    value: number,
-  ) => string;
+  /** How the number reads at rest, e.g. a signed offset. */ format?: (value: number) => string;
   /** A unit word after the control, e.g. "min". */ unit?: string;
   disabled?: boolean;
   decreaseLabel?: string;
@@ -998,8 +938,7 @@ export function NumberStepper({
   const edit = (raw: string) => {
     if (disabled) return;
     const digits = raw.replaceAll(/[−–]/g, "-").replaceAll(/[^0-9-]/g, "");
-    const cleaned =
-      (min < 0 && digits.startsWith("-") ? "-" : "") + digits.replaceAll('-', "");
+    const cleaned = (min < 0 && digits.startsWith("-") ? "-" : "") + digits.replaceAll("-", "");
     setText(cleaned);
     if (
       /^-?\d+$/.test(cleaned) &&
@@ -1051,10 +990,7 @@ export function NumberStepper({
           }}
           accessibilityState={{ disabled }}
           editable={!disabled}
-          value={
-            text ??
-            (value === null ? "" : format ? format(value) : String(value))
-          }
+          value={text ?? (value === null ? "" : format ? format(value) : String(value))}
           onChangeText={edit}
           placeholder={
             value === null && placeholder !== undefined
@@ -1121,8 +1057,7 @@ export function NumberStepper({
       )}
     </View>
   );
-  if (!label && !card && !children)
-    return style ? <View style={style}>{stepper}</View> : stepper;
+  if (!label && !card && !children) return style ? <View style={style}>{stepper}</View> : stepper;
   return (
     <View
       style={{
@@ -1134,9 +1069,7 @@ export function NumberStepper({
       {stacked ? (
         <>
           {label && <StepperLabel c={c} label={label} help={help} />}
-          <View style={{ flexDirection: "row", justifyContent: "flex-start" }}>
-            {stepper}
-          </View>
+          <View style={{ flexDirection: "row", justifyContent: "flex-start" }}>{stepper}</View>
         </>
       ) : (
         <View
@@ -1193,13 +1126,7 @@ function StepperLabel({
       }}
     >
       {text}
-      <HelpTip
-        c={c}
-        label={label}
-        text={help}
-        open={open}
-        onOpenChange={setOpen}
-      />
+      <HelpTip c={c} label={label} text={help} open={open} onOpenChange={setOpen} />
       {open && <HelpPopover c={c} anchor={anchor} label={label} text={help} />}
     </View>
   );
@@ -1332,11 +1259,7 @@ export function StopSlider<T extends string>({
                   borderRadius: size / 2,
                   backgroundColor: filled ? r.accent : r.raised,
                   borderWidth: chosen ? 2 : 1,
-                  borderColor: chosen
-                    ? r.foreground
-                    : filled
-                      ? r.accent
-                      : r.muted,
+                  borderColor: chosen ? r.foreground : filled ? r.accent : r.muted,
                 }}
               />
             </Pressable>
@@ -1392,9 +1315,7 @@ const optionDetail = (option: DropdownOption | undefined) =>
   option?.detail && option.detail !== option.label ? option.detail : "";
 /** The accessible name of an option: its label, then its second line when it has one. */
 const optionSpeech = (option: DropdownOption) =>
-  optionDetail(option)
-    ? `${option.label}, ${optionDetail(option)}`
-    : option.label;
+  optionDetail(option) ? `${option.label}, ${optionDetail(option)}` : option.label;
 
 /** Hosts with a DOM (the Paseo settings page, the web board) dismiss an open dropdown on an outside press or Escape; native hosts skip the listeners. */
 type DocumentHost = {
@@ -1525,18 +1446,11 @@ export function DropdownSelect({
             </Text>
           </View>
         ) : (
-          <Text
-            numberOfLines={1}
-            style={{ ...controlText(c, compact), flexShrink: 1 }}
-          >
+          <Text numberOfLines={1} style={{ ...controlText(c, compact), flexShrink: 1 }}>
             {selected}
           </Text>
         )}
-        <Icon
-          name={open ? "ChevronUp" : "ChevronDown"}
-          size={compact ? 12 : 14}
-          color={r.muted}
-        />
+        <Icon name={open ? "ChevronUp" : "ChevronDown"} size={compact ? 12 : 14} color={r.muted} />
       </Pressable>
       {open && (
         <Popover
@@ -1598,13 +1512,10 @@ export function DropdownSelect({
                     alignItems: "center",
                     gap: space.xs,
                     paddingHorizontal: control.paddingX,
-                    backgroundColor:
-                      value === option.value ? r.raised : r.section,
+                    backgroundColor: value === option.value ? r.raised : r.section,
                   }}
                 >
-                  {value === option.value && (
-                    <Icon name="Check" size={14} color={r.accent} />
-                  )}
+                  {value === option.value && <Icon name="Check" size={14} color={r.accent} />}
                   {optionDetail(option) ? (
                     <View
                       style={{
@@ -1652,8 +1563,13 @@ function within(boxes: React.RefObject<ViewInstance | null>[], target: unknown) 
   return boxes.some((box) => {
     try {
       const node: unknown = box.current;
-      return Boolean(node && typeof node === "object" && "contains" in node &&
-        typeof node.contains === "function" && node.contains(target));
+      return Boolean(
+        node &&
+        typeof node === "object" &&
+        "contains" in node &&
+        typeof node.contains === "function" &&
+        node.contains(target),
+      );
     } catch {
       return false;
     }
@@ -1678,10 +1594,7 @@ export function InlineConfirm({
   onCancel: () => void;
 }) {
   return (
-    <View
-      accessibilityRole="alert"
-      style={{ ...row, flexWrap: "nowrap", gap: space.xs }}
-    >
+    <View accessibilityRole="alert" style={{ ...row, flexWrap: "nowrap", gap: space.xs }}>
       <Text
         style={{
           color: roles(c).warning,
@@ -1701,13 +1614,7 @@ export function InlineConfirm({
         disabled={busy}
         onPress={onConfirm}
       />
-      <Button
-        small
-        c={c}
-        text="Keep"
-        label={`Keep ${label}`}
-        onPress={onCancel}
-      />
+      <Button small c={c} text="Keep" label={`Keep ${label}`} onPress={onCancel} />
     </View>
   );
 }
@@ -1723,11 +1630,7 @@ export function TextLink({
   onPress: () => void;
 }) {
   return (
-    <Pressable
-      accessibilityRole="link"
-      accessibilityLabel={label ?? text}
-      onPress={onPress}
-    >
+    <Pressable accessibilityRole="link" accessibilityLabel={label ?? text} onPress={onPress}>
       <Text
         style={{
           color: c.accent,
@@ -1901,14 +1804,18 @@ export function useSectionAutoSave<T>(save: (value: T) => Promise<void>) {
   const mounted = useRef(true),
     invalid = useRef(false),
     saveRef = useRef(save);
-  useLayoutEffect(() => { saveRef.current = save; }, [save]);
+  useLayoutEffect(() => {
+    saveRef.current = save;
+  }, [save]);
   // oxlint-disable-next-line react/refs -- Autosave invokes these callbacks only after enqueue.
-  const [saver] = useState(() => createAutoSave<T>(
+  const [saver] = useState(() =>
+    createAutoSave<T>(
       (value) => saveRef.current(value),
       (next) => {
         if (mounted.current && !invalid.current) setStatus(next);
       },
-    ));
+    ),
+  );
   useEffect(() => {
     mounted.current = true;
     return () => {
@@ -1942,17 +1849,8 @@ export function useSectionAutoSave<T>(save: (value: T) => Promise<void>) {
  * Save status for a field or section. Only a failure and a brief Saved are shown; Saving…
  * and unsaved changes stay quiet, because autosave is the default (Tom, 2026-11-08).
  */
-export function SaveStatus({
-  c,
-  status,
-  label,
-}: {
-  c: Colors;
-  status: string;
-  label: string;
-}) {
-  if (!status || !(status === "Saved" || status.startsWith("Not saved")))
-    return null;
+export function SaveStatus({ c, status, label }: { c: Colors; status: string; label: string }) {
+  if (!status || !(status === "Saved" || status.startsWith("Not saved"))) return null;
   return (
     <Text
       accessibilityLabel={`${label} save status`}
@@ -1964,9 +1862,7 @@ export function SaveStatus({
         flexShrink: 1,
         maxWidth: "100%",
         textAlign: "right",
-        color: status.startsWith("Not saved")
-          ? roles(c).warning
-          : roles(c).muted,
+        color: status.startsWith("Not saved") ? roles(c).warning : roles(c).muted,
       }}
     >
       {status}
@@ -2125,9 +2021,7 @@ export function DetailSection({
         </Text>
       )}
       {/* Cards inside the panel step up from it. */}
-      <PaneSurfaceContext.Provider value="section">
-        {children}
-      </PaneSurfaceContext.Provider>
+      <PaneSurfaceContext.Provider value="section">{children}</PaneSurfaceContext.Provider>
     </View>
   );
 }
@@ -2183,16 +2077,19 @@ export function Dialog({
 }) {
   const r = roles(c);
   const frame = (
-          <View
-            accessibilityViewIsModal={!inline}
-            accessibilityLabel={label}
-            style={inline ? {
+    <View
+      accessibilityViewIsModal={!inline}
+      accessibilityLabel={label}
+      style={
+        inline
+          ? {
               flex: 1,
               minHeight: 0,
               gap: space.sm,
               padding: space.lg,
               backgroundColor: r.canvas,
-            } : {
+            }
+          : {
               maxWidth: wide ? 980 : 560,
               width: "100%",
               maxHeight: "90%",
@@ -2204,43 +2101,48 @@ export function Dialog({
               borderWidth: 1,
               borderColor: r.hairline,
               backgroundColor: r.section,
-            }}
-          >
-            <View style={{ ...row, flexWrap: "nowrap", alignItems: heading ? "flex-start" : undefined }}>
-              {heading ? <View style={{ flex: 1, minWidth: 0 }}>{heading}</View> : <View style={{ flex: 1, minWidth: 0 }}>
-                <Text
-                  accessibilityRole="header"
-                  numberOfLines={wrapTitle ? undefined : 2}
-                  style={{
-                    color: r.foreground,
-                    fontSize: type.section.fontSize,
-                    lineHeight: type.section.lineHeight,
-                    fontWeight: "600",
-                  }}
-                >
-                  {title}
-                </Text>
-                {eyebrow}
-              </View>}
-              {headerActions}
-              <ActionButton
-                c={c}
-                action="close"
-                label={closeLabel}
-                disabled={closeDisabled}
-                onPress={onClose}
-              />
-            </View>
-            <ScrollView
-              accessibilityLabel={bodyLabel}
-              style={{ flexShrink: 1, minHeight: 0 }}
-              contentContainerStyle={{ gap: space.sm }}
-              keyboardShouldPersistTaps="handled"
+            }
+      }
+    >
+      <View style={{ ...row, flexWrap: "nowrap", alignItems: heading ? "flex-start" : undefined }}>
+        {heading ? (
+          <View style={{ flex: 1, minWidth: 0 }}>{heading}</View>
+        ) : (
+          <View style={{ flex: 1, minWidth: 0 }}>
+            <Text
+              accessibilityRole="header"
+              numberOfLines={wrapTitle ? undefined : 2}
+              style={{
+                color: r.foreground,
+                fontSize: type.section.fontSize,
+                lineHeight: type.section.lineHeight,
+                fontWeight: "600",
+              }}
             >
-              {children}
-            </ScrollView>
-            {footer}
+              {title}
+            </Text>
+            {eyebrow}
           </View>
+        )}
+        {headerActions}
+        <ActionButton
+          c={c}
+          action="close"
+          label={closeLabel}
+          disabled={closeDisabled}
+          onPress={onClose}
+        />
+      </View>
+      <ScrollView
+        accessibilityLabel={bodyLabel}
+        style={{ flexShrink: 1, minHeight: 0 }}
+        contentContainerStyle={{ gap: space.sm }}
+        keyboardShouldPersistTaps="handled"
+      >
+        {children}
+      </ScrollView>
+      {footer}
+    </View>
   );
   if (inline) return frame;
   // A modal frame paints the section step, so its cards step up to `raised`.

@@ -18,13 +18,7 @@ export type Scope = z.infer<typeof scopeSchema>;
  * capability is the four brackets below). Unset stays neutral: selection never
  * infers a rating from a model name or notes (Tom 2026-10-12).
  */
-export const capabilityLevels = [
-  "very_low",
-  "low",
-  "medium",
-  "high",
-  "very_high",
-] as const;
+export const capabilityLevels = ["very_low", "low", "medium", "high", "very_high"] as const;
 
 export const capabilityLevelSchema = z.enum(capabilityLevels);
 
@@ -38,13 +32,7 @@ export type CapabilityLevel = z.infer<typeof capabilityLevelSchema>;
  * or excludes one, and it is not a percentage of all work. The retired integer
  * weight and the retired Cost rating read through `poolRecordFromLegacy`.
  */
-export const profileWeightLevels = [
-  "fewest",
-  "fewer",
-  "default",
-  "more",
-  "most",
-] as const;
+export const profileWeightLevels = ["fewest", "fewer", "default", "more", "most"] as const;
 
 export const profileWeightSchema = z.enum(profileWeightLevels);
 
@@ -62,8 +50,7 @@ export const WEIGHT_SHARES: Readonly<Record<ProfileWeight, number>> = {
 };
 
 /** The relative rotation share of a weight stop (`WEIGHT_SHARES`). */
-export const weightShare = (weight: ProfileWeight): number =>
-  WEIGHT_SHARES[weight];
+export const weightShare = (weight: ProfileWeight): number => WEIGHT_SHARES[weight];
 
 /**
  * The retired integer weight read as a stop (Tom, 2026-11-21): the old default 1
@@ -71,10 +58,7 @@ export const weightShare = (weight: ProfileWeight): number =>
  * is returned unchanged so validation still refuses it.
  */
 export const legacyWeightStop = (value: unknown): unknown =>
-  typeof value === "number" &&
-  Number.isInteger(value) &&
-  value >= 1 &&
-  value <= 10
+  typeof value === "number" && Number.isInteger(value) && value >= 1 && value <= 10
     ? value === 1
       ? "default"
       : value === 2
@@ -88,12 +72,7 @@ export const legacyWeightStop = (value: unknown): unknown =>
  * what were `medium` and `high`; Heavyweight was `very_high`; Frontier stays.
  * A Frontier profile is request-only below Extra high.
  */
-export const profileCapabilityLevels = [
-  "mechanical",
-  "worker",
-  "heavyweight",
-  "frontier",
-] as const;
+export const profileCapabilityLevels = ["mechanical", "worker", "heavyweight", "frontier"] as const;
 
 export type ProfileCapability = (typeof profileCapabilityLevels)[number];
 
@@ -102,9 +81,7 @@ export type ProfileCapability = (typeof profileCapabilityLevels)[number];
  * each became (Tom, 2026-11-19). The store migrates stored rows once; the
  * schemas read a stale writer's value the same way at the wire boundary.
  */
-export const LEGACY_CAPABILITY_BRACKETS: Readonly<
-  Record<string, ProfileCapability>
-> = {
+export const LEGACY_CAPABILITY_BRACKETS: Readonly<Record<string, ProfileCapability>> = {
   very_low: "mechanical",
   low: "mechanical",
   medium: "worker",
@@ -116,10 +93,7 @@ export const legacyBracket = (value: unknown): unknown =>
     ? LEGACY_CAPABILITY_BRACKETS[value]
     : value;
 
-export const profileCapabilitySchema = z.preprocess(
-  legacyBracket,
-  z.enum(profileCapabilityLevels),
-);
+export const profileCapabilitySchema = z.preprocess(legacyBracket, z.enum(profileCapabilityLevels));
 
 /** A run's demand is a bracket: the task's complexity moved by the usage level and the step-up (Spec 053). */
 export type DemandLevel = ProfileCapability;
@@ -133,13 +107,7 @@ export const demandLevelSchema = profileCapabilitySchema;
  * capability brackets, whether climbing back to the task's own requested tier is
  * allowed, and which profiles require a request. `normal` is the default.
  */
-export const usageLevels = [
-  "low",
-  "normal",
-  "high",
-  "extra_high",
-  "maximum",
-] as const;
+export const usageLevels = ["low", "normal", "high", "extra_high", "maximum"] as const;
 
 /**
  * Spec 052 naming migration (Tom, 2026-11-17): `minimal` is removed and its

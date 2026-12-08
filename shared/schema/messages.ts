@@ -16,12 +16,17 @@ export const agentMessageRecordSchema = z.object({
    * fromReference). `operator` is a person speaking in the task's own ACP thread
    * (Spec 065); it is the one sender with no agent behind it.
    */
-  fromTaskId: z.string(), fromRole: z.enum(["worker", "reviewer", "planner", "agent", "executor", "operator"]),
-  fromAgentId: z.string().nullable().default(null), fromReference: z.string().nullable().default(null), fromProject: z.string().nullable().default(null),
+  fromTaskId: z.string(),
+  fromRole: z.enum(["worker", "reviewer", "planner", "agent", "executor", "operator"]),
+  fromAgentId: z.string().nullable().default(null),
+  fromReference: z.string().nullable().default(null),
+  fromProject: z.string().nullable().default(null),
   fromHostId: z.string().min(1).nullable().optional(),
   /** A task id, or `project:<key>` for a planner or named agent recipient (its project is toProjectKey). */
-  toTaskId: z.string(), toRole: z.enum(["worker", "reviewer", "planner", "agent", "executor"]),
-  toAgentId: z.string().nullable().default(null), toReference: z.string().nullable().default(null),
+  toTaskId: z.string(),
+  toRole: z.enum(["worker", "reviewer", "planner", "agent", "executor"]),
+  toAgentId: z.string().nullable().default(null),
+  toReference: z.string().nullable().default(null),
   toHostId: z.string().min(1).nullable().optional(),
   /** A planner or named-agent recipient's project: its messages wait in that project's inbox while no thread is live. */
   toProjectKey: z.string().min(1).nullable().optional(),
@@ -45,9 +50,11 @@ export const agentMessageRecordSchema = z.object({
   text: z.string().min(1),
   status: z.enum(["queued", "uncertain", "delivered", "expired"]),
   /** Durable host-bound send fence; if still present after interruption, delivery is unknown. */
-  deliveryIntentAt: z.string().optional(), deliveryHostId: z.string().min(1).optional(),
-  deliveryIntentState: z.enum(['intent', 'refused']).optional(),
-  createdAt: z.string(), deliveredAt: z.string().nullable().default(null),
+  deliveryIntentAt: z.string().optional(),
+  deliveryHostId: z.string().min(1).optional(),
+  deliveryIntentState: z.enum(["intent", "refused"]).optional(),
+  createdAt: z.string(),
+  deliveredAt: z.string().nullable().default(null),
   /** Last delivery wait or failure reason while the message sits queued. */
   error: z.string().default(""),
 });

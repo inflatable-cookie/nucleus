@@ -29,16 +29,10 @@ export function planningPlan(
   };
 }
 
-export function reorderPlan(
-  entries: PlanEntry[],
-  lane: string,
-  direction: -1 | 1,
-): PlanEntry[] {
+export function reorderPlan(entries: PlanEntry[], lane: string, direction: -1 | 1): PlanEntry[] {
   const index = entries.findIndex((entry) => entry.lane === lane);
   if (index < 0) return entries;
-  const group = entries.filter(
-    (entry) => entry.horizon === entries[index].horizon,
-  );
+  const group = entries.filter((entry) => entry.horizon === entries[index].horizon);
   const groupIndex = group.findIndex((entry) => entry.lane === lane);
   const neighbor = group[groupIndex + direction];
   if (!neighbor) return entries;
@@ -71,11 +65,7 @@ export type PlanDraft = {
 };
 
 /** The `plan.set` input for a draft. */
-export function planSaveInput(
-  project: string,
-  draft: PlanDraft,
-  author: string,
-) {
+export function planSaveInput(project: string, draft: PlanDraft, author: string) {
   return {
     project,
     version: draft.version,
@@ -85,24 +75,15 @@ export function planSaveInput(
 }
 
 /** A draft is stale when the plan was saved past the version it was based on. The server refuses that save, so the draft waits. */
-export function planDraftStale(
-  draftVersion: number,
-  latest: ProjectPlan | undefined,
-): boolean {
+export function planDraftStale(draftVersion: number, latest: ProjectPlan | undefined): boolean {
   return Boolean(latest && latest.version > draftVersion);
 }
 
 /** Same lanes in the same order at the same horizons. Notes and completion conditions are not edited in the draft. */
-export function sameOrder(
-  a: readonly PlanEntry[],
-  b: readonly PlanEntry[],
-): boolean {
+export function sameOrder(a: readonly PlanEntry[], b: readonly PlanEntry[]): boolean {
   return (
     a.length === b.length &&
-    a.every(
-      (entry, index) =>
-        entry.lane === b[index].lane && entry.horizon === b[index].horizon,
-    )
+    a.every((entry, index) => entry.lane === b[index].lane && entry.horizon === b[index].horizon)
   );
 }
 
@@ -111,10 +92,7 @@ export function sameOrder(
  * draft's order and horizon, with the newer note and completion condition; steps the draft does not
  * name follow in the newer plan's order. A lane the newer plan dropped leaves the draft.
  */
-export function rebaseDraft(
-  draft: readonly PlanEntry[],
-  base: readonly PlanEntry[],
-): PlanEntry[] {
+export function rebaseDraft(draft: readonly PlanEntry[], base: readonly PlanEntry[]): PlanEntry[] {
   const baseByLane = new Map(base.map((entry) => [entry.lane, entry]));
   const named = new Set(draft.map((entry) => entry.lane));
   const kept = draft.flatMap((entry) => {
@@ -131,15 +109,11 @@ export function projectPlanningCounts(
 ) {
   const owns = (origin: string | null | undefined, path: string) =>
     project.repositories.some((repo) =>
-      origin && repo.origin
-        ? repo.origin === origin
-        : Boolean(path && repo.path === path),
+      origin && repo.origin ? repo.origin === origin : Boolean(path && repo.path === path),
     );
   return {
     tasks: tasks.filter(
-      (task) =>
-        !["done", "cancelled"].includes(task.phase) &&
-        owns(task.repository, task.repoPath),
+      (task) => !["done", "cancelled"].includes(task.phase) && owns(task.repository, task.repoPath),
     ).length,
     // A parked lead is off the to-do list and excluded from planning counts (Nucleus#1543).
     leads: leads.filter(
@@ -153,7 +127,10 @@ export function projectPlanningCounts(
   };
 }
 
-export function projectLanes<T extends Pick<LaneView, "repositories" | "project">>(project: Project, lanes: readonly T[]): T[] {
+export function projectLanes<T extends Pick<LaneView, "repositories" | "project">>(
+  project: Project,
+  lanes: readonly T[],
+): T[] {
   return lanes.filter((lane) => {
     if (lane.project) return lane.project === project.key;
     return (lane.repositories ?? []).some((member) =>
@@ -216,9 +193,7 @@ export function roadmapView(input: {
       doneWhen: entry.doneWhen ?? "",
       doneWhenMissing: entry.horizon !== "later" && !entry.doneWhen?.trim(),
       tasksDone: lane?.terminalCount ?? 0,
-      tasksLive: lane
-        ? Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0)
-        : 0,
+      tasksLive: lane ? Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0) : 0,
       openLeads: input.leads.filter(
         (lead) =>
           lead.state === "open" &&
@@ -238,9 +213,7 @@ export function roadmapView(input: {
       .sort((a, b) => (b.closedAt ?? "").localeCompare(a.closedAt ?? ""))
       .map((entry) => ({
         lane: entry.lane,
-        title:
-          input.lanes.find((lane) => lane.key === entry.lane)?.title ??
-          entry.lane,
+        title: input.lanes.find((lane) => lane.key === entry.lane)?.title ?? entry.lane,
         note: input.lanes.find((lane) => lane.key === entry.lane)?.note || entry.note,
         status: entry.status,
         closedAt: entry.closedAt,

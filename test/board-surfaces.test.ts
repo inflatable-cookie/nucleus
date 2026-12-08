@@ -50,9 +50,7 @@ const washColor = (ui: Ui) => washes(ui)[0]?.props.style.backgroundColor;
 /** The view that directly holds the node labelled `label`. */
 const parentOf = (ui: Ui, label: string) => {
   const target = ui.get(label);
-  return ui
-    .ofType("View")
-    .find((node) => node.children.includes(target));
+  return ui.ofType("View").find((node) => node.children.includes(target));
 };
 
 for (const [name, palette] of [
@@ -60,24 +58,14 @@ for (const [name, palette] of [
   ["light", light],
 ] as const) {
   test(`the ${name} roles derive hover, selected and hairline from the theme foreground`, async () => {
-    const { roles, toneSurface, wash, hoverSurface, selectedSurface } =
-      await design();
+    const { roles, toneSurface, wash, hoverSurface, selectedSurface } = await design();
     const r = roles(palette);
     assert.equal(r.canvas, palette.surface0);
     assert.equal(r.section, palette.surface1);
     assert.equal(r.raised, palette.surface2);
-    assert.equal(
-      r.hover,
-      toneSurface(palette.foreground, palette.surface2, wash.hover),
-    );
-    assert.equal(
-      r.selected,
-      toneSurface(palette.foreground, palette.surface2, wash.selected),
-    );
-    assert.equal(
-      r.hairline,
-      toneSurface(palette.foreground, palette.border, wash.hairline),
-    );
+    assert.equal(r.hover, toneSurface(palette.foreground, palette.surface2, wash.hover));
+    assert.equal(r.selected, toneSurface(palette.foreground, palette.surface2, wash.selected));
+    assert.equal(r.hairline, toneSurface(palette.foreground, palette.border, wash.hairline));
     assert.ok(wash.hover < wash.selected, "hover reads dimmer than selected");
     assert.notEqual(r.hairline, r.border, "a hairline is quieter than a field edge");
     assert.equal(hoverSurface(palette as never), r.hover);
@@ -169,13 +157,8 @@ test("a board card draws no border; hover and selection are role washes over its
 test("a toned badge reads by its tinted fill, with no outline", async () => {
   const { Badge } = await import("../client/board/badges");
   const { roles, toneSurface } = await design();
-  const ui = mount(
-    h(Badge, { label: "Dispatch held", tone: "warning", c, a11y: "Dispatch held" }),
-  );
+  const ui = mount(h(Badge, { label: "Dispatch held", tone: "warning", c, a11y: "Dispatch held" }));
   const style = ui.get("Dispatch held").props.style;
   assert.equal(style.borderWidth, undefined);
-  assert.equal(
-    style.backgroundColor,
-    toneSurface(dark.statusWarning, roles(c).raised),
-  );
+  assert.equal(style.backgroundColor, toneSurface(dark.statusWarning, roles(c).raised));
 });

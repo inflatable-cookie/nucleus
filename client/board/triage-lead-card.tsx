@@ -5,11 +5,7 @@ import {
   type BoardLead,
   type UiQueueState,
 } from "../../shared/board-contracts";
-import {
-  decisionAge,
-  triageKind,
-  triageStatus,
-} from "../../shared/pipeline-board";
+import { decisionAge, triageKind, triageStatus } from "../../shared/pipeline-board";
 import { generatedProjectBadge, type ProjectBadge } from "../../shared/t3/project-badge";
 import { Icon } from "../shell";
 import { BoardCard, ProjectBadgeMark, statusLabel } from "./cards";
@@ -24,10 +20,7 @@ interface LeadProjectEntry {
   readonly badge: ProjectBadge | null;
 }
 
-function sameProjectBadge(
-  a: ProjectBadge | null,
-  b: ProjectBadge | null,
-): boolean {
+function sameProjectBadge(a: ProjectBadge | null, b: ProjectBadge | null): boolean {
   return Boolean(a && b && a.monogram === b.monogram && a.color === b.color);
 }
 
@@ -44,7 +37,10 @@ export function leadProjectEntries(
   ) => (Pick<Project, "name"> & Partial<Pick<Project, "key">>) | undefined,
   repositoryBadges?: Readonly<Record<string, ProjectBadge>>,
 ): LeadProjectEntry[] {
-  const groups = new Map<string, { name: string; key?: string; repos: BoardLead["repositories"] }>();
+  const groups = new Map<
+    string,
+    { name: string; key?: string; repos: BoardLead["repositories"] }
+  >();
   for (const repo of repositories) {
     // The project's name, not its repository's: a project can be named differently from its repository (Tom, 2026-11-07).
     const project = projectForRepository(repo.path, repo.origin);
@@ -62,7 +58,9 @@ export function leadProjectEntries(
     const badge =
       first && badges.every((candidate) => sameProjectBadge(candidate, first))
         ? first
-        : key ? generatedProjectBadge(name.trim() || key) : null;
+        : key
+          ? generatedProjectBadge(name.trim() || key)
+          : null;
     out.push({ id, name, badge });
   }
   return out;
@@ -86,11 +84,7 @@ export function LeadProjectEyebrow({
   repositoryBadges?: Readonly<Record<string, ProjectBadge>>;
   c: Colors;
 }) {
-  const entries = leadProjectEntries(
-    repositories,
-    projectForRepository,
-    repositoryBadges,
-  );
+  const entries = leadProjectEntries(repositories, projectForRepository, repositoryBadges);
   const labelStyle = {
     color: cardLabelColor(c),
     fontSize: typeScale.metadata.fontSize,
@@ -192,9 +186,7 @@ export function TriageLeadCard({
       status={status}
       selected={selected}
       parked={Boolean(lead.parked)}
-      onPress={() =>
-        kind === "papercut" ? onSelectPapercut(lead.id) : onSelectLead(lead.id)
-      }
+      onPress={() => (kind === "papercut" ? onSelectPapercut(lead.id) : onSelectLead(lead.id))}
     />
   );
 }

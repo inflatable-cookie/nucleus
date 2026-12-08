@@ -54,9 +54,7 @@ export const resolutionWorkspaceFields = {
   runtimeRetirements: z.array(runtimeRetirementSchema).default([]),
   // Spec 017: preserved external workspaces whose Paseo sidebar entry is archived
   // while their folder is kept. Never an archive of the workspace's files.
-  externalWorkspaceArchives: z
-    .array(externalWorkspaceArchiveSchema)
-    .default([]),
+  externalWorkspaceArchives: z.array(externalWorkspaceArchiveSchema).default([]),
   displacedHostWorkspaces: z.array(displacedHostWorkspaceSchema).default([]),
   /** Displaced or historical provider allocations (including Barge leases) kept for fencing and durable return. */
   displacedWorkspaceAllocations: z.array(workspaceAllocationSchema).default([]),

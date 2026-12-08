@@ -10,7 +10,10 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 export type Modality = "keyboard" | "pointer";
 
 type Listener = (event: { metaKey?: boolean; ctrlKey?: boolean; altKey?: boolean }) => void;
-type DocumentHost = { addEventListener: (type: string, listener: Listener, capture?: boolean) => void; removeEventListener: (type: string, listener: Listener, capture?: boolean) => void };
+type DocumentHost = {
+  addEventListener: (type: string, listener: Listener, capture?: boolean) => void;
+  removeEventListener: (type: string, listener: Listener, capture?: boolean) => void;
+};
 
 let modality: Modality = "keyboard";
 const subscribers = new Set<() => void>();
@@ -24,7 +27,9 @@ function set(next: Modality) {
   for (const notify of subscribers) notify();
 }
 
-const onKey: Listener = event => { if (!event?.metaKey && !event?.ctrlKey && !event?.altKey) set("keyboard"); };
+const onKey: Listener = (event) => {
+  if (!event?.metaKey && !event?.ctrlKey && !event?.altKey) set("keyboard");
+};
 const onPointer: Listener = () => set("pointer");
 const pointerEvents = ["pointerdown", "mousedown", "touchstart"] as const;
 
@@ -44,14 +49,20 @@ function hold() {
   }
   return () => {
     holders -= 1;
-    if (!holders && detach) { detach(); detach = null; }
+    if (!holders && detach) {
+      detach();
+      detach = null;
+    }
   };
 }
 
 function subscribe(notify: () => void) {
   subscribers.add(notify);
   const release = hold();
-  return () => { subscribers.delete(notify); release(); };
+  return () => {
+    subscribers.delete(notify);
+    release();
+  };
 }
 const subscribeNever = () => () => undefined;
 const keyboard = (): Modality => "keyboard";
@@ -79,7 +90,11 @@ export function useFocusVisible() {
   // Every control keeps the tracker listening, so a pointer press before focus is seen;
   // only the focused control subscribes, so a modality change re-renders it alone (client audit C23).
   useEffect(hold, []);
-  const current = useSyncExternalStore(focused ? subscribe : subscribeNever, focused ? currentModality : keyboard, focused ? currentModality : keyboard);
+  const current = useSyncExternalStore(
+    focused ? subscribe : subscribeNever,
+    focused ? currentModality : keyboard,
+    focused ? currentModality : keyboard,
+  );
   const onFocus = useCallback(() => setFocused(true), []);
   const onBlur = useCallback(() => setFocused(false), []);
   return { focused, visible: focused && current === "keyboard", onFocus, onBlur };

@@ -4,7 +4,9 @@ import type { Disposition, WorkDisposition } from "./schema/disposition";
  * named, or the latest attributed owner transition. Losing a replacement never
  * changes what the supersession was, only which safe proof this step may run.
  */
-export function dispositionWorkPolicy(disposition: Pick<Disposition, "workDisposition" | "proofPolicies">): WorkDisposition {
+export function dispositionWorkPolicy(
+  disposition: Pick<Disposition, "workDisposition" | "proofPolicies">,
+): WorkDisposition {
   return disposition.proofPolicies.at(-1)?.policy ?? disposition.workDisposition;
 }
 
@@ -29,7 +31,10 @@ export function isDispositionComplete(task: { disposition?: Disposition | null }
  * thread archives) or acted only on the task's own PR, so a withdrawal leaves
  * no foreign side effect behind.
  */
-export function cancellationWithdrawalRefusal(task: { phase: string; disposition?: Disposition | null }): string | null {
+export function cancellationWithdrawalRefusal(task: {
+  phase: string;
+  disposition?: Disposition | null;
+}): string | null {
   const disposition = task.disposition;
   if (!disposition || disposition.kind !== "cancel")
     return "Only an active cancellation can be withdrawn";
@@ -38,8 +43,13 @@ export function cancellationWithdrawalRefusal(task: { phase: string; disposition
   if (disposition.status === "needs_attention") return null;
   if (!["intent", "draining"].includes(disposition.status))
     return `Only an active cancellation in intent or draining can be withdrawn; this cancellation is ${disposition.status}`;
-  const effectsAreReversible = disposition.effects.every(effect =>
-    effect.kind === "stop_thread" && effect.result === null && effect.resultAt === null && !effect.uncertain);
+  const effectsAreReversible = disposition.effects.every(
+    (effect) =>
+      effect.kind === "stop_thread" &&
+      effect.result === null &&
+      effect.resultAt === null &&
+      !effect.uncertain,
+  );
   if (!effectsAreReversible)
     return "Cancellation can no longer be withdrawn after a disposition effect has landed";
   return null;

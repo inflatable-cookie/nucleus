@@ -67,18 +67,14 @@ function mountRow(c: never, selected: boolean) {
     }),
   );
   const pressable = ui.query("Task: an inbox row");
-  const frame = ui
-    .ofType("View")
-    .find((node) => node.children.includes(pressable));
+  const frame = ui.ofType("View").find((node) => node.children.includes(pressable));
   assert.ok(frame, "the row draws a frame around its press target");
   return { ui, pressable, frame: frame };
 }
 
 const frameOf = (ui: ReturnType<typeof mount>, label: string | RegExp) => {
   const pressable = ui.query(label);
-  const frame = ui
-    .ofType("View")
-    .find((node) => node.children.includes(pressable));
+  const frame = ui.ofType("View").find((node) => node.children.includes(pressable));
   assert.ok(frame, "the row draws a frame around its press target");
   return { pressable, frame: frame };
 };
@@ -103,11 +99,7 @@ for (const [name, c] of [
       assert.equal(style.borderLeftWidth, undefined, "no accent edge");
       assert.equal(style.borderWidth, undefined, "no card border");
       assert.equal(style.backgroundColor, "transparent", "no fill at rest");
-      assert.equal(
-        style.borderRadius,
-        design.radius.control,
-        "rounded highlight corners",
-      );
+      assert.equal(style.borderRadius, design.radius.control, "rounded highlight corners");
       assert.equal(
         style.marginHorizontal,
         design.space.xs,
@@ -155,15 +147,13 @@ for (const [name, c] of [
       );
       open.pressable.props.onHoverIn();
       assert.equal(
-        frameOf(open.ui, "Task: an inbox row").frame.props.style
-          .backgroundColor,
+        frameOf(open.ui, "Task: an inbox row").frame.props.style.backgroundColor,
         design.selectedSurface(c),
         "hover keeps the selected background",
       );
       open.pressable.props.onFocus();
       assert.equal(
-        frameOf(open.ui, "Task: an inbox row").frame.props.style
-          .backgroundColor,
+        frameOf(open.ui, "Task: an inbox row").frame.props.style.backgroundColor,
         design.selectedSurface(c),
         "focus keeps the selected background",
       );
@@ -198,12 +188,8 @@ test("menu text follows card-title color at rest, hover and selection without an
   const ui = renderMenu("queue");
   try {
     const entry = ui.get("Needs you, 2");
-    const label = ui
-      .ofType("Text")
-      .find((node) => node.children.join("") === "Needs you");
-    const count = ui
-      .ofType("Text")
-      .find((node) => node.children.join("") === "2");
+    const label = ui.ofType("Text").find((node) => node.children.join("") === "Needs you");
+    const count = ui.ofType("Text").find((node) => node.children.join("") === "2");
     assert.ok(label);
     assert.ok(count);
     assert.equal(
@@ -216,32 +202,18 @@ test("menu text follows card-title color at rest, hover and selection without an
       design.cardTitleColor(dark, false),
       "the regular count uses the card title tint",
     );
-    const icon = ui
-      .ofType("Icon")
-      .find((node) => node.props.name === "TriangleAlert");
-    assert.equal(
-      icon?.props.color,
-      design.cardTitleColor(dark, false),
-    );
+    const icon = ui.ofType("Icon").find((node) => node.props.name === "TriangleAlert");
+    assert.equal(icon?.props.color, design.cardTitleColor(dark, false));
 
     entry.props.onHoverIn();
     const hovered = ui.get("Needs you, 2");
-    const hoveredLabel = ui
-      .ofType("Text")
-      .find((node) => node.children.join("") === "Needs you");
-    assert.equal(
-      hoveredLabel?.props.style.color,
-      (dark as { foreground: string }).foreground,
-    );
-    assert.equal(
-      hovered.props.style.backgroundColor,
-      design.hoverSurface(dark),
-    );
+    const hoveredLabel = ui.ofType("Text").find((node) => node.children.join("") === "Needs you");
+    assert.equal(hoveredLabel?.props.style.color, (dark as { foreground: string }).foreground);
+    assert.equal(hovered.props.style.backgroundColor, design.hoverSurface(dark));
     hovered.props.onHoverOut();
     ui.get("Needs you, 2").props.onFocus();
     assert.equal(
-      ui.ofType("Text").find((node) => node.children.join("") === "Needs you")
-        ?.props.style.color,
+      ui.ofType("Text").find((node) => node.children.join("") === "Needs you")?.props.style.color,
       (dark as { foreground: string }).foreground,
       "keyboard focus uses full foreground",
     );
@@ -254,17 +226,13 @@ test("menu text follows card-title color at rest, hover and selection without an
     const entry = selected.get("Needs you, 2");
     assert.equal(entry.props.accessibilityState.selected, true);
     assert.equal(
-      selected
-        .ofType("Text")
-        .find((node) => node.children.join("") === "Needs you")?.props.style
+      selected.ofType("Text").find((node) => node.children.join("") === "Needs you")?.props.style
         .color,
       (dark as { foreground: string }).foreground,
       "the selected label is full foreground",
     );
     assert.equal(
-      selected
-        .ofType("View")
-        .some((node) => node.props.style?.position === "absolute"),
+      selected.ofType("View").some((node) => node.props.style?.position === "absolute"),
       false,
       "selection has no indicator bar",
     );
@@ -298,9 +266,7 @@ for (const [name, c, titleColor] of [
         (c as { foregroundMuted: string }).foregroundMuted,
         "the line 1 label reads muted, like the project",
       );
-      const title = texts.find(
-        (node) => node.children.join("") === "An inbox row",
-      );
+      const title = texts.find((node) => node.children.join("") === "An inbox row");
       assert.ok(title, "line 2 is the title");
       assert.equal(title.props.style.fontWeight, "400");
       assert.equal(
@@ -327,9 +293,7 @@ for (const [name, c, titleColor] of [
       }),
     );
     try {
-      const state = toned
-        .ofType("Text")
-        .find((node) => node.children.join("") === "Working");
+      const state = toned.ofType("Text").find((node) => node.children.join("") === "Working");
       assert.ok(state, "line 3 names the state");
       assert.equal(state.props.style.fontWeight, "400");
       assert.equal(
@@ -374,10 +338,7 @@ test("menu entries hover and focus dimmed; the selected entry keeps its surface"
     // Working is selected: the selected surface, kept over hover and focus.
     const working = ui.query("Working, 3");
     const workingFrame = working;
-    assert.equal(
-      workingFrame.props.style.backgroundColor,
-      design.selectedSurface(dark),
-    );
+    assert.equal(workingFrame.props.style.backgroundColor, design.selectedSurface(dark));
     working.props.onHoverIn();
     assert.equal(
       ui.query("Working, 3").props.style.backgroundColor,
@@ -424,16 +385,8 @@ test("menu entries hover and focus dimmed; the selected entry keeps its surface"
     assert.equal(leads.props.style.opacity, 0.55, "zero counts stay dimmed");
     leads.props.onHoverIn();
     const hovered = ui.query("Leads, 0");
-    assert.equal(
-      hovered.props.style.backgroundColor,
-      expectedHover,
-      "a dimmed entry still hovers",
-    );
-    assert.equal(
-      hovered.props.style.opacity,
-      0.55,
-      "hover keeps the dimmed quiet",
-    );
+    assert.equal(hovered.props.style.backgroundColor, expectedHover, "a dimmed entry still hovers");
+    assert.equal(hovered.props.style.opacity, 0.55, "hover keeps the dimmed quiet");
   } finally {
     ui.update(h("View", null));
   }
@@ -495,12 +448,9 @@ test("themed zero-count entries quiet only their resting text", async () => {
   const ui = mountMenu(c);
   try {
     const entry = ui.get("Leads, 0");
-    const label = () =>
-      ui.ofType("Text").find((node) => node.children.join("") === "Leads");
-    const count = () =>
-      ui.ofType("Text").find((node) => node.children.join("") === "0");
-    const icon = () =>
-      ui.ofType("Icon").find((node) => node.props.name === "Lightbulb");
+    const label = () => ui.ofType("Text").find((node) => node.children.join("") === "Leads");
+    const count = () => ui.ofType("Text").find((node) => node.children.join("") === "0");
+    const icon = () => ui.ofType("Icon").find((node) => node.props.name === "Lightbulb");
     const restingTint = design.toneSurface(
       c.foreground,
       c.foreground,
@@ -528,11 +478,7 @@ test("1546 the Planning entry counts the open lanes, dimmed at zero like the res
   try {
     // The accessible label names the unit, so the count reads as open lanes.
     const planning = ui.query("Planning, 2 open lanes");
-    assert.equal(
-      planning.props.style.opacity,
-      1,
-      "a non-zero Planning count never dims",
-    );
+    assert.equal(planning.props.style.opacity, 1, "a non-zero Planning count never dims");
     // Planning is not highlighted: its count reads in the same muted text as
     // the other unhighlighted entries.
     const countTextOf = (label: string) => {
@@ -542,8 +488,7 @@ test("1546 the Planning entry counts the open lanes, dimmed at zero like the res
         (child) =>
           typeof child !== "string" &&
           (child as { type: string }).type === "Text" &&
-          ((child as { children: unknown[] }).children ?? []).join("") ===
-            wanted,
+          ((child as { children: unknown[] }).children ?? []).join("") === wanted,
       ) as { props: { style: unknown } };
       assert.ok(count, `${label} draws its count as text`);
       return count.props.style;
@@ -573,10 +518,7 @@ test("1546 the Planning entry counts the open lanes, dimmed at zero like the res
     }),
   );
   try {
-    assert.ok(
-      zero.query("Planning, 0 open lanes"),
-      "the zero count still names its unit",
-    );
+    assert.ok(zero.query("Planning, 0 open lanes"), "the zero count still names its unit");
     assert.equal(
       zero.query("Planning, 0 open lanes").props.style.opacity,
       0.55,

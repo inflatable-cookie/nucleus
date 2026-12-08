@@ -259,11 +259,7 @@ export const liveConfigModels = [
     displayName: "Pi",
     enabled: true,
     driver: "pi",
-    supportedRuntimeModes: [
-      "approval-required",
-      "auto-accept-edits",
-      "full-access",
-    ],
+    supportedRuntimeModes: ["approval-required", "auto-accept-edits", "full-access"],
     status: "ready",
     models: [
       {
@@ -388,9 +384,9 @@ export const settledNoCarrierConfigModels = liveConfigModels.map((provider) =>
         models: provider.models.map((model) => ({
           ...model,
           capabilities: {
-            optionDescriptors: (
-              model.capabilities?.optionDescriptors ?? []
-            ).filter((descriptor) => descriptor.id !== "reasoningEffort"),
+            optionDescriptors: (model.capabilities?.optionDescriptors ?? []).filter(
+              (descriptor) => descriptor.id !== "reasoningEffort",
+            ),
           },
         })),
       },

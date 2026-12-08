@@ -14,10 +14,7 @@ import {
 import { backupHealthSchema } from "./backup";
 import { taskSummarySchema } from "../schema/task-view";
 import { laneViewSchema } from "./lanes";
-import {
-  projectBadgeMapSchema,
-  repositoryBadgeMapSchema,
-} from "../t3/project-badge";
+import { projectBadgeMapSchema, repositoryBadgeMapSchema } from "../t3/project-badge";
 
 export const eventSchema = z
   .object({
@@ -117,9 +114,7 @@ export const roleAssignmentUsageSchema = z.object({
 
 export const stateSchema = z.object({
   canEditSettings: z.boolean().optional(),
-  prStates: z
-    .record(z.string(), z.enum(["OPEN", "CLOSED", "MERGED"]))
-    .default({}),
+  prStates: z.record(z.string(), z.enum(["OPEN", "CLOSED", "MERGED"])).default({}),
   connected: z.boolean(),
   hostId: z.string(),
   paused: z.boolean(),

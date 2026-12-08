@@ -1,9 +1,6 @@
 import { z } from "zod";
 import { laneDocumentRefSchema, type LaneDocumentRef } from "../briefs";
-import {
-  recoveryActionSchema,
-  retiredNarrowCoordinatorActions,
-} from "../task-common";
+import { recoveryActionSchema, retiredNarrowCoordinatorActions } from "../task-common";
 import { REPORT_HEADLINE_STORED_MAX } from "../../task-detail-summary";
 import { reviewVerdictListSchema, reviewedInputListSchema } from "./evidence";
 
@@ -38,9 +35,7 @@ export const coordinatorActionSchema = z.discriminatedUnion("verb", [
   z
     .object({
       verb: z.literal("restart"),
-      role: z
-        .enum(["worker", "reviewer", "coordinator", "executor"])
-        .optional(),
+      role: z.enum(["worker", "reviewer", "coordinator", "executor"]).optional(),
       instruction: z.string().trim().min(1).max(12000).optional(),
       fresh: z.boolean().optional(),
       reason: z.string().trim().min(1).max(4000),
@@ -161,19 +156,12 @@ export const completionBaseSchema = z
      * the summary when a caller omits it, and older stored reports fall back to the
      * same sentence when read.
      */
-    headline: z
-      .string()
-      .trim()
-      .min(1)
-      .max(REPORT_HEADLINE_STORED_MAX)
-      .optional(),
+    headline: z.string().trim().min(1).max(REPORT_HEADLINE_STORED_MAX).optional(),
     sourceApproved: z.literal(true).optional(),
     /** Spec 058 (task 533): each named proof carries the route that can produce it. */
     awaitingProofs: z.array(awaitingProofSchema).min(1).max(40).optional(),
     // Spec 044: who owns an unresolved review outcome; never inferred from verdict text.
-    reviewResponsibility: z
-      .enum(["author", "reviewer", "environment"])
-      .optional(),
+    reviewResponsibility: z.enum(["author", "reviewer", "environment"]).optional(),
     prNumber: z.number().int().positive().optional(),
     head: z
       .string()
@@ -212,10 +200,7 @@ export function refineCoordinatorCompletionAction(
   },
   context: z.RefinementCtx,
 ) {
-  if (
-    value.impediment !== undefined &&
-    !["blocked", "error"].includes(value.status)
-  )
+  if (value.impediment !== undefined && !["blocked", "error"].includes(value.status))
     context.addIssue({
       code: "custom",
       path: ["impediment"],
@@ -233,10 +218,7 @@ export function refineCoordinatorCompletionAction(
       path: ["artifact"],
       message: "An artifact is only valid for report_ready",
     });
-  if (
-    value.coordinatorAction?.verb === "cannot" &&
-    !["blocked", "error"].includes(value.status)
-  )
+  if (value.coordinatorAction?.verb === "cannot" && !["blocked", "error"].includes(value.status))
     context.addIssue({
       code: "custom",
       path: ["status"],
@@ -254,8 +236,6 @@ export function refineCoordinatorCompletionAction(
     });
 }
 
-export const completionSchema = completionBaseSchema.superRefine(
-  refineCoordinatorCompletionAction,
-);
+export const completionSchema = completionBaseSchema.superRefine(refineCoordinatorCompletionAction);
 
 export type Completion = z.infer<typeof completionSchema>;

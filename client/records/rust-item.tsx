@@ -20,7 +20,13 @@ import { defaultRecheckDate, recheckDateLabel, recheckIsoFromDate } from "../../
 import { relativeAge } from "../../shared/pipeline-board";
 import { generatedProjectBadge, type ProjectBadge } from "../../shared/t3/project-badge";
 import { BoardCard, BoardCardVariantContext, ProjectBadgeMark } from "../board/cards";
-import { isRustHttpError, isRustRefusal, rustCardAgeAt, rustTaskLabel, type RustTask } from "../web/rust-board";
+import {
+  isRustHttpError,
+  isRustRefusal,
+  rustCardAgeAt,
+  rustTaskLabel,
+  type RustTask,
+} from "../web/rust-board";
 import { RustTaskProgress } from "../task/rust-progress";
 import { Dot, Hint, QuietButton, metaText, toneColor } from "../task/rust-detail-parts";
 import { ActivityList, Card, Collapsible } from "../task/rust-task-cards";
@@ -57,7 +63,8 @@ export function revisitDue(revisitAt: string | null, now = Date.now()): boolean 
 /** The revisit day relative to today, in words: "In 7 days", "Due today", "Due 2 days ago". */
 export function revisitWords(revisitAt: string, now = new Date()): string {
   const day = new Date(revisitAt);
-  const start = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const start = (date: Date) =>
+    new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const days = Math.round((start(day) - start(now)) / DAY_MS);
   if (days > 1) return `In ${days} days`;
   if (days === 1) return "Tomorrow";
@@ -75,7 +82,10 @@ function localDay(iso: string | null): string {
 }
 
 /** The state line's words and tone. */
-export function itemState(item: ItemDetail, now = Date.now()): { label: string; tone: TimelineTone } {
+export function itemState(
+  item: ItemDetail,
+  now = Date.now(),
+): { label: string; tone: TimelineTone } {
   switch (item.state) {
     case "open":
       return { label: "Open", tone: "accent" };
@@ -114,7 +124,8 @@ function latestAssess(item: ItemDetail): ItemHistoryEntry | undefined {
   for (let i = item.history.length - 1; i >= 0; i--) {
     const entry = item.history[i];
     if (entry.action === "assess") return entry;
-    if (entry.action === "drop" || entry.action === "promote" || entry.action === "reopen") return undefined;
+    if (entry.action === "drop" || entry.action === "promote" || entry.action === "reopen")
+      return undefined;
   }
   return undefined;
 }
@@ -122,7 +133,9 @@ function latestAssess(item: ItemDetail): ItemHistoryEntry | undefined {
 /** Why the latest assessment send can't reach a planner yet. An earlier send's progress says nothing about it. */
 function assessCause(item: ItemDetail, latest: ItemHistoryEntry | undefined): string | null {
   if (!latest) return null;
-  const outcome = item.history.findLast((entry) => entry.action !== "assess" && entry.send === latest.send);
+  const outcome = item.history.findLast(
+    (entry) => entry.action !== "assess" && entry.send === latest.send,
+  );
   return outcome?.action === "assess_blocked" ? outcome.note : null;
 }
 
@@ -140,9 +153,19 @@ export function itemActivity(item: ItemDetail) {
           : entry.action === "park" || entry.action === "drop"
             ? "muted"
             : "accent";
-      const detail = [entry.actorLabel ?? entry.actor, entry.recipientLabel ?? entry.recipient, entry.note].filter(Boolean).join(" · ") || null;
+      const detail =
+        [entry.actorLabel ?? entry.actor, entry.recipientLabel ?? entry.recipient, entry.note]
+          .filter(Boolean)
+          .join(" · ") || null;
       const detailHint = [entry.actor, entry.recipient].filter(Boolean).join(" · ");
-      return { key: `${index}`, at: entry.atMs, text, detail, detailHint: detailHint || undefined, tone };
+      return {
+        key: `${index}`,
+        at: entry.atMs,
+        text,
+        detail,
+        detailHint: detailHint || undefined,
+        tone,
+      };
     })
     .sort((a, b) => b.at - a.at);
 }
@@ -224,8 +247,12 @@ export function RustItemDialog({
       return UNCONFIRMED_NOTE;
     }
     if (fresh)
-      setDraft((current) =>
-        current && { ...current, saved: { title: fresh.title, body: fresh.body, version: fresh.version } },
+      setDraft(
+        (current) =>
+          current && {
+            ...current,
+            saved: { title: fresh.title, body: fresh.body, version: fresh.version },
+          },
       );
     return "The engine did not confirm the edit. Your draft is kept; compare the saved version below before saving again.";
   };
@@ -280,7 +307,11 @@ export function RustItemDialog({
           return false;
         }
         setFooter(null);
-        await readItem({ failure: UNCONFIRMED_FAILURE, note: UNCONFIRMED_NOTE, edit: edit && { ...edit, acknowledged: false } });
+        await readItem({
+          failure: UNCONFIRMED_FAILURE,
+          note: UNCONFIRMED_NOTE,
+          edit: edit && { ...edit, acknowledged: false },
+        });
         return false;
       }
       setFooter(null);
@@ -302,7 +333,9 @@ export function RustItemDialog({
     void act(
       () =>
         dropItem({
-          id: item.id, project: item.projectKey, version: dropVersion,
+          id: item.id,
+          project: item.projectKey,
+          version: dropVersion,
           disposition: item.kind === "papercut" ? disposition : "deprecated",
           note: dropNote.trim(),
         }),
@@ -312,7 +345,9 @@ export function RustItemDialog({
 
   const projectKey = item?.projectKey ?? project ?? "";
   const projectName = item?.projectName ?? "";
-  const mark = badge(projectKey) ?? (projectName || projectKey ? generatedProjectBadge(projectName.trim() || projectKey) : null);
+  const mark =
+    badge(projectKey) ??
+    (projectName || projectKey ? generatedProjectBadge(projectName.trim() || projectKey) : null);
   const state = item ? itemState(item) : null;
   const heading = (
     <View style={{ gap: space.xxs }}>
@@ -320,15 +355,25 @@ export function RustItemDialog({
         {mark && <ProjectBadgeMark badge={mark} c={c} />}
         {projectName ? <Text style={metaText(c)}>{projectName}</Text> : null}
         <View style={{ ...row, flexWrap: "nowrap", gap: space.xxs }}>
-          <Icon name={word === "Papercut" ? "Scissors" : "Lightbulb"} size={12} color={metaText(c).color} />
+          <Icon
+            name={word === "Papercut" ? "Scissors" : "Lightbulb"}
+            size={12}
+            color={metaText(c).color}
+          />
           <Text style={metaText(c)}>{word}</Text>
         </View>
       </View>
-      <Text accessibilityRole="header" style={{ ...typeScale.section, fontWeight: "600", color: r.foreground }}>
+      <Text
+        accessibilityRole="header"
+        style={{ ...typeScale.section, fontWeight: "600", color: r.foreground }}
+      >
         {item?.title ?? word}
       </Text>
       {state && !refreshPending && (
-        <View accessibilityLabel={`State: ${state.label}`} style={{ ...row, flexWrap: "nowrap", gap: space.xs }}>
+        <View
+          accessibilityLabel={`State: ${state.label}`}
+          style={{ ...row, flexWrap: "nowrap", gap: space.xs }}
+        >
           <Dot c={c} tone={state.tone} />
           <Text style={{ ...typeScale.body, color: metaText(c).color }}>{state.label}</Text>
         </View>
@@ -353,7 +398,10 @@ export function RustItemDialog({
       <Dialog {...frame}>
         {query.error ? (
           <View style={{ ...row, gap: space.xs }}>
-            <Text accessibilityRole="alert" style={{ ...typeScale.body, color: r.warning, flex: 1 }}>
+            <Text
+              accessibilityRole="alert"
+              style={{ ...typeScale.body, color: r.warning, flex: 1 }}
+            >
               {errorText(query.error)}
             </Text>
             <Button c={c} small text="Retry" onPress={() => void query.refetch()} />
@@ -367,7 +415,18 @@ export function RustItemDialog({
 
   if (refreshPending) {
     return (
-      <Dialog {...frame} footer={<Button c={c} small text="Retry refresh" disabled={busy} onPress={() => void retryRefresh()} />}>
+      <Dialog
+        {...frame}
+        footer={
+          <Button
+            c={c}
+            small
+            text="Retry refresh"
+            disabled={busy}
+            onPress={() => void retryRefresh()}
+          />
+        }
+      >
         <Text accessibilityRole="alert" style={{ ...typeScale.body, color: r.warning }}>
           {refreshPending.failure}
         </Text>
@@ -384,7 +443,15 @@ export function RustItemDialog({
   const age = <ItemAge c={c} item={item} entry={entry} />;
 
   const footerBar = active ? (
-    <View style={{ ...row, gap: space.xs, paddingTop: space.sm, borderTopWidth: 1, borderTopColor: r.hairline }}>
+    <View
+      style={{
+        ...row,
+        gap: space.xs,
+        paddingTop: space.sm,
+        borderTopWidth: 1,
+        borderTopColor: r.hairline,
+      }}
+    >
       {footer === "park" ? (
         <ParkForm
           c={c}
@@ -393,11 +460,16 @@ export function RustItemDialog({
           setReason={setParkReason}
           day={parkDay}
           setDay={setParkDay}
-          onPark={(revisitAt) => void act(() => parkItem({ ...address, reason: parkReason.trim(), revisitAt }), "Parked")}
+          onPark={(revisitAt) =>
+            void act(() => parkItem({ ...address, reason: parkReason.trim(), revisitAt }), "Parked")
+          }
           onKeep={() => setFooter(null)}
         />
       ) : footer === "drop" ? (
-        <View accessibilityLabel="Drop form" style={{ ...row, gap: space.xs, flex: 1, justifyContent: "flex-end" }}>
+        <View
+          accessibilityLabel="Drop form"
+          style={{ ...row, gap: space.xs, flex: 1, justifyContent: "flex-end" }}
+        >
           {item.kind === "papercut" && (
             <DropdownSelect
               c={c}
@@ -411,11 +483,21 @@ export function RustItemDialog({
                 { value: "deprecated", label: "Deprecated" },
               ]}
               disabled={busy}
-              onChange={(value) => setDisposition(value === "deprecated" ? "deprecated" : "completed")}
+              onChange={(value) =>
+                setDisposition(value === "deprecated" ? "deprecated" : "completed")
+              }
             />
           )}
           <View style={{ flex: 1, minWidth: 160, maxWidth: 320 }}>
-            <Field c={c} label="Note" hideLabel placeholder="Note" value={dropNote} onChange={setDropNote} disabled={busy} />
+            <Field
+              c={c}
+              label="Note"
+              hideLabel
+              placeholder="Note"
+              value={dropNote}
+              onChange={setDropNote}
+              disabled={busy}
+            />
           </View>
           <Button
             c={c}
@@ -426,24 +508,52 @@ export function RustItemDialog({
             disabled={busy}
             onPress={() => void drop()}
           />
-          <Button c={c} small text="Keep" label={`Keep ${word.toLowerCase()}`} onPress={() => setFooter(null)} />
+          <Button
+            c={c}
+            small
+            text="Keep"
+            label={`Keep ${word.toLowerCase()}`}
+            onPress={() => setFooter(null)}
+          />
         </View>
       ) : (
         <>
           {item.state === "open" && (
-            <Button c={c} small text="Park" label={`Park ${word.toLowerCase()}`} disabled={busy} onPress={() => setFooter("park")} />
+            <Button
+              c={c}
+              small
+              text="Park"
+              label={`Park ${word.toLowerCase()}`}
+              disabled={busy}
+              onPress={() => setFooter("park")}
+            />
           )}
           <View style={{ flex: 1 }} />
-          <QuietButton c={c} danger text="Drop" label={`Open drop for ${word.toLowerCase()}`} disabled={busy}
-            onPress={() => { setDropVersion(item.version); setFooter("drop"); }} />
+          <QuietButton
+            c={c}
+            danger
+            text="Drop"
+            label={`Open drop for ${word.toLowerCase()}`}
+            disabled={busy}
+            onPress={() => {
+              setDropVersion(item.version);
+              setFooter("drop");
+            }}
+          />
         </>
       )}
     </View>
   ) : null;
 
   const reopen = (
-    <Button c={c} small text="Reopen" label={`Reopen ${word.toLowerCase()}`} disabled={busy}
-      onPress={() => void act(() => reopenItem({ ...address, version: item.version }), "Reopened")} />
+    <Button
+      c={c}
+      small
+      text="Reopen"
+      label={`Reopen ${word.toLowerCase()}`}
+      disabled={busy}
+      onPress={() => void act(() => reopenItem({ ...address, version: item.version }), "Reopened")}
+    />
   );
 
   const body = (
@@ -456,7 +566,10 @@ export function RustItemDialog({
   return (
     <Dialog {...frame} headerActions={age} footer={footerBar}>
       {notice && (
-        <Text accessibilityRole="alert" style={{ ...typeScale.body, color: notice.tone === "success" ? r.success : r.warning }}>
+        <Text
+          accessibilityRole="alert"
+          style={{ ...typeScale.body, color: notice.tone === "success" ? r.success : r.warning }}
+        >
           {notice.text}
         </Text>
       )}
@@ -468,23 +581,36 @@ export function RustItemDialog({
           cause={assessCause(item, assessed)}
           busy={busy}
           onAssess={() =>
-            void act(() => assessItem({ ...address, version: item.version }), "Sent to planner", async (error) => {
-              if (!isRustHttpError(error, 409)) {
-                setNotice({ text: errorText(error), tone: "warning" });
-                return;
-              }
-              await query.refetch();
-              setNotice({
-                text: `This ${word.toLowerCase()} changed since you opened it. It has been reloaded; check it and send again.`,
-                tone: "warning",
-              });
-            })
+            void act(
+              () => assessItem({ ...address, version: item.version }),
+              "Sent to planner",
+              async (error) => {
+                if (!isRustHttpError(error, 409)) {
+                  setNotice({ text: errorText(error), tone: "warning" });
+                  return;
+                }
+                await query.refetch();
+                setNotice({
+                  text: `This ${word.toLowerCase()} changed since you opened it. It has been reloaded; check it and send again.`,
+                  tone: "warning",
+                });
+              },
+            )
           }
         />
       )}
       {item.state === "parked" && (
-        <Panel c={c} label="Parked" tone={revisitDue(item.revisitAt) ? "warning" : "muted"} eyebrow="Parked" by={entry?.actorLabel} byHint={entry?.actor}>
-          <Text selectable style={{ ...typeScale.body, color: r.foreground }}>{item.reason || "Parked without a reason."}</Text>
+        <Panel
+          c={c}
+          label="Parked"
+          tone={revisitDue(item.revisitAt) ? "warning" : "muted"}
+          eyebrow="Parked"
+          by={entry?.actorLabel}
+          byHint={entry?.actor}
+        >
+          <Text selectable style={{ ...typeScale.body, color: r.foreground }}>
+            {item.reason || "Parked without a reason."}
+          </Text>
           <View style={{ ...row, gap: space.xs }}>
             <Text style={metaText(c)}>Revisit</Text>
             <RevisitField
@@ -494,9 +620,10 @@ export function RustItemDialog({
               value={revisitDay ?? localDay(item.revisitAt)}
               onChange={setRevisitDay}
               onSave={(revisitAt) =>
-                void act(() => parkItem({ ...address, reason: item.reason || "Parked", revisitAt }), "Parked").then(
-                  (ok) => ok && setRevisitDay(null),
-                )
+                void act(
+                  () => parkItem({ ...address, reason: item.reason || "Parked", revisitAt }),
+                  "Parked",
+                ).then((ok) => ok && setRevisitDay(null))
               }
             />
             <View style={{ flex: 1 }} />
@@ -505,7 +632,12 @@ export function RustItemDialog({
         </Panel>
       )}
       {item.state === "promoted" && (
-        <LinkedTask c={c} taskId={item.taskId} task={item.taskId ? task(item.taskId) : undefined} onOpenTask={onOpenTask} />
+        <LinkedTask
+          c={c}
+          taskId={item.taskId}
+          task={item.taskId ? task(item.taskId) : undefined}
+          onOpenTask={onOpenTask}
+        />
       )}
       {item.state === "dropped" && (
         <Panel
@@ -516,7 +648,10 @@ export function RustItemDialog({
           by={entry?.actorLabel}
           byHint={entry?.actor}
         >
-          <Text selectable style={{ ...typeScale.body, color: item.reason ? r.foreground : metaText(c).color }}>
+          <Text
+            selectable
+            style={{ ...typeScale.body, color: item.reason ? r.foreground : metaText(c).color }}
+          >
             {item.reason || "No note."}
           </Text>
           <View style={{ ...row, gap: space.xs }}>
@@ -528,12 +663,27 @@ export function RustItemDialog({
       {active ? (
         <Card c={c} label={bodyTitle}>
           <View style={{ ...row, flexWrap: "nowrap" }}>
-            <Text accessibilityRole="header" style={{ ...typeScale.body, fontWeight: "600", color: r.foreground, flex: 1 }}>
+            <Text
+              accessibilityRole="header"
+              style={{ ...typeScale.body, fontWeight: "600", color: r.foreground, flex: 1 }}
+            >
               {bodyTitle}
             </Text>
             {!draft && (
-              <QuietButton c={c} text="Edit" label={`Edit ${word.toLowerCase()}`} disabled={busy}
-                onPress={() => setDraft({ title: item.title, body: item.body, version: item.version, saved: null })} />
+              <QuietButton
+                c={c}
+                text="Edit"
+                label={`Edit ${word.toLowerCase()}`}
+                disabled={busy}
+                onPress={() =>
+                  setDraft({
+                    title: item.title,
+                    body: item.body,
+                    version: item.version,
+                    saved: null,
+                  })
+                }
+              />
             )}
           </View>
           {draft ? (
@@ -547,7 +697,13 @@ export function RustItemDialog({
                 // A replace after a refusal writes over the stored version the operator was shown.
                 const version = opened.saved?.version ?? opened.version;
                 void act(
-                  () => editItem({ ...address, version, title: opened.title.trim(), body: opened.body }),
+                  () =>
+                    editItem({
+                      ...address,
+                      version,
+                      title: opened.title.trim(),
+                      body: opened.body,
+                    }),
                   "Saved",
                   async (error) => {
                     if (!isRustHttpError(error, 409)) {
@@ -561,8 +717,12 @@ export function RustItemDialog({
                       tone: "warning",
                     });
                     if (fresh)
-                      setDraft((current) =>
-                        current && { ...current, saved: { title: fresh.title, body: fresh.body, version: fresh.version } },
+                      setDraft(
+                        (current) =>
+                          current && {
+                            ...current,
+                            saved: { title: fresh.title, body: fresh.body, version: fresh.version },
+                          },
                       );
                   },
                   { title: opened.title.trim(), body: opened.body },
@@ -574,12 +734,22 @@ export function RustItemDialog({
           )}
         </Card>
       ) : (
-        <Collapsible c={c} title={bodyTitle} open={bodyOpen} onToggle={() => setBodyOpen(!bodyOpen)}>
+        <Collapsible
+          c={c}
+          title={bodyTitle}
+          open={bodyOpen}
+          onToggle={() => setBodyOpen(!bodyOpen)}
+        >
           {body}
         </Collapsible>
       )}
       {activity.length > 0 && (
-        <Collapsible c={c} title="Activity" open={activityOpen} onToggle={() => setActivityOpen(!activityOpen)}>
+        <Collapsible
+          c={c}
+          title="Activity"
+          open={activityOpen}
+          onToggle={() => setActivityOpen(!activityOpen)}
+        >
           <ActivityList c={c} entries={activity} limit={null} />
         </Collapsible>
       )}
@@ -587,14 +757,26 @@ export function RustItemDialog({
   );
 }
 
-function ItemAge({ c, item, entry }: { c: Colors; item: ItemDetail; entry: ItemHistoryEntry | undefined }) {
+function ItemAge({
+  c,
+  item,
+  entry,
+}: {
+  c: Colors;
+  item: ItemDetail;
+  entry: ItemHistoryEntry | undefined;
+}) {
   const at = entry?.atMs ?? item.createdAtMs;
   if (at === null) return null;
-  const verb = { open: "Filed", parked: "Parked", promoted: "Promoted", dropped: "Dropped" }[item.state];
+  const verb = { open: "Filed", parked: "Parked", promoted: "Promoted", dropped: "Dropped" }[
+    item.state
+  ];
   const filed = item.createdAtMs;
   const edited = item.history.findLast((record) => record.action === "edit")?.atMs ?? null;
   const tip = [
-    entry ? `${verb} ${clockTime(entry.atMs)}${entry.actorLabel ? ` · ${entry.actorLabel}` : ""}${entry.actor ? ` (${entry.actor})` : ""}` : null,
+    entry
+      ? `${verb} ${clockTime(entry.atMs)}${entry.actorLabel ? ` · ${entry.actorLabel}` : ""}${entry.actor ? ` (${entry.actor})` : ""}`
+      : null,
     filed !== null && (entry || item.state === "open") ? `Filed ${clockTime(filed)}` : null,
     edited !== null ? `Edited ${clockTime(edited)}` : null,
   ]
@@ -632,7 +814,12 @@ function Panel({
   return (
     <View
       accessibilityLabel={label}
-      style={{ gap: space.xs, padding: space.sm, borderRadius: radius.panel, backgroundColor: toneSurface(color, r.section, wash.tone) }}
+      style={{
+        gap: space.xs,
+        padding: space.sm,
+        borderRadius: radius.panel,
+        backgroundColor: toneSurface(color, r.section, wash.tone),
+      }}
     >
       <View style={{ ...row, flexWrap: "nowrap", gap: space.xs }}>
         <Text
@@ -650,8 +837,12 @@ function Panel({
         <View style={{ flex: 1 }} />
         {by ? (
           byHint ? (
-            <Hint c={c} text={byHint} focusable><Text style={metaText(c)}>{by}</Text></Hint>
-          ) : <Text style={metaText(c)}>{by}</Text>
+            <Hint c={c} text={byHint} focusable>
+              <Text style={metaText(c)}>{by}</Text>
+            </Hint>
+          ) : (
+            <Text style={metaText(c)}>{by}</Text>
+          )
         ) : null}
       </View>
       {children}
@@ -683,7 +874,15 @@ function AssessPanel({
       label="Send to planner"
       tone="accent"
       eyebrow="Send to planner"
-      help={<HelpTip c={c} label="About sending to planner" text={helpText} open={help} onOpenChange={setHelp} />}
+      help={
+        <HelpTip
+          c={c}
+          label="About sending to planner"
+          text={helpText}
+          open={help}
+          onOpenChange={setHelp}
+        />
+      }
     >
       <View style={{ ...row, gap: space.xs }}>
         {assessed ? (
@@ -710,7 +909,11 @@ function AssessPanel({
         />
       </View>
       {cause ? (
-        <Text accessibilityRole="alert" selectable style={{ ...typeScale.body, color: roles(c).warning }}>
+        <Text
+          accessibilityRole="alert"
+          selectable
+          style={{ ...typeScale.body, color: roles(c).warning }}
+        >
           {cause}
         </Text>
       ) : null}
@@ -742,10 +945,26 @@ function ParkForm({
   return (
     <View accessibilityLabel="Park form" style={{ ...row, gap: space.xs, flex: 1 }}>
       <View style={{ flex: 2, minWidth: 180 }}>
-        <Field c={c} label="Park reason" hideLabel placeholder="Reason" value={reason} onChange={setReason} disabled={busy} />
+        <Field
+          c={c}
+          label="Park reason"
+          hideLabel
+          placeholder="Reason"
+          value={reason}
+          onChange={setReason}
+          disabled={busy}
+        />
       </View>
       <View style={{ flex: 1, minWidth: 120, maxWidth: 160 }}>
-        <Field c={c} label="Revisit on" hideLabel placeholder="YYYY-MM-DD" value={day} onChange={setDay} disabled={busy} />
+        <Field
+          c={c}
+          label="Revisit on"
+          hideLabel
+          placeholder="YYYY-MM-DD"
+          value={day}
+          onChange={setDay}
+          disabled={busy}
+        />
       </View>
       <Button
         c={c}
@@ -786,7 +1005,15 @@ function RevisitField({
   return (
     <>
       <Hint c={c} text={tip} style={{ width: 130 }}>
-        <Field c={c} label="Revisit" hideLabel placeholder="YYYY-MM-DD" value={value} onChange={onChange} disabled={busy} />
+        <Field
+          c={c}
+          label="Revisit"
+          hideLabel
+          placeholder="YYYY-MM-DD"
+          value={value}
+          onChange={onChange}
+          disabled={busy}
+        />
       </Hint>
       {stored && !changed && <Text style={metaText(c)}>{revisitWords(stored)}</Text>}
       {changed && (
@@ -822,15 +1049,36 @@ function EditForm({
   const empty = !draft.title.trim() || !draft.body.trim();
   return (
     <View style={{ gap: space.xs }}>
-      <Field c={c} label="Title" value={draft.title} onChange={(title) => setDraft({ ...draft, title })} disabled={busy} />
-      <Field c={c} label="Body" multiline value={draft.body} onChange={(body) => setDraft({ ...draft, body })} disabled={busy} />
+      <Field
+        c={c}
+        label="Title"
+        value={draft.title}
+        onChange={(title) => setDraft({ ...draft, title })}
+        disabled={busy}
+      />
+      <Field
+        c={c}
+        label="Body"
+        multiline
+        value={draft.body}
+        onChange={(body) => setDraft({ ...draft, body })}
+        disabled={busy}
+      />
       {saved && (
         <View
           accessibilityLabel="Saved version"
-          style={{ gap: space.xs, padding: space.sm, borderRadius: radius.panel, borderWidth: 1, borderColor: r.hairline }}
+          style={{
+            gap: space.xs,
+            padding: space.sm,
+            borderRadius: radius.panel,
+            borderWidth: 1,
+            borderColor: r.hairline,
+          }}
         >
           <Text style={{ ...metaText(c), fontWeight: "600" }}>Saved version</Text>
-          <Text selectable style={{ ...typeScale.body, fontWeight: "600", color: r.foreground }}>{saved.title}</Text>
+          <Text selectable style={{ ...typeScale.body, fontWeight: "600", color: r.foreground }}>
+            {saved.title}
+          </Text>
           <Markdown text={saved.body} c={c} />
         </View>
       )}
@@ -839,13 +1087,41 @@ function EditForm({
         <Button c={c} small text="Cancel" label="Cancel edit" onPress={() => setDraft(null)} />
         {saved ? (
           <>
-            <Button c={c} small text="Use saved" label="Use the saved version" disabled={busy}
-              onPress={() => setDraft({ title: saved.title, body: saved.body, version: saved.version, saved: null })} />
-            <Button c={c} small selected text="Replace saved" label="Replace the saved version" disabled={busy || empty}
-              onPress={onSave} />
+            <Button
+              c={c}
+              small
+              text="Use saved"
+              label="Use the saved version"
+              disabled={busy}
+              onPress={() =>
+                setDraft({
+                  title: saved.title,
+                  body: saved.body,
+                  version: saved.version,
+                  saved: null,
+                })
+              }
+            />
+            <Button
+              c={c}
+              small
+              selected
+              text="Replace saved"
+              label="Replace the saved version"
+              disabled={busy || empty}
+              onPress={onSave}
+            />
           </>
         ) : (
-          <Button c={c} small selected text="Save" label="Save changes" disabled={busy || empty} onPress={onSave} />
+          <Button
+            c={c}
+            small
+            selected
+            text="Save"
+            label="Save changes"
+            disabled={busy || empty}
+            onPress={onSave}
+          />
         )}
       </View>
     </View>
@@ -853,16 +1129,40 @@ function EditForm({
 }
 
 /** Lanes, repositories and author under the body. */
-function ContextLine({ c, item, laneName }: { c: Colors; item: ItemDetail; laneName: (project: string, key: string) => string }) {
+function ContextLine({
+  c,
+  item,
+  laneName,
+}: {
+  c: Colors;
+  item: ItemDetail;
+  laneName: (project: string, key: string) => string;
+}) {
   const r = roles(c);
   const label = (text: string) => <Text style={{ ...metaText(c), fontWeight: "600" }}>{text}</Text>;
   return (
-    <View style={{ ...row, gap: space.md, paddingTop: space.xs, borderTopWidth: 1, borderTopColor: r.hairline }}>
+    <View
+      style={{
+        ...row,
+        gap: space.md,
+        paddingTop: space.xs,
+        borderTopWidth: 1,
+        borderTopColor: r.hairline,
+      }}
+    >
       {item.lanes.length > 0 && (
         <View style={{ ...row, gap: space.xs }}>
           {label(item.lanes.length > 1 ? "Lanes" : "Lane")}
           {item.lanes.map((lane) => (
-            <Text key={lane} style={{ ...metaText(c), paddingHorizontal: space.xs, borderRadius: radius.full, backgroundColor: r.raised }}>
+            <Text
+              key={lane}
+              style={{
+                ...metaText(c),
+                paddingHorizontal: space.xs,
+                borderRadius: radius.full,
+                backgroundColor: r.raised,
+              }}
+            >
               {laneName(item.projectKey, lane)}
             </Text>
           ))}
@@ -877,7 +1177,9 @@ function ContextLine({ c, item, laneName }: { c: Colors; item: ItemDetail; laneN
       {item.author ? (
         <View style={{ ...row, gap: space.xs }}>
           {label("By")}
-          <Hint c={c} text={item.author} focusable><Text style={metaText(c)}>{item.authorLabel ?? "Agent thread"}</Text></Hint>
+          <Hint c={c} text={item.author} focusable>
+            <Text style={metaText(c)}>{item.authorLabel ?? "Agent thread"}</Text>
+          </Hint>
         </View>
       ) : null}
     </View>
@@ -915,7 +1217,19 @@ function LinkedTask({
         label={`Open task ${reference}`}
         meta={reference}
         title={title}
-        status={task ? { tone: task.phase === "done" ? "success" : task.attention === "attention" ? "warning" : "muted", state: task.stateLabel } : { tone: "muted", state: "Not on the board" }}
+        status={
+          task
+            ? {
+                tone:
+                  task.phase === "done"
+                    ? "success"
+                    : task.attention === "attention"
+                      ? "warning"
+                      : "muted",
+                state: task.stateLabel,
+              }
+            : { tone: "muted", state: "Not on the board" }
+        }
         age={age !== null ? relativeAge(age) : null}
         progress={task ? <RustTaskProgress task={task} c={c} /> : undefined}
         onPress={() => onOpenTask(taskId)}

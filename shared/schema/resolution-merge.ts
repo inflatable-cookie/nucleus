@@ -13,13 +13,19 @@ export const resolutionMergeGateFields = {
 
 /** The merge request and response record: its intent, the head and base it bound, its response and retry state, and the merged commit. */
 export const resolutionMergeRecordFields = {
-  mergeIntent: z.boolean().default(false), mergeHead: z.string().nullable().default(null), mergeBase: z.string().nullable().default(null),
+  mergeIntent: z.boolean().default(false),
+  mergeHead: z.string().nullable().default(null),
+  mergeBase: z.string().nullable().default(null),
   mergeRequestedAt: z.string().nullable().default(null),
   mergeResponseOutcome: z.enum(["pending", "accepted", "uncertain"]).default("pending"),
   mergeProofSince: z.string().nullable().default(null),
   mergeRetryAt: z.string().nullable().default(null),
   mergeRetryOutcome: z.enum(["pending", "accepted", "uncertain"]).nullable().default(null),
   mergeAutoRetryExhausted: z.boolean().default(false),
-  mergedCommit: z.string().nullable().default(null), syncedCommit: z.string().nullable().default(null),
-  integrationTurn: z.object({ sequence: z.number().int().positive(), acceptedAt: z.string() }).nullable().default(null),
+  mergedCommit: z.string().nullable().default(null),
+  syncedCommit: z.string().nullable().default(null),
+  integrationTurn: z
+    .object({ sequence: z.number().int().positive(), acceptedAt: z.string() })
+    .nullable()
+    .default(null),
 };

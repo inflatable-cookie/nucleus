@@ -9,7 +9,13 @@ import type { TimelineTone } from "./rust-timeline";
 
 export function toneColor(tone: TimelineTone, c: Colors): string {
   const r = roles(c);
-  return { accent: r.accent, danger: r.danger, warning: r.warning, success: r.success, muted: r.muted }[tone];
+  return {
+    accent: r.accent,
+    danger: r.danger,
+    warning: r.warning,
+    success: r.success,
+    muted: r.muted,
+  }[tone];
 }
 
 export const metaText = (c: Colors) => ({
@@ -46,7 +52,7 @@ export function Hint({
     <Pressable
       ref={anchor}
       testID={testID}
-      accessibilityLabel={label ?? (text.replaceAll('\n', " · ") || undefined)}
+      accessibilityLabel={label ?? (text.replaceAll("\n", " · ") || undefined)}
       tabIndex={focusable ? 0 : -1}
       onHoverIn={() => setHovered(true)}
       onHoverOut={() => setHovered(false)}
@@ -113,11 +119,12 @@ export function QuietButton({
         borderRadius: radius.control,
         justifyContent: "center",
         opacity: disabled ? 0.45 : 1,
-        backgroundColor: hovered && !disabled
-          ? danger
-            ? toneSurface(r.danger, "transparent", 0.1)
-            : r.hover
-          : "transparent",
+        backgroundColor:
+          hovered && !disabled
+            ? danger
+              ? toneSurface(r.danger, "transparent", 0.1)
+              : r.hover
+            : "transparent",
       }}
     >
       <FocusRing c={c} visible={focus.visible} />
@@ -182,7 +189,15 @@ export function Meter({ c, ratio, finished }: { c: Colors; ratio: number; finish
 }
 
 /** One labelled row in a card: a fixed label column, then the content. */
-export function LabelRow({ c, label, children }: { c: Colors; label: string; children: ReactNode }) {
+export function LabelRow({
+  c,
+  label,
+  children,
+}: {
+  c: Colors;
+  label: string;
+  children: ReactNode;
+}) {
   return (
     <View style={{ ...row, flexWrap: "nowrap", gap: space.sm, minHeight: 28 }}>
       <Text style={{ ...metaText(c), width: 72, flexShrink: 0 }}>{label}</Text>

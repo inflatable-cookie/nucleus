@@ -14,9 +14,7 @@ import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { fileURLToPath } from "node:url";
 
-const installer = fileURLToPath(
-  new URL("../scripts/install-engine-release.mjs", import.meta.url),
-);
+const installer = fileURLToPath(new URL("../scripts/install-engine-release.mjs", import.meta.url));
 const revision = "1234567890abcdef1234567890abcdef12345678";
 const native = process.platform === "darwin" && process.arch === "arm64";
 
@@ -118,37 +116,30 @@ for (const [fixtureCase, diagnostic] of refusals) {
   });
 }
 
-test(
-  "the installer publishes a complete release once",
-  { skip: !native },
-  (t) => {
-    const { releases, install } = fixture(t, "complete");
-    const result = install();
-    const release = join(releases, revision);
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(result.stdout.trim(), release);
-    assert.deepEqual(readdirSync(releases), [revision]);
-    assert.deepEqual(readdirSync(release).sort(), [
-      "board-assets",
-      "nucleus",
-      "nucleus.sha256",
-      "release.json",
-      "skills",
-    ]);
-    assert.equal(
-      readFileSync(join(release, "board-assets", "app.js"), "utf8"),
-      "// board",
-    );
-    assert.equal(
-      readFileSync(join(release, "skills", "nucleus", "SKILL.md"), "utf8"),
-      "# Test skill",
-    );
-    const binary = join(release, "nucleus");
-    assert.equal(statSync(binary).mode & 0o777, 0o700);
-    const second = install();
-    assert.equal(second.status, 1, second.stderr);
-    assert.match(second.stderr, /engine release already exists/i);
-    assert.deepEqual(readdirSync(releases), [revision]);
-    assert.equal(readFileSync(binary, "utf8"), "synthetic executable");
-  },
-);
+test("the installer publishes a complete release once", { skip: !native }, (t) => {
+  const { releases, install } = fixture(t, "complete");
+  const result = install();
+  const release = join(releases, revision);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), release);
+  assert.deepEqual(readdirSync(releases), [revision]);
+  assert.deepEqual(readdirSync(release).sort(), [
+    "board-assets",
+    "nucleus",
+    "nucleus.sha256",
+    "release.json",
+    "skills",
+  ]);
+  assert.equal(readFileSync(join(release, "board-assets", "app.js"), "utf8"), "// board");
+  assert.equal(
+    readFileSync(join(release, "skills", "nucleus", "SKILL.md"), "utf8"),
+    "# Test skill",
+  );
+  const binary = join(release, "nucleus");
+  assert.equal(statSync(binary).mode & 0o777, 0o700);
+  const second = install();
+  assert.equal(second.status, 1, second.stderr);
+  assert.match(second.stderr, /engine release already exists/i);
+  assert.deepEqual(readdirSync(releases), [revision]);
+  assert.equal(readFileSync(binary, "utf8"), "synthetic executable");
+});

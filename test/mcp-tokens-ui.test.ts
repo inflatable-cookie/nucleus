@@ -66,10 +66,7 @@ test("McpTokensSettings lists active and revoked tokens, copies endpoint, create
       tokens = [...tokens, meta];
       return Response.json(created);
     }
-    if (
-      method === "POST" &&
-      url === "/api/engine/settings/mcp-tokens/tok-new/revoke"
-    ) {
+    if (method === "POST" && url === "/api/engine/settings/mcp-tokens/tok-new/revoke") {
       let updated: McpToken | undefined;
       tokens = tokens.map((entry) => {
         if (entry.id === "tok-new") {
@@ -106,34 +103,23 @@ test("McpTokensSettings lists active and revoked tokens, copies endpoint, create
   t.after(() => ui.update(h("View")));
 
   await settle(() => ui.text().includes("gemini-desktop"));
-  assert.equal(
-    ui.get("MCP endpoint URL").children.join(""),
-    "http://127.0.0.1:4319/mcp",
-  );
+  assert.equal(ui.get("MCP endpoint URL").children.join(""), "http://127.0.0.1:4319/mcp");
   ui.press("Copy MCP endpoint URL");
   await settle(() => copied.includes("http://127.0.0.1:4319/mcp"));
 
   // Active and revoked metadata & formatted timestamps render accurately.
   assert.ok(ui.text().includes("Active"));
   assert.ok(ui.text().includes("Revoked"));
-  assert.ok(
-    ui.text().includes(formatLocalDateTime(new Date(createdMs).toISOString())),
-  );
-  assert.ok(
-    ui.text().includes(formatLocalDateTime(new Date(lastUsedMs).toISOString())),
-  );
-  assert.ok(
-    ui.text().includes(formatLocalDateTime(new Date(revokedMs).toISOString())),
-  );
+  assert.ok(ui.text().includes(formatLocalDateTime(new Date(createdMs).toISOString())));
+  assert.ok(ui.text().includes(formatLocalDateTime(new Date(lastUsedMs).toISOString())));
+  assert.ok(ui.text().includes(formatLocalDateTime(new Date(revokedMs).toISOString())));
   assert.ok(ui.query("Revoke gemini-desktop"));
   assert.equal(ui.query("Revoke old-cli"), undefined);
 
   // Duplicate active name surfaces conflict cleanly.
   ui.type("Token name", "gemini-desktop");
   ui.press("Create token");
-  await settle(() =>
-    ui.text().includes("an active MCP token already has this name"),
-  );
+  await settle(() => ui.text().includes("an active MCP token already has this name"));
 
   // Creating a new token displays plaintext once with warning and copy support.
   ui.type("Token name", "workstation-stdio");
@@ -148,16 +134,11 @@ test("McpTokensSettings lists active and revoked tokens, copies endpoint, create
 
   // Revoking the newly created token refreshes state and clears the one-time secret card.
   ui.press("Revoke workstation-stdio");
-  await settle(
-    () =>
-      !ui.query("Revoke workstation-stdio") &&
-      !ui.query("Plaintext MCP token"),
-  );
+  await settle(() => !ui.query("Revoke workstation-stdio") && !ui.query("Plaintext MCP token"));
   assert.equal(
     calls.some(
       (call) =>
-        call.method === "POST" &&
-        call.url === "/api/engine/settings/mcp-tokens/tok-new/revoke",
+        call.method === "POST" && call.url === "/api/engine/settings/mcp-tokens/tok-new/revoke",
     ),
     true,
   );
@@ -300,9 +281,7 @@ test("McpTokensSettings reconciles committed creates and revokes when responses 
   failGet = false;
   ui.press("Retry refresh MCP tokens");
   await settle(
-    () =>
-      !ui.query("Revoke fourth-token") &&
-      ui.text().includes("confirms it is now revoked"),
+    () => !ui.query("Revoke fourth-token") && ui.text().includes("confirms it is now revoked"),
   );
   assert.equal(revokeCalls, 2);
 });

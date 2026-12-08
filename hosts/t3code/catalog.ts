@@ -6,11 +6,7 @@ import {
   type optionDescriptor,
   type RuntimeMode,
 } from "./config";
-import {
-  modelDescriptors,
-  tableThinkingOptions,
-  t3ModelThinking,
-} from "./thinking";
+import { modelDescriptors, tableThinkingOptions, t3ModelThinking } from "./thinking";
 import { t3codeTranslation } from "./vocabulary";
 
 /**
@@ -19,10 +15,7 @@ import { t3codeTranslation } from "./vocabulary";
  * The catalog reports them so Nucleus's profile editor names the choice the way
  * T3 does.
  */
-const runtimeModeLabels: Record<
-  RuntimeMode,
-  { label: string; description: string }
-> = {
+const runtimeModeLabels: Record<RuntimeMode, { label: string; description: string }> = {
   "approval-required": {
     label: "Supervised",
     description: "Ask before commands and file changes.",
@@ -33,8 +26,7 @@ const runtimeModeLabels: Record<
   },
   auto: {
     label: "Auto",
-    description:
-      "Supported providers approve routine actions; others still ask.",
+    description: "Supported providers approve routine actions; others still ask.",
   },
   "full-access": {
     label: "Full access",
@@ -49,25 +41,19 @@ const runtimeModeLabels: Record<
  */
 export const providerRuntimeModes = (
   supported: readonly RuntimeMode[] | undefined,
-): readonly RuntimeMode[] =>
-  supported && supported.length ? supported : runtimeModes;
+): readonly RuntimeMode[] => (supported && supported.length ? supported : runtimeModes);
 /**
  * T3's `server.getConfig` providers as the host catalog, in T3's own keys. Pure:
  * the TypeScript adapter maps each live read with it, and the Rust engine's
  * board maps the scheduler's cached providers with it (Spec 070 ruling 11).
  */
-export function t3HostCatalog(
-  providers: readonly z.infer<typeof configProvider>[],
-): HostCatalog {
+export function t3HostCatalog(providers: readonly z.infer<typeof configProvider>[]): HostCatalog {
   return {
     providers: providers.map((p) => ({
       key: p.instanceId,
       label: p.displayName ?? p.instanceId,
       available: p.enabled && p.status === "ready",
-      problem:
-        p.enabled && p.status === "ready"
-          ? ""
-          : "T3Code provider is unavailable",
+      problem: p.enabled && p.status === "ready" ? "" : "T3Code provider is unavailable",
       models: p.models.map((m) => {
         const translation = t3codeTranslation(p.instanceId);
         // One decision, shared with the launch fence: the same model entry says
@@ -78,8 +64,7 @@ export function t3HostCatalog(
         // for Claude and FX) stays a catalog feature the way it always was; only
         // a generic reasoning select is published as the model's thinking options.
         const reasoning =
-          thinking.state === "carrier" &&
-          thinking.carrier.id !== translation?.thinkingOption
+          thinking.state === "carrier" && thinking.carrier.id !== translation?.thinkingOption
             ? thinking.carrier
             : undefined;
         const descriptors = modelDescriptors(m);
@@ -89,26 +74,20 @@ export function t3HostCatalog(
                 type: "toggle" as const,
                 id: descriptor.id,
                 label: descriptor.label,
-                ...(descriptor.description
-                  ? { description: descriptor.description }
-                  : {}),
+                ...(descriptor.description ? { description: descriptor.description } : {}),
                 value: descriptor.currentValue ?? false,
               }
             : {
                 type: "select" as const,
                 id: descriptor.id,
                 label: descriptor.label,
-                ...(descriptor.description
-                  ? { description: descriptor.description }
-                  : {}),
+                ...(descriptor.description ? { description: descriptor.description } : {}),
                 value: descriptor.currentValue ?? null,
                 options: descriptor.options.map((c) => ({
                   id: c.id,
                   label: c.label,
                   ...(c.description ? { description: c.description } : {}),
-                  ...(c.isDefault === undefined
-                    ? {}
-                    : { isDefault: c.isDefault }),
+                  ...(c.isDefault === undefined ? {} : { isDefault: c.isDefault }),
                 })),
               };
         return {
@@ -123,9 +102,7 @@ export function t3HostCatalog(
             ? reasoning.options.map((c) => ({
                 id: c.id,
                 label: c.label,
-                ...(c.isDefault === undefined
-                  ? {}
-                  : { isDefault: c.isDefault }),
+                ...(c.isDefault === undefined ? {} : { isDefault: c.isDefault }),
               }))
             : thinking.state === "unsettled" && !translation?.thinkingOption
               ? tableThinkingOptions(translation)

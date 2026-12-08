@@ -24,9 +24,7 @@ export function useNativeStubs() {
   };
   registerHooks({
     resolve: (specifier, context, next) =>
-      specifier === "react-native"
-        ? { url: stub, shortCircuit: true }
-        : next(specifier, context),
+      specifier === "react-native" ? { url: stub, shortCircuit: true } : next(specifier, context),
   });
   const shell = nodeModule.createRequire(import.meta.url)("./board-shell");
   bindBoardShell(shell);
@@ -54,7 +52,10 @@ class HostElement implements HostNode {
   children: Array<HostNode | string> = [];
   // Callback refs represent elements from the host's document.
   ownerDocument = { defaultView: { HTMLElement: HostElement }, body: null };
-  constructor(public type: string, public props: HostNode["props"]) {}
+  constructor(
+    public type: string,
+    public props: HostNode["props"],
+  ) {}
 }
 type Slot = {
   value?: unknown;
@@ -79,11 +80,7 @@ export function mount(initial: React.ReactElement) {
   let effects: Array<() => void> = [],
     seen = new Set<string>();
 
-  function call(
-    type: (props: unknown) => React.ReactNode,
-    props: unknown,
-    path: string,
-  ) {
+  function call(type: (props: unknown) => React.ReactNode, props: unknown, path: string) {
     seen.add(path);
     const slots = states.get(path) ?? [];
     states.set(path, slots);
@@ -111,17 +108,14 @@ export function mount(initial: React.ReactElement) {
         const at = index++;
         if (!slots[at])
           slots[at] = {
-            value:
-              typeof init === "function" ? (init as () => unknown)() : init,
+            value: typeof init === "function" ? (init as () => unknown)() : init,
           };
         const slot = slots[at];
         return [
           slot.value,
           (next: unknown) => {
             const value =
-              typeof next === "function"
-                ? (next as (value: unknown) => unknown)(slot.value)
-                : next;
+              typeof next === "function" ? (next as (value: unknown) => unknown)(slot.value) : next;
             if (Object.is(value, slot.value)) return;
             slot.value = value;
             schedule();
@@ -138,8 +132,7 @@ export function mount(initial: React.ReactElement) {
       useInsertionEffect: effect,
       useMemo: memo,
       useCallback: (fn: unknown, deps?: unknown[]) => memo(() => fn, deps),
-      useContext: (context: { _currentValue: unknown }) =>
-        context._currentValue,
+      useContext: (context: { _currentValue: unknown }) => context._currentValue,
       // External-store hooks (plugin state selectors, react-query subscriptions).
       // Like React, only a changed `subscribe` identity resubscribes; the newest
       // `getSnapshot` is read through the slot. React-query builds a fresh
@@ -187,10 +180,8 @@ export function mount(initial: React.ReactElement) {
   }
 
   function walk(node: React.ReactNode, path: string): Array<HostNode | string> {
-    if (node === null || node === undefined || typeof node === "boolean")
-      return [];
-    if (typeof node === "string" || typeof node === "number")
-      return [String(node)];
+    if (node === null || node === undefined || typeof node === "boolean") return [];
+    if (typeof node === "string" || typeof node === "number") return [String(node)];
     if (Array.isArray(node))
       return node.flatMap((child, index) =>
         walk(child, `${path}[${(child as React.ReactElement)?.key ?? index}]`),
@@ -212,18 +203,12 @@ export function mount(initial: React.ReactElement) {
       (type as { $$typeof?: unknown }).$$typeof === Symbol.for("react.memo")
     )
       return walk(
-        React.createElement(
-          (type as unknown as { type: React.ElementType }).type,
-          props,
-        ),
+        React.createElement((type as unknown as { type: React.ElementType }).type, props),
         path,
       );
     if (typeof type === "function") {
       const next = `${path}/${type.name}`;
-      return walk(
-        call(type as (props: unknown) => React.ReactNode, props, next),
-        next,
-      );
+      return walk(call(type as (props: unknown) => React.ReactNode, props, next), next);
     }
     // React 19 context providers: the provider is the context object itself, and
     // useContext reads `_currentValue`, so scope it around the children walk.
@@ -251,9 +236,7 @@ export function mount(initial: React.ReactElement) {
       // Always-on QueryClient reads (host runs plus the accounting list) add
       // passes per mount; 300 fired on the bundled board after that join.
       if (++renderCount > 5000)
-        throw new Error(
-          `render loop: ${renderCount} passes; states=${states.size}`,
-        );
+        throw new Error(`render loop: ${renderCount} passes; states=${states.size}`);
       dirty = false;
       seen = new Set();
       effects = [];
@@ -297,9 +280,7 @@ export function mount(initial: React.ReactElement) {
   const get = (label: string | RegExp) => {
     const found = byLabel(label);
     if (found.length !== 1)
-      throw new Error(
-        `Expected one node labelled ${label}, found ${found.length}`,
-      );
+      throw new Error(`Expected one node labelled ${label}, found ${found.length}`);
     return found[0];
   };
 

@@ -11,9 +11,7 @@ import {
 } from "../shared/inbox-board";
 
 // Only the columns the inbox reads are filled; the rest stay empty.
-const board = (
-  cards: Partial<Record<keyof PipelineBoard["cards"], PipelineCard[]>>,
-) =>
+const board = (cards: Partial<Record<keyof PipelineBoard["cards"], PipelineCard[]>>) =>
   ({
     counts: {},
     cards: {
@@ -60,32 +58,13 @@ const task = (id: string, since: string | null): PipelineCard =>
 test("the menu lists Planning, Needs you, Leads, Papercuts, Queue, Working, In review and Closing, with no Active entry", () => {
   assert.deepEqual(
     inboxViews.map((view) => view.id),
-    [
-      "planning",
-      "needs",
-      "leads",
-      "papercuts",
-      "queue",
-      "working",
-      "review",
-      "closing",
-    ],
+    ["planning", "needs", "leads", "papercuts", "queue", "working", "review", "closing"],
   );
   assert.deepEqual(
     inboxViews.map((view) => view.label),
-    [
-      "Planning",
-      "Needs you",
-      "Leads",
-      "Papercuts",
-      "Queue",
-      "Working",
-      "In review",
-      "Closing",
-    ],
+    ["Planning", "Needs you", "Leads", "Papercuts", "Queue", "Working", "In review", "Closing"],
   );
-  for (const view of inboxViews)
-    assert.ok(view.icon, `${view.id} carries its own icon`);
+  for (const view of inboxViews) assert.ok(view.icon, `${view.id} carries its own icon`);
 });
 
 test("Working, In review and Closing each list their own column, with their own counts", () => {
@@ -141,21 +120,14 @@ test("Needs you is one list, newest needing action first, across decisions, hold
       decision("old-decision", "2026-11-01T00:00:00.000Z"),
       raised("hold", "2026-11-15T00:00:00.000Z"),
     ],
-    Attention: [
-      task("undated", null),
-      task("attention", "2026-11-10T00:00:00.000Z"),
-    ],
+    Attention: [task("undated", null), task("attention", "2026-11-10T00:00:00.000Z")],
   });
   assert.deepEqual(
     needsCards(cards).map((card) => card.id),
     ["hold", "attention", "old-decision", "undated"],
   );
   const [needs] = inboxSections(cards, "needs");
-  assert.equal(
-    inboxSections(cards, "needs").length,
-    1,
-    "one section, so no section headers",
-  );
+  assert.equal(inboxSections(cards, "needs").length, 1, "one section, so no section headers");
   assert.equal(needs.label, "Needs you");
   assert.equal(inboxCounts(cards).needs, 4);
 });

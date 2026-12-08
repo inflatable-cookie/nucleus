@@ -27,24 +27,23 @@ const fence = (release: boolean) => ({
   until: release ? until : null,
 });
 
-const task = (overrides: Partial<TaskSummary> = {}): TaskSummary =>
-  ({
-    id: "synthetic-task",
-    title: "Synthetic",
-    repoPath: "/synthetic",
-    version: 1,
-    number: 1,
-    reference: "nucleus#1",
-    entrypoint: "worker",
-    phase: "needs_attention",
-    reason: "Worker creation refused before send: a synthetic cause",
-    held: false,
-    dependsOn: [],
-    queuePriority: 0,
-    lanes: [],
-    resolution: {},
-    ...overrides,
-  });
+const task = (overrides: Partial<TaskSummary> = {}): TaskSummary => ({
+  id: "synthetic-task",
+  title: "Synthetic",
+  repoPath: "/synthetic",
+  version: 1,
+  number: 1,
+  reference: "nucleus#1",
+  entrypoint: "worker",
+  phase: "needs_attention",
+  reason: "Worker creation refused before send: a synthetic cause",
+  held: false,
+  dependsOn: [],
+  queuePriority: 0,
+  lanes: [],
+  resolution: {},
+  ...overrides,
+});
 
 test("an owner hold with a release condition is waiting with the named cause", () => {
   const held = task({
@@ -61,16 +60,10 @@ test("an owner hold with a release condition is waiting with the named cause", (
     waitingOn: held.waitingOn,
   });
   assert.equal(projection.state, "waiting");
-  assert.equal(
-    projection.state === "waiting" && projection.cause,
-    "Waiting on nucleus#1364",
-  );
+  assert.equal(projection.state === "waiting" && projection.cause, "Waiting on nucleus#1364");
   // The board's attention marker and column agree with it.
   assert.equal(attention(held), false, "the card is not attention");
-  assert.equal(
-    pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }),
-    "Working",
-  );
+  assert.equal(pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }), "Working");
 });
 
 test("a hold with no release condition still needs its owner", () => {
@@ -80,15 +73,11 @@ test("a hold with no release condition still needs its owner", () => {
     holds: { dispatch: { ...fence(false), since: "2026-11-19T00:00:00.000Z" } },
   });
   assert.equal(
-    taskAttention({ phase: held.phase, held: held.held, holds: held.holds })
-      .state,
+    taskAttention({ phase: held.phase, held: held.held, holds: held.holds }).state,
     "attention",
   );
   assert.equal(attention(held), true);
-  assert.equal(
-    pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }),
-    "Attention",
-  );
+  assert.equal(pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }), "Attention");
 });
 
 test("an unresolved prerequisite wait is waiting; an operator-correctable one is attention", () => {
@@ -112,13 +101,9 @@ test("an unresolved prerequisite wait is waiting; an operator-correctable one is
     },
   });
   assert.equal(attention(correctable), true);
+  assert.equal(attention(task({ phase: "queued", waitState: correctable.waitState })), true);
   assert.equal(
-    attention(task({ phase: "queued", waitState: correctable.waitState })),
-    true,
-  );
-  assert.equal(
-    taskAttention({ phase: "queued", held: false, prerequisiteOperator: true })
-      .state,
+    taskAttention({ phase: "queued", held: false, prerequisiteOperator: true }).state,
     "attention",
   );
   assert.equal(
@@ -150,28 +135,15 @@ test("an unresolved prerequisite wait is waiting; an operator-correctable one is
 });
 
 test("a live role is active, a finished task is finished, and an origin fault is attention", () => {
+  assert.equal(taskAttention({ phase: "working", held: false, liveRun: true }).state, "active");
+  assert.equal(taskAttention({ phase: "done", held: false, liveRun: true }).state, "finished");
+  assert.equal(taskAttention({ phase: "cancelled", held: false }).state, "finished");
   assert.equal(
-    taskAttention({ phase: "working", held: false, liveRun: true }).state,
-    "active",
-  );
-  assert.equal(
-    taskAttention({ phase: "done", held: false, liveRun: true }).state,
-    "finished",
-  );
-  assert.equal(
-    taskAttention({ phase: "cancelled", held: false }).state,
-    "finished",
-  );
-  assert.equal(
-    taskAttention({ phase: "awaiting_review", held: false, originFault: true })
-      .state,
+    taskAttention({ phase: "awaiting_review", held: false, originFault: true }).state,
     "attention",
   );
   // Between roles nothing runs and nobody is needed, so the task waits.
-  assert.equal(
-    taskAttention({ phase: "awaiting_review", held: false }).state,
-    "waiting",
-  );
+  assert.equal(taskAttention({ phase: "awaiting_review", held: false }).state, "waiting");
 });
 
 test("next reports a prerequisite wait as a wait even in an attention phase", () => {
@@ -244,15 +216,9 @@ test("an unanswered planner nudge makes the same hold attention again", () => {
     assert.equal(projection.state, "attention", unanswered);
     assert.match(
       projection.state === "attention" ? projection.cause : "",
-      unanswered === "delivery"
-        ? /not delivered to the planner/
-        : /has not answered/,
+      unanswered === "delivery" ? /not delivered to the planner/ : /has not answered/,
     );
-    assert.equal(
-      attention(held),
-      true,
-      `the card is attention (${unanswered})`,
-    );
+    assert.equal(attention(held), true, `the card is attention (${unanswered})`);
     assert.equal(
       pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }),
       "Attention",
@@ -274,16 +240,12 @@ test("a hold another participant placed is not a planner park", () => {
   };
   const held = task({ phase: "needs_attention", held: true, holds });
   assert.equal(
-    taskAttention({ phase: held.phase, held: held.held, holds: held.holds })
-      .state,
+    taskAttention({ phase: held.phase, held: held.held, holds: held.holds }).state,
     "attention",
     "another participant's hold is never snoozed",
   );
   assert.equal(attention(held), true);
-  assert.equal(
-    pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }),
-    "Attention",
-  );
+  assert.equal(pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }), "Attention");
 });
 
 test("an operator's own hold with no release condition still needs the operator", () => {
@@ -300,10 +262,7 @@ test("an operator's own hold with no release condition still needs the operator"
     },
   });
   assert.equal(attention(held), true);
-  assert.equal(
-    pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }),
-    "Attention",
-  );
+  assert.equal(pipelineColumn({ kind: "task", id: held.id, lanes: [], value: held }), "Attention");
 });
 
 test("a running role and an independent call for a person win over a planner's hold", () => {
@@ -324,8 +283,7 @@ test("a running role and an independent call for a person win over a planner's h
     "an independent attention call stays visible",
   );
   assert.equal(
-    taskAttention({ phase: "queued", held: true, holds, originFault: true })
-      .state,
+    taskAttention({ phase: "queued", held: true, holds, originFault: true }).state,
     "attention",
   );
   // A hold with a release condition is still the wait it names, and never an

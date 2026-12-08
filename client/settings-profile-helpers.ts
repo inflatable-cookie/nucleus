@@ -1,19 +1,7 @@
 import { activeGroupLimit } from "../shared/pool";
-import {
-  hostModelFor,
-  type NucleusProfile,
-} from "../shared/profiles";
-import type {
-  AssignmentRole,
-  PoolEntry,
-  Profile,
-  UiQueueState,
-} from "../shared/board-contracts";
-import type {
-  HostCatalog,
-  HostFeature,
-  HostProvider,
-} from "../shared/host";
+import { hostModelFor, type NucleusProfile } from "../shared/profiles";
+import type { AssignmentRole, PoolEntry, Profile, UiQueueState } from "../shared/board-contracts";
+import type { HostCatalog, HostFeature, HostProvider } from "../shared/host";
 import * as api from "../shared/board-contracts";
 import {
   isCanonicalOption,
@@ -24,9 +12,7 @@ import {
 import { HOST_VOCABULARIES } from "../hosts/vocabularies";
 
 /** Legacy provider option keys removed when the canonical option is edited. */
-const LEGACY_OPTION_KEYS: Readonly<
-  Partial<Record<CanonicalOption, readonly string[]>>
-> = {
+const LEGACY_OPTION_KEYS: Readonly<Partial<Record<CanonicalOption, readonly string[]>>> = {
   speed: ["service_tier", "fast_mode"],
   "plan-mode": ["plan_mode"],
 };
@@ -96,12 +82,7 @@ export const emptyProfileDraft = (): ProfileDraft => ({
 export const profileDraft = (
   profile: Pick<
     NucleusProfile,
-    | "name"
-    | "provider"
-    | "model"
-    | "modeId"
-    | "thinkingOptionId"
-    | "featureValues"
+    "name" | "provider" | "model" | "modeId" | "thinkingOptionId" | "featureValues"
   >,
 ): ProfileDraft => ({
   name: profile.name,
@@ -117,13 +98,9 @@ export const profileDraft = (
  * when no registered host can run it. The vocabulary is every host's catalog in
  * canonical values (`profile.vocabulary`, task 1158).
  */
-export function namedProvider(
-  provider: string,
-  catalog: HostCatalog | undefined,
-) {
+export function namedProvider(provider: string, catalog: HostCatalog | undefined) {
   return catalog && provider
-    ? (catalog.providers.find((candidate) => candidate.key === provider) ??
-        null)
+    ? (catalog.providers.find((candidate) => candidate.key === provider) ?? null)
     : null;
 }
 
@@ -177,8 +154,7 @@ export function hiddenThinkingValues(
     }),
   );
   return Object.entries(featureValues).filter(
-    ([option]) =>
-      carriers.has(option) && !shown.some((feature) => feature.id === option),
+    ([option]) => carriers.has(option) && !shown.some((feature) => feature.id === option),
   );
 }
 
@@ -195,19 +171,15 @@ export function withCanonicalOption(
 ): Record<string, unknown> {
   if (!isCanonicalOption(option) || !isCanonicalProvider(provider))
     return { ...featureValues, [option]: value };
-  const carriers = new Set(
-    [
-      ...(LEGACY_OPTION_KEYS[option] ?? []),
-      ...Object.values(HOST_VOCABULARIES).flatMap((vocabulary) => {
-        const carrier = vocabulary.providers[provider]?.options?.[option];
-        return carrier ? [carrier.id] : [];
-      }),
-    ],
-  );
+  const carriers = new Set([
+    ...(LEGACY_OPTION_KEYS[option] ?? []),
+    ...Object.values(HOST_VOCABULARIES).flatMap((vocabulary) => {
+      const carrier = vocabulary.providers[provider]?.options?.[option];
+      return carrier ? [carrier.id] : [];
+    }),
+  ]);
   return {
-    ...Object.fromEntries(
-      Object.entries(featureValues).filter(([id]) => !carriers.has(id)),
-    ),
+    ...Object.fromEntries(Object.entries(featureValues).filter(([id]) => !carriers.has(id))),
     [option]: value,
   };
 }
@@ -220,11 +192,7 @@ export function withCanonicalOption(
 export function providerShortReason(provider: HostProvider): string {
   const text = provider.problem.trim();
   const lower = text.toLowerCase();
-  if (
-    /\b(sign[- ]?in|sign[- ]?on|unauthenticated|auth(?:entication)?|log[- ]?in)\b/.test(
-      lower,
-    )
-  )
+  if (/\b(sign[- ]?in|sign[- ]?on|unauthenticated|auth(?:entication)?|log[- ]?in)\b/.test(lower))
     return "needs sign-in";
   if (/\bdisabled\b/.test(lower)) return "unavailable";
   const first = text.split(/[.!\n]/)[0]?.trim() ?? "";
@@ -234,21 +202,14 @@ export function providerShortReason(provider: HostProvider): string {
 
 export function providerOptionLabel(provider: HostProvider): string {
   const label = provider.label || provider.key;
-  return provider.available
-    ? label
-    : `${label} · ${providerShortReason(provider)}`;
+  return provider.available ? label : `${label} · ${providerShortReason(provider)}`;
 }
 
-export function defaultPoolEntry(
-  profile: Pick<Profile, "id" | "provider" | "model">,
-): PoolEntry {
+export function defaultPoolEntry(profile: Pick<Profile, "id" | "provider" | "model">): PoolEntry {
   return {
     profileId: profile.id,
     enabled: false,
-    group:
-      profile.provider === "omp"
-        ? `omp-${profile.model.split("/")[0]}`
-        : profile.provider,
+    group: profile.provider === "omp" ? `omp-${profile.model.split("/")[0]}` : profile.provider,
     weight: api.DEFAULT_PROFILE_WEIGHT,
   };
 }
@@ -263,9 +224,12 @@ export function profileRowStatus(
   state: UiQueueState,
 ): { problem: string } {
   const groups = state.effectiveProfileGroups;
-  const group = groups && Object.hasOwn(groups, entry.profileId)
-    ? groups[entry.profileId]
-    : groups === undefined ? entry.group : undefined;
+  const group =
+    groups && Object.hasOwn(groups, entry.profileId)
+      ? groups[entry.profileId]
+      : groups === undefined
+        ? entry.group
+        : undefined;
   return {
     problem: !profile.available
       ? "Unavailable"
@@ -351,10 +315,7 @@ export function profileUsage(
 }
 
 /** How long ago the stored catalog was read from the host, for the Refresh tooltip. */
-export function catalogAge(
-  readAt: string | undefined,
-  nowMs = Date.now(),
-): string {
+export function catalogAge(readAt: string | undefined, nowMs = Date.now()): string {
   const at = readAt ? Date.parse(readAt) : Number.NaN;
   if (!Number.isFinite(at)) return "";
   const minutes = Math.floor(Math.max(0, nowMs - at) / 60_000);
@@ -371,21 +332,13 @@ export function identityCreateInput(draft: ProfileDraft) {
     provider: draft.provider,
     model: draft.model,
     ...(draft.modeId ? { modeId: draft.modeId } : {}),
-    ...(draft.thinkingOptionId
-      ? { thinkingOptionId: draft.thinkingOptionId }
-      : {}),
-    ...(Object.keys(draft.featureValues).length
-      ? { featureValues: draft.featureValues }
-      : {}),
+    ...(draft.thinkingOptionId ? { thinkingOptionId: draft.thinkingOptionId } : {}),
+    ...(Object.keys(draft.featureValues).length ? { featureValues: draft.featureValues } : {}),
   };
 }
 
 export function identityValid(draft: ProfileDraft) {
-  return (
-    draft.name.trim().length > 0 &&
-    draft.provider.length > 0 &&
-    draft.model.length > 0
-  );
+  return draft.name.trim().length > 0 && draft.provider.length > 0 && draft.model.length > 0;
 }
 
 /** One live profile row: name, labelled attention icons when needed, on/off and Edit. */

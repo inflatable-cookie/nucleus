@@ -1,27 +1,12 @@
 import { RUST_PROFILE_USAGE_KEY, rustProfileUsage } from "./rust-contracts";
 import { errorText } from "./error-text";
 import { ProfilesPanel } from "./settings-profiles";
-export {
-  plainWords,
-  hostCompatibilityNote,
-  catalogAge,
-} from "./settings-profile-helpers";
+export { plainWords, hostCompatibilityNote, catalogAge } from "./settings-profile-helpers";
 import React, { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
-import {
-  replaceEqualDeep,
-  skipToken,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { replaceEqualDeep, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, type BoardSurfaceProps } from "./shell";
-import {
-  ActionButton,
-  Button,
-  LabelHelp,
-  TabRow,
-  row,
-} from "./controls";
+import { ActionButton, Button, LabelHelp, TabRow, row } from "./controls";
 import { space } from "./design";
 import { PopoverHost } from "./popover";
 import { BOARD_STATE_KEY, useBoardState } from "./board-state";
@@ -86,8 +71,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
           availability: [
             ...state.availability,
             ...profileUsage.availability.filter(
-              ({ group }) =>
-                !state.availability.some((entry) => entry.group === group),
+              ({ group }) => !state.availability.some((entry) => entry.group === group),
             ),
           ],
         }
@@ -133,9 +117,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   const catalogQuery = useQuery({
     queryKey: ["nucleus", "profile-vocabulary", ""],
     queryFn: () => fetchCatalog({}),
-    enabled:
-      settingsTab === "capacity" &&
-      Boolean(capacityStateQuery.data?.plannerModel),
+    enabled: settingsTab === "capacity" && Boolean(capacityStateQuery.data?.plannerModel),
     staleTime: 30_000,
   });
   // Settings → Hosts (nucleus#1325): the catalogue with status and dependents, refreshed while open.
@@ -147,16 +129,10 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     enabled: settingsTab === "hosts",
   });
   const rustBackups = storageQuery.data?.backups;
-  const newestBackupAt =
-    rustBackups?.newestAt ?? state?.backup?.newestSnapshotAt ?? null;
-  const backupAgeMs = newestBackupAt
-    ? Date.now() - Date.parse(newestBackupAt)
-    : Infinity;
+  const newestBackupAt = rustBackups?.newestAt ?? state?.backup?.newestSnapshotAt ?? null;
+  const backupAgeMs = newestBackupAt ? Date.now() - Date.parse(newestBackupAt) : Infinity;
   const backupStale = backupAgeMs > BACKUP_STALE_AFTER_MS;
-  const backupError =
-    (rustBackups?.issues ?? 0) > 0
-      ? "Some backups could not be verified."
-      : null;
+  const backupError = (rustBackups?.issues ?? 0) > 0 ? "Some backups could not be verified." : null;
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
   const [profileSaveError, setProfileSaveError] = useState<{
@@ -167,14 +143,10 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   const [pendingOverrideRemovals, setPendingOverrideRemovals] = useState<
     Record<string, PendingOverrideRemovalPhase>
   >({});
-  const setRemovalPhase = (
-    projectKey: string,
-    phase: PendingOverrideRemovalPhase | null,
-  ) =>
+  const setRemovalPhase = (projectKey: string, phase: PendingOverrideRemovalPhase | null) =>
     setPendingOverrideRemovals((prev) => {
       if (phase === null) {
-        if (!Object.hasOwn(prev, projectKey))
-          return prev;
+        if (!Object.hasOwn(prev, projectKey)) return prev;
         const { [projectKey]: _, ...rest } = prev;
         return rest;
       }
@@ -218,9 +190,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
         queryKey: ["nucleus", "project-settings"],
       });
     } catch (error_) {
-      setError(
-        `Override removed, but refresh failed: ${errorText(error_)}`,
-      );
+      setError(`Override removed, but refresh failed: ${errorText(error_)}`);
     } finally {
       setRemovalPhase(value.projectKey, null);
     }
@@ -264,10 +234,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
       >
         {(dismissibleError || stateQuery.error || state?.error) && (
           <View style={{ ...row, flexWrap: "nowrap" }}>
-            <Text
-              accessibilityRole="alert"
-              style={{ color: c.statusDanger, flex: 1 }}
-            >
+            <Text accessibilityRole="alert" style={{ color: c.statusDanger, flex: 1 }}>
               {dismissibleError || String(stateQuery.error || state?.error)}
             </Text>
             {dismissibleError && (
@@ -295,9 +262,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               label: view.label,
             }))
             .filter(
-              (tab) =>
-                (tab.id !== "github-accounts" && tab.id !== "mcp-tokens") ||
-                canManageGitHub,
+              (tab) => (tab.id !== "github-accounts" && tab.id !== "mcp-tokens") || canManageGitHub,
             )}
           value={settingsTab}
           onChange={setSettingsTab}
@@ -313,21 +278,13 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
                   color={c.statusWarning}
                 />
               ) : (
-                <Text
-                  accessibilityRole="alert"
-                  style={{ color: c.statusWarning, flexShrink: 1 }}
-                >
+                <Text accessibilityRole="alert" style={{ color: c.statusWarning, flexShrink: 1 }}>
                   {newestBackupAt
                     ? `Newest verified backup ${Math.floor(backupAgeMs / 60000)} min ago`
                     : "No verified backup yet"}
                 </Text>
               )}
-              <Button
-                c={c}
-                small
-                text="Open Storage"
-                onPress={() => setSettingsTab("storage")}
-              />
+              <Button c={c} small text="Open Storage" onPress={() => setSettingsTab("storage")} />
             </View>
           )}
           {settingsTab === "profiles" && (
@@ -339,11 +296,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               stateError={stateQuery.error}
               usageReady={Boolean(profileUsage)}
               usageError={profileUsageQuery.error}
-              repositories={
-                Array.isArray(repositoriesQuery.data)
-                  ? repositoriesQuery.data
-                  : []
-              }
+              repositories={Array.isArray(repositoriesQuery.data) ? repositoriesQuery.data : []}
               busy={busy}
               savePool={async (entry, groupChanged) => {
                 try {
@@ -396,9 +349,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
                 retryAuthority={() => void capacityStateQuery.refetch()}
                 catalog={catalogQuery.data}
                 refreshBoard={() => stateQuery.refetch()}
-                saveUsage={(level, until) =>
-                  persist(() => setUsage({ level, until }))
-                }
+                saveUsage={(level, until) => persist(() => setUsage({ level, until }))}
                 saveCapacity={(value) =>
                   persist(async () => {
                     await setCapacity(value);
@@ -431,7 +382,8 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
                 defaultValues={capacityStateQuery.data?.effective ?? null}
                 saveDefaultHost={(host) =>
                   persist(async () => {
-                    if (!capacityStateQuery.data) throw new Error("Capacity settings are unavailable");
+                    if (!capacityStateQuery.data)
+                      throw new Error("Capacity settings are unavailable");
                     await setCapacity({
                       ...capacityStateQuery.data.effective,
                       operatorDefaultHostKind: host,
@@ -462,8 +414,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               onFocus={setFocusKey}
               edit={{
                 saveProject: (input) => upsertProject(input),
-                setPlanner: (input) =>
-                  setProjectPlanner({ ...input, setBy: "operator" }),
+                setPlanner: (input) => setProjectPlanner({ ...input, setBy: "operator" }),
                 merge: (input) => mergeProject(input),
                 refresh: () =>
                   Promise.all([
@@ -558,9 +509,7 @@ export function StandaloneSettingsScreen({
           minHeight: 0,
         }}
       >
-        <View
-          style={{ ...row, flexWrap: "nowrap", justifyContent: "flex-start" }}
-        >
+        <View style={{ ...row, flexWrap: "nowrap", justifyContent: "flex-start" }}>
           <Button
             small
             c={c}
@@ -570,11 +519,7 @@ export function StandaloneSettingsScreen({
             onPress={onBack}
           />
         </View>
-        <QueueSettingsScreen
-          theme={theme}
-          layout={{ compact }}
-          navigation={navigation}
-        />
+        <QueueSettingsScreen theme={theme} layout={{ compact }} navigation={navigation} />
       </View>
     </View>
   );

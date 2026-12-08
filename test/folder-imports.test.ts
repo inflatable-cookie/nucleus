@@ -5,10 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { importEdges } from "../scripts/check-folder-imports.mjs";
-import {
-  checkHostEnvironment,
-  hostEnvironmentNames,
-} from "../scripts/check-host-environment.mjs";
+import { checkHostEnvironment, hostEnvironmentNames } from "../scripts/check-host-environment.mjs";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 test("parser includes type edges, reexports, dynamic imports and CommonJS without comment/string false positives", () => {
@@ -26,14 +23,7 @@ test("parser includes type edges, reexports, dynamic imports and CommonJS withou
     type C = import('./type-expression').C;
   `,
     ),
-    [
-      "./types",
-      "./value",
-      "./side-effect",
-      "./dynamic",
-      "./common",
-      "./type-expression",
-    ],
+    ["./types", "./value", "./side-effect", "./dynamic", "./common", "./type-expression"],
   );
 });
 
@@ -44,32 +34,20 @@ test("production host environment follows the published rules", () => {
 test("host environment gate rejects planted core literals and confines each host vocabulary", () => {
   const fixture = mkdtempSync(join(tmpdir(), "host-environment-"));
   mkdirSync(join(fixture, "core"));
-  writeFileSync(
-    join(fixture, "core", "planted.ts"),
-    "export const planted = 'PASEO_PLANTED';",
-  );
+  writeFileSync(join(fixture, "core", "planted.ts"), "export const planted = 'PASEO_PLANTED';");
   assert.deepEqual(checkHostEnvironment(fixture), [
     "core/planted.ts: host environment PASEO_PLANTED belongs in its host integration (1 occurrences)",
   ]);
   assert.deepEqual(
-    hostEnvironmentNames(
-      "hosts/paseo/environment.mjs",
-      "const id = process.env.PASEO_AGENT_ID;",
-    ),
+    hostEnvironmentNames("hosts/paseo/environment.mjs", "const id = process.env.PASEO_AGENT_ID;"),
     [],
   );
   assert.deepEqual(
-    hostEnvironmentNames(
-      "hosts/t3code/environment.mjs",
-      "const id = process.env.T3_THREAD_ID;",
-    ),
+    hostEnvironmentNames("hosts/t3code/environment.mjs", "const id = process.env.T3_THREAD_ID;"),
     [],
   );
   assert.deepEqual(
-    hostEnvironmentNames(
-      "hosts/paseo/environment.mjs",
-      "const id = process.env.T3_THREAD_ID;",
-    ),
+    hostEnvironmentNames("hosts/paseo/environment.mjs", "const id = process.env.T3_THREAD_ID;"),
     ["T3_THREAD_ID"],
   );
   assert.deepEqual(
@@ -80,10 +58,7 @@ test("host environment gate rejects planted core literals and confines each host
     [],
   );
   assert.deepEqual(
-    hostEnvironmentNames(
-      "core/escaped.ts",
-      String.raw`const key = 'PASEO_\u0041GENT_ID';`,
-    ),
+    hostEnvironmentNames("core/escaped.ts", String.raw`const key = 'PASEO_\u0041GENT_ID';`),
     ["PASEO_AGENT_ID"],
   );
   assert.deepEqual(

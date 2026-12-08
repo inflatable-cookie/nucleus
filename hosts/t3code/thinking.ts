@@ -39,9 +39,7 @@ export type OfferedLevel = { level: ThinkingLevel; value: string };
  * from. The id list is the host table's (`vocabulary.thinkingSelects`), so the
  * catalog, the editor and the fence agree on which option carries the level.
  */
-export const isReasoningDescriptor = (
-  descriptor: Descriptor,
-): descriptor is SelectDescriptor =>
+export const isReasoningDescriptor = (descriptor: Descriptor): descriptor is SelectDescriptor =>
   descriptor.type === "select" &&
   (descriptor.role === "reasoning" ||
     (t3codeVocabulary.thinkingSelects ?? []).includes(descriptor.id));
@@ -51,17 +49,13 @@ export const isReasoningDescriptor = (
  * or a diagnostic. A model that reports none says so plainly; the placeholder
  * "reasoning option" is never the whole answer (nucleus#1375).
  */
-export const descriptorSummary = (
-  descriptors: readonly Descriptor[],
-): string =>
+export const descriptorSummary = (descriptors: readonly Descriptor[]): string =>
   descriptors.length
     ? descriptors
         .map(
           (descriptor) =>
             `${descriptor.id}:${descriptor.type}${
-              descriptor.type === "select" && descriptor.role
-                ? `:${descriptor.role}`
-                : ""
+              descriptor.type === "select" && descriptor.role ? `:${descriptor.role}` : ""
             }`,
         )
         .join(", ")
@@ -104,11 +98,7 @@ const levelOf = (
   translation: ProviderTranslation | undefined,
   value: string,
 ): ThinkingLevel | null =>
-  translation
-    ? canonicalThinkingValue(translation, value)
-    : isThinkingLevel(value)
-      ? value
-      : null;
+  translation ? canonicalThinkingValue(translation, value) : isThinkingLevel(value) ? value : null;
 
 export const offeredLevels = (
   translation: ProviderTranslation | undefined,
@@ -125,9 +115,7 @@ export const offeredThinkingLevels = (
   carrier: SelectDescriptor,
 ): readonly ThinkingLevel[] =>
   THINKING_LEVELS.filter((level) =>
-    offeredLevels(translation, carrier).some(
-      (option) => option.level === level,
-    ),
+    offeredLevels(translation, carrier).some((option) => option.level === level),
   );
 
 /**
@@ -145,10 +133,10 @@ export function t3ModelThinking(
     (translation?.thinkingOption
       ? descriptors.find(
           (descriptor) =>
-            descriptor.id === translation.thinkingOption &&
-            descriptor.type === "select",
+            descriptor.id === translation.thinkingOption && descriptor.type === "select",
         )
-      : undefined) ?? descriptors.find(
+      : undefined) ??
+    descriptors.find(
       (descriptor) =>
         isReasoningDescriptor(descriptor) &&
         (descriptor.role === "reasoning" || offeredLevels(translation, descriptor).length > 0),
@@ -210,9 +198,6 @@ export const providerModelShapes = (provider: ConfigProvider): string => {
       ? `; +${provider.models.length - models.length} more models`
       : "";
   return `${provider.instanceId}(${provider.status}): ${models
-    .map(
-      (model) =>
-        `${model.slug} [${descriptorSummary(modelDescriptors(model))}]`,
-    )
+    .map((model) => `${model.slug} [${descriptorSummary(modelDescriptors(model))}]`)
     .join("; ")}${more}`;
 };

@@ -3,7 +3,14 @@ import { normalizeRepositoryOrigin } from "../../shared/lanes";
 import { projectHasRepository } from "../../shared/project-scope";
 import type { RustPhase, RustTask } from "./rust-board";
 
-export type RustBoardView = "needs" | "queue" | "working" | "review" | "merging" | "closing" | "history";
+export type RustBoardView =
+  | "needs"
+  | "queue"
+  | "working"
+  | "review"
+  | "merging"
+  | "closing"
+  | "history";
 
 export const rustColumns = {
   queued: "queue",
@@ -29,10 +36,16 @@ export function rustCardAgeAt(task: RustTask, column = rustTaskColumn(task)): nu
   if (column === "queue") return admitted;
   if (column === "history") return task.lifecycle.finishedAtMs ?? task.stateSinceMs ?? admitted;
 
-  const stepKey = column === "working" ? "working"
-    : column === "review" ? (task.phase === "report_ready" ? "report_ready" : "review")
-    : column === "merging" ? "merge"
-    : "close";
+  const stepKey =
+    column === "working"
+      ? "working"
+      : column === "review"
+        ? task.phase === "report_ready"
+          ? "report_ready"
+          : "review"
+        : column === "merging"
+          ? "merge"
+          : "close";
   return task.lifecycle.steps.find((step) => step.key === stepKey)?.enteredAtMs ?? admitted;
 }
 
@@ -49,10 +62,20 @@ function compareTaskNumber(a: RustTask, b: RustTask): number {
 }
 
 function canStart(task: RustTask): boolean {
-  return task.phase === "queued" && task.hold === null && task.question === null && task.wait !== "prerequisite" && task.wait !== "question";
+  return (
+    task.phase === "queued" &&
+    task.hold === null &&
+    task.question === null &&
+    task.wait !== "prerequisite" &&
+    task.wait !== "question"
+  );
 }
 
-const ACTIVE_IN_FLIGHT_PHASES: ReadonlySet<RustPhase> = new Set(["working", "reviewing", "merging"]);
+const ACTIVE_IN_FLIGHT_PHASES: ReadonlySet<RustPhase> = new Set([
+  "working",
+  "reviewing",
+  "merging",
+]);
 
 function queueProjectKey(task: RustTask, projects?: readonly Project[]): string {
   const repository = task.identity.repository;
@@ -67,8 +90,7 @@ function queueProjectKey(task: RustTask, projects?: readonly Project[]): string 
 
 function compareQueueAdmission(a: RustTask, b: RustTask): number {
   return (
-    compareNumber(a.lifecycle.admittedAtMs, b.lifecycle.admittedAtMs) ||
-    compareTaskNumber(a, b)
+    compareNumber(a.lifecycle.admittedAtMs, b.lifecycle.admittedAtMs) || compareTaskNumber(a, b)
   );
 }
 
@@ -139,18 +161,31 @@ export function compareRustTasksForColumn(a: RustTask, b: RustTask, column: Rust
   if (column === "queue") {
     const startability = Number(!canStart(a)) - Number(!canStart(b));
     if (startability !== 0) return startability;
-    const priority = Number(b.queuePriority === "promoted") - Number(a.queuePriority === "promoted");
+    const priority =
+      Number(b.queuePriority === "promoted") - Number(a.queuePriority === "promoted");
     if (priority !== 0) return priority;
     const admission = compareNumber(a.lifecycle.admittedAtMs, b.lifecycle.admittedAtMs);
     if (admission !== 0) return admission;
   } else {
-    const age = compareNumber(rustCardAgeAt(a, column), rustCardAgeAt(b, column), column === "history");
+    const age = compareNumber(
+      rustCardAgeAt(a, column),
+      rustCardAgeAt(b, column),
+      column === "history",
+    );
     if (age !== 0) return age;
   }
   return compareTaskNumber(a, b);
 }
 
-const columnOrder: RustBoardView[] = ["needs", "queue", "working", "review", "merging", "closing", "history"];
+const columnOrder: RustBoardView[] = [
+  "needs",
+  "queue",
+  "working",
+  "review",
+  "merging",
+  "closing",
+  "history",
+];
 
 export function compareRustTasks(a: RustTask, b: RustTask): number {
   const aColumn = rustTaskColumn(a);

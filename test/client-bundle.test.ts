@@ -23,14 +23,9 @@ test("the standalone board and its shared modules bundle for the browser", async
   const directory = await mkdtemp(join(tmpdir(), "nucleus-browser-bundle-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   // The browser build cannot resolve Node built-ins through any reached module.
-  const builder = fileURLToPath(
-    new URL("../scripts/build-web.mjs", import.meta.url),
-  );
+  const builder = fileURLToPath(new URL("../scripts/build-web.mjs", import.meta.url));
   await promisify(execFile)(process.execPath, [builder, directory]);
-  await Promise.all([
-    access(join(directory, "app.js")),
-    access(join(directory, "index.html")),
-  ]);
+  await Promise.all([access(join(directory, "app.js")), access(join(directory, "index.html"))]);
 });
 
 test(
@@ -41,9 +36,7 @@ test(
   async (t) => {
     // The stage refuses a scratch root reached through a symlink, and the assigned
     // temp can be one, so hand it the real directory.
-    const directory = await realpath(
-      await mkdtemp(join(tmpdir(), "nucleus-stage-")),
-    );
+    const directory = await realpath(await mkdtemp(join(tmpdir(), "nucleus-stage-")));
     t.after(() => rm(directory, { recursive: true, force: true }));
     const source = join(directory, "source");
     const bin = join(directory, "bin");
@@ -55,9 +48,7 @@ test(
       "../scripts/engine-release-archive.py",
       "../scripts/build-web.mjs",
     ];
-    const scratchRoot = fileURLToPath(
-      new URL("../shared/scratch-root.mjs", import.meta.url),
-    );
+    const scratchRoot = fileURLToPath(new URL("../shared/scratch-root.mjs", import.meta.url));
     const skill = fileURLToPath(new URL("../skills/nucleus", import.meta.url));
     const skillFiles = ["SKILL.md", "batch.md", "operator-admin.md"];
     const artifact = join(directory, "fixture-nucleus");
@@ -72,9 +63,7 @@ test(
       mkdir(join(source, "skills", "nucleus"), { recursive: true }),
       mkdir(esbuildStub, { recursive: true }),
     ]);
-    const esbuildUrl = pathToFileURL(
-      createRequire(import.meta.url).resolve("esbuild"),
-    ).href;
+    const esbuildUrl = pathToFileURL(createRequire(import.meta.url).resolve("esbuild")).href;
     // Compile with real esbuild, optionally removing the mount name inside its build.
     await Promise.all([
       ...scripts.map((path) =>
@@ -92,10 +81,7 @@ test(
         'document.title = "Stage fixture";\n',
       ),
       writeFile(join(source, ".gitignore"), "/node_modules/\n"),
-      writeFile(
-        join(esbuildStub, "package.json"),
-        '{"type":"module","exports":"./index.mjs"}',
-      ),
+      writeFile(join(esbuildStub, "package.json"), '{"type":"module","exports":"./index.mjs"}'),
       writeFile(
         join(esbuildStub, "index.mjs"),
         `
@@ -176,19 +162,13 @@ console.log(JSON.stringify({
       "Stage fixture",
     );
     const revision = (await git("rev-parse", "HEAD")).stdout.trim();
-    const stageRelease = (
-      builds: string,
-      mode: string,
-      identity: string | undefined = undefined,
-    ) =>
+    const stageRelease = (builds: string, mode: string, identity: string | undefined = undefined) =>
       run(process.execPath, ["scripts/stage-engine-release.mjs", builds], {
         cwd: source,
         timeout: 30_000,
         env: {
           ...process.env,
-          PATH: [bin, dirname(process.execPath), process.env.PATH].join(
-            delimiter,
-          ),
+          PATH: [bin, dirname(process.execPath), process.env.PATH].join(delimiter),
           NUCLEUS_CODESIGN_IDENTITY: identity,
           NUCLEUS_SCRATCH_ROOT: directory,
           STAGE_ARTIFACT: artifact,
@@ -271,104 +251,68 @@ console.log(JSON.stringify({
       },
     );
 
-    await t.test(
-      "rejects an absent builds root before starting Oxide",
-      async () => {
-        const mount = join(directory, "absent-volume");
-        await assert.rejects(
-          stageRelease(join(mount, "builds"), "missing"),
-          /existing engine builds root/,
-        );
-        await assert.rejects(access(mount), { code: "ENOENT" });
-        await assert.rejects(access(join(directory, "missing")), {
-          code: "ENOENT",
-        });
-      },
-    );
+    await t.test("rejects an absent builds root before starting Oxide", async () => {
+      const mount = join(directory, "absent-volume");
+      await assert.rejects(
+        stageRelease(join(mount, "builds"), "missing"),
+        /existing engine builds root/,
+      );
+      await assert.rejects(access(mount), { code: "ENOENT" });
+      await assert.rejects(access(join(directory, "missing")), {
+        code: "ENOENT",
+      });
+    });
 
-    await t.test(
-      "publishes one complete release under an existing root",
-      async () => {
-        const builds = join(directory, "valid-builds");
-        await mkdir(builds);
-        const { stdout } = await stageRelease(builds, "success");
-        const releases = join(builds, "releases");
-        const release = join(releases, revision);
-        assert.equal(stdout.trim(), release);
-        assert.deepEqual(await readdir(releases), [revision]);
-        assert.equal(
-          await readFile(join(release, "nucleus"), "utf8"),
-          "fixture executable\n",
-        );
-        assert.equal(
-          (await stat(join(release, "nucleus"))).mode & 0o777,
-          0o700,
-        );
-        assert.match(
-          await readFile(join(release, "board-assets", "app.js"), "utf8"),
-          /Stage fixture/,
-        );
-        await access(join(release, "board-assets", "index.html"));
-        assert.deepEqual(
-          await readFile(join(release, "skills", "nucleus", "SKILL.md")),
-          await readFile(join(skill, "SKILL.md")),
-        );
-      },
-    );
+    await t.test("publishes one complete release under an existing root", async () => {
+      const builds = join(directory, "valid-builds");
+      await mkdir(builds);
+      const { stdout } = await stageRelease(builds, "success");
+      const releases = join(builds, "releases");
+      const release = join(releases, revision);
+      assert.equal(stdout.trim(), release);
+      assert.deepEqual(await readdir(releases), [revision]);
+      assert.equal(await readFile(join(release, "nucleus"), "utf8"), "fixture executable\n");
+      assert.equal((await stat(join(release, "nucleus"))).mode & 0o777, 0o700);
+      assert.match(
+        await readFile(join(release, "board-assets", "app.js"), "utf8"),
+        /Stage fixture/,
+      );
+      await access(join(release, "board-assets", "index.html"));
+      assert.deepEqual(
+        await readFile(join(release, "skills", "nucleus", "SKILL.md")),
+        await readFile(join(skill, "SKILL.md")),
+      );
+    });
 
-    await t.test(
-      "leaves no published or partial release after a compiler failure",
-      async () => {
-        const builds = join(directory, "failed-builds");
-        await mkdir(builds);
-        await assert.rejects(
-          stageRelease(builds, "fail"),
-          /Oxide build failed \(43\)/,
-        );
-        assert.deepEqual(await readdir(join(builds, "releases")), []);
-      },
-    );
+    await t.test("leaves no published or partial release after a compiler failure", async () => {
+      const builds = join(directory, "failed-builds");
+      await mkdir(builds);
+      await assert.rejects(stageRelease(builds, "fail"), /Oxide build failed \(43\)/);
+      assert.deepEqual(await readdir(join(builds, "releases")), []);
+    });
 
-    await t.test(
-      "rejects replacement and preserves the foreign staging directory",
-      async () => {
-        const builds = join(directory, "replaced-builds");
-        await mkdir(builds);
-        await assert.rejects(
-          stageRelease(builds, "replace-during-compiler"),
-          /destination changed/,
-        );
-        const releases = join(builds, "releases");
-        const entries = await readdir(releases);
-        assert.equal(entries.length, 1);
-        assert.match(entries[0], /^\.stage-/);
-        assert.equal(
-          await readFile(join(releases, entries[0], "sentinel"), "utf8"),
-          "foreign staging",
-        );
-        assert.deepEqual(
-          await readdir(join(builds + "-moved", "releases")),
-          [],
-        );
-      },
-    );
+    await t.test("rejects replacement and preserves the foreign staging directory", async () => {
+      const builds = join(directory, "replaced-builds");
+      await mkdir(builds);
+      await assert.rejects(stageRelease(builds, "replace-during-compiler"), /destination changed/);
+      const releases = join(builds, "releases");
+      const entries = await readdir(releases);
+      assert.equal(entries.length, 1);
+      assert.match(entries[0], /^\.stage-/);
+      assert.equal(
+        await readFile(join(releases, entries[0], "sentinel"), "utf8"),
+        "foreign staging",
+      );
+      assert.deepEqual(await readdir(join(builds + "-moved", "releases")), []);
+    });
 
-    await t.test(
-      "does not recreate a destination removed during board compilation",
-      async () => {
-        const mount = join(directory, "removed-volume");
-        const builds = join(mount, "builds");
-        await mkdir(builds, { recursive: true });
-        await assert.rejects(
-          stageRelease(builds, "remove-during-board"),
-          /destination changed/,
-        );
-        await assert.rejects(access(mount), { code: "ENOENT" });
-        assert.deepEqual(
-          await readdir(join(mount + "-moved", "builds", "releases")),
-          [],
-        );
-      },
-    );
+    await t.test("does not recreate a destination removed during board compilation", async () => {
+      const mount = join(directory, "removed-volume");
+      const builds = join(mount, "builds");
+      await mkdir(builds, { recursive: true });
+      await assert.rejects(stageRelease(builds, "remove-during-board"), /destination changed/);
+      await assert.rejects(access(mount), { code: "ENOENT" });
+      assert.deepEqual(await readdir(join(mount + "-moved", "builds", "releases")), []);
+    });
   },
 );

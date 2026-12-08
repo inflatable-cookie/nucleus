@@ -19,15 +19,28 @@ export const TIMING_PREFIX = "timing: ";
  * the parallel suite. The skip is visible in TAP, never a silent loss.
  */
 export function serialTestOptions(): { skip: string | false } {
-  return { skip: process.env.QUEUE_TEST_LANE === "timing" ? false : "serial wall-clock oracle; runs alone in npm run test:timing" };
+  return {
+    skip:
+      process.env.QUEUE_TEST_LANE === "timing"
+        ? false
+        : "serial wall-clock oracle; runs alone in npm run test:timing",
+  };
 }
 
 export function timingTest(name: string, fn: (t: TestContext) => void | Promise<void>): void;
-export function timingTest(name: string, options: { timeout?: number; skip?: string | false }, fn: (t: TestContext) => void | Promise<void>): void;
+export function timingTest(
+  name: string,
+  options: { timeout?: number; skip?: string | false },
+  fn: (t: TestContext) => void | Promise<void>,
+): void;
 export function timingTest(name: string, optionsOrFn: unknown, maybeFn?: unknown): void {
-  const [options, fn] = typeof optionsOrFn === "function"
-    ? [{}, optionsOrFn as (t: TestContext) => void | Promise<void>]
-    : [optionsOrFn as { timeout?: number; skip?: string | false }, maybeFn as (t: TestContext) => void | Promise<void>];
+  const [options, fn] =
+    typeof optionsOrFn === "function"
+      ? [{}, optionsOrFn as (t: TestContext) => void | Promise<void>]
+      : [
+          optionsOrFn as { timeout?: number; skip?: string | false },
+          maybeFn as (t: TestContext) => void | Promise<void>,
+        ];
   test(TIMING_PREFIX + name, { ...serialTestOptions(), ...options }, fn);
 }
 

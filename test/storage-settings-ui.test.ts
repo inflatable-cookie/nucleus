@@ -33,9 +33,7 @@ const DEFAULTS = {
   scratchRoot: `${ROOT}/scratch/nucleus`,
   custodianRoot: `${ROOT}/scratch/nucleus/barge-custodians`,
 };
-const state = (
-  overrides: Partial<WorkStorageState["overrides"]> = {},
-): WorkStorageState => ({
+const state = (overrides: Partial<WorkStorageState["overrides"]> = {}): WorkStorageState => ({
   workRoot: ROOT,
   ...DEFAULTS,
   defaults: DEFAULTS,
@@ -67,18 +65,13 @@ async function panel(props: Record<string, unknown>) {
   return ui;
 }
 const textOf = (node: { children: Array<unknown> } | string): string =>
-  typeof node === "string"
-    ? node
-    : node.children.map((child) => textOf(child as never)).join("");
+  typeof node === "string" ? node : node.children.map((child) => textOf(child as never)).join("");
 
 test("Storage is its own page with one noun per path, its portable default, and the restart note", async () => {
   const ui = await panel({});
   assert.match(ui.text(), /Storage/);
   assert.match(textOf(ui.get("Storage")), /Storage/);
-  assert.match(
-    ui.text(),
-    /Changes apply when the Nucleus service next starts\./,
-  );
+  assert.match(ui.text(), /Changes apply when the Nucleus service next starts\./);
   // The work root and each class are single controls, named by their noun, and
   // each shows the value `settings.json` holds (nothing yet), not the resolved path.
   assert.equal(ui.get("Work root").props.value, "");
@@ -92,11 +85,7 @@ test("Storage is its own page with one noun per path, its portable default, and 
   ] as const) {
     const field = ui.get(noun);
     assert.equal(field.props.value, "", `${noun} has no override yet`);
-    assert.equal(
-      field.props.placeholder,
-      path,
-      `${noun} shows its portable default`,
-    );
+    assert.equal(field.props.placeholder, path, `${noun} shows its portable default`);
     assert.match(
       ui.text(),
       new RegExp(`Default: ${path.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`),
@@ -125,13 +114,8 @@ test("saving sends the edited paths, leaves an untouched work root alone, and sa
     "an untouched work root is not written, so a portable install stays portable",
   );
   assert.equal(calls[0].backupRoot, `${ROOT}/custom/snapshots`);
-  assert.equal(
-    calls[0].projectQaRoot,
-    undefined,
-    "an untouched class is not written at all",
-  );
-  for (let i = 0; i < 10 && !ui.query("Save paths")?.props.disabled; i++)
-    await tick();
+  assert.equal(calls[0].projectQaRoot, undefined, "an untouched class is not written at all");
+  for (let i = 0; i < 10 && !ui.query("Save paths")?.props.disabled; i++) await tick();
   assert.match(ui.text(), /Saved\. Applies on the next service start\./);
   ui.update(h("View"));
 });
@@ -186,10 +170,7 @@ test("a refused path is explained on the page and marks the control that was ref
   ui.type("Database backups", "/elsewhere/snapshots");
   await tick();
   ui.press("Save paths");
-  const alerts = () =>
-    ui
-      .ofType("Text")
-      .filter((node) => node.props.accessibilityRole === "alert");
+  const alerts = () => ui.ofType("Text").filter((node) => node.props.accessibilityRole === "alert");
   for (let i = 0; i < 10 && !alerts().length; i++) await tick();
   assert.equal(alerts().length, 1);
   assert.match(textOf(alerts()[0]), /backupRoot must be inside workRoot/);
@@ -198,11 +179,7 @@ test("a refused path is explained on the page and marks the control that was ref
     ui.get("Run scratch").props.style.borderColor,
     "the refused control carries the danger border",
   );
-  assert.doesNotMatch(
-    ui.text(),
-    /Saved\./,
-    "a refused save never reads as saved",
-  );
+  assert.doesNotMatch(ui.text(), /Saved\./, "a refused save never reads as saved");
   ui.update(h("View"));
 });
 
@@ -218,10 +195,7 @@ test("Reset paths restores every class default and keeps the work root", async (
       return state();
     },
   });
-  assert.equal(
-    ui.get("Database backups").props.value,
-    `${ROOT}/custom/snapshots`,
-  );
+  assert.equal(ui.get("Database backups").props.value, `${ROOT}/custom/snapshots`);
   ui.press("Reset paths");
   for (let i = 0; i < 10 && !calls.length; i++) await tick();
   assert.deepEqual(calls[0], {
@@ -269,14 +243,10 @@ test("Storage renders database and configuration backup summaries with issue cou
   });
   const ui = await panel({ state: rustState });
   const dbSummary = textOf(
-    ui
-      .ofType("Text")
-      .find((node) => node.props.accessibilityLabel === "Database backups")!,
+    ui.ofType("Text").find((node) => node.props.accessibilityLabel === "Database backups")!,
   );
   const cfgSummary = textOf(
-    ui
-      .ofType("Text")
-      .find((node) => node.props.accessibilityLabel === "Configuration backups")!,
+    ui.ofType("Text").find((node) => node.props.accessibilityLabel === "Configuration backups")!,
   );
   assert.equal(
     dbSummary,

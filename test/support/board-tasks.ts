@@ -48,11 +48,7 @@ export function boardTasks() {
   };
 }
 
-
-export function boardNext(
-  task: TaskDetail,
-  overrides: Record<string, unknown> = {},
-): TaskNext {
+export function boardNext(task: TaskDetail, overrides: Record<string, unknown> = {}): TaskNext {
   return taskNextSchema.parse({
     taskId: task.id,
     title: task.title,

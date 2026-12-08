@@ -27,7 +27,7 @@ export const lowValueActivityKinds: ReadonlySet<string> = new Set([
 
 /** Events keep their original kind and payload; this label is only the human-facing summary. */
 export function eventKindLabel(kind: string): string {
-  return kind.replaceAll("_", " ").replaceAll(/(^|\s)\w/g, value => value.toUpperCase());
+  return kind.replaceAll("_", " ").replaceAll(/(^|\s)\w/g, (value) => value.toUpperCase());
 }
 
 /**
@@ -48,12 +48,15 @@ export function eventActorFact(detail: string): EventActorFact {
   // The first pattern that matches decides, as it always has: a pattern that
   // matched without naming anybody leaves the actor unrecorded rather than
   // falling through to a later reading of the same detail.
-  const match = actorPatterns.map(pattern => pattern.exec(detail)).find(found => found !== null) ?? null;
+  const match =
+    actorPatterns.map((pattern) => pattern.exec(detail)).find((found) => found !== null) ?? null;
   const named = match?.[1]?.trim();
   return named ? { kind: "named", actor: named } : { kind: "unrecorded" };
 }
 
 /** The detail line the Activity summary quotes; the complete record stays behind its disclosure. */
 export function eventDetailSummary(detail: string): string {
-  return detail.length <= EVENT_DETAIL_SUMMARY_LIMIT ? detail : `${detail.slice(0, EVENT_DETAIL_SUMMARY_LIMIT)}…`;
+  return detail.length <= EVENT_DETAIL_SUMMARY_LIMIT
+    ? detail
+    : `${detail.slice(0, EVENT_DETAIL_SUMMARY_LIMIT)}…`;
 }

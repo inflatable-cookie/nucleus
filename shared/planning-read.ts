@@ -4,10 +4,7 @@ import type { ProjectPlan } from "./schema/plans";
 import type { TaskSummary } from "./schema/task-view";
 import { projectLanes, projectPlanningCounts } from "./planning-tab";
 import { hiddenQueuedByProject } from "./queued-more";
-import {
-  projectDormantByActivity,
-  type ProjectActivity,
-} from "./project-activity";
+import { projectDormantByActivity, type ProjectActivity } from "./project-activity";
 
 /**
  * Spec 026 Planning read view (nucleus#1531): the words and groupings the project list,
@@ -17,8 +14,7 @@ import {
 
 export type PlanHorizon = "now" | "next" | "later";
 export const PLAN_HORIZONS: readonly PlanHorizon[] = ["now", "next", "later"];
-export const horizonTitle = (horizon: PlanHorizon) =>
-  horizon[0].toUpperCase() + horizon.slice(1);
+export const horizonTitle = (horizon: PlanHorizon) => horizon[0].toUpperCase() + horizon.slice(1);
 /** The one-line hint under each roadmap column. */
 export const HORIZON_HINTS: Record<PlanHorizon, string> = {
   now: "Being worked on",
@@ -33,10 +29,7 @@ export const PROJECT_GROUP_TITLES: Record<ProjectGroup, string> = {
   dormant: "Dormant",
 };
 
-export function projectGroup(
-  activity: ProjectActivity | undefined,
-  nowMs: number,
-): ProjectGroup {
+export function projectGroup(activity: ProjectActivity | undefined, nowMs: number): ProjectGroup {
   return projectDormantByActivity(activity, nowMs) ? "dormant" : "active";
 }
 
@@ -56,17 +49,12 @@ export function projectLastActivity(input: {
     LaneView,
     "repositories" | "project" | "createdAt" | "updatedAt" | "closedAt" | "keep"
   >[];
-  tasks: readonly Pick<
-    TaskSummary,
-    "repoPath" | "repository" | "updatedAt" | "phase"
-  >[];
+  tasks: readonly Pick<TaskSummary, "repoPath" | "repository" | "updatedAt" | "phase">[];
   plan?: Pick<ProjectPlan, "createdAt">;
 }): string | null {
   const owns = (origin: string | null | undefined, path: string) =>
     input.project.repositories.some((repo) =>
-      origin && repo.origin
-        ? repo.origin === origin
-        : Boolean(path && repo.path === path),
+      origin && repo.origin ? repo.origin === origin : Boolean(path && repo.path === path),
     );
   const times = [
     input.activity?.lastAt,
@@ -86,35 +74,22 @@ export function projectLastActivity(input: {
       typeof value === "string" && Boolean(value) && Number.isFinite(Date.parse(value)),
   );
   return times.reduce<string | null>(
-    (latest, at) =>
-      !latest || Date.parse(at) > Date.parse(latest) ? at : latest,
+    (latest, at) => (!latest || Date.parse(at) > Date.parse(latest) ? at : latest),
     null,
   );
 }
 
 /** Phases a person has to act on. */
-const ATTENTION_PHASES: readonly string[] = [
-  "blocked",
-  "error",
-  "needs_attention",
-];
+const ATTENTION_PHASES: readonly string[] = ["blocked", "error", "needs_attention"];
 /** Live tasks in a lane that need someone, from the server's complete per-phase count. */
 export const laneAttention = (lane: Pick<LaneView, "liveByPhase" | "attentionCount">) =>
-  lane.attentionCount ?? ATTENTION_PHASES.reduce(
-    (sum, phase) => sum + (lane.liveByPhase[phase] ?? 0),
-    0,
-  );
+  lane.attentionCount ??
+  ATTENTION_PHASES.reduce((sum, phase) => sum + (lane.liveByPhase[phase] ?? 0), 0);
 export const laneLive = (lane: Pick<LaneView, "liveByPhase">) =>
   Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0);
 
 /** A lane card's live work grouped into the bar's segments, in reading order. */
-export type PhaseGroup =
-  | "attention"
-  | "changes"
-  | "working"
-  | "review"
-  | "merging"
-  | "queued";
+export type PhaseGroup = "attention" | "changes" | "working" | "review" | "merging" | "queued";
 export const PHASE_GROUP_WORDS: Record<PhaseGroup, string> = {
   attention: "need you",
   changes: "changes requested",
@@ -158,13 +133,13 @@ export function lanePhaseGroups(
     const group = PHASE_GROUP_OF[phase] ?? "working";
     counts.set(group, (counts.get(group) ?? 0) + count);
   }
-  return PHASE_GROUP_ORDER.filter((group) => counts.has(group)).map(
-    (group) => ({ group, count: counts.get(group) ?? 0 }),
-  );
+  return PHASE_GROUP_ORDER.filter((group) => counts.has(group)).map((group) => ({
+    group,
+    count: counts.get(group) ?? 0,
+  }));
 }
 
-const plural = (count: number, one: string, many: string) =>
-  `${count} ${count === 1 ? one : many}`;
+const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
 
 export type ProjectStatus = {
   attention: number;
@@ -189,28 +164,20 @@ export function projectStatus(input: {
   const { project, tasks } = input;
   const owns = (origin: string | null | undefined, path: string) =>
     project.repositories.some((repo) =>
-      origin && repo.origin
-        ? repo.origin === origin
-        : Boolean(path && repo.path === path),
+      origin && repo.origin ? repo.origin === origin : Boolean(path && repo.path === path),
     );
   const hidden = hiddenQueuedByProject(input.queuedCounts ?? [], tasks)
-    .filter((item) =>
-      project.repositories.some((repo) => repo.path === item.repoPath),
-    )
+    .filter((item) => project.repositories.some((repo) => repo.path === item.repoPath))
     .reduce((sum, item) => sum + item.hidden, 0);
   return {
     attention: new Set(
       tasks
         .filter(
-          (task) =>
-            ATTENTION_PHASES.includes(task.phase) &&
-            owns(task.repository, task.repoPath),
+          (task) => ATTENTION_PHASES.includes(task.phase) && owns(task.repository, task.repoPath),
         )
         .map((task) => task.id),
     ).size,
-    inProgress: (input.plan?.entries ?? []).filter(
-      (entry) => entry.horizon === "now",
-    ).length,
+    inProgress: (input.plan?.entries ?? []).filter((entry) => entry.horizon === "now").length,
     queued: (input.plan?.entries ?? []).filter(
       (entry) => entry.horizon === "next" || entry.horizon === "later",
     ).length,
@@ -227,26 +194,18 @@ export function projectStatusParts(
   group: ProjectGroup,
   status: ProjectStatus,
 ): { attention: string | null; rest: string } {
-  if (group === "dormant")
-    return { attention: null, rest: "No recent activity" };
+  if (group === "dormant") return { attention: null, rest: "No recent activity" };
   return {
     attention: status.attention ? `${status.attention} need you` : null,
     rest: [
       plural(status.inProgress, "active lane", "active lanes"),
-      ...(status.queued
-        ? [plural(status.queued, "queued lane", "queued lanes")]
-        : []),
-      status.live
-        ? plural(status.live, "task live", "tasks live")
-        : "no tasks live",
+      ...(status.queued ? [plural(status.queued, "queued lane", "queued lanes")] : []),
+      status.live ? plural(status.live, "task live", "tasks live") : "no tasks live",
     ].join(" · "),
   };
 }
 
-export function projectStatusLine(
-  group: ProjectGroup,
-  status: ProjectStatus,
-): string {
+export function projectStatusLine(group: ProjectGroup, status: ProjectStatus): string {
   const parts = projectStatusParts(group, status);
   return [parts.attention, parts.rest].filter(Boolean).join(" · ");
 }
@@ -285,9 +244,7 @@ export function planUpdatedLine(
 ): string {
   if (!plan?.version) return "No plan saved yet";
   const by = plan.author ? ` by ${plan.author}` : "";
-  return plan.createdAt
-    ? `Plan updated ${age(plan.createdAt)}${by}`
-    : `Plan saved${by}`;
+  return plan.createdAt ? `Plan updated ${age(plan.createdAt)}${by}` : `Plan saved${by}`;
 }
 
 /**
@@ -309,11 +266,8 @@ export function lanePlanContext(
   plans: readonly ProjectPlan[],
   project?: string | null,
 ): LanePlanContext | null {
-  const find = (plan: ProjectPlan) =>
-    plan.entries.find((entry) => entry.lane === laneKey);
-  const chosen = project
-    ? plans.find((plan) => plan.project === project && find(plan))
-    : undefined;
+  const find = (plan: ProjectPlan) => plan.entries.find((entry) => entry.lane === laneKey);
+  const chosen = project ? plans.find((plan) => plan.project === project && find(plan)) : undefined;
   const plan = chosen ?? plans.find(find);
   const entry = plan && find(plan);
   if (!plan || !entry) return null;

@@ -5,7 +5,6 @@ import React from "react";
 import { mount, useNativeStubs } from "./support/render";
 import { projectNameProblem } from "../shared/project-scope";
 
-
 useNativeStubs();
 const load = () => import("../client/project-scope-controls");
 const h = React.createElement;
@@ -26,9 +25,7 @@ const projects = [consumer, accelerator];
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** The row actions, each recording its call. `overrides` replace one action. */
-function rowActions(
-  overrides: Record<string, (...args: unknown[]) => unknown> = {},
-) {
+function rowActions(overrides: Record<string, (...args: unknown[]) => unknown> = {}) {
   const calls: unknown[][] = [];
   const record =
     (name: string) =>
@@ -45,10 +42,7 @@ function rowActions(
 }
 
 /** Selector props: the picker's selection changes land in `changes`. */
-function pickerProps(
-  extra: Record<string, unknown> = {},
-  list: Project[] = projects,
-) {
+function pickerProps(extra: Record<string, unknown> = {}, list: Project[] = projects) {
   const changes: string[][] = [];
   return {
     changes,
@@ -77,10 +71,7 @@ function fakeDocument() {
       if (type === "keydown") listeners.push(fn);
       if (type === "keyup") upListeners.add(fn);
     },
-    removeEventListener: (
-      type: string,
-      fn: (event: { key?: string }) => void,
-    ) => {
+    removeEventListener: (type: string, fn: (event: { key?: string }) => void) => {
       if (type === "keyup") upListeners.delete(fn);
     },
   };
@@ -99,13 +90,9 @@ test("1430 rendered: the row ellipsis is labelled with the project and leaves th
   const { ProjectSelector } = await load();
   const ui = mount(h(ProjectSelector, picker.props));
   ui.press(/^Projects, /);
-  assert.ok(
-    ui.get("Project actions for consumer-b-v2"),
-    "labelled with the name",
-  );
+  assert.ok(ui.get("Project actions for consumer-b-v2"), "labelled with the name");
   assert.equal(
-    ui.get("Project actions for consumer-b-v2").props.accessibilityState
-      .expanded,
+    ui.get("Project actions for consumer-b-v2").props.accessibilityState.expanded,
     false,
   );
 
@@ -113,11 +100,7 @@ test("1430 rendered: the row ellipsis is labelled with the project and leaves th
   ui.press("Project actions for consumer-b-v2");
   assert.deepEqual(picker.changes, [], "no selection change");
   assert.ok(ui.get("Project selector"), "the picker stays open");
-  assert.equal(
-    ui.get("Project actions for consumer-b-v2").props.accessibilityState
-      .expanded,
-    true,
-  );
+  assert.equal(ui.get("Project actions for consumer-b-v2").props.accessibilityState.expanded, true);
   assert.equal(ui.query("Park consumer-b-v2"), undefined, "no Park: parking is retired");
   assert.ok(ui.get("Rename consumer-b-v2"));
   assert.ok(ui.get("Remove consumer-b-v2 from Nucleus"));
@@ -188,11 +171,7 @@ test("1430 rendered: Rename validates the trimmed name, saves through the action
     "consumer-b-v2",
     "starts at the stored name",
   );
-  assert.equal(
-    save().props.disabled,
-    true,
-    "an unchanged name cannot be saved",
-  );
+  assert.equal(save().props.disabled, true, "an unchanged name cannot be saved");
 
   ui.type("Name for consumer-b-v2", "   ");
   assert.match(ui.text(), /Name is empty/);
@@ -207,11 +186,7 @@ test("1430 rendered: Rename validates the trimmed name, saves through the action
   ui.press("Save name for consumer-b-v2");
   assert.deepEqual(menu.calls, [["rename", consumer, "Consumer board"]]);
   await settle();
-  assert.equal(
-    ui.query("Name for consumer-b-v2"),
-    undefined,
-    "the editor closes on success",
-  );
+  assert.equal(ui.query("Name for consumer-b-v2"), undefined, "the editor closes on success");
 });
 
 test("1430 rendered: Remove from Nucleus hands the project to the shared dialog and closes the picker without a save", async () => {
@@ -224,11 +199,7 @@ test("1430 rendered: Remove from Nucleus hands the project to the shared dialog 
   assert.equal(ui.query("Archive consumer-b-v2"), undefined);
   ui.press("Remove consumer-b-v2 from Nucleus");
   assert.deepEqual(menu.calls, [["remove", consumer]]);
-  assert.equal(
-    ui.query("Project selector"),
-    undefined,
-    "the picker closes for the dialog",
-  );
+  assert.equal(ui.query("Project selector"), undefined, "the picker closes for the dialog");
   assert.deepEqual(picker.changes, [], "no selection change");
 });
 
@@ -255,18 +226,10 @@ test("1430 rendered: Escape closes an open row action first, and the picker on t
     ui.press("Project actions for consumer-b-v2");
     ui.press("Rename consumer-b-v2");
     doc.press("Escape");
-    assert.equal(
-      ui.query("Name for consumer-b-v2"),
-      undefined,
-      "the rename is cancelled",
-    );
+    assert.equal(ui.query("Name for consumer-b-v2"), undefined, "the rename is cancelled");
     assert.ok(ui.get("Project selector"), "the picker stays open");
     doc.press("Escape");
-    assert.equal(
-      ui.query("Project selector"),
-      undefined,
-      "the next Escape closes the picker",
-    );
+    assert.equal(ui.query("Project selector"), undefined, "the next Escape closes the picker");
   } finally {
     doc.restore();
   }
@@ -276,10 +239,7 @@ test("1430: projectNameProblem applies Settings' name rule", () => {
   assert.equal(projectNameProblem("  Board  "), undefined);
   assert.equal(projectNameProblem(" "), "Name is empty");
   assert.equal(projectNameProblem("é".repeat(120)), undefined);
-  assert.equal(
-    projectNameProblem("x".repeat(241)),
-    "Name is over 240 UTF-8 bytes",
-  );
+  assert.equal(projectNameProblem("x".repeat(241)), "Name is over 240 UTF-8 bytes");
 });
 
 /** The disclosure chevron's icon: the Icon host node inside the chevron. */
@@ -295,21 +255,13 @@ test("1432 rendered: the chevron shows collapsed and expanded, and one project's
   assert.match(chevronIcon(ui, "consumer-b-v2"), /ChevronDown/);
   ui.press("Project actions for consumer-b-v2");
   assert.match(chevronIcon(ui, "consumer-b-v2"), /ChevronUp/);
-  assert.ok(
-    ui.get("Actions for consumer-b-v2"),
-    "the panel opens under its row",
-  );
+  assert.ok(ui.get("Actions for consumer-b-v2"), "the panel opens under its row");
 
   ui.press("Project actions for project-a-accelerator");
-  assert.equal(
-    ui.query("Actions for consumer-b-v2"),
-    undefined,
-    "the first panel closes",
-  );
+  assert.equal(ui.query("Actions for consumer-b-v2"), undefined, "the first panel closes");
   assert.ok(ui.get("Actions for project-a-accelerator"));
   assert.equal(
-    ui.get("Project actions for consumer-b-v2").props.accessibilityState
-      .expanded,
+    ui.get("Project actions for consumer-b-v2").props.accessibilityState.expanded,
     false,
   );
 
@@ -319,11 +271,7 @@ test("1432 rendered: the chevron shows collapsed and expanded, and one project's
     undefined,
     "the chevron collapses its own panel",
   );
-  assert.deepEqual(
-    picker.changes,
-    [],
-    "disclosure never changes the selection",
-  );
+  assert.deepEqual(picker.changes, [], "disclosure never changes the selection");
 });
 
 test("1432 rendered: Rename replaces the row's name with a focused input, so one name shows while editing", async () => {
@@ -373,11 +321,7 @@ test("1432 rendered: Enter saves without selecting the row or closing the picker
   ui.press("Project actions for consumer-b-v2");
   ui.press("Rename consumer-b-v2");
   ui.get("Name for consumer-b-v2").props.onSubmitEditing();
-  assert.equal(
-    ui.query("Name for consumer-b-v2"),
-    undefined,
-    "an unchanged name closes",
-  );
+  assert.equal(ui.query("Name for consumer-b-v2"), undefined, "an unchanged name closes");
   assert.deepEqual(menu.calls, []);
 
   ui.press("Project actions for consumer-b-v2");
@@ -399,9 +343,7 @@ test("1432 rendered: a refused rename stays in the editor with the draft for a r
   let attempts = 0;
   const menu = rowActions({
     rename: () =>
-      ++attempts === 1
-        ? Promise.reject(new Error("Name already taken"))
-        : Promise.resolve({}),
+      ++attempts === 1 ? Promise.reject(new Error("Name already taken")) : Promise.resolve({}),
   });
   const picker = pickerProps({ projectActions: menu.value });
   const { ProjectSelector } = await load();
@@ -413,19 +355,11 @@ test("1432 rendered: a refused rename stays in the editor with the draft for a r
   ui.press("Save name for consumer-b-v2");
   await settle();
   assert.match(ui.text(), /Name already taken/);
-  assert.equal(
-    ui.get("Name for consumer-b-v2").props.value,
-    "Board",
-    "the draft is kept",
-  );
+  assert.equal(ui.get("Name for consumer-b-v2").props.value, "Board", "the draft is kept");
   ui.press("Save name for consumer-b-v2");
   await settle();
   assert.equal(attempts, 2);
-  assert.equal(
-    ui.query("Name for consumer-b-v2"),
-    undefined,
-    "the retry saves and closes",
-  );
+  assert.equal(ui.query("Name for consumer-b-v2"), undefined, "the retry saves and closes");
 });
 
 test("1432 rendered: a rename that re-sorts the row keeps its key, the selection and the open picker", async () => {
@@ -444,9 +378,7 @@ test("1432 rendered: a rename that re-sorts the row keeps its key, the selection
   await settle();
   // The refresh lands with the new name, which now sorts after the other project.
   const renamed = { ...consumer, name: "zz board" };
-  ui.update(
-    h(ProjectSelector, { ...picker.props, projects: [renamed, accelerator] }),
-  );
+  ui.update(h(ProjectSelector, { ...picker.props, projects: [renamed, accelerator] }));
   const order = ui
     .all(/^Project (zz board|project-a-accelerator),/)
     .map((node) => node.props.accessibilityLabel);
@@ -473,19 +405,11 @@ test("1432 rendered: in the compact picker, Escape or back cancels a rename befo
   ui.press("Rename consumer-b-v2");
   const modal = () => ui.ofType("Modal")[0];
   modal().props.onRequestClose();
-  assert.equal(
-    ui.query("Name for consumer-b-v2"),
-    undefined,
-    "the rename is cancelled",
-  );
+  assert.equal(ui.query("Name for consumer-b-v2"), undefined, "the rename is cancelled");
   assert.ok(ui.get(/^Project consumer-b-v2/), "the label is back");
   assert.ok(modal(), "the picker stays open");
   modal().props.onRequestClose();
-  assert.equal(
-    ui.ofType("Modal").length,
-    0,
-    "the next press closes the picker",
-  );
+  assert.equal(ui.ofType("Modal").length, 0, "the next press closes the picker");
 });
 
 test("1432 rendered: Escape in the rename input cancels the edit and leaves the picker open", async () => {
@@ -500,11 +424,7 @@ test("1432 rendered: Escape in the rename input cancels the edit and leaves the 
   ui.get("Name for consumer-b-v2").props.onKeyPress({
     nativeEvent: { key: "Escape" },
   });
-  assert.equal(
-    ui.query("Name for consumer-b-v2"),
-    undefined,
-    "the edit is cancelled",
-  );
+  assert.equal(ui.query("Name for consumer-b-v2"), undefined, "the edit is cancelled");
   assert.ok(ui.get(/^Project consumer-b-v2/), "the original label is back");
   assert.ok(ui.get("Project selector"), "the picker stays open");
   assert.deepEqual(menu.calls, []);

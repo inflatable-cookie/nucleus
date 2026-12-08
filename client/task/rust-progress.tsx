@@ -1,6 +1,13 @@
 import { StyleSheet, Text, View } from "react-native";
 import type { Colors } from "../controls";
-import { roles, space, taskDetail, toneSurface, rustTimeline as timelineSize, type as typeScale } from "../design";
+import {
+  roles,
+  space,
+  taskDetail,
+  toneSurface,
+  rustTimeline as timelineSize,
+  type as typeScale,
+} from "../design";
 import { Badge } from "../board/badges";
 import { useTick } from "../use-tick";
 import type { RustLifecycle, RustTask } from "../web/rust-board";
@@ -13,17 +20,20 @@ import {
   type TimelineStep,
 } from "./rust-timeline";
 
-const stepStatus = { todo: "not started", current: "in progress", done: "complete", lit: "complete" };
+const stepStatus = {
+  todo: "not started",
+  current: "in progress",
+  done: "complete",
+  lit: "complete",
+};
 
 /** The board card's slim bars, from the same reading as the detail timeline. */
-export function RustTaskProgress({
-  task,
-  c,
-}: {
-  task: RustTask;
-  c: Colors;
-}) {
-  const steps = rustTimeline(task.lifecycle, { ...timelineContext(task), stateSinceMs: null, now: Date.now() });
+export function RustTaskProgress({ task, c }: { task: RustTask; c: Colors }) {
+  const steps = rustTimeline(task.lifecycle, {
+    ...timelineContext(task),
+    stateSinceMs: null,
+    now: Date.now(),
+  });
   const progress = (
     <ProgressStrip
       c={c}
@@ -136,11 +146,16 @@ function StepColumn({ step, c }: { step: TimelineStep; c: Colors }) {
         >
           {step.label}
         </Text>
-        <Text numberOfLines={1} style={{ ...metaText(c), color: todo ? r.muted : metaText(c).color }}>
+        <Text
+          numberOfLines={1}
+          style={{ ...metaText(c), color: todo ? r.muted : metaText(c).color }}
+        >
           {step.state === "current" && step.waiting === "blocked" ? (
             <>
               <Text style={{ color: toneColor(step.tone, c) }}>blocked</Text>
-              {step.value ? <Text style={{ color: r.foreground }}>{` · ${step.value}`}</Text> : null}
+              {step.value ? (
+                <Text style={{ color: r.foreground }}>{` · ${step.value}`}</Text>
+              ) : null}
             </>
           ) : (
             <>
@@ -160,7 +175,12 @@ function StepColumn({ step, c }: { step: TimelineStep; c: Colors }) {
 
 /** Web-only drift for a waiting segment (compiled keyframes); native hosts keep still stripes. */
 const drift = {
-  animationKeyframes: [{ "0%": { transform: [{ translateX: 0 }] }, "100%": { transform: [{ translateX: -timelineSize.stripe * 2 }] } }],
+  animationKeyframes: [
+    {
+      "0%": { transform: [{ translateX: 0 }] },
+      "100%": { transform: [{ translateX: -timelineSize.stripe * 2 }] },
+    },
+  ],
   animationDuration: "2.4s",
   animationTimingFunction: "linear",
   animationIterationCount: "infinite",

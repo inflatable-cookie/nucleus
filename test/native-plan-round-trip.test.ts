@@ -46,10 +46,7 @@ function seededPlan(count: number) {
   }));
 }
 
-function nativeFake(
-  entries: ReturnType<typeof seededPlan>,
-  stalledRunways = 0,
-) {
+function nativeFake(entries: ReturnType<typeof seededPlan>, stalledRunways = 0) {
   let version = 1;
   let lanes = entries;
   const documents = nativeLanes(LANE_COUNT);
@@ -127,7 +124,16 @@ function nativeFake(
     }
     return reject(404, `unexpected ${method} ${path}`);
   };
-  return { fetcher, writes, get version() { return version; }, get lanes() { return lanes; } };
+  return {
+    fetcher,
+    writes,
+    get version() {
+      return version;
+    },
+    get lanes() {
+      return lanes;
+    },
+  };
 }
 
 function boardEntries(lanes: ReturnType<typeof seededPlan>) {
@@ -218,18 +224,43 @@ test("the board refuses what the native store refuses, and no 205-step save is p
 
   const duplicate = [...base, { ...base[0] }];
   assert.equal(contract_planEntriesSchema.safeParse(duplicate).success, false);
-  await assert.rejects(adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: duplicate, author: "operator" }));
+  await assert.rejects(
+    adapter.rpc(contract_planSet, {
+      project: "lantern",
+      version: 1,
+      entries: duplicate,
+      author: "operator",
+    }),
+  );
 
   const unknown = [...base.slice(0, -1), { ...base.at(-1)!, lane: "no_such_lane" }];
-  await assert.rejects(adapter.rpc(contract_planSet, { project: "lantern", version: 1, entries: unknown, author: "operator" }));
+  await assert.rejects(
+    adapter.rpc(contract_planSet, {
+      project: "lantern",
+      version: 1,
+      entries: unknown,
+      author: "operator",
+    }),
+  );
 
-  const newline = base.map((entry, index) => (index === 150 ? { ...entry, doneWhen: "a\nb" } : entry));
+  const newline = base.map((entry, index) =>
+    index === 150 ? { ...entry, doneWhen: "a\nb" } : entry,
+  );
   assert.equal(contract_planEntriesSchema.safeParse(newline).success, false);
 
-  const tooLong = base.map((entry, index) => (index === 150 ? { ...entry, doneWhen: "x".repeat(301) } : entry));
+  const tooLong = base.map((entry, index) =>
+    index === 150 ? { ...entry, doneWhen: "x".repeat(301) } : entry,
+  );
   assert.equal(contract_planEntriesSchema.safeParse(tooLong).success, false);
 
-  await assert.rejects(adapter.rpc(contract_planSet, { project: "lantern", version: 0, entries: base, author: "operator" }));
+  await assert.rejects(
+    adapter.rpc(contract_planSet, {
+      project: "lantern",
+      version: 0,
+      entries: base,
+      author: "operator",
+    }),
+  );
 
   assert.equal(native.version, 1, "no refused save changed the native plan");
   assert.equal(native.lanes.length, LANE_COUNT);

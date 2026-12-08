@@ -7,11 +7,7 @@ import { worktreeLinksSchema } from "./workspace";
 import { resolutionSchema } from "./resolution";
 import { taskSchema } from "./tasks";
 import { runSchema } from "./runs";
-import {
-  taskStopKindSchema,
-  taskStopReasonSchema,
-  taskStopVerbSchema,
-} from "../task-stop";
+import { taskStopKindSchema, taskStopReasonSchema, taskStopVerbSchema } from "../task-stop";
 
 /** Spec 050: one run an owner can act on, as `task.next` reports it. */
 export const taskNextRunSchema = z
@@ -59,8 +55,7 @@ export const taskNextVerbSchema = z
   })
   .strict()
   .refine((verb) => verb.available === Boolean(verb.args), {
-    message:
-      "An available verb carries prefilled args; a refused one names its refusal",
+    message: "An available verb carries prefilled args; a refused one names its refusal",
   });
 
 export type TaskNextVerb = z.infer<typeof taskNextVerbSchema>;
@@ -209,11 +204,7 @@ export const taskNextInputSchema = z
   })
   .strict()
   .superRefine((input, ctx) => {
-    if (
-      Number(input.taskId !== undefined) +
-        Number(input.reference !== undefined) !==
-      1
-    )
+    if (Number(input.taskId !== undefined) + Number(input.reference !== undefined) !== 1)
       ctx.addIssue({
         code: "custom",
         path: ["taskId"],
@@ -258,9 +249,7 @@ const taskNextExplicitCommandSchema = z
   })
   .strict();
 
-export type TaskNextExplicitCommand = z.infer<
-  typeof taskNextExplicitCommandSchema
->;
+export type TaskNextExplicitCommand = z.infer<typeof taskNextExplicitCommandSchema>;
 
 export const taskNextSchema = z
   .object({

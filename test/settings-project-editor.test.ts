@@ -21,7 +21,6 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs, type HostNode } from "./support/render";
 
-
 useNativeStubs();
 const h = React.createElement;
 const syntheticHome = ["", "Users", "example"].join("/");
@@ -39,7 +38,7 @@ const dark = {
   statusDanger: "#f85149",
 } as never;
 async function settle(probe: () => boolean, label = "screen") {
-  for (const deadline = Date.now() + 3_000; Date.now() < deadline; ) {
+  for (const deadline = Date.now() + 3_000; Date.now() < deadline;) {
     if (probe()) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
@@ -47,8 +46,7 @@ async function settle(probe: () => boolean, label = "screen") {
 }
 const textOf = (node: HostNode | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
-const done = (ui: { update(next: React.ReactElement): void }) =>
-  ui.update(h("View"));
+const done = (ui: { update(next: React.ReactElement): void }) => ui.update(h("View"));
 
 type Repo = { origin: string | null; path: string };
 const repo = (origin: string): Repo => ({
@@ -162,13 +160,9 @@ function harness(
       const source = projectOf(input.source),
         target = projectOf(input.target);
       const moving = input.repository
-        ? source.repositories.filter(
-            (member) => member.origin === input.repository,
-          )
+        ? source.repositories.filter((member) => member.origin === input.repository)
         : source.repositories;
-      const rest = source.repositories.filter(
-        (member) => !moving.includes(member),
-      );
+      const rest = source.repositories.filter((member) => !moving.includes(member));
       return reply("project.merge", input, {
         project: {
           ...target,
@@ -242,49 +236,35 @@ function harness(
 }
 
 test("a failed project settings refresh is visible in the save status", async () => {
-  const app = harness(
-    settingsOf([row("nucleus", "Nucleus", [repo("acme/nucleus")])]),
-    { refreshFailure: "settings read failed" },
-  );
+  const app = harness(settingsOf([row("nucleus", "Nucleus", [repo("acme/nucleus")])]), {
+    refreshFailure: "settings read failed",
+  });
   const ui = await app.mount(false);
   try {
     ui.press("Nucleus");
     ui.type("Project name", "Renamed");
     ui.get("Project name").props.onBlur();
-    await settle(
-      () => app.refreshes === 1 && /Refresh failed/.test(ui.text()),
-      "refresh failure",
-    );
+    await settle(() => app.refreshes === 1 && /Refresh failed/.test(ui.text()), "refresh failure");
     assert.equal(
       ui.get("Nucleus save status").children.join(""),
       "Refresh failed",
       "the project write succeeded; only the refresh failed",
     );
     ui.press("Refresh failed help");
-    await settle(
-      () => /settings read failed/.test(ui.text()),
-      "refresh reason",
-    );
+    await settle(() => /settings read failed/.test(ui.text()), "refresh reason");
   } finally {
     done(ui);
   }
 });
 
 test("helpers: commands split like a shell and join back", async () => {
-  const { splitCommand, joinCommand } = await import(
-    "../client/project-helpers"
-  );
+  const { splitCommand, joinCommand } = await import("../client/project-helpers");
   assert.deepEqual(splitCommand("effigy qa"), { argv: ["effigy", "qa"] });
-  assert.deepEqual(
-    splitCommand(`  npm run "test all"  --grep 'a b' x\\ y "q\\"t" `),
-    { argv: ["npm", "run", "test all", "--grep", "a b", "x y", 'q"t'] },
-  );
+  assert.deepEqual(splitCommand(`  npm run "test all"  --grep 'a b' x\\ y "q\\"t" `), {
+    argv: ["npm", "run", "test all", "--grep", "a b", "x y", 'q"t'],
+  });
   assert.deepEqual(splitCommand(""), { argv: [] });
-  assert.deepEqual(
-    splitCommand(`""`),
-    { argv: [""] },
-    "an empty quoted word is a word",
-  );
+  assert.deepEqual(splitCommand(`""`), { argv: [""] }, "an empty quoted word is a word");
   assert.deepEqual(splitCommand(`echo "open`), {
     error: "a quote is not closed",
   });
@@ -308,10 +288,7 @@ test("helpers: commands split like a shell and join back", async () => {
 
 test("the empty name is held back with its reason and never sent; a repository change keeps the stored name", async () => {
   const app = harness(
-    settingsOf([
-      implicit("acme/book"),
-      row("nucleus", "Nucleus", [repo("acme/nucleus")]),
-    ]),
+    settingsOf([implicit("acme/book"), row("nucleus", "Nucleus", [repo("acme/nucleus")])]),
   );
   const ui = await app.mount(false);
   try {
@@ -338,15 +315,8 @@ test("the empty name is held back with its reason and never sent; a repository c
       "Not saved",
       "the repository change landed, but the empty name is still held back, never Saved",
     );
-    assert.equal(
-      ui.get("Project name").props.value,
-      "  ",
-      "the draft name stays",
-    );
-    assert.equal(
-      ui.get("Not saved help").props.accessibilityHint,
-      "Name is empty",
-    );
+    assert.equal(ui.get("Project name").props.value, "  ", "the draft name stays");
+    assert.equal(ui.get("Not saved help").props.accessibilityHint, "Name is empty");
     ui.type("Project name", "Nucleus core");
     ui.get("Project name").props.onBlur();
     await settle(() => app.calls.length === 2, "valid name");
@@ -361,9 +331,7 @@ test("the empty name is held back with its reason and never sent; a repository c
 });
 
 test("the Rust board can move a project's first repository on its own", async () => {
-  const { MoveRepositoryConfirm } = await import(
-    "../client/project-editor/management"
-  );
+  const { MoveRepositoryConfirm } = await import("../client/project-editor/management");
   const primary = repo("acme/tools");
   const source = row("tools", "Tools", [primary, repo("acme/kit")]).project;
   let moves = 0;
@@ -404,9 +372,7 @@ test("parking is retired: Settings → Projects has no Park or Unpark", async ()
       ui.press(`Back to Projects`);
     }
     assert.deepEqual(
-      app.calls.filter(
-        ([method]) => method === "project.park" || method === "project.unpark",
-      ),
+      app.calls.filter(([method]) => method === "project.park" || method === "project.unpark"),
       [],
     );
   } finally {
@@ -494,15 +460,9 @@ test("Rust Settings opens a project without requesting owner candidates or showi
     });
     await settle(() => ui.text().includes("Usage level"), "limits");
     ui.press("Projects");
-    await settle(
-      () => Boolean(ui.query("Suite")),
-      "list renders with the Paseo host offline",
-    );
+    await settle(() => Boolean(ui.query("Suite")), "list renders with the Paseo host offline");
     ui.press("Suite");
-    await settle(
-      () => Boolean(ui.query("Project name")),
-      "opened project is visible",
-    );
+    await settle(() => Boolean(ui.query("Project name")), "opened project is visible");
     assert.equal(candidateReads, 0);
     assert.doesNotMatch(ui.text(), /Couldn't load threads/);
     // The planner is shown by its saved id and is not reported gone; saved fields stay enabled.
@@ -511,10 +471,7 @@ test("Rust Settings opens a project without requesting owner candidates or showi
     assert.equal(ui.text().includes("Live status is unavailable"), false);
     // An ordinary edit saves in the same condition: the rename autosaves and the planner is not written.
     ui.type("Project name", "Suite renamed");
-    await settle(
-      () => writes.length === 1,
-      "rename saved with the Paseo host offline",
-    );
+    await settle(() => writes.length === 1, "rename saved with the Paseo host offline");
     assert.deepEqual(writes[0], [
       "project.upsert",
       {
@@ -529,9 +486,7 @@ test("Rust Settings opens a project without requesting owner candidates or showi
 });
 
 test("Settings → Projects edits the up-to-date base toggle and pre-merge check command", async () => {
-  const app = harness(
-    settingsOf([row("acowtancy", "Acowtancy", [repo("acme/acowtancy-v2")])]),
-  );
+  const app = harness(settingsOf([row("acowtancy", "Acowtancy", [repo("acme/acowtancy-v2")])]));
   const ui = await app.mount(true);
   try {
     ui.press("Acowtancy");
@@ -557,10 +512,7 @@ test("Settings → Projects edits the up-to-date base toggle and pre-merge check
         },
       ]),
     });
-    assert.equal(
-      ui.get("Up-to-date base").props.accessibilityState?.checked,
-      true,
-    );
+    assert.equal(ui.get("Up-to-date base").props.accessibilityState?.checked, true);
     assert.equal(textOf(ui.get("Up-to-date base")), "On");
     assert.deepEqual(app.calls[0], [
       "project.upsert",
@@ -632,10 +584,7 @@ test("Settings → Projects edits the up-to-date base toggle and pre-merge check
     app.set({
       data: settingsOf([baseRow]),
     });
-    assert.equal(
-      ui.get("Up-to-date base").props.accessibilityState?.checked,
-      false,
-    );
+    assert.equal(ui.get("Up-to-date base").props.accessibilityState?.checked, false);
     assert.equal(app.calls[3][1].requireUpToDateBase, false);
   } finally {
     done(ui);
@@ -667,9 +616,7 @@ test("a project keeps test temp on RAM or the scratch drive and says which it sa
       },
     ]);
     app.set({
-      data: settingsOf([
-        { ...baseRow, project: { ...baseRow.project, testTemp: "scratch" } },
-      ]),
+      data: settingsOf([{ ...baseRow, project: { ...baseRow.project, testTemp: "scratch" } }]),
     });
     assert.equal(textOf(ui.get("Test temp, Scratch drive")), "Scratch drive");
 
@@ -695,13 +642,13 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
   const contracts = {
-    ...await import("../shared/rpc/project-settings"),
-    ...await import("../shared/rpc/settings"),
-    ...await import("../shared/rpc/projects"),
-    ...await import("../shared/rpc/project-management"),
-    ...await import("../shared/rpc/state"),
-    ...await import("../shared/rpc/work-storage"),
-    ...await import("../shared/rpc/hosts"),
+    ...(await import("../shared/rpc/project-settings")),
+    ...(await import("../shared/rpc/settings")),
+    ...(await import("../shared/rpc/projects")),
+    ...(await import("../shared/rpc/project-management")),
+    ...(await import("../shared/rpc/state")),
+    ...(await import("../shared/rpc/work-storage")),
+    ...(await import("../shared/rpc/hosts")),
   };
   const requests: Array<{ method: string; path: string }> = [];
   let revision = 1;
@@ -763,10 +710,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     if (path === "/session") {
       return json({ id: "op", canEditSettings: true, planningProjects: null });
     }
-    if (
-      method === "GET" &&
-      /^\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)
-    ) {
+    if (method === "GET" && /^\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
       const domains = {
         profiles: {
           value: { profiles: [] },
@@ -813,11 +757,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
           },
         },
       };
-      return json(
-        Object.entries(domains).find(
-          ([key]) => path === `/settings/${key}`,
-        )?.[1],
-      );
+      return json(Object.entries(domains).find(([key]) => path === `/settings/${key}`)?.[1]);
     }
     if (path === "/settings/projects" && method === "GET") {
       return json(projectsPayload());
@@ -832,10 +772,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       revision++;
       return json(projectsPayload());
     }
-    if (
-      path === "/settings/projects/alpha/clear-planner" &&
-      method === "POST"
-    ) {
+    if (path === "/settings/projects/alpha/clear-planner" && method === "POST") {
       delete storedProjects.alpha.plannerClaim;
       revision++;
       return json(projectsPayload());
@@ -848,16 +785,10 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       };
       assert.equal(body.revision, String(revision));
       const from = Object.values(storedProjects).find((entry) =>
-        entry.repositories.some(
-          (candidate) => candidate.origin === body.origin,
-        ),
+        entry.repositories.some((candidate) => candidate.origin === body.origin),
       )!;
-      const movedRepo = from.repositories.find(
-        (candidate) => candidate.origin === body.origin,
-      )!;
-      from.repositories = from.repositories.filter(
-        (candidate) => candidate.origin !== body.origin,
-      );
+      const movedRepo = from.repositories.find((candidate) => candidate.origin === body.origin)!;
+      from.repositories = from.repositories.filter((candidate) => candidate.origin !== body.origin);
       storedProjects[body.toProject].repositories.push(movedRepo);
       revision++;
       return json(projectsPayload());
@@ -872,10 +803,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     if (method === "backup.list") return { snapshots: [], localError: null };
     const contract = Object.values(contracts).find(
       (value) =>
-        typeof value === "object" &&
-        value !== null &&
-        "name" in value &&
-        value.name === method,
+        typeof value === "object" && value !== null && "name" in value && value.name === method,
     );
     if (!contract) throw new Error(`Unknown RPC ${method}`);
     return adapter.rpc(contract as never, input);
@@ -939,18 +867,14 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
     );
     ui.press("Not saved help");
     await settle(
-      () =>
-        /Repositories register on a planner's first dispatch/.test(ui.text()),
+      () => /Repositories register on a planner's first dispatch/.test(ui.text()),
       "rejection detail shown in help popover",
     );
 
     // Moving a repository from Beta reassigns directly without project.merge-check.
     ui.press("Add repository, +");
     ui.press("Add repository: acme/beta-docs · Beta");
-    await settle(
-      () => Boolean(ui.query("Move acme/beta-docs into Alpha")),
-      "move confirm shown",
-    );
+    await settle(() => Boolean(ui.query("Move acme/beta-docs into Alpha")), "move confirm shown");
     ui.press("Move acme/beta-docs into Alpha");
     await settle(
       () =>
@@ -967,10 +891,7 @@ test("Settings → Projects drives the Rust adapter for premerge edits, planner 
       project: "alpha",
     });
     assert.equal(reread.projects[0]?.project.requireUpToDateBase, true);
-    assert.equal(
-      reread.projects[0]?.project.preMergeCheck,
-      "effigy engine:check",
-    );
+    assert.equal(reread.projects[0]?.project.preMergeCheck, "effigy engine:check");
     assert.equal(
       requests.some((req) => req.path.includes("merge-check")),
       false,

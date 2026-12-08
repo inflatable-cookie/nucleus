@@ -105,17 +105,8 @@ type Node = {
   children: Array<Node | string>;
 };
 const tabsOf = (ui: Awaited<ReturnType<typeof screen>>) =>
-  (ui.get("Settings sections")).children.filter(
-    (node): node is Node => typeof node !== "string",
-  );
-const SECTIONS = [
-  "Dispatch limits",
-  "Profiles",
-  "Projects",
-  "Hosts",
-  "Storage",
-  "Devices",
-];
+  ui.get("Settings sections").children.filter((node): node is Node => typeof node !== "string");
+const SECTIONS = ["Dispatch limits", "Profiles", "Projects", "Hosts", "Storage", "Devices"];
 
 test("one row of five tabs at every width, the same at a narrow host, the Paseo settings column and a wide page", async (t) => {
   // nucleus#963: no dropdown and no rail; the host's compact flag changes nothing.
@@ -132,16 +123,8 @@ test("one row of five tabs at every width, the same at a narrow host, the Paseo 
     const row = ui.get("Settings sections");
     assert.equal(row.type, "View", `${width}: a plain row, no scroller`);
     assert.equal(row.props.style.flexDirection, "row");
-    assert.equal(
-      row.props.style.flexWrap,
-      "nowrap",
-      `${width}: the tabs never wrap`,
-    );
-    assert.notEqual(
-      row.props.horizontal,
-      true,
-      `${width}: no horizontal scroll`,
-    );
+    assert.equal(row.props.style.flexWrap, "nowrap", `${width}: the tabs never wrap`);
+    assert.notEqual(row.props.horizontal, true, `${width}: no horizontal scroll`);
     assert.deepEqual(
       tabsOf(ui).map((tab) => tab.props.accessibilityLabel),
       SECTIONS,
@@ -157,11 +140,7 @@ test("one row of five tabs at every width, the same at a narrow host, the Paseo 
       true,
       `${width}: Limits opens first`,
     );
-    assert.equal(
-      ui.ofType("Modal").length,
-      0,
-      `${width}: no dialog for section navigation`,
-    );
+    assert.equal(ui.ofType("Modal").length, 0, `${width}: no dialog for section navigation`);
   }
 });
 
@@ -174,14 +153,7 @@ test("the tabs show the short labels and keep the full names for a screen reader
       return typeof node === "string" ? node : node.children.map(text).join("");
     })(tab),
   );
-  assert.deepEqual(shown, [
-    "Limits",
-    "Profiles",
-    "Projects",
-    "Hosts",
-    "Storage",
-    "Devices",
-  ]);
+  assert.deepEqual(shown, ["Limits", "Profiles", "Projects", "Hosts", "Storage", "Devices"]);
   assert.equal(
     tabsOf(ui).some((tab) => tab.props.accessibilityLabel === "Subscriptions"),
     false,
@@ -194,10 +166,8 @@ test("each tab opens its section and stays ticked; the content takes the full wi
   await settle(() => ui.text().includes("Usage level"));
   for (const section of ["Profiles", "Dispatch limits"] as const) {
     ui.press(section);
-    if (section === "Profiles")
-      await settle(() => ui.text().includes("No profiles yet"));
-    if (section === "Dispatch limits")
-      await settle(() => ui.text().includes("Usage level"));
+    if (section === "Profiles") await settle(() => ui.text().includes("No profiles yet"));
+    if (section === "Dispatch limits") await settle(() => ui.text().includes("Usage level"));
     for (const tab of tabsOf(ui))
       assert.equal(
         tab.props.accessibilityState.selected,
@@ -227,11 +197,7 @@ test("projects distinguish loading, failure and empty results", async () => {
     return [];
   });
   await settle(() => ui.text().includes("Usage level"));
-  assert.equal(
-    ui.query("Repositories"),
-    undefined,
-    "Projects replaced Repositories",
-  );
+  assert.equal(ui.query("Repositories"), undefined, "Projects replaced Repositories");
   ui.press("Projects");
   await settle(() => ui.text().includes("Loading projects"));
   rejectProjects(new Error("offline"));
@@ -242,13 +208,9 @@ test("projects distinguish loading, failure and empty results", async () => {
 
 test("Settings backup health banner distinguishes fresh, stale, missing and failing backups and opens Storage", async (t) => {
   const { BACKUP_STALE_AFTER_MS } = await import("../shared/schema/backup");
-  const { workStorageStateSchema } = await import(
-    "../shared/schema/work-storage"
-  );
+  const { workStorageStateSchema } = await import("../shared/schema/work-storage");
   const now = Date.now();
-  const makeStorage = (
-    backups: { verified: number; newestAt: string | null; issues: number },
-  ) =>
+  const makeStorage = (backups: { verified: number; newestAt: string | null; issues: number }) =>
     workStorageStateSchema.parse({
       workRoot: "/workspace/volume/worktrees/nucleus",
       worktreesRoot: "/workspace/volume/worktrees/nucleus",
@@ -296,9 +258,7 @@ test("Settings backup health banner distinguishes fresh, stale, missing and fail
   freshUi.update(h("View"));
 
   // Stale backup: shows age warning and Open Storage navigates to Storage.
-  const staleAt = new Date(
-    now - BACKUP_STALE_AFTER_MS - 30 * 60_000,
-  ).toISOString();
+  const staleAt = new Date(now - BACKUP_STALE_AFTER_MS - 30 * 60_000).toISOString();
   const staleUi = await screen(1024, async (method) => {
     if (method === "rust.profile-usage") return usageOf(board);
     if (method === "queue.ui-snapshot") return board;
@@ -313,8 +273,8 @@ test("Settings backup health banner distinguishes fresh, stale, missing and fail
   staleUi.press("Open Storage");
   await settle(
     () =>
-      tabsOf(staleUi).find((tab) => tab.props.accessibilityLabel === "Storage")
-        ?.props.accessibilityState.selected === true,
+      tabsOf(staleUi).find((tab) => tab.props.accessibilityLabel === "Storage")?.props
+        .accessibilityState.selected === true,
   );
   assert.match(staleUi.text(), /Database backups: 1 verified/);
   assert.match(staleUi.text(), /Configuration backups: 2 verified/);
@@ -362,9 +322,8 @@ test("Settings backup health banner distinguishes fresh, stale, missing and fail
 });
 
 test("the raw QueueSettingsScreen embed keeps no standalone framing or Back control, while StandaloneSettingsScreen adds responsive insets, readable width and a themed Back control", async () => {
-  const { QueueSettingsScreen, StandaloneSettingsScreen } = await import(
-    "../client/settings-screen"
-  );
+  const { QueueSettingsScreen, StandaloneSettingsScreen } =
+    await import("../client/settings-screen");
   const { hintSettingsSection } = await import("../client/settings-hint");
   const { space } = await import("../client/design");
   const themeColors = {
@@ -397,16 +356,11 @@ test("the raw QueueSettingsScreen embed keeps no standalone framing or Back cont
       }),
     }),
   );
-  embedded
-    .get("Nucleus settings")
-    .props.onLayout({ nativeEvent: { layout: { width: 1024 } } });
+  embedded.get("Nucleus settings").props.onLayout({ nativeEvent: { layout: { width: 1024 } } });
   await settle(() => embedded.text().includes("Usage level"));
   assert.equal(embedded.query("Standalone Nucleus settings"), undefined);
   assert.equal(embedded.query("Back to board"), undefined);
-  assert.equal(
-    embedded.get("Nucleus settings").props.style.paddingHorizontal ?? 0,
-    0,
-  );
+  assert.equal(embedded.get("Nucleus settings").props.style.paddingHorizontal ?? 0, 0);
   embedded.update(h("View"));
 
   // Standalone layout (T3 web / BB panel Settings route) adds responsive horizontal insets,
@@ -431,9 +385,7 @@ test("the raw QueueSettingsScreen embed keeps no standalone framing or Back cont
       }),
     }),
   );
-  await settle(
-    () => standalone.get("Projects").props.accessibilityState.selected === true,
-  );
+  await settle(() => standalone.get("Projects").props.accessibilityState.selected === true);
 
   standalone
     .get("Standalone Nucleus settings")
@@ -487,22 +439,14 @@ test("Profiles holds the Subscriptions list beneath the profiles, with its empty
   ui.press("Profiles");
   await settle(() => ui.text().includes("No profiles yet"));
   const page = ui.get("Profiles page");
-  const sections = page.children.filter(
-    (node): node is Node => typeof node !== "string",
-  );
+  const sections = page.children.filter((node): node is Node => typeof node !== "string");
   const labels = (function labelsOf(nodes: Node[]): string[] {
     return nodes
       .flatMap((node) => [
         node.props.accessibilityLabel,
-        ...labelsOf(
-          node.children.filter(
-            (child): child is Node => typeof child !== "string",
-          ),
-        ),
+        ...labelsOf(node.children.filter((child): child is Node => typeof child !== "string")),
       ])
-      .filter(
-        (label) => label === "Stored profiles" || label === "Subscriptions",
-      );
+      .filter((label) => label === "Stored profiles" || label === "Subscriptions");
   })(sections);
   assert.deepEqual(
     labels,
@@ -533,8 +477,7 @@ test("Profiles holds the Subscriptions list beneath the profiles, with its empty
 });
 
 test("long subscription group names stay in their row with accessible controls", async () => {
-  const group =
-    "a-very-long-subscription-group-name-that-would-overrun-a-narrow-settings-column";
+  const group = "a-very-long-subscription-group-name-that-would-overrun-a-narrow-settings-column";
   const state = {
     ...board,
     canEditSettings: true,
@@ -551,9 +494,7 @@ test("long subscription group names stay in their row with accessible controls",
       },
     ],
     pool: [{ profileId: "p", group, enabled: true, weight: "default" }],
-    availability: [
-      { group, unavailable: true, reason: "weekly limit", retryAt: null },
-    ],
+    availability: [{ group, unavailable: true, reason: "weekly limit", retryAt: null }],
   };
   const ui = await screen(
     390,
@@ -571,13 +512,7 @@ test("long subscription group names stay in their row with accessible controls",
   ui.press("Profiles");
   await settle(() => Boolean(ui.query(`Edit ${group}`)));
   assert.ok(ui.get(`Reset ${group}`));
-  const name = ui
-    .ofType("Text")
-    .find((node) => node.children.join("") === group)!;
-  assert.equal(
-    name.props.style.flex,
-    1,
-    "the name takes the free space and wraps inside the row",
-  );
+  const name = ui.ofType("Text").find((node) => node.children.join("") === group)!;
+  assert.equal(name.props.style.flex, 1, "the name takes the free space and wraps inside the row");
   ui.update(h("View"));
 });

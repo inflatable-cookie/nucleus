@@ -5,9 +5,7 @@ export type BoardAppearance = z.infer<typeof appearance>;
 
 /** T3 sends CSS colour literals. The web client resolves them to sRGB for the shared board. */
 export const themeColorSchema = z.string().trim().min(1).max(64);
-export const themeSeedSchema = z
-  .string()
-  .regex(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i);
+export const themeSeedSchema = z.string().regex(/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i);
 const boardPaletteSchema = z.object({
   colors: z.object({
     surface0: themeColorSchema.optional(),
@@ -26,9 +24,7 @@ const boardPaletteSchema = z.object({
     statusWarning: themeColorSchema.optional(),
     statusSuccess: themeColorSchema.optional(),
   }),
-  seeds: z
-    .object({ canvas: themeSeedSchema, accent: themeSeedSchema })
-    .optional(),
+  seeds: z.object({ canvas: themeSeedSchema, accent: themeSeedSchema }).optional(),
 });
 export type BoardPalette = z.infer<typeof boardPaletteSchema>;
 

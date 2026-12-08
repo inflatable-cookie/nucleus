@@ -1,6 +1,10 @@
 import { z } from "zod";
 import { repoRelativePathSchema } from "../../hooks";
-import { dedupeReviewedInputs, reviewedInputEntryRefusal, reviewedInputListRefusals } from "../../service/reviewed-inputs.mjs";
+import {
+  dedupeReviewedInputs,
+  reviewedInputEntryRefusal,
+  reviewedInputListRefusals,
+} from "../../service/reviewed-inputs.mjs";
 
 /**
  * The evidence an authentic approval and a worker report rest on: the reviewer's
@@ -21,31 +25,48 @@ export const reviewVerdictValueSchema = z.enum(["pass", "fail", "insufficient", 
 
 export type ReviewVerdictValue = z.infer<typeof reviewVerdictValueSchema>;
 
-export const reviewVerdictSchema = z.object({
-  id: z.string().trim().min(1).max(120),
-  subject: z.string().trim().min(1).max(600),
-  verdict: reviewVerdictValueSchema,
-  evidence: z.string().trim().min(1).max(4000),
-  note: z.string().trim().max(4000).optional(),
-}).strict();
+export const reviewVerdictSchema = z
+  .object({
+    id: z.string().trim().min(1).max(120),
+    subject: z.string().trim().min(1).max(600),
+    verdict: reviewVerdictValueSchema,
+    evidence: z.string().trim().min(1).max(4000),
+    note: z.string().trim().max(4000).optional(),
+  })
+  .strict();
 
 export type ReviewVerdict = z.infer<typeof reviewVerdictSchema>;
 
 /** A bounded verdict list whose ids are unique within the review. */
-export const reviewVerdictListSchema = z.array(reviewVerdictSchema).max(MAX_REVIEW_VERDICTS)
-  .refine(verdicts => new Set(verdicts.map(verdict => verdict.id)).size === verdicts.length, "Verdict ids must be unique within a review")
-  .refine(verdicts => new TextEncoder().encode(JSON.stringify(verdicts)).byteLength <= MAX_REVIEW_VERDICT_BYTES, `Verdicts must be at most ${MAX_REVIEW_VERDICT_BYTES} bytes`);
+export const reviewVerdictListSchema = z
+  .array(reviewVerdictSchema)
+  .max(MAX_REVIEW_VERDICTS)
+  .refine(
+    (verdicts) => new Set(verdicts.map((verdict) => verdict.id)).size === verdicts.length,
+    "Verdict ids must be unique within a review",
+  )
+  .refine(
+    (verdicts) =>
+      new TextEncoder().encode(JSON.stringify(verdicts)).byteLength <= MAX_REVIEW_VERDICT_BYTES,
+    `Verdicts must be at most ${MAX_REVIEW_VERDICT_BYTES} bytes`,
+  );
 
 /** Authenticated reviewer declaration of the exact repository inputs used for an approval. */
-export const reviewedInputSchema = z.object({
-  path: repoRelativePathSchema,
-  sha256: z.string().regex(/^[a-f0-9]{64}$/),
-}).strict();
+export const reviewedInputSchema = z
+  .object({
+    path: repoRelativePathSchema,
+    sha256: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .strict();
 
 export type ReviewedInput = z.infer<typeof reviewedInputSchema>;
 
 /** One bounded `reviewedInputs` entry: exact files, a path summary or a digest summary. */
-export type ReviewedInputEntry = ReviewedInput | { directory: string } | { glob: string } | { digest: string; count: number };
+export type ReviewedInputEntry =
+  | ReviewedInput
+  | { directory: string }
+  | { glob: string }
+  | { digest: string; count: number };
 
 export type ReviewedInputList = ReviewedInputEntry[];
 
@@ -58,10 +79,13 @@ export type ReviewedInputList = ReviewedInputEntry[];
  * de-duplicated instead of refused. Only entries that claim different content for
  * the same path still refuse.
  */
-export const reviewedInputListSchema = z.array(z.unknown())
-  .transform(rows => dedupeReviewedInputs(rows))
+export const reviewedInputListSchema = z
+  .array(z.unknown())
+  .transform((rows) => dedupeReviewedInputs(rows))
   .superRefine((rows, ctx) => {
     for (const issue of reviewedInputListRefusals(rows))
       ctx.addIssue({ code: "custom", path: issue.path, message: issue.message });
   })
-  .transform(rows => rows.filter((row): row is ReviewedInputEntry => reviewedInputEntryRefusal(row) === null));
+  .transform((rows) =>
+    rows.filter((row): row is ReviewedInputEntry => reviewedInputEntryRefusal(row) === null),
+  );

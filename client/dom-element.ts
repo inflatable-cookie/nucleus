@@ -4,7 +4,17 @@ export function isHTMLElement(value: unknown): value is HTMLElement {
   const document = value.ownerDocument;
   if (!document || typeof document !== "object" || !("defaultView" in document)) return false;
   const view = document.defaultView;
-  if (!view || typeof view !== "object" || !("HTMLElement" in view) || typeof view.HTMLElement !== "function") return false;
+  if (
+    !view ||
+    typeof view !== "object" ||
+    !("HTMLElement" in view) ||
+    typeof view.HTMLElement !== "function"
+  )
+    return false;
   const prototype: unknown = view.HTMLElement.prototype;
-  return Boolean(prototype && typeof prototype === "object" && Object.prototype.isPrototypeOf.call(prototype, value));
+  return Boolean(
+    prototype &&
+    typeof prototype === "object" &&
+    Object.prototype.isPrototypeOf.call(prototype, value),
+  );
 }

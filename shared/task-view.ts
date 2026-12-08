@@ -60,17 +60,14 @@ export * from "./task-stop";
  * owner (`originRecipient`); every other creator or self entry is delivered to
  * its recorded recipient.
  */
-export function completionMembership(
-  policy: CompletionPolicy,
-): CompletionMembership[] {
+export function completionMembership(policy: CompletionPolicy): CompletionMembership[] {
   // Older membership rows are native IDs from the task origin host. Without
   // that recorded host they cannot be joined to a qualified recipient.
   const legacyHost =
     policy.originHostId && legacyIdentityObservedOn(policy.originHostId)
       ? policy.originHostId
       : undefined;
-  const matches = (a: string, b: string) =>
-    sameCallerIdentity(a, b, legacyHost, legacyHost);
+  const matches = (a: string, b: string) => sameCallerIdentity(a, b, legacyHost, legacyHost);
   const members = new Map<
     string,
     {
@@ -86,8 +83,7 @@ export function completionMembership(
     source: "origin" | "creator" | "self",
     originEntry = false,
   ) => {
-    const key =
-      [...members.keys()].find((id) => matches(id, agentId)) ?? agentId;
+    const key = [...members.keys()].find((id) => matches(id, agentId)) ?? agentId;
     const member = members.get(key) ?? {
       agentId: key,
       workspaceId,
@@ -105,18 +101,12 @@ export function completionMembership(
   // may since have handed the task on (Tom, 2026-10-26: one owner field).
   const owner = taskOwner(policy),
     origin = policy.originAgentId,
-    ownerEntry = (agentId: string) =>
-      matches(agentId, origin) || matches(agentId, owner);
+    ownerEntry = (agentId: string) => matches(agentId, origin) || matches(agentId, owner);
   if (policy.notifyOriginOnCloseout && policy.originWorkspaceId)
     add(origin, policy.originWorkspaceId, "origin", true);
   for (const recipient of policy.creatorCompletionRecipients) {
     if (ownerEntry(recipient.agentId))
-      add(
-        origin,
-        policy.originWorkspaceId ?? recipient.workspaceId,
-        "creator",
-        true,
-      );
+      add(origin, policy.originWorkspaceId ?? recipient.workspaceId, "creator", true);
     else add(recipient.agentId, recipient.workspaceId, "creator");
   }
   for (const override of policy.completionSubscriptionOverrides) {
@@ -124,14 +114,11 @@ export function completionMembership(
     if (override.subscribed)
       add(
         key,
-        key === origin
-          ? (policy.originWorkspaceId ?? override.workspaceId)
-          : override.workspaceId,
+        key === origin ? (policy.originWorkspaceId ?? override.workspaceId) : override.workspaceId,
         "self",
         key === origin,
       );
-    else
-      for (const id of members.keys()) if (matches(id, key)) members.delete(id);
+    else for (const id of members.keys()) if (matches(id, key)) members.delete(id);
   }
   return [...members.values()]
     .sort((a, b) => a.agentId.localeCompare(b.agentId))
@@ -154,9 +141,8 @@ export const awaitingProofRoute = (proof: AwaitingProof): ProofRoute =>
 export const awaitingProofText = (proof: AwaitingProof): string =>
   typeof proof === "string" ? proof : proof.proof;
 
-export const awaitingProofTexts = (
-  proofs: readonly AwaitingProof[] | null | undefined,
-): string[] => (proofs ?? []).map(awaitingProofText);
+export const awaitingProofTexts = (proofs: readonly AwaitingProof[] | null | undefined): string[] =>
+  (proofs ?? []).map(awaitingProofText);
 
 export function workerExclusionFor(
   task: Pick<Task, "workerExclusions">,
@@ -194,9 +180,7 @@ export function workerProfileIsExcluded(
   task: Pick<Task, "workerExclusions">,
   profileId: string,
 ): boolean {
-  return task.workerExclusions.some(
-    (exclusion) => exclusion.profileId === profileId,
-  );
+  return task.workerExclusions.some((exclusion) => exclusion.profileId === profileId);
 }
 
 /**
@@ -212,19 +196,12 @@ type AcceptanceTask = Pick<
  * It must still bind the task's current PR head and the recorded review's exact
  * identity, so a changed head or a re-reviewed task leaves only history.
  */
-export function qualifiedOwnerAcceptance(
-  task: AcceptanceTask,
-): OwnerAcceptanceRecord | null {
+export function qualifiedOwnerAcceptance(task: AcceptanceTask): OwnerAcceptanceRecord | null {
   const review = task.resolution.review;
   if (!review || !task.prHead) return null;
   const prNumber =
-    task.reviewEntry?.prNumber ??
-    task.resumePrNumber ??
-    task.completion?.prNumber ??
-    null;
-  for (const record of [
-    ...(task.resolution.ownerAcceptances ?? []),
-  ].reverse()) {
+    task.reviewEntry?.prNumber ?? task.resumePrNumber ?? task.completion?.prNumber ?? null;
+  for (const record of [...(task.resolution.ownerAcceptances ?? [])].reverse()) {
     if (record.kind !== "reviewed" || !record.review) continue;
     if (record.head !== task.prHead || record.prNumber !== prNumber) continue;
     const bound = record.review;
@@ -246,18 +223,11 @@ export function qualifiedOwnerAcceptance(
  * never a review identity — so a changed head leaves only history and a new
  * head needs a fresh disposition.
  */
-export function operatorSourceAcceptance(
-  task: AcceptanceTask,
-): OwnerAcceptanceRecord | null {
+export function operatorSourceAcceptance(task: AcceptanceTask): OwnerAcceptanceRecord | null {
   if (!task.prHead) return null;
   const prNumber =
-    task.reviewEntry?.prNumber ??
-    task.resumePrNumber ??
-    task.completion?.prNumber ??
-    null;
-  for (const record of [
-    ...(task.resolution.ownerAcceptances ?? []),
-  ].reverse()) {
+    task.reviewEntry?.prNumber ?? task.resumePrNumber ?? task.completion?.prNumber ?? null;
+  for (const record of [...(task.resolution.ownerAcceptances ?? [])].reverse()) {
     if (
       record.kind !== "operator_source" ||
       record.head !== task.prHead ||
@@ -273,20 +243,17 @@ export function operatorSourceAcceptance(
 export function externalMergeSourceAcceptance(
   task: AcceptanceTask,
 ): Extract<OwnerAcceptanceRecord, { kind: "external_merge_source" }> | null {
-  const { externalMerge, mergeHead, mergedCommit, ownerAcceptances } =
-    task.resolution;
+  const { externalMerge, mergeHead, mergedCommit, ownerAcceptances } = task.resolution;
   if (!externalMerge || !mergeHead || !mergedCommit) return null;
-  const prNumber =
-    task.reviewEntry?.prNumber ??
-    task.resumePrNumber ??
-    task.completion?.prNumber;
+  const prNumber = task.reviewEntry?.prNumber ?? task.resumePrNumber ?? task.completion?.prNumber;
   for (const record of (ownerAcceptances ?? []).toReversed()) {
     if (
       record.kind === "external_merge_source" &&
       record.head === mergeHead &&
       record.mergedCommit === mergedCommit &&
       record.prNumber === prNumber
-    ) return record;
+    )
+      return record;
   }
   return null;
 }
@@ -317,11 +284,7 @@ export function mergeReviewEvidenceAt(
       kind: "ready_to_merge",
       detail: `the recorded ready_to_merge review of run ${review.runId} at ${head}`,
     };
-  if (
-    review?.sourceApproved === true &&
-    review.awaitingProofs?.length &&
-    review.head === head
-  )
+  if (review?.sourceApproved === true && review.awaitingProofs?.length && review.head === head)
     return {
       kind: "source_approved",
       detail: `the recorded reviewer source approval at ${head}, awaiting its proof(s): ${awaitingProofTexts(review.awaitingProofs).join("; ")}`,
@@ -350,23 +313,18 @@ export interface UnreviewedMergeRoute {
 }
 
 /** The parked merge still binds this PR and its recorded source. */
-export function unreviewedMergeObservation(
-  task: AcceptanceTask,
-): UnreviewedMergeRoute | null {
+export function unreviewedMergeObservation(task: AcceptanceTask): UnreviewedMergeRoute | null {
   const record = task.resolution.unreviewedMerge;
-  if (!record || !task.prHead || (record.head !== task.prHead && record.descendsFrom !== task.prHead))
-    return null;
   if (
-    task.resolution.mergedCommit ||
-    task.resolution.mergeIntent ||
-    task.resolution.externalMerge
+    !record ||
+    !task.prHead ||
+    (record.head !== task.prHead && record.descendsFrom !== task.prHead)
   )
     return null;
+  if (task.resolution.mergedCommit || task.resolution.mergeIntent || task.resolution.externalMerge)
+    return null;
   const prNumber =
-    task.reviewEntry?.prNumber ??
-    task.resumePrNumber ??
-    task.completion?.prNumber ??
-    null;
+    task.reviewEntry?.prNumber ?? task.resumePrNumber ?? task.completion?.prNumber ?? null;
   return prNumber === record.prNumber ? record : null;
 }
 
@@ -380,9 +338,7 @@ export function unreviewedMergeRoute(task: AcceptanceTask): UnreviewedMergeRoute
  * The refusal for a recorded unreviewed merge whose source no longer matches the
  * task, or null. Once a merge is recorded the state refusals own the answer.
  */
-export function unreviewedMergeRouteRefusal(
-  task: AcceptanceTask,
-): string | null {
+export function unreviewedMergeRouteRefusal(task: AcceptanceTask): string | null {
   const record = task.resolution.unreviewedMerge;
   if (
     !record ||
@@ -405,16 +361,11 @@ export async function verifyUnreviewedMergeSource(
   observe: () => Promise<{ head: string; commit: string } | null>,
 ): Promise<{ url: string; head: string }> {
   const observed = await observe();
-  if (
-    !observed ||
-    observed.head !== route.head ||
-    observed.commit !== route.commit
-  )
+  if (!observed || observed.head !== route.head || observed.commit !== route.commit)
     throw new Error(
       `PR #${route.prNumber} is no longer observed merged at source ${route.head} with merge commit ${route.commit}; the fresh review route was refused`,
     );
-  if (!task.prUrl)
-    throw new Error("The unreviewed merge route requires the recorded PR URL");
+  if (!task.prUrl) throw new Error("The unreviewed merge route requires the recorded PR URL");
   return { url: task.prUrl, head: observed.head };
 }
 
@@ -424,10 +375,7 @@ export async function verifyUnreviewedMergeSource(
  * precedence shows instead. Release retires it in the same write; rows released
  * before that read the same way without being rewritten.
  */
-export function currentTaskStop(
-  task: Task,
-  budget?: TaskBudgetView | null,
-): TaskStopRecord | null {
+export function currentTaskStop(task: Task, budget?: TaskBudgetView | null): TaskStopRecord | null {
   const stop = task.resolution.stop;
   // A budget pause is current only while the measured budget still shows it: the
   // pause's condition is the figure every gate and view reads (nucleus#1187), so a
@@ -446,16 +394,10 @@ export function currentTaskStop(
  * — dispatch for a queued task, progress for any other — so the reason, the stop
  * and the board badge never contradict each other (nucleus#1187).
  */
-export function taskVisibleReason(
-  task: Task,
-  budget: TaskBudgetView | null | undefined,
-): string {
+export function taskVisibleReason(task: Task, budget: TaskBudgetView | null | undefined): string {
   const stop = task.resolution.stop;
-  if (stop?.reason !== "budget" || !budget || budget.exhausted)
-    return task.reason;
-  return task.phase === "queued"
-    ? DISPATCH_WAIT_REASON
-    : TASK_PROGRESSING_REASON;
+  if (stop?.reason !== "budget" || !budget || budget.exhausted) return task.reason;
+  return task.phase === "queued" ? DISPATCH_WAIT_REASON : TASK_PROGRESSING_REASON;
 }
 
 /**
@@ -469,10 +411,7 @@ export function taskVisibleReason(
  * naming no run, or an identity this task cannot read, keeps its existing
  * handling: absence of proof is never a newer binding.
  */
-export function runBindsCurrentWork(
-  runs: Run[],
-  runId: string | null | undefined,
-): boolean {
+export function runBindsCurrentWork(runs: Run[], runId: string | null | undefined): boolean {
   if (!runId) return true;
   const run = runs.find((candidate) => candidate.id === runId);
   return !run || !run.released;
@@ -530,19 +469,16 @@ export function taskStopKind(
   // projection, nucleus#1366). The operator-correctable cases stay attention.
   const prerequisiteWait =
     waitState?.state === "waiting_prerequisite" ||
-    (!waitState &&
-      Boolean(task.prerequisiteWait && !task.prerequisiteWait.releasedAt));
+    (!waitState && Boolean(task.prerequisiteWait && !task.prerequisiteWait.releasedAt));
   if (
     prerequisiteWait &&
-    taskAttention({ phase: task.phase, held: task.held, prerequisiteWait })
-      .state === "waiting"
+    taskAttention({ phase: task.phase, held: task.held, prerequisiteWait }).state === "waiting"
   )
     return "wait";
   if (task.phase === "needs_attention") return "attention";
   // A reported block is the stop even before any incident bookkeeping exists;
   // the task record is the evidence, never a flag pair.
-  if (["blocked", "error"].includes(task.phase) && task.completion)
-    return "run";
+  if (["blocked", "error"].includes(task.phase) && task.completion) return "run";
   if (task.phase === "queued") return "wait";
   return null;
 }
@@ -607,12 +543,22 @@ export function taskDetailView(
   const { participantActivity: _participantActivity, ...stored } = task;
   return {
     ...stored,
-    ...(activityRead ? { activity: taskActivity({ task, runs, events, stop, wait: waitState, budget, read: activityRead, now }) } : {}),
+    ...(activityRead
+      ? {
+          activity: taskActivity({
+            task,
+            runs,
+            events,
+            stop,
+            wait: waitState,
+            budget,
+            read: activityRead,
+            now,
+          }),
+        }
+      : {}),
     reason,
-    resolution:
-      stop === task.resolution.stop
-        ? task.resolution
-        : { ...task.resolution, stop },
+    resolution: stop === task.resolution.stop ? task.resolution : { ...task.resolution, stop },
     holds: syncHoldProjection(holds).holds,
     ...(holdKind ? { holdKind } : {}),
     ...(waitState ? { waitState } : {}),
@@ -620,24 +566,19 @@ export function taskDetailView(
   };
 }
 
-export function taskHasUnreleasedRun(
-  task: Task,
-  hasUnreleasedResolutionRun = false,
-): boolean {
+export function taskHasUnreleasedRun(task: Task, hasUnreleasedResolutionRun = false): boolean {
   // A completed disposition proves its owned worker threads were drained. Older
   // task projections can still retain agentIntent/runId, or a run row that never got
   // an agent, so neither may resurrect a slot after cancellation has settled. Checked
   // first: cancelled project-a #1636 held a project slot for a week through a stuck
   // unreleased recovery run (2026-09-26 to 2026-10-03).
-  if (isDispositionComplete(task) && ["done", "cancelled"].includes(task.phase))
-    return false;
+  if (isDispositionComplete(task) && ["done", "cancelled"].includes(task.phase)) return false;
   if (hasUnreleasedResolutionRun) return true;
   return (
     task.agentActive === true ||
     Boolean(
       task.agentIntent &&
-        (!task.agentId ||
-          (task.agentActive !== false && task.completion === null)),
+      (!task.agentId || (task.agentActive !== false && task.completion === null)),
     )
   );
 }
@@ -651,30 +592,15 @@ export function taskHasUnreleasedRun(
  * unknown delivery, so it keeps holding until the settlement sweep releases it.
  */
 export function runHoldsSlot(run: Run): boolean {
-  if (
-    run.released ||
-    run.status === "finished" ||
-    run.status === "superseded" ||
-    run.completion
-  )
+  if (run.released || run.status === "finished" || run.status === "superseded" || run.completion)
     return false;
   if (run.active === false) return false;
-  return (
-    run.agentId != null || run.status === "intent" || run.status === "uncertain"
-  );
+  return run.agentId != null || run.status === "intent" || run.status === "uncertain";
 }
 
-export function isParkedTask(
-  task: Task,
-  hasUnreleasedResolutionRun = false,
-): boolean {
+export function isParkedTask(task: Task, hasUnreleasedResolutionRun = false): boolean {
   return (
-    [
-      "needs_attention",
-      "awaiting_review",
-      "changes_requested",
-      "verifying",
-    ].includes(task.phase) &&
+    ["needs_attention", "awaiting_review", "changes_requested", "verifying"].includes(task.phase) &&
     !taskHasUnreleasedRun(task, hasUnreleasedResolutionRun) &&
     !task.resolution.recoveryActive &&
     !task.resolution.mergeIntent
@@ -682,8 +608,7 @@ export function isParkedTask(
 }
 
 /** Task numbers are shown zero-filled to at least three digits (004, 049, 1631); storage stays an integer. */
-export const formatTaskNumber = (number: number) =>
-  String(number).padStart(3, "0");
+export const formatTaskNumber = (number: number) => String(number).padStart(3, "0");
 
 export const taskNumberLabel = (
   task: Pick<Task, "number" | "reference">,
@@ -701,9 +626,7 @@ export const taskNumberLabel = (
  * independently of any PR number. The UUID stays where the notice already
  * provides it; a legacy record with no number keeps a clean title and identity.
  */
-export function noticeTaskLine(
-  task: Pick<Task, "title" | "id" | "number">,
-): string {
+export function noticeTaskLine(task: Pick<Task, "title" | "id" | "number">): string {
   const numbered = task.number ? `${formatTaskNumber(task.number)} ` : "";
   return `Task: ${numbered}${task.title} (${task.id})`;
 }
@@ -756,26 +679,34 @@ export function summarizeTask(
     : null;
   const fences = holdFencesView(task);
   return taskSummarySchema.parse({
-    ...(activityRead ? { activity: taskActivity({ task, runs: taskRuns, events, stop: stopRecord, wait: waitState, budget, read: activityRead, now }) } : {}),
+    ...(activityRead
+      ? {
+          activity: taskActivity({
+            task,
+            runs: taskRuns,
+            events,
+            stop: stopRecord,
+            wait: waitState,
+            budget,
+            read: activityRead,
+            now,
+          }),
+        }
+      : {}),
     ...(boardWaitState ? { waitState: boardWaitState } : {}),
     ...(waitingOn ? { waitingOn } : {}),
     id: task.id,
     title: task.title,
     repoPath: task.repoPath,
-    ...(includeRepository
-      ? { repository: task.repository || task.repoPath }
-      : {}),
+    ...(includeRepository ? { repository: task.repository || task.repoPath } : {}),
     version: task.version,
     // The row's age when no stop, wait or hold carries a time (nucleus#1515).
     updatedAt: task.updatedAt,
     number: task.number,
     reference: task.reference,
     entrypoint: task.entrypoint,
-    ...(defaultHostId && task.hostId === defaultHostId
-      ? {}
-      : { hostId: task.hostId }),
-    ...(task.hostSelection?.basis === "worker_profile" &&
-    task.hostSelection.reason
+    ...(defaultHostId && task.hostId === defaultHostId ? {} : { hostId: task.hostId }),
+    ...(task.hostSelection?.basis === "worker_profile" && task.hostSelection.reason
       ? { hostReason: task.hostSelection.reason }
       : {}),
     ...(task.entrypoint === "worker" &&
@@ -819,9 +750,7 @@ export function summarizeTask(
             owner: holdOwnerOf(task, task.holdOwner).slice(0, 80),
             reason: (task.holdReason ?? "not recorded").slice(0, 160),
             since: task.holdAt,
-            ...(task.holdBlocking
-              ? { blockingSince: task.holdBlocking.since }
-              : {}),
+            ...(task.holdBlocking ? { blockingSince: task.holdBlocking.since } : {}),
           },
         }
       : {}),
@@ -850,16 +779,10 @@ export function summarizeTask(
     queuePriority: task.queuePriority,
     ...(task.profile ? { profile: { name: task.profile.name } } : {}),
     ...(task.prUrl ? { prUrl: task.prUrl } : {}),
-    ...(task.resumePrNumber !== null
-      ? { resumePrNumber: task.resumePrNumber }
-      : {}),
-    ...(task.completion?.prNumber
-      ? { completionPrNumber: task.completion.prNumber }
-      : {}),
+    ...(task.resumePrNumber !== null ? { resumePrNumber: task.resumePrNumber } : {}),
+    ...(task.completion?.prNumber ? { completionPrNumber: task.completion.prNumber } : {}),
     ...(task.originError ? { originError: task.originError } : {}),
-    ...(task.originLookupError
-      ? { originLookupError: task.originLookupError }
-      : {}),
+    ...(task.originLookupError ? { originLookupError: task.originLookupError } : {}),
     lanes: task.lanes,
     ...(task.disposition
       ? {
@@ -878,22 +801,13 @@ export function summarizeTask(
       : {}),
     resolution: {
       ...(task.resolution.attention ? { attention: true as const } : {}),
-      ...(task.resolution.mergedCommit
-        ? { mergedCommit: task.resolution.mergedCommit }
-        : {}),
+      ...(task.resolution.mergedCommit ? { mergedCommit: task.resolution.mergedCommit } : {}),
       ...(task.resolution.workspaceArchiveRetries[0]
         ? {
             archiveRetry: {
               ...task.resolution.workspaceArchiveRetries[0],
-              workspaceId:
-                task.resolution.workspaceArchiveRetries[0].workspaceId.slice(
-                  0,
-                  80,
-                ),
-              error: task.resolution.workspaceArchiveRetries[0].error.slice(
-                0,
-                160,
-              ),
+              workspaceId: task.resolution.workspaceArchiveRetries[0].workspaceId.slice(0, 80),
+              error: task.resolution.workspaceArchiveRetries[0].error.slice(0, 160),
             },
           }
         : {}),
@@ -913,9 +827,7 @@ export function isVisibleBoardTask(task: Task): boolean {
   return (
     !["done", "cancelled"].includes(task.phase) ||
     Boolean(
-      task.originError ||
-        task.originLookupError ||
-        task.resolution.workspaceArchiveRetries.length,
+      task.originError || task.originLookupError || task.resolution.workspaceArchiveRetries.length,
     )
   );
 }
@@ -963,8 +875,7 @@ export function visibleTaskSummaries(
       task.id,
       task.phase === "done"
         ? ""
-        : task.reference ||
-          (task.number ? `#${formatTaskNumber(task.number)}` : ""),
+        : task.reference || (task.number ? `#${formatTaskNumber(task.number)}` : ""),
     ]),
   );
   for (const task of visible) {
@@ -977,9 +888,7 @@ export function visibleTaskSummaries(
     const taskRuns = runs.filter((run) => run.taskId === task.id);
     const hasUnreleasedRun = taskRuns.some((run) => !run.released);
     const until =
-      task.holdUntil?.kind === "task"
-        ? references.get(task.holdUntil.taskId)
-        : undefined;
+      task.holdUntil?.kind === "task" ? references.get(task.holdUntil.taskId) : undefined;
     // The reference token is short; an unbounded `[\w.-]+` scan over a long
     // reason backtracks quadratically and stalls the board build. The cheap
     // '#' probe skips the regex entirely when no reference can be present.
@@ -1027,8 +936,7 @@ export function visibleTaskSummaries(
     // field existed reads through the record owner's legacy decode, so an existing
     // escalation keeps naming the planner or owner it waits with.
     const escalationHolder =
-      summary.stopRecord?.holderAgentId ??
-      legacyStopHolderAgentId(summary.stopRecord?.detail);
+      summary.stopRecord?.holderAgentId ?? legacyStopHolderAgentId(summary.stopRecord?.detail);
     const stopDisplayOwner = escalationHolder
       ? project?.planner?.agentId === escalationHolder
         ? `${project.name} planner`
@@ -1048,9 +956,7 @@ export function visibleTaskSummaries(
 
 /** Drop full verdict evidence from bounded task projections; `queue.detail` retains the immutable records. */
 export function compactTaskVerdicts(task: Task): Task {
-  const compactCompletion = (
-    completion: Completion | null,
-  ): Completion | null =>
+  const compactCompletion = (completion: Completion | null): Completion | null =>
     completion?.verdicts?.length ? { ...completion, verdicts: [] } : completion;
   const resolution = task.resolution;
   return {
@@ -1074,12 +980,12 @@ export function compactTaskVerdicts(task: Task): Task {
 }
 
 /** Drop instruction-sized fields that belong on `queue.detail`. */
-export function compactLiveTask(
-  task: Task,
-): Omit<
+export function compactLiveTask(task: Task): Omit<
   Task,
   "handoffText" | "brief" | "briefVersions" | "laneContext" | "laneDocumentPins"
-> & { holdKind?: HoldKind } {
+> & {
+  holdKind?: HoldKind;
+} {
   const compactTask = compactTaskVerdicts(task);
   const {
     handoffText: _handoffText,
@@ -1095,9 +1001,6 @@ export function compactLiveTask(
 
 export function isUnchangedBoard(value: unknown): value is UnchangedBoard {
   return (
-    typeof value === "object" &&
-    value !== null &&
-    "unchanged" in value &&
-    (value).unchanged === true
+    typeof value === "object" && value !== null && "unchanged" in value && value.unchanged === true
   );
 }

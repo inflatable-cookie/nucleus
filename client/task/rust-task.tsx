@@ -7,32 +7,13 @@ import { Markdown } from "../markdown";
  */
 import { useEffect, useRef, useState } from "react";
 import { Linking, Text, View } from "react-native";
-import {
-  Button,
-  Dialog,
-  DropdownSelect,
-  Field,
-  HelpTip,
-  row,
-  type Colors,
-} from "../controls";
-import {
-  radius,
-  roles,
-  space,
-  taskDetail,
-  toneSurface,
-  wash,
-  type as typeScale,
-} from "../design";
+import { Button, Dialog, DropdownSelect, Field, HelpTip, row, type Colors } from "../controls";
+import { radius, roles, space, taskDetail, toneSurface, wash, type as typeScale } from "../design";
 import { errorText } from "../error-text";
 import { relativeAge } from "../../shared/pipeline-board";
 import { formatSpan } from "../../shared/task-detail-summary";
 import { normalizeRepositoryOrigin } from "../../shared/lanes";
-import {
-  generatedProjectBadge,
-  type ProjectBadge,
-} from "../../shared/t3/project-badge";
+import { generatedProjectBadge, type ProjectBadge } from "../../shared/t3/project-badge";
 import { ProjectBadgeMark } from "../board/cards";
 import {
   postRustCommand,
@@ -47,13 +28,7 @@ import {
   type RustTask,
   type RustTaskDetail,
 } from "../web/rust-board";
-import {
-  Dot,
-  Hint,
-  QuietButton,
-  metaText,
-  toneColor,
-} from "./rust-detail-parts";
+import { Dot, Hint, QuietButton, metaText, toneColor } from "./rust-detail-parts";
 import {
   ActivityList,
   BriefEditor,
@@ -90,17 +65,12 @@ type Attention = {
   answerOpen: boolean;
 };
 
-function attentionFor(
-  detail: RustTaskDetail,
-  question: RustQuestion | null,
-): Attention | null {
+function attentionFor(detail: RustTaskDetail, question: RustQuestion | null): Attention | null {
   // Finished tasks need no one; their evidence stays in the cards.
   if (detail.phase === "done" || detail.phase === "cancelled") return null;
   // The engine's label names who answers ("· Tom", "· planner", "· declined").
   const toTom = /·\s*Tom\b/.test(detail.stateLabel);
-  const declined =
-    detail.wait === "operator_declined" ||
-    /·\s*declined\b/.test(detail.stateLabel);
+  const declined = detail.wait === "operator_declined" || /·\s*declined\b/.test(detail.stateLabel);
   if (declined) {
     return {
       eyebrow: "Declined",
@@ -111,11 +81,7 @@ function attentionFor(
     };
   }
   if (question) {
-    if (
-      "dirty_review" in question ||
-      "repair" in question ||
-      "retry" in question
-    ) {
+    if ("dirty_review" in question || "repair" in question || "retry" in question) {
       return {
         eyebrow: "Needs attention",
         tone: "danger",
@@ -159,19 +125,12 @@ function attentionFor(
       answerOpen: false,
     };
   }
-  if (
-    detail.attention === "attention" ||
-    detail.phase === "blocked" ||
-    detail.phase === "error"
-  ) {
+  if (detail.attention === "attention" || detail.phase === "blocked" || detail.phase === "error") {
     return {
       eyebrow: "Needs attention",
       tone: "danger",
       text:
-        detail.waitDetail ??
-        waitWords(detail.wait) ??
-        detail.report?.failure ??
-        detail.stateLabel,
+        detail.waitDetail ?? waitWords(detail.wait) ?? detail.report?.failure ?? detail.stateLabel,
       detail: null,
       answerOpen: false,
     };
@@ -240,8 +199,7 @@ export function RustTaskDialog({
   const [activityOpen, setActivityOpen] = useState<boolean | null>(null);
   const [activityAll, setActivityAll] = useState(false);
   const [reason, setReason] = useState("");
-  const [prerequisiteDraft, setPrerequisiteDraft] =
-    useState<PrerequisiteDraft | null>(null);
+  const [prerequisiteDraft, setPrerequisiteDraft] = useState<PrerequisiteDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
   const [notice, setNotice] = useState("");
@@ -249,10 +207,7 @@ export function RustTaskDialog({
   const detail = task.data;
   const card = detail ?? summary;
   const fresh =
-    next.data &&
-    detail?.version === next.data.version &&
-    !next.error &&
-    !task.error
+    next.data && detail?.version === next.data.version && !next.error && !task.error
       ? next.data
       : undefined;
   // While a refetch brings the two reads back to one version, keep the last commands in
@@ -273,8 +228,7 @@ export function RustTaskDialog({
   const allowance = commands?.allowance ?? detail?.allowance;
 
   const submit = async (command: RustCommand) => {
-    if (saving.current)
-      throw new Error("A task change is already in progress.");
+    if (saving.current) throw new Error("A task change is already in progress.");
     saving.current = true;
     setBusy(true);
     setNotice("");
@@ -290,9 +244,7 @@ export function RustTaskDialog({
     void submit(command).then(
       (outcome) => {
         if ("status" in outcome) {
-          setNotice(
-            "The engine is checking the task. Try again when the command is ready.",
-          );
+          setNotice("The engine is checking the task. Try again when the command is ready.");
         } else {
           setFooter(null);
           setPanel(null);
@@ -303,9 +255,7 @@ export function RustTaskDialog({
     );
   };
   const offered = (name: CommandName) => {
-    const status = commands?.commands.find(
-      (command) => command.name === name,
-    )?.preflight;
+    const status = commands?.commands.find((command) => command.name === name)?.preflight;
     return status === "ready" || status === "pending";
   };
   const moves =
@@ -315,8 +265,7 @@ export function RustTaskDialog({
             {
               value: command.phase,
               label: rustPhaseLabels[command.phase],
-              detail:
-                command.preflight === "pending" ? "Check required" : undefined,
+              detail: command.preflight === "pending" ? "Check required" : undefined,
             },
           ]
         : [],
@@ -326,13 +275,7 @@ export function RustTaskDialog({
   const label = card ? rustTaskLabel(card) : id;
   const title = (detail?.title || card?.title) ?? "";
   const heading = card && (
-    <TaskHeading
-      c={c}
-      task={card}
-      label={label}
-      title={title}
-      project={project?.(card)}
-    />
+    <TaskHeading c={c} task={card} label={label} title={title} project={project?.(card)} />
   );
   const age = detail && <TaskAge c={c} detail={detail} />;
 
@@ -351,11 +294,7 @@ export function RustTaskDialog({
         backdropLabel="Close task"
       >
         {task.error ? (
-          <ReadError
-            error={task.error}
-            retry={() => void task.refetch()}
-            c={c}
-          />
+          <ReadError error={task.error} retry={() => void task.refetch()} c={c} />
         ) : (
           <Text style={metaText(c)}>Loading task…</Text>
         )}
@@ -380,17 +319,14 @@ export function RustTaskDialog({
   const pages = history.data?.pages ?? [];
   const finishedRecord = pages
     .flat()
-    .flatMap((entry) =>
-      entry.presentation.map((record) => ({ record, at: entry.content.at })),
-    )
+    .flatMap((entry) => entry.presentation.map((record) => ({ record, at: entry.content.at })))
     .find(({ record }) => record.kind === "finished");
   // The wait line names the engine's actual wait; the panel already explains a person's wait.
   const waitText =
     detail.phase === "cancelled"
       ? [
           "Cancelled",
-          finishedRecord?.record.kind === "finished" &&
-          finishedRecord.record.previousPhase
+          finishedRecord?.record.kind === "finished" && finishedRecord.record.previousPhase
             ? `from ${rustPhaseLabels[finishedRecord.record.previousPhase]}`
             : null,
         ]
@@ -400,9 +336,7 @@ export function RustTaskDialog({
         ? null
         : (detail.waitDetail ?? waitWords(detail.wait));
   const waitLine =
-    waitText ||
-    (!finished && detail.nextCheckAt !== null) ||
-    (recheck && !attention)
+    waitText || (!finished && detail.nextCheckAt !== null) || (recheck && !attention)
       ? {
           text: waitText ?? "",
           nextCheckAt: finished ? null : detail.nextCheckAt,
@@ -427,8 +361,7 @@ export function RustTaskDialog({
       waitLine={waitLine}
       recheck={!attention ? recheck : null}
       dependencies={
-        (detail.phase === "queued" && dependencies.length > 0) ||
-        prerequisiteDraft !== null ? (
+        (detail.phase === "queued" && dependencies.length > 0) || prerequisiteDraft !== null ? (
           <Prerequisites
             c={c}
             dependencies={dependencies}
@@ -461,18 +394,12 @@ export function RustTaskDialog({
       }
     />
   );
-  const pullRequest = (
-    <PullRequestCard c={c} detail={detail} mergedCommit={mergedCommit} />
-  );
+  const pullRequest = <PullRequestCard c={c} detail={detail} mergedCommit={mergedCommit} />;
 
   const footerBar =
     !finished &&
     commands &&
-    (offered("hold") ||
-      moves.length > 0 ||
-      canPromote ||
-      offered("done") ||
-      offered("cancel")) ? (
+    (offered("hold") || moves.length > 0 || canPromote || offered("done") || offered("cancel")) ? (
       <View
         style={{
           ...row,
@@ -502,13 +429,7 @@ export function RustTaskDialog({
               disabled={locked}
               onPress={() => run({ hold: reason.trim() })}
             />
-            <Button
-              c={c}
-              small
-              text="Keep"
-              label="Keep running"
-              onPress={() => setFooter(null)}
-            />
+            <Button c={c} small text="Keep" label="Keep running" onPress={() => setFooter(null)} />
           </>
         ) : footer === "done" ? (
           <>
@@ -530,13 +451,7 @@ export function RustTaskDialog({
               disabled={locked || !reason.trim()}
               onPress={() => run({ done: { reason: reason.trim() } })}
             />
-            <Button
-              c={c}
-              small
-              text="Keep"
-              label="Keep open"
-              onPress={() => setFooter(null)}
-            />
+            <Button c={c} small text="Keep" label="Keep open" onPress={() => setFooter(null)} />
           </>
         ) : (
           <>
@@ -548,19 +463,11 @@ export function RustTaskDialog({
                 checked={promoted}
                 hint="Take the next free slot first"
                 disabled={locked}
-                onPress={() =>
-                  run(promoted ? { demote: null } : { promote: null })
-                }
+                onPress={() => run(promoted ? { demote: null } : { promote: null })}
               />
             )}
             {offered("hold") && (
-              <Button
-                c={c}
-                small
-                text="Hold"
-                disabled={locked}
-                onPress={() => setFooter("hold")}
-              />
+              <Button c={c} small text="Hold" disabled={locked} onPress={() => setFooter("hold")} />
             )}
             {moves.length > 0 && (
               <DropdownSelect
@@ -592,13 +499,8 @@ export function RustTaskDialog({
             )}
             {offered("cancel") &&
               (footer === "cancel" ? (
-                <View
-                  accessibilityRole="alert"
-                  style={{ ...row, gap: space.xs }}
-                >
-                  <Text style={{ ...typeScale.body, color: r.foreground }}>
-                    Cancel this task?
-                  </Text>
+                <View accessibilityRole="alert" style={{ ...row, gap: space.xs }}>
+                  <Text style={{ ...typeScale.body, color: r.foreground }}>Cancel this task?</Text>
                   <Button
                     c={c}
                     small
@@ -649,9 +551,7 @@ export function RustTaskDialog({
           {notice}
         </Text>
       )}
-      {next.error && (
-        <ReadError error={next.error} retry={() => void next.refetch()} c={c} />
-      )}
+      {next.error && <ReadError error={next.error} retry={() => void next.refetch()} c={c} />}
       {attention && (
         <AttentionPanel
           c={c}
@@ -672,7 +572,9 @@ export function RustTaskDialog({
               icon="ExternalLink"
               text="Open PR"
               label="Open pull request"
-              onPress={() => { if (detail.pullRequest) void Linking.openURL(detail.pullRequest.url); }}
+              onPress={() => {
+                if (detail.pullRequest) void Linking.openURL(detail.pullRequest.url);
+              }}
             />
           )}
           {detail.hold && offered("release") && (
@@ -729,9 +631,7 @@ export function RustTaskDialog({
               )}
             </>
           )}
-          {detail.report.failure && (
-            <Markdown text={detail.report.failure} c={c} />
-          )}
+          {detail.report.failure && <Markdown text={detail.report.failure} c={c} />}
         </Collapsible>
       )}
       {(entries.length > 0 || history.error || history.hasNextPage) &&
@@ -785,9 +685,7 @@ export function RustTaskDialog({
             detail={detail}
             c={c}
             submit={submit}
-            readBrief={async () =>
-              (await task.refetch({ throwOnError: true })).data?.brief
-            }
+            readBrief={async () => (await task.refetch({ throwOnError: true })).data?.brief}
           />
         ) : (
           <Markdown text={detail.brief.text} c={c} />
@@ -800,23 +698,14 @@ export function RustTaskDialog({
     return (
       <>
         {history.error && (
-          <ReadError
-            error={history.error}
-            retry={() => void history.refetch()}
-            c={c}
-          />
+          <ReadError error={history.error} retry={() => void history.refetch()} c={c} />
         )}
-        <ActivityList
-          c={c}
-          entries={entries}
-          limit={activityAll ? null : ACTIVITY_PREVIEW}
-        />
+        <ActivityList c={c} entries={entries} limit={activityAll ? null : ACTIVITY_PREVIEW} />
         {entries.length === 0 && !history.error && (
           <Text style={metaText(c)}>No milestones on this page.</Text>
         )}
         {/* The server pages raw records, so a page can hold no milestones and still have a next. */}
-        {(entries.length > ACTIVITY_PREVIEW && !activityAll) ||
-        history.hasNextPage ? (
+        {(entries.length > ACTIVITY_PREVIEW && !activityAll) || history.hasNextPage ? (
           <View style={{ alignSelf: "flex-start" }}>
             <QuietButton
               c={c}
@@ -824,11 +713,9 @@ export function RustTaskDialog({
               label="More activity"
               disabled={history.isFetching}
               onPress={() => {
-                const hidden =
-                  !activityAll && entries.length > ACTIVITY_PREVIEW;
+                const hidden = !activityAll && entries.length > ACTIVITY_PREVIEW;
                 setActivityAll(true);
-                if (!hidden && history.hasNextPage)
-                  void history.fetchNextPage();
+                if (!hidden && history.hasNextPage) void history.fetchNextPage();
               }}
             />
           </View>
@@ -853,16 +740,11 @@ function TaskHeading({
 }) {
   const r = roles(c);
   const repository =
-    normalizeRepositoryOrigin(task.identity.repository) ??
-    task.identity.repository;
+    normalizeRepositoryOrigin(task.identity.repository) ?? task.identity.repository;
   const badge =
     project?.badge ??
-    (project
-      ? generatedProjectBadge(project.name.trim() || (project.key ?? ""))
-      : null);
-  const step = task.lifecycle.steps.find(
-    (candidate) => candidate.state === "current",
-  );
+    (project ? generatedProjectBadge(project.name.trim() || (project.key ?? "")) : null);
+  const step = task.lifecycle.steps.find((candidate) => candidate.state === "current");
   const tone: TimelineTone =
     task.phase === "done"
       ? "success"
@@ -873,11 +755,7 @@ function TaskHeading({
     <View style={{ gap: space.xxs }}>
       <View style={{ ...row, flexWrap: "nowrap", gap: space.xs }}>
         {badge && <ProjectBadgeMark badge={badge} c={c} />}
-        <Hint
-          c={c}
-          text={`${repository} · base ${task.identity.base}`}
-          focusable
-        >
+        <Hint c={c} text={`${repository} · base ${task.identity.base}`} focusable>
           <Text style={metaText(c)}>{label}</Text>
         </Hint>
       </View>
@@ -892,9 +770,7 @@ function TaskHeading({
         style={{ ...row, flexWrap: "nowrap", gap: space.xs }}
       >
         <Dot c={c} tone={tone} />
-        <Text style={{ ...typeScale.body, color: metaText(c).color }}>
-          {task.stateLabel}
-        </Text>
+        <Text style={{ ...typeScale.body, color: metaText(c).color }}>{task.stateLabel}</Text>
       </View>
     </View>
   );
@@ -903,9 +779,7 @@ function TaskHeading({
 function TaskAge({ c, detail }: { c: Colors; detail: RustTaskDetail }) {
   const finished = detail.phase === "done" || detail.phase === "cancelled";
   const admitted = detail.createdAtMs ?? detail.lifecycle.admittedAtMs;
-  const ended = finished
-    ? (detail.lifecycle.finishedAtMs ?? detail.stateSinceMs)
-    : null;
+  const ended = finished ? (detail.lifecycle.finishedAtMs ?? detail.stateSinceMs) : null;
   const at = finished ? ended : admitted;
   if (at === null) return null;
   const tip = [
@@ -914,19 +788,12 @@ function TaskAge({ c, detail }: { c: Colors; detail: RustTaskDetail }) {
       : admitted !== null
         ? `Admitted ${clockTime(admitted)}`
         : null,
-    finished && ended !== null && admitted !== null
-      ? `Took ${formatSpan(ended - admitted)}`
-      : null,
+    finished && ended !== null && admitted !== null ? `Took ${formatSpan(ended - admitted)}` : null,
   ]
     .filter(Boolean)
     .join("\n");
   return (
-    <Hint
-      c={c}
-      text={tip}
-      focusable
-      style={{ marginRight: space.xs, alignSelf: "center" }}
-    >
+    <Hint c={c} text={tip} focusable style={{ marginRight: space.xs, alignSelf: "center" }}>
       <Text style={metaText(c)}>{relativeAge(at)}</Text>
     </Hint>
   );
@@ -961,10 +828,8 @@ function AttentionPanel({
   const resend =
     question &&
     "repair" in question &&
-    (question.repair === "merge_unanswered" ||
-      question.repair === "merge_receipt_contradicted");
-  const direct =
-    question && ("retry" in question || "allowance" in question || resend);
+    (question.repair === "merge_unanswered" || question.repair === "merge_receipt_contradicted");
+  const direct = question && ("retry" in question || "allowance" in question || resend);
   const formOpen = attention.answerOpen || panel === "answer";
   return (
     <View
@@ -1011,10 +876,7 @@ function AttentionPanel({
         </Text>
       )}
       {question && "accept" in question && (
-        <Text
-          selectable
-          style={metaText(c)}
-        >{`Head ${question.accept.head}`}</Text>
+        <Text selectable style={metaText(c)}>{`Head ${question.accept.head}`}</Text>
       )}
       <View style={{ ...row, gap: space.xs }}>
         {children}
@@ -1024,47 +886,33 @@ function AttentionPanel({
             small
             selected
             text={
-              resend
-                ? "Send merge again"
-                : "retry" in question
-                  ? "Try again"
-                  : "Extend allowance"
+              resend ? "Send merge again" : "retry" in question ? "Try again" : "Extend allowance"
             }
             disabled={busy}
-            onPress={() =>
-              onAnswer({ answer: "allowance" in question ? "extend" : "retry" })
-            }
+            onPress={() => onAnswer({ answer: "allowance" in question ? "extend" : "retry" })}
           />
         )}
-        {question &&
-          !("dirty_review" in question) &&
-          canAnswer &&
-          !direct &&
-          !formOpen && (
-            <>
-              <View style={{ flex: 1 }} />
-              <QuietButton
-                c={c}
-                text="Answer"
-                label="Open answer"
-                onPress={() => setPanel("answer")}
-              />
-            </>
-          )}
+        {question && !("dirty_review" in question) && canAnswer && !direct && !formOpen && (
+          <>
+            <View style={{ flex: 1 }} />
+            <QuietButton
+              c={c}
+              text="Answer"
+              label="Open answer"
+              onPress={() => setPanel("answer")}
+            />
+          </>
+        )}
       </View>
-      {question &&
-        !("dirty_review" in question) &&
-        canAnswer &&
-        !direct &&
-        formOpen && (
-          <AnswerForm
-            key={JSON.stringify(question)}
-            c={c}
-            question={question}
-            busy={busy}
-            onAnswer={onAnswer}
-          />
-        )}
+      {question && !("dirty_review" in question) && canAnswer && !direct && formOpen && (
+        <AnswerForm
+          key={JSON.stringify(question)}
+          c={c}
+          question={question}
+          busy={busy}
+          onAnswer={onAnswer}
+        />
+      )}
     </View>
   );
 }
@@ -1182,11 +1030,7 @@ function ReportActions({
           <View style={{ flex: 1, minWidth: 200 }}>
             <Field
               c={c}
-              label={
-                panel === "complete"
-                  ? "Acceptance reason"
-                  : "Revision instruction"
-              }
+              label={panel === "complete" ? "Acceptance reason" : "Revision instruction"}
               value={reason}
               onChange={setReason}
               disabled={busy}
@@ -1217,21 +1061,10 @@ function ReportActions({
   );
 }
 
-function ReadError({
-  c,
-  error,
-  retry,
-}: {
-  c: Colors;
-  error: unknown;
-  retry: () => void;
-}) {
+function ReadError({ c, error, retry }: { c: Colors; error: unknown; retry: () => void }) {
   return (
     <View style={{ ...row, gap: space.xs }}>
-      <Text
-        accessibilityRole="alert"
-        style={{ color: roles(c).warning, flexShrink: 1 }}
-      >
+      <Text accessibilityRole="alert" style={{ color: roles(c).warning, flexShrink: 1 }}>
         {errorText(error)}
       </Text>
       <Button c={c} small text="Retry" onPress={retry} />

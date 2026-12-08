@@ -66,8 +66,8 @@ function inProgress(flow: Flow | undefined) {
 
 export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number }) {
   const queryClient = useQueryClient();
-  const [activeFlow, setActiveFlow] = useState(() =>
-    queryClient.getQueryData<string | null>(currentFlowKey) ?? null,
+  const [activeFlow, setActiveFlow] = useState(
+    () => queryClient.getQueryData<string | null>(currentFlowKey) ?? null,
   );
   const [signingOut, setSigningOut] = useState<SignOut | null>(null);
   const [busy, setBusy] = useState(false);
@@ -92,7 +92,9 @@ export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number 
   });
   const state = settings.isError ? undefined : settings.data;
   const flow = progress.data;
-  const selected = state?.accounts.find((identity) => accountId(identity) === state.reviewerAccountId);
+  const selected = state?.accounts.find(
+    (identity) => accountId(identity) === state.reviewerAccountId,
+  );
   const reconnect = selected && selected.presence !== "present";
   const unavailableFlow = isRustHttpError(progress.error, 404);
   const locked = busy || activeFlow !== null || signingOut !== null;
@@ -106,7 +108,8 @@ export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number 
 
   function clearFlow() {
     queryClient.setQueryData(currentFlowKey, null);
-    if (activeFlow !== null) queryClient.removeQueries({ queryKey: flowKey(activeFlow), exact: true });
+    if (activeFlow !== null)
+      queryClient.removeQueries({ queryKey: flowKey(activeFlow), exact: true });
     setActiveFlow(null);
   }
 
@@ -153,7 +156,9 @@ export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number 
   }
 
   function chooseReviewer(revision: string, id: string) {
-    return perform(() => writeSettings(settingsPath + "/reviewer", "PUT", { revision, accountId: id || null }));
+    return perform(() =>
+      writeSettings(settingsPath + "/reviewer", "PUT", { revision, accountId: id || null }),
+    );
   }
 
   function confirmReviewer(revision: string, id: string) {
@@ -165,11 +170,9 @@ export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number 
 
   function disconnectReviewer(revision: string, id: string) {
     return perform(async () => {
-      await writeSettings(
-        `${settingsPath}/accounts/${encodeURIComponent(id)}/sign-out`,
-        "POST",
-        { revision },
-      );
+      await writeSettings(`${settingsPath}/accounts/${encodeURIComponent(id)}/sign-out`, "POST", {
+        revision,
+      });
       setSigningOut(null);
     });
   }
@@ -185,11 +188,22 @@ export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number 
         label="Reviewer"
         text="A signed-in account can review repositories it can access where the Nucleus Agents GitHub App is installed. Choose Installed gh to use the GitHub CLI identity. Sign-in credentials stay in the system keychain."
       />
-      {settings.isPending && <Text accessibilityRole="text" style={muted(c)}>Loading GitHub accounts…</Text>}
+      {settings.isPending && (
+        <Text accessibilityRole="text" style={muted(c)}>
+          Loading GitHub accounts…
+        </Text>
+      )}
       {settings.isError && (
         <View style={row}>
-          <Text accessibilityRole="alert" style={muted(c)}>{errorText(settings.error)}</Text>
-          <Button c={c} text="Retry" label="Retry GitHub accounts" onPress={() => void settings.refetch()} />
+          <Text accessibilityRole="alert" style={muted(c)}>
+            {errorText(settings.error)}
+          </Text>
+          <Button
+            c={c}
+            text="Retry"
+            label="Retry GitHub accounts"
+            onPress={() => void settings.refetch()}
+          />
         </View>
       )}
       {state && (
@@ -214,25 +228,50 @@ export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number 
           {signingOut === null && activeFlow === null && (
             <View style={row}>
               {state.canSignIn && (
-                <Button c={c} text={reconnect ? "Reconnect" : "Sign in"} disabled={busy} onPress={() => void startReviewSignIn()} />
+                <Button
+                  c={c}
+                  text={reconnect ? "Reconnect" : "Sign in"}
+                  disabled={busy}
+                  onPress={() => void startReviewSignIn()}
+                />
               )}
               {canSignOut && (
-                <Button c={c} text="Sign out" disabled={busy} onPress={() => {
-                  setError("");
-                  setSigningOut({
-                    id: accountId(selected),
-                    label: accountLabel(selected),
-                    revision: state.revision,
-                  });
-                }} />
+                <Button
+                  c={c}
+                  text="Sign out"
+                  disabled={busy}
+                  onPress={() => {
+                    setError("");
+                    setSigningOut({
+                      id: accountId(selected),
+                      label: accountLabel(selected),
+                      revision: state.revision,
+                    });
+                  }}
+                />
               )}
             </View>
           )}
           {signingOut && (
             <View style={row}>
-              <Text style={muted(c)}>Sign out of {signingOut.label} and use Installed gh for reviews?</Text>
-              <Button c={c} text="Sign out" disabled={busy} onPress={() => void disconnectReviewer(signingOut.revision, signingOut.id)} />
-              <Button c={c} text="Cancel" disabled={busy} onPress={() => { setSigningOut(null); setError(""); }} />
+              <Text style={muted(c)}>
+                Sign out of {signingOut.label} and use Installed gh for reviews?
+              </Text>
+              <Button
+                c={c}
+                text="Sign out"
+                disabled={busy}
+                onPress={() => void disconnectReviewer(signingOut.revision, signingOut.id)}
+              />
+              <Button
+                c={c}
+                text="Cancel"
+                disabled={busy}
+                onPress={() => {
+                  setSigningOut(null);
+                  setError("");
+                }}
+              />
             </View>
           )}
         </>
@@ -240,16 +279,29 @@ export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number 
       {activeFlow !== null && (
         <View style={{ gap: space.xs }}>
           {unavailableFlow ? (
-            <Text accessibilityRole="alert" style={muted(c)}>This sign-in is no longer available.</Text>
+            <Text accessibilityRole="alert" style={muted(c)}>
+              This sign-in is no longer available.
+            </Text>
           ) : flow?.status === "waiting" ? (
             flow.expiresAtMs != null && flow.expiresAtMs <= Date.now() ? (
-              <Text accessibilityRole="alert" style={muted(c)}>This code has expired.</Text>
+              <Text accessibilityRole="alert" style={muted(c)}>
+                This code has expired.
+              </Text>
             ) : (
               <>
-                <a href={flow.verificationUri} target="_blank" rel="noreferrer" style={{ color: c.accent }}>
+                <a
+                  href={flow.verificationUri}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{ color: c.accent }}
+                >
                   {flow.verificationUri}
                 </a>
-                <Text selectable accessibilityLabel="GitHub device code" style={{ color: c.foreground }}>
+                <Text
+                  selectable
+                  accessibilityLabel="GitHub device code"
+                  style={{ color: c.foreground }}
+                >
                   {flow.userCode}
                 </Text>
                 <Text style={muted(c)}>
@@ -262,29 +314,53 @@ export function GitHubReviewerSettings({ c, inset }: { c: Colors; inset: number 
           ) : flow?.status === "confirm" ? (
             <Text style={muted(c)}>Use {accountLabel(flow.account)} for reviews?</Text>
           ) : flow?.status === "failed" ? (
-            <Text accessibilityRole="alert" style={muted(c)}>{flow.message}</Text>
+            <Text accessibilityRole="alert" style={muted(c)}>
+              {flow.message}
+            </Text>
           ) : (
             <Text style={muted(c)}>Starting GitHub sign-in…</Text>
           )}
           {progress.isError && !unavailableFlow && (
             <View style={row}>
-              <Text accessibilityRole="alert" style={muted(c)}>Couldn’t read sign-in progress.</Text>
-              <Button c={c} text="Retry" label="Retry GitHub sign-in" disabled={busy} onPress={() => void progress.refetch()} />
+              <Text accessibilityRole="alert" style={muted(c)}>
+                Couldn’t read sign-in progress.
+              </Text>
+              <Button
+                c={c}
+                text="Retry"
+                label="Retry GitHub sign-in"
+                disabled={busy}
+                onPress={() => void progress.refetch()}
+              />
             </View>
           )}
           <View style={row}>
             {flow?.status === "confirm" && state && !progress.isError && (
-              <Button c={c} text="Use account" disabled={busy} onPress={() => void confirmReviewer(state.revision, flow.id)} />
+              <Button
+                c={c}
+                text="Use account"
+                disabled={busy}
+                onPress={() => void confirmReviewer(state.revision, flow.id)}
+              />
             )}
             {flow?.status === "failed" || unavailableFlow ? (
               <Button c={c} text="Dismiss" onPress={dismissFlow} />
             ) : (
-              <Button c={c} text="Cancel" disabled={busy} onPress={() => void cancelFlow(activeFlow)} />
+              <Button
+                c={c}
+                text="Cancel"
+                disabled={busy}
+                onPress={() => void cancelFlow(activeFlow)}
+              />
             )}
           </View>
         </View>
       )}
-      {error && <Text accessibilityRole="alert" style={muted(c)}>{error}</Text>}
+      {error && (
+        <Text accessibilityRole="alert" style={muted(c)}>
+          {error}
+        </Text>
+      )}
     </ScrollView>
   );
 }

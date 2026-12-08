@@ -21,11 +21,7 @@ import { USAGE_LABELS } from "../shared/pool";
 import * as api from "../shared/board-contracts";
 import type { HostCatalog } from "../shared/host";
 import { THINKING_LABELS, isThinkingLevel } from "../shared/profile-vocabulary";
-import {
-  usageLevels,
-  type UiQueueState,
-  type UsageLevel,
-} from "../shared/board-contracts";
+import { usageLevels, type UiQueueState, type UsageLevel } from "../shared/board-contracts";
 
 /*
  * Settings → Dispatch limits. One place for what the host runs with: the usage
@@ -54,13 +50,9 @@ export type DispatchLimitsProps = {
   refreshBoard: () => Promise<unknown>;
   saveUsage: (level: UsageLevel, until: string | null) => Promise<void>;
   saveCapacity: (values: api.CapacityInput) => Promise<void>;
-  saveProjectLimit: (
-    value: ProjectLimitPatch & { projectKey: string },
-  ) => Promise<void>;
+  saveProjectLimit: (value: ProjectLimitPatch & { projectKey: string }) => Promise<void>;
   /** Override removals currently saving or refreshing, keyed by project key. */
-  pendingOverrideRemovals?: Readonly<
-    Record<string, PendingOverrideRemovalPhase>
-  >;
+  pendingOverrideRemovals?: Readonly<Record<string, PendingOverrideRemovalPhase>>;
 };
 
 const small = (c: Colors) => ({
@@ -90,11 +82,7 @@ const USAGE_EFFECT: Record<UsageLevel, string> = {
 };
 
 /** The levels that can carry an end time: above Normal, where returning to Normal means something. */
-const LIFTED: ReadonlySet<UsageLevel> = new Set([
-  "high",
-  "extra_high",
-  "maximum",
-]);
+const LIFTED: ReadonlySet<UsageLevel> = new Set(["high", "extra_high", "maximum"]);
 
 /**
  * Spec 052: the operator's overall usage level as a five-stop slider. What a level does sits behind the (?).
@@ -111,12 +99,10 @@ function UsageSlider({
   save: (level: UsageLevel, until: string | null) => Promise<void>;
 }) {
   const [level, setLevelDraft] = useState<UsageLevel>(usage.level);
-  const [until, setUntilDraft] = useState<string | null>(
-    usage.expired ? null : usage.until,
-  );
+  const [until, setUntilDraft] = useState<string | null>(usage.expired ? null : usage.until);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const auto = useSectionAutoSave<{ level: UsageLevel; until: string | null }>(
-    (value) => save(value.level, value.until),
+  const auto = useSectionAutoSave<{ level: UsageLevel; until: string | null }>((value) =>
+    save(value.level, value.until),
   );
   // A level with no end-time control carries no end time: a hidden date would be one nobody can see or clear.
   const setLevel = (next: UsageLevel) => {
@@ -135,10 +121,19 @@ function UsageSlider({
   const deferred = useRef(false);
   useEffect(() => {
     const previous = observed.current;
-    const changed = previous.level !== usage.level || previous.until !== usage.until || previous.expired !== usage.expired;
+    const changed =
+      previous.level !== usage.level ||
+      previous.until !== usage.until ||
+      previous.expired !== usage.expired;
     observed.current = { level: usage.level, until: usage.until, expired: usage.expired };
     if (changed) deferred.current = true;
-    if (!deferred.current || pickerOpen || auto.failed || (auto.saver.busy && auto.status !== "Saved")) return;
+    if (
+      !deferred.current ||
+      pickerOpen ||
+      auto.failed ||
+      (auto.saver.busy && auto.status !== "Saved")
+    )
+      return;
     deferred.current = false;
     setLevelDraft(usage.level);
     setUntilDraft(usage.expired ? null : usage.until);
@@ -271,11 +266,11 @@ function TaskSlots({
   retry: () => void;
   save: (values: api.CapacityInput) => Promise<void>;
 }) {
-  const [drafts, setDrafts] = useState<Partial<Record<CapacityKey, number>>>(
-    {},
-  );
+  const [drafts, setDrafts] = useState<Partial<Record<CapacityKey, number>>>({});
   // Coalesce only the fields edited during this debounce, against their displayed revision.
-  const pending = useRef<{ revision?: string; fields: Partial<Record<CapacityKey, number>> }>({ fields: {} });
+  const pending = useRef<{ revision?: string; fields: Partial<Record<CapacityKey, number>> }>({
+    fields: {},
+  });
   const auto = useSectionAutoSave<api.CapacityInput>(async (input) => {
     pending.current = { fields: {} };
     try {
@@ -300,12 +295,11 @@ function TaskSlots({
   const field = (spec: LimitSpec, current: api.CapacityAuthorityState["effective"]) => {
     const name = spec.label;
     const draft = drafts[spec.key] ?? current[spec.key];
-    const min = spec.key === "totalSlots"
-      ? Math.max(spec.min, drafts.heavySlots ?? current.heavySlots)
-      : spec.min;
-    const max = spec.key === "heavySlots"
-      ? drafts.totalSlots ?? current.totalSlots
-      : spec.max;
+    const min =
+      spec.key === "totalSlots"
+        ? Math.max(spec.min, drafts.heavySlots ?? current.heavySlots)
+        : spec.min;
+    const max = spec.key === "heavySlots" ? (drafts.totalSlots ?? current.totalSlots) : spec.max;
     return (
       <NumberStepper
         key={spec.key}
@@ -322,9 +316,7 @@ function TaskSlots({
         onCommit={() => void auto.saver.flush()}
       >
         {draft !== current[spec.key] && (
-          <Text style={small(c)}>
-            In force {current[spec.key]} slots
-          </Text>
+          <Text style={small(c)}>In force {current[spec.key]} slots</Text>
         )}
       </NumberStepper>
     );
@@ -336,17 +328,10 @@ function TaskSlots({
       status={auto.status}
       description="Heavy tasks are limited to Heavy. All other tasks can use any free slot up to Total. The heaviest waiting task that fits takes a freed slot. Parked tasks hold no slot. Lowering a limit lets running work finish."
     >
-      <ReadNotice
-        c={c}
-        hasValues={Boolean(values)}
-        error={authorityError}
-        retry={retry}
-      />
+      <ReadNotice c={c} hasValues={Boolean(values)} error={authorityError} retry={retry} />
       {values && (
         <>
-          <View
-            style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}
-          >
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
             {CAPACITY_FIELDS.map((spec) => field(spec, values))}
           </View>
         </>
@@ -374,7 +359,9 @@ function PlannerModelSetting({
   const [draft, setDraft] = useState<api.PlannerModel | null>(null);
   // A queued save writes against the revision read after the one before it.
   const latest = useRef(revision);
-  useLayoutEffect(() => { latest.current = revision; }, [revision]);
+  useLayoutEffect(() => {
+    latest.current = revision;
+  }, [revision]);
   const auto = useSectionAutoSave<api.PlannerModel>(async (plannerModel) => {
     try {
       await save({ revision: latest.current, plannerModel });
@@ -434,7 +421,14 @@ function PlannerModelSetting({
             { value: "", label: "Host default" },
             ...levels.map((level) => ({ value: level.id, label: level.label })),
             ...(shown.effort && !levels.some((level) => level.id === shown.effort)
-              ? [{ value: shown.effort, label: (isThinkingLevel(shown.effort) ? THINKING_LABELS[shown.effort] : shown.effort) }]
+              ? [
+                  {
+                    value: shown.effort,
+                    label: isThinkingLevel(shown.effort)
+                      ? THINKING_LABELS[shown.effort]
+                      : shown.effort,
+                  },
+                ]
               : []),
           ]}
           onChange={(effort) => edit({ ...shown, effort: effort || null })}
@@ -460,12 +454,8 @@ function ProjectOverrides({
   c: Colors;
   state: UiQueueState;
   busy: boolean;
-  saveProjectLimit: (
-    value: ProjectLimitPatch & { projectKey: string },
-  ) => Promise<void>;
-  pendingOverrideRemovals?: Readonly<
-    Record<string, PendingOverrideRemovalPhase>
-  >;
+  saveProjectLimit: (value: ProjectLimitPatch & { projectKey: string }) => Promise<void>;
+  pendingOverrideRemovals?: Readonly<Record<string, PendingOverrideRemovalPhase>>;
 }) {
   // Choosing a project creates its override at once with the per-project limit;
   // a failure to create it is shown here, beside the picker.
@@ -479,9 +469,7 @@ function ProjectOverrides({
   );
   const configuredProjects = Object.keys(overrides);
   const availableProjects = state.projects.filter(
-    (project) =>
-      !Object.hasOwn(overrides, project.key) &&
-      project.key !== creating,
+    (project) => !Object.hasOwn(overrides, project.key) && project.key !== creating,
   );
   // The key tells two projects with one name apart; it shows nowhere else.
   const pickerLabel = (project: UiQueueState["projects"][number]) =>
@@ -491,9 +479,7 @@ function ProjectOverrides({
   // A simple choice opens as the anchored section menu, never a full-screen
   // dialog: picking a project creates its override at once (task 923).
   const chooseProject = (projectKey: string) => {
-    const projectRecord = availableProjects.find(
-      (candidate) => candidate.key === projectKey,
-    );
+    const projectRecord = availableProjects.find((candidate) => candidate.key === projectKey);
     if (!projectRecord) return;
     setAddStatus("Saving…");
     setCreating(projectRecord.key);
@@ -532,19 +518,12 @@ function ProjectOverrides({
       }
     >
       {!configuredProjects.length && (
-        <Text style={muted(c)}>
-          None. Every project uses the per-project limit.
-        </Text>
+        <Text style={muted(c)}>None. Every project uses the per-project limit.</Text>
       )}
-      {addStatus && (
-        <SaveStatus c={c} status={addStatus} label="Project override" />
-      )}
+      {addStatus && <SaveStatus c={c} status={addStatus} label="Project override" />}
       {configuredProjects.sort().map((projectKey) => {
-        const projectRecord = state.projects.find(
-          (project) => project.key === projectKey,
-        );
-        const limit =
-          effective.get(projectKey)?.slotLimit ?? overrides[projectKey];
+        const projectRecord = state.projects.find((project) => project.key === projectKey);
+        const limit = effective.get(projectKey)?.slotLimit ?? overrides[projectKey];
         return (
           <ProjectLimitRow
             key={projectKey}
@@ -597,11 +576,7 @@ function ProjectLimitRow({
   }, [localRemoving, auto.failed]);
   const removing = localRemoving || Boolean(pendingRemoval);
   const removalStatus =
-    pendingRemoval === "refreshing"
-      ? "Removed — refreshing…"
-      : removing
-        ? "Removing…"
-        : "";
+    pendingRemoval === "refreshing" ? "Removed — refreshing…" : removing ? "Removing…" : "";
   const change = (next: number) => {
     if (removing) return;
     setLimit(next);
@@ -624,9 +599,7 @@ function ProjectLimitRow({
         backgroundColor: roles(c).section,
       }}
     >
-      <View
-        style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}
-      >
+      <View style={{ flexDirection: "row", alignItems: "center", gap: space.sm }}>
         <Text
           style={{
             color: roles(c).foreground,
@@ -656,11 +629,7 @@ function ProjectLimitRow({
             {removalStatus}
           </Text>
         ) : (
-          <SaveStatus
-            c={c}
-            status={auto.status}
-            label={`${projectName} override`}
-          />
+          <SaveStatus c={c} status={auto.status} label={`${projectName} override`} />
         )}
         <NumberStepper
           c={c}
@@ -672,13 +641,15 @@ function ProjectLimitRow({
           onChange={change}
           onCommit={() => void auto.saver.flush()}
         />
-        {removable && <ActionButton
-          c={c}
-          action="remove"
-          label={`Remove the ${projectName} override`}
-          disabled={removing || confirming}
-          onPress={() => setConfirming(true)}
-        />}
+        {removable && (
+          <ActionButton
+            c={c}
+            action="remove"
+            label={`Remove the ${projectName} override`}
+            disabled={removing || confirming}
+            onPress={() => setConfirming(true)}
+          />
+        )}
       </View>
       {!canSave && (
         <Text
@@ -714,7 +685,9 @@ export function DispatchLimits(props: DispatchLimitsProps) {
   const { c, state, authority } = props;
   const values = authority?.effective ?? null;
   const refreshBoard = useRef(props.refreshBoard);
-  useLayoutEffect(() => { refreshBoard.current = props.refreshBoard; }, [props.refreshBoard]);
+  useLayoutEffect(() => {
+    refreshBoard.current = props.refreshBoard;
+  }, [props.refreshBoard]);
   const { until, expired } = state.usage;
   useEffect(() => {
     if (!until || expired) return;

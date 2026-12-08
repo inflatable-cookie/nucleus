@@ -4,7 +4,6 @@ import { z } from "zod";
 import type { NucleusProfile } from "./profiles";
 import type { HostVocabulary } from "./profile-vocabulary";
 
-
 /**
  * One agent application Nucleus drives (Paseo today, others later). The host
  * reports what it can run; Nucleus owns the profiles that choose from that
@@ -75,9 +74,7 @@ export interface Host {
   /** The workspace's terminal sessions; an unreadable inventory is `ok: false` with the refusal text the caller reports. */
   workspaceTerminals(id: WorkspaceId): Promise<HostTerminalInventory>;
   /** Every thread, archived included, in the listed workspaces, walked to its positive end; an incomplete walk is `ok: false`. */
-  workspaceThreads(
-    workspaceIds: readonly WorkspaceId[],
-  ): Promise<HostThreadInventory>;
+  workspaceThreads(workspaceIds: readonly WorkspaceId[]): Promise<HostThreadInventory>;
   /** Every live thread the host lists, walked to its end; an incomplete walk rejects, never reads as an empty list. */
   activeThreads(): Promise<HostThread[]>;
 
@@ -93,14 +90,8 @@ export interface Host {
     ids: readonly AgentId[],
   ): Promise<ReadonlyMap<AgentId, HostObservation> | null>;
   listLiveAgents(): Promise<HostLiveAgent[]>;
-  agentTimelinePage(
-    id: AgentId,
-    limit?: number,
-  ): Promise<HostTimelinePage | null>;
-  agentTimeline(
-    id: AgentId,
-    limit?: number,
-  ): Promise<HostTimelineEntry[] | null>;
+  agentTimelinePage(id: AgentId, limit?: number): Promise<HostTimelinePage | null>;
+  agentTimeline(id: AgentId, limit?: number): Promise<HostTimelineEntry[] | null>;
   stopAgentTurn(id: AgentId, expectedTurnId?: string): Promise<void>;
   archiveAgent(id: AgentId): Promise<void>;
   /**
@@ -139,10 +130,7 @@ export interface Host {
    * mid-turn, else sends as `sendMessage` does. Hosts without steering deliver
    * as `sendMessage`.
    */
-  steerOrNotify(
-    id: AgentId,
-    input: HostMessage,
-  ): Promise<HostMessageDisposition | void>;
+  steerOrNotify(id: AgentId, input: HostMessage): Promise<HostMessageDisposition | void>;
   /**
    * A send guarded by Queue fences. The host checks the agent and workspace it
    * refreshes against `expectedWorkspaceId`, awaits `guard.allowed` where the
@@ -157,11 +145,7 @@ export interface Host {
   ): Promise<HostGuardedSendResult>;
   /** Sends only when the agent is idle; the reply is text, never an answer authority. */
   sendWhenIdle(id: AgentId, input: HostAsk): Promise<string | null>;
-  interruptAndContinue(
-    id: AgentId,
-    messageId: RequestId,
-    text: string,
-  ): Promise<void>;
+  interruptAndContinue(id: AgentId, messageId: RequestId, text: string): Promise<void>;
 
   pendingQuestions(id: AgentId): Promise<NativeQuestion[]>;
   answeredQuestions(id: AgentId): Promise<AnsweredQuestionRead>;
@@ -185,11 +169,7 @@ export interface Host {
     message?: string,
   ): Promise<void>;
   /** Dismiss one pending native question; never used for tool or bash permissions. */
-  dismissNativeQuestion(
-    agent: AgentId,
-    workspace: WorkspaceId,
-    request: RequestId,
-  ): Promise<void>;
+  dismissNativeQuestion(agent: AgentId, workspace: WorkspaceId, request: RequestId): Promise<void>;
   /** Raises a native question and returns its request ID; the caller owns the durable send intent. */
   raiseDecision(
     agent: AgentId,
@@ -221,9 +201,7 @@ export const hostPermissionDecisionSchema = z.enum([
   "decline",
   "cancel",
 ]);
-export type HostPermissionDecision = z.infer<
-  typeof hostPermissionDecisionSchema
->;
+export type HostPermissionDecision = z.infer<typeof hostPermissionDecisionSchema>;
 
 /** What a host reports it can do; `false` means not reported, which keeps the current fallback. */
 export interface HostCapabilities {
@@ -561,9 +539,7 @@ export interface HostGuardedMessage extends HostMessage {
 }
 
 /** `sent: false` is a proven refusal with nothing delivered. */
-export type HostGuardedSendResult =
-  | { sent: true }
-  | { sent: false; reason: string };
+export type HostGuardedSendResult = { sent: true } | { sent: false; reason: string };
 
 export interface HostAsk extends HostMessage {
   signal: AbortSignal;

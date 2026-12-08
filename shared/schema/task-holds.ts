@@ -2,9 +2,7 @@ import { z } from "zod";
 import { dependencyIdsSchema } from "../schema/task-primitives";
 
 /** One `refs/stash` reflog entry: the stash commit and its reflog subject (`WIP on <branch>: ...`). */
-export const stashEntrySchema = z
-  .object({ sha: z.string(), subject: z.string() })
-  .strict();
+export const stashEntrySchema = z.object({ sha: z.string(), subject: z.string() }).strict();
 
 export type StashEntry = z.infer<typeof stashEntrySchema>;
 
@@ -113,16 +111,10 @@ export const legacyHoldProjectionFields = {
  */
 export function parseHoldUntil(raw: string): HoldUntil | null {
   const value = raw.trim();
-  if (
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-      value,
-    )
-  )
+  if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value))
     return { kind: "task", taskId: value };
   const at = z.string().datetime({ offset: true }).safeParse(value);
-  return at.success
-    ? { kind: "time", at: new Date(value).toISOString() }
-    : null;
+  return at.success ? { kind: "time", at: new Date(value).toISOString() } : null;
 }
 
 export const retainedPrerequisiteWaitSchema = z
@@ -135,9 +127,7 @@ export const retainedPrerequisiteWaitSchema = z
   })
   .strict();
 
-export type RetainedPrerequisiteWait = z.infer<
-  typeof retainedPrerequisiteWaitSchema
->;
+export type RetainedPrerequisiteWait = z.infer<typeof retainedPrerequisiteWaitSchema>;
 
 /** A planner/operator decision that a particular worker agent or profile gets no further turns on this task. */
 export const workerExclusionSchema = z
@@ -149,8 +139,7 @@ export const workerExclusionSchema = z
   })
   .strict()
   .refine(
-    (record) =>
-      Number(Boolean(record.agentId)) + Number(Boolean(record.profileId)) === 1,
+    (record) => Number(Boolean(record.agentId)) + Number(Boolean(record.profileId)) === 1,
     "A worker exclusion names exactly one agent or profile",
   );
 

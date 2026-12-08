@@ -56,18 +56,12 @@ test("each common action has its own icon", async () => {
     primary: "Star",
   });
   const icons = Object.values(ACTION_ICONS);
-  assert.equal(
-    new Set(icons).size,
-    icons.length,
-    "no two actions share an icon",
-  );
+  assert.equal(new Set(icons).size, icons.length, "no two actions share an icon");
 });
 
 test("an action button is icon-only, names the action and its object, and shows the name as its tooltip on hover and keyboard focus", async () => {
   const { ActionButton, ACTION_ICONS } = await controls();
-  for (const action of Object.keys(
-    ACTION_ICONS,
-  ) as (keyof typeof ACTION_ICONS)[]) {
+  for (const action of Object.keys(ACTION_ICONS) as (keyof typeof ACTION_ICONS)[]) {
     const ui = mount(
       h(ActionButton, {
         c,
@@ -78,11 +72,7 @@ test("an action button is icon-only, names the action and its object, and shows 
     );
     const node = ui.get(`${action} Opus Oracle`);
     assert.equal(node.props.accessibilityRole, "button");
-    assert.equal(
-      iconOf(node),
-      ACTION_ICONS[action],
-      `${action} draws its one icon`,
-    );
+    assert.equal(iconOf(node), ACTION_ICONS[action], `${action} draws its one icon`);
     assert.equal(textOf(node), "", `${action} shows no text at rest`);
     assert.equal(
       node.props.accessibilityHint,
@@ -90,9 +80,7 @@ test("an action button is icon-only, names the action and its object, and shows 
       "a screen reader hears the tooltip",
     );
   }
-  const ui = mount(
-    h(ActionButton, { c, action: "add", label: "Add profile", onPress: noop }),
-  );
+  const ui = mount(h(ActionButton, { c, action: "add", label: "Add profile", onPress: noop }));
   ui.get("Add profile").props.onHoverIn();
   assert.match(ui.text(), /Add profile/, "hover shows the tooltip");
   ui.get("Add profile").props.onHoverOut();
@@ -116,10 +104,7 @@ test("an action button keeps the 44-point reach, never takes the danger fill, an
   const node = ui.get("Remove Opus Oracle");
   assert.equal(node.props.style.minHeight, control.height);
   assert.equal(node.props.style.minWidth, control.height);
-  assert.equal(
-    control.height + node.props.hitSlop.top + node.props.hitSlop.bottom,
-    touchTarget,
-  );
+  assert.equal(control.height + node.props.hitSlop.top + node.props.hitSlop.bottom, touchTarget);
   assert.equal(
     node.props.style.backgroundColor,
     theme.surface2,
@@ -168,9 +153,7 @@ test("a long label stays a one-line tooltip and the button keeps its square size
   };
   const label =
     "Remove the A very long project name that would otherwise wrap across a narrow settings column override";
-  const ui = mount(
-    h(ActionButton, { c, action: "remove", label, onPress: noop }),
-  );
+  const ui = mount(h(ActionButton, { c, action: "remove", label, onPress: noop }));
   ui.get(label).props.onHoverIn();
   const tooltip = ui.ofType("Text").find((node) => textOf(node) === label)!;
   assert.equal(tooltip.props.numberOfLines, 1);

@@ -17,11 +17,7 @@ import {
 import { space, type as typeScale, radius } from "./design";
 import * as api from "../shared/board-contracts";
 import { errorText as failureText } from "./error-text";
-import {
-  activeGroupLimit,
-  removePoolEntry,
-  stalePoolEntries,
-} from "../shared/pool";
+import { activeGroupLimit, removePoolEntry, stalePoolEntries } from "../shared/pool";
 import {
   profileCapabilityLevels,
   type PoolEntry,
@@ -30,11 +26,7 @@ import {
   type UiQueueState,
 } from "../shared/board-contracts";
 import { type NucleusProfile } from "../shared/profiles";
-import {
-  ProfileEditor,
-  ProfileRow,
-  quietSaveStatus,
-} from "./settings-profile-editor";
+import { ProfileEditor, ProfileRow, quietSaveStatus } from "./settings-profile-editor";
 import {
   USAGE_ROLE_TABS,
   catalogAge,
@@ -52,15 +44,11 @@ export function orderProfilesByBracket<T extends { id: string }>(
   profiles: readonly T[],
   pool: readonly Pick<PoolEntry, "profileId" | "capability">[],
 ): T[] {
-  const brackets = new Map(
-    pool.map((entry) => [entry.profileId, entry.capability]),
-  );
+  const brackets = new Map(pool.map((entry) => [entry.profileId, entry.capability]));
   const rank = (id: string) => {
     const capability = brackets.get(id);
     if (typeof capability !== "string") return profileCapabilityLevels.length;
-    const index = (profileCapabilityLevels as readonly string[]).indexOf(
-      capability,
-    );
+    const index = (profileCapabilityLevels as readonly string[]).indexOf(capability);
     return index === -1 ? profileCapabilityLevels.length : index;
   };
   return profiles
@@ -93,15 +81,16 @@ export function ProfilesPanel({
   busy: boolean;
   savePool: (entry: PoolEntry, groupChanged?: boolean) => Promise<void>;
   savePoolList: (entries: PoolEntry[]) => Promise<boolean>;
-  saveAvailability: (
-    value: UiQueueState["availability"][number],
-  ) => Promise<unknown>;
+  saveAvailability: (value: UiQueueState["availability"][number]) => Promise<unknown>;
 }) {
   const queryClient = useQueryClient();
   const canEdit = state?.canEditSettings === true;
   // A recorded reset time can pass while the engine is otherwise quiet.
-  useTick(state?.availability.some(({ retryAt }) =>
-    retryAt !== null && Date.parse(retryAt) > Date.now()) ? 30_000 : null);
+  useTick(
+    state?.availability.some(({ retryAt }) => retryAt !== null && Date.parse(retryAt) > Date.now())
+      ? 30_000
+      : null,
+  );
   const fetchCompatibility = useRpc(api.readProfileCompatibility);
   // The form's choices: every registered host's catalog in canonical values (task 1158).
   const fetchProfiles = useRpc(api.listNucleusProfiles),
@@ -181,10 +170,7 @@ export function ProfilesPanel({
     return orderProfilesByBracket([...map.values()], state?.pool ?? []);
   })();
   useEffect(() => {
-    if (
-      created &&
-      profilesQuery.data?.profiles.some((profile) => profile.id === created.id)
-    )
+    if (created && profilesQuery.data?.profiles.some((profile) => profile.id === created.id))
       setCreated(null);
   }, [created, profilesQuery.data]);
   const panelBusy = busy || Boolean(removing);
@@ -233,9 +219,7 @@ export function ProfilesPanel({
         name: `${profile.name} copy`,
         provider: profile.provider,
         model: profile.model,
-        ...("modeId" in profile && profile.modeId
-          ? { modeId: profile.modeId }
-          : {}),
+        ...("modeId" in profile && profile.modeId ? { modeId: profile.modeId } : {}),
         ...("thinkingOptionId" in profile && profile.thinkingOptionId
           ? { thinkingOptionId: profile.thinkingOptionId }
           : {}),
@@ -244,9 +228,7 @@ export function ProfilesPanel({
         Object.keys(profile.featureValues).length
           ? { featureValues: profile.featureValues }
           : {}),
-        ...("notes" in profile && profile.notes
-          ? { notes: profile.notes }
-          : {}),
+        ...("notes" in profile && profile.notes ? { notes: profile.notes } : {}),
       });
       await refreshProfiles();
     } catch (error) {
@@ -269,9 +251,13 @@ export function ProfilesPanel({
   }
   const stale: ReturnType<typeof stalePoolEntries> = [];
   const groups = state
-    ? [...new Set(state.effectiveProfileGroups
-      ? Object.values(state.effectiveProfileGroups)
-      : state.pool.map((entry) => entry.group))]
+    ? [
+        ...new Set(
+          state.effectiveProfileGroups
+            ? Object.values(state.effectiveProfileGroups)
+            : state.pool.map((entry) => entry.group),
+        ),
+      ]
     : [];
   return (
     <ScrollView
@@ -296,8 +282,7 @@ export function ProfilesPanel({
             fontSize: typeScale.metadata.fontSize,
           }}
         >
-          Refresh failed: {refreshError}.
-          {age && " Showing the last catalog."}
+          Refresh failed: {refreshError}.{age && " Showing the last catalog."}
         </Text>
       )}
       {!refreshError && !refreshing && catalogNotice && (
@@ -316,8 +301,7 @@ export function ProfilesPanel({
             fontSize: typeScale.metadata.fontSize,
           }}
         >
-          The providers and models could not be read:{" "}
-          {failureText(catalogQuery.error)}
+          The providers and models could not be read: {failureText(catalogQuery.error)}
         </Text>
       )}
       {profilesQuery.error && (
@@ -369,9 +353,7 @@ export function ProfilesPanel({
               nowrap
             />
             {usageWindow(state, usageRole).sample === 0 && (
-              <Text
-                style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}
-              >
+              <Text style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}>
                 {usageRole === "all"
                   ? "No recorded assignments yet. Strips fill as profiles take work."
                   : `No recorded ${USAGE_ROLE_TABS.find((tab) => tab.id === usageRole)?.noun} assignments yet. Strips fill as this role is assigned work.`}
@@ -399,31 +381,33 @@ export function ProfilesPanel({
         {live.map((item) => {
           const profile = item.stored ?? item.board;
           if (!profile) return null;
-          return <ProfileRow
-            key={item.id}
-            visibleProfileIds={visibleProfileIds}
-            usageRole={usageRole}
-            usageReady={usageReady}
-            c={c}
-            profile={profile}
-            board={item.board}
-            stored={item.stored}
-            compatibility={compatibility}
-            catalog={catalog}
-            state={state}
-            busy={panelBusy}
-            canEdit={canEdit}
-            editing={editor === item.id}
-            poolSave={savePool}
-            onEdit={() => setEditor(editor === item.id ? null : item.id)}
-            onCreated={(profile) => {
-              setCreated(profile);
-              setEditor(profile.id);
-            }}
-            onDuplicate={() => void duplicate(profile)}
-            onRemove={() => remove(item.id)}
-            actionStatus={actionStatus}
-          />;
+          return (
+            <ProfileRow
+              key={item.id}
+              visibleProfileIds={visibleProfileIds}
+              usageRole={usageRole}
+              usageReady={usageReady}
+              c={c}
+              profile={profile}
+              board={item.board}
+              stored={item.stored}
+              compatibility={compatibility}
+              catalog={catalog}
+              state={state}
+              busy={panelBusy}
+              canEdit={canEdit}
+              editing={editor === item.id}
+              poolSave={savePool}
+              onEdit={() => setEditor(editor === item.id ? null : item.id)}
+              onCreated={(profile) => {
+                setCreated(profile);
+                setEditor(profile.id);
+              }}
+              onDuplicate={() => void duplicate(profile)}
+              onRemove={() => remove(item.id)}
+              actionStatus={actionStatus}
+            />
+          );
         })}
         {stale.map((entry) => (
           <StalePoolEntry
@@ -436,13 +420,9 @@ export function ProfilesPanel({
             }
           />
         ))}
-        {profilesQuery.isPending && !live.length && (
-          <Text style={muted(c)}>Reading profiles…</Text>
-        )}
+        {profilesQuery.isPending && !live.length && <Text style={muted(c)}>Reading profiles…</Text>}
         {!live.length && !profilesQuery.isPending && editor !== "new" && (
-          <Text style={muted(c)}>
-            No profiles yet. Add one from what your hosts can run.
-          </Text>
+          <Text style={muted(c)}>No profiles yet. Add one from what your hosts can run.</Text>
         )}
       </Section>
       <View>
@@ -456,13 +436,16 @@ export function ProfilesPanel({
         >
           {(!state || !usageReady) && (
             <Text style={muted(c)}>
-              {stateError || usageError ? "Could not read subscriptions." : "Reading subscriptions…"}
+              {stateError || usageError
+                ? "Could not read subscriptions."
+                : "Reading subscriptions…"}
             </Text>
           )}
           {state && usageReady && !groups.length && (
             <Text style={muted(c)}>None yet. Add a profile first.</Text>
           )}
-          {state && usageReady &&
+          {state &&
+            usageReady &&
             groups.map((group) => (
               <Availability
                 key={`${group}-${JSON.stringify(state.availability.find((a) => a.group === group))}`}
@@ -565,9 +548,7 @@ function Availability({
     >
       <HoverRow c={c}>
         <View style={row}>
-          <Text style={{ color: c.foreground, fontWeight: "600", flex: 1 }}>
-            {group}
-          </Text>
+          <Text style={{ color: c.foreground, fontWeight: "600", flex: 1 }}>{group}</Text>
           <Text
             style={{
               color: paused ? c.statusWarning : c.foregroundMuted,
@@ -577,10 +558,10 @@ function Availability({
             {paused && current?.resetUnknown && current.retryAt
               ? `Reset unknown, clear in Profiles after topping up. Automatic retry at ${new Date(current.retryAt).toLocaleString()}.`
               : paused
-              ? current?.retryAt
-                ? `Unavailable until ${new Date(current.retryAt).toLocaleString()}`
-                : "Unavailable"
-              : "Available"}
+                ? current?.retryAt
+                  ? `Unavailable until ${new Date(current.retryAt).toLocaleString()}`
+                  : "Unavailable"
+                : "Available"}
           </Text>
           {canEdit && paused && (!current?.retryAt || current.resetUnknown) && (
             <Button
@@ -622,9 +603,7 @@ function Availability({
             style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}
           >{`${state.recentAssignments[group] ?? 0} recent · ${state.assignments[group] ?? 0} total`}</Text>
           {paused && current?.reason && (
-            <Text style={{ color: c.statusWarning }}>
-              Reason: {current.reason}
-            </Text>
+            <Text style={{ color: c.statusWarning }}>Reason: {current.reason}</Text>
           )}
           <Field
             c={c}

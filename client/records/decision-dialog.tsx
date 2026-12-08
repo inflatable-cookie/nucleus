@@ -18,10 +18,7 @@ import {
 } from "../controls";
 import * as api from "../../shared/board-contracts";
 import { decisionAge } from "../../shared/pipeline-board";
-import {
-  UNKNOWN_ASKER_LABEL,
-  decisionProjectLabel,
-} from "../../shared/decision-project";
+import { UNKNOWN_ASKER_LABEL, decisionProjectLabel } from "../../shared/decision-project";
 import { decisionChoicePresentation } from "../board/cards";
 import {
   CollapsibleSection,
@@ -75,9 +72,7 @@ export function DecisionDialog({
   const [decisionAnswerText, setDecisionAnswerText] = useState("");
   const [selectedChoice, setSelectedChoice] = useState<string | null>(null);
   const enterPressed = useRef(false);
-  const [pendingDecisionOption, setPendingDecisionOption] = useState<
-    string | null
-  >(null);
+  const [pendingDecisionOption, setPendingDecisionOption] = useState<string | null>(null);
   const [answerHelpOpen, setAnswerHelpOpen] = useState(false);
   const answerAnchor = useRef<ViewInstance | null>(null);
   const decisionDetailQuery = useQuery({
@@ -95,17 +90,10 @@ export function DecisionDialog({
   const gate = decisionDetail?.gate ?? false;
   const choiceText = (choice: (typeof choices)[number]) =>
     choice.label.replace(/\s*\(recommended\)\s*$/i, "");
-  const choiceKey = (choice: (typeof choices)[number]) =>
-    choice.optionId ?? choice.label;
-  const selected = choices.find(
-    (choice) => choiceKey(choice) === selectedChoice,
-  );
-  const pendingChoice = choices.find(
-    (choice) => choiceKey(choice) === pendingDecisionOption,
-  );
-  const edited = Boolean(
-    selected && decisionAnswerText !== choiceText(selected),
-  );
+  const choiceKey = (choice: (typeof choices)[number]) => choice.optionId ?? choice.label;
+  const selected = choices.find((choice) => choiceKey(choice) === selectedChoice);
+  const pendingChoice = choices.find((choice) => choiceKey(choice) === pendingDecisionOption);
+  const edited = Boolean(selected && decisionAnswerText !== choiceText(selected));
   const typedAnswer = decisionAnswerText.trim();
   const answer = !typedAnswer
     ? null
@@ -119,10 +107,7 @@ export function DecisionDialog({
   const recordedOption =
     recordedAnswer && "optionId" in recordedAnswer
       ? choices.find((choice) => choice.optionId === recordedAnswer.optionId)
-      : choices.find(
-          (choice) =>
-            !choice.optionId && choiceText(choice) === recordedAnswer?.text,
-        );
+      : choices.find((choice) => !choice.optionId && choiceText(choice) === recordedAnswer?.text);
   const selectChoice = (index: number) => {
     const choice = choices[index];
     if (!choice) return;
@@ -138,8 +123,7 @@ export function DecisionDialog({
     setDecisionAnswerText(choiceText(choice));
   };
   const submitAnswer = () => {
-    if (!answer || busy || !decisionDetail || (gate && !("optionId" in answer)))
-      return;
+    if (!answer || busy || !decisionDetail || (gate && !("optionId" in answer))) return;
     void act(async () => {
       await answerDecision({
         ...scope,
@@ -160,8 +144,7 @@ export function DecisionDialog({
         ...new Set(
           [
             decisionDetail.question.length > 140 &&
-            decisionDetail.question !==
-              (decisionDetail.headline ?? decisionDetail.question)
+            decisionDetail.question !== (decisionDetail.headline ?? decisionDetail.question)
               ? `Full question: ${decisionDetail.question}`
               : null,
             decisionDetail.details,
@@ -188,8 +171,8 @@ export function DecisionDialog({
           <Text style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}>
             {decisionDetail.status}
             {decisionDetail.stale ? " · stale" : ""} ·{" "}
-            {decisionDetail.projectName ?? decisionProjectLabel(decisionDetail)}{" "}
-            · {decisionDetail.askerLabel ?? UNKNOWN_ASKER_LABEL} ·{" "}
+            {decisionDetail.projectName ?? decisionProjectLabel(decisionDetail)} ·{" "}
+            {decisionDetail.askerLabel ?? UNKNOWN_ASKER_LABEL} ·{" "}
             {decisionAge(decisionDetail.createdAt)}
           </Text>
         ) : undefined
@@ -224,10 +207,7 @@ export function DecisionDialog({
             </Text>
           )}
           <DetailSection title="Question" c={c}>
-            <Markdown
-              text={decisionDetail.headline ?? decisionDetail.question}
-              c={c}
-            />
+            <Markdown text={decisionDetail.headline ?? decisionDetail.question} c={c} />
           </DetailSection>
           {decisionDetailsContent && (
             <CollapsibleSection
@@ -243,16 +223,11 @@ export function DecisionDialog({
             <DetailSection title="Choices" c={c}>
               <View accessibilityRole="radiogroup" style={{ gap: space.xs }}>
                 {choices.map((choice, index) => {
-                  const chosen =
-                    decisionDetail.status === "answered" &&
-                    recordedOption === choice;
+                  const chosen = decisionDetail.status === "answered" && recordedOption === choice;
                   const active =
-                    decisionDetail.status === "open" &&
-                    selectedChoice === choiceKey(choice);
+                    decisionDetail.status === "open" && selectedChoice === choiceKey(choice);
                   const dimmed =
-                    decisionDetail.status === "answered" &&
-                    Boolean(recordedOption) &&
-                    !chosen;
+                    decisionDetail.status === "answered" && Boolean(recordedOption) && !chosen;
                   return (
                     <SurfacePress
                       key={choice.optionId ?? choice.label}
@@ -271,26 +246,17 @@ export function DecisionDialog({
                       }}
                       onKeyDown={(event) => {
                         if (
-                          [
-                            "ArrowDown",
-                            "ArrowRight",
-                            "ArrowUp",
-                            "ArrowLeft",
-                          ].includes(event.key)
+                          ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(event.key)
                         ) {
                           event.preventDefault();
                           const target = event.currentTarget;
-                          const radios = isHTMLElement(target) ? target.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]') : null;
+                          const radios = isHTMLElement(target)
+                            ? target.parentElement?.querySelectorAll<HTMLElement>('[role="radio"]')
+                            : null;
                           const direction =
-                            event.key === "ArrowDown" ||
-                            event.key === "ArrowRight"
-                              ? 1
-                              : -1;
+                            event.key === "ArrowDown" || event.key === "ArrowRight" ? 1 : -1;
                           radios?.[(index + direction + choices.length) % choices.length]?.focus();
-                        } else if (
-                          event.key === " " ||
-                          event.key === "Spacebar"
-                        ) {
+                        } else if (event.key === " " || event.key === "Spacebar") {
                           event.preventDefault();
                           selectChoice(index);
                         } else if (event.key === "Enter") {
@@ -328,15 +294,11 @@ export function DecisionDialog({
                                 : "Circle"
                           }
                           size={16}
-                          color={
-                            active || chosen ? c.accent : c.foregroundMuted
-                          }
+                          color={active || chosen ? c.accent : c.foregroundMuted}
                         />
                       </View>
                       <View style={{ flex: 1, gap: space.xxs }}>
-                        <View
-                          style={{ ...row, flexWrap: "wrap", gap: space.xs }}
-                        >
+                        <View style={{ ...row, flexWrap: "wrap", gap: space.xs }}>
                           <Text
                             style={{
                               color: c.foreground,
@@ -398,34 +360,24 @@ export function DecisionDialog({
                 }}
               />
               {decisionDetail.status === "answered" && recordedAnswer && (
-                <Text
-                  style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}
-                >
+                <Text style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}>
                   {!recordedOption ? `${recordedAnswer.text} · ` : ""}
                   {recordedAnswer.answeredBy} ·{" "}
-                  {recordedAnswer.answeredBy.toLowerCase().includes("inbox")
-                    ? "Inbox"
-                    : "Board"}{" "}
-                  · {new Date(recordedAnswer.answeredAt).toLocaleString()}
+                  {recordedAnswer.answeredBy.toLowerCase().includes("inbox") ? "Inbox" : "Board"} ·{" "}
+                  {new Date(recordedAnswer.answeredAt).toLocaleString()}
                   {recordedAnswer.note ? ` · ${recordedAnswer.note}` : ""}
                 </Text>
               )}
             </DetailSection>
           )}
-          {choices.length === 0 &&
-            decisionDetail.status === "answered" &&
-            recordedAnswer && (
-              <Text
-                style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}
-              >
-                {recordedAnswer.text} · {recordedAnswer.answeredBy} ·{" "}
-                {recordedAnswer.answeredBy.toLowerCase().includes("inbox")
-                  ? "Inbox"
-                  : "Board"}{" "}
-                · {new Date(recordedAnswer.answeredAt).toLocaleString()}
-                {recordedAnswer.note ? ` · ${recordedAnswer.note}` : ""}
-              </Text>
-            )}
+          {choices.length === 0 && decisionDetail.status === "answered" && recordedAnswer && (
+            <Text style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}>
+              {recordedAnswer.text} · {recordedAnswer.answeredBy} ·{" "}
+              {recordedAnswer.answeredBy.toLowerCase().includes("inbox") ? "Inbox" : "Board"} ·{" "}
+              {new Date(recordedAnswer.answeredAt).toLocaleString()}
+              {recordedAnswer.note ? ` · ${recordedAnswer.note}` : ""}
+            </Text>
+          )}
           {(decisionDetail.overtakenBy?.length ?? 0) > 0 && (
             <View
               style={{
@@ -525,53 +477,46 @@ export function DecisionDialog({
               ))}
             </DetailSection>
           )}
-          {decisionDetail.status !== "open" &&
-            decisionDetail.status !== "answered" && (
-              <DetailSection
-                title={
-                  decisionDetail.status === "withdrawn"
-                    ? "Withdrawn"
-                    : "Superseded"
-                }
-                c={c}
-              >
-                {decisionDetail.withdrawal && (
-                  <>
-                    <Text
-                      selectable
-                      style={{
-                        color: c.foreground,
-                        fontSize: typeScale.body.fontSize,
-                        lineHeight: typeScale.body.lineHeight,
-                      }}
-                    >
-                      {decisionDetail.withdrawal.reason}
-                    </Text>
-                    <Text
-                      style={{
-                        ...muted(c),
-                        fontSize: typeScale.metadata.fontSize,
-                      }}
-                    >
-                      {decisionDetail.withdrawal.withdrawnBy} ·{" "}
-                      {new Date(
-                        decisionDetail.withdrawal.withdrawnAt,
-                      ).toLocaleString()}
-                    </Text>
-                  </>
-                )}
-                {decisionDetail.supersededBy && (
+          {decisionDetail.status !== "open" && decisionDetail.status !== "answered" && (
+            <DetailSection
+              title={decisionDetail.status === "withdrawn" ? "Withdrawn" : "Superseded"}
+              c={c}
+            >
+              {decisionDetail.withdrawal && (
+                <>
+                  <Text
+                    selectable
+                    style={{
+                      color: c.foreground,
+                      fontSize: typeScale.body.fontSize,
+                      lineHeight: typeScale.body.lineHeight,
+                    }}
+                  >
+                    {decisionDetail.withdrawal.reason}
+                  </Text>
                   <Text
                     style={{
                       ...muted(c),
                       fontSize: typeScale.metadata.fontSize,
                     }}
                   >
-                    Replaced by {decisionDetail.supersededBy}
+                    {decisionDetail.withdrawal.withdrawnBy} ·{" "}
+                    {new Date(decisionDetail.withdrawal.withdrawnAt).toLocaleString()}
                   </Text>
-                )}
-              </DetailSection>
-            )}
+                </>
+              )}
+              {decisionDetail.supersededBy && (
+                <Text
+                  style={{
+                    ...muted(c),
+                    fontSize: typeScale.metadata.fontSize,
+                  }}
+                >
+                  Replaced by {decisionDetail.supersededBy}
+                </Text>
+              )}
+            </DetailSection>
+          )}
           {decisionDetail.status === "open" && (
             <DetailSection title="Answer" c={c}>
               <TextInput
@@ -598,9 +543,7 @@ export function DecisionDialog({
                   c={c}
                   text="Answer"
                   selected
-                  disabled={
-                    busy || !answer || (gate && !("optionId" in answer))
-                  }
+                  disabled={busy || !answer || (gate && !("optionId" in answer))}
                   onPress={submitAnswer}
                 />
                 <HelpTip

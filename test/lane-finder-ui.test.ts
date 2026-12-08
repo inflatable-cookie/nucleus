@@ -12,10 +12,7 @@ useNativeStubs();
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
 const repo = (name: string) => ({ origin: `owner/${name}`, path: `/${name}` });
-const project = (
-  key: string,
-  ...repos: Array<{ origin: string; path: string }>
-): Project =>
+const project = (key: string, ...repos: Array<{ origin: string; path: string }>): Project =>
   ({
     key,
     name: key,
@@ -29,11 +26,12 @@ const alpha = project("alpha", repo("a"), repo("shared"));
 const beta = project("beta", repo("b"), repo("shared"));
 const gamma = project("gamma", repo("g"));
 const projects = [alpha, beta, gamma];
-const entry = (
-  lane: string,
-  horizon: "now" | "next" | "later",
-  doneWhen = "",
-) => ({ lane, note: "", horizon, ...(doneWhen ? { doneWhen } : {}) });
+const entry = (lane: string, horizon: "now" | "next" | "later", doneWhen = "") => ({
+  lane,
+  note: "",
+  horizon,
+  ...(doneWhen ? { doneWhen } : {}),
+});
 const latest: ProjectPlan = {
   project: "alpha",
   version: 3,
@@ -69,14 +67,7 @@ const lane = (
   }) as unknown as LaneView;
 const lanes = [
   lane("s1", "Plan view", "Read direction", repo("a")),
-  lane(
-    "shared",
-    "Shared lane",
-    "One aim across projects",
-    repo("shared"),
-    repo("a"),
-    repo("b"),
-  ),
+  lane("shared", "Shared lane", "One aim across projects", repo("shared"), repo("a"), repo("b")),
   lane("b1", "Beta lane", "Beta work", repo("b")),
   lane("loose", "Loose lane", "Not planned yet", repo("a")),
   lane("g1", "Gamma lane", "Parked project work", repo("g")),
@@ -138,16 +129,8 @@ test("866 rendered wide: the finder replaces the plan column, names project and 
   assert.ok(ui.get("Planning plan"));
   assert.ok(ui.get("Planning project"), "the roadmap is beside the list");
   assert.ok(ui.get("Plan for alpha"));
-  assert.doesNotMatch(
-    ui.text(),
-    /LANE PANEL SENTINEL/,
-    "the lane page waits for a lane",
-  );
-  assert.equal(
-    ui.query("Lane search results"),
-    undefined,
-    "search is closed until asked for",
-  );
+  assert.doesNotMatch(ui.text(), /LANE PANEL SENTINEL/, "the lane page waits for a lane");
+  assert.equal(ui.query("Lane search results"), undefined, "search is closed until asked for");
   ui.type("Find lanes", "shared");
   assert.equal(
     ui.query("Planning plan"),
@@ -155,10 +138,7 @@ test("866 rendered wide: the finder replaces the plan column, names project and 
     "the results replace the plan while searching",
   );
   assert.ok(ui.get("Lane search results"));
-  assert.ok(
-    ui.get("Planning project"),
-    "and the detail pane keeps the project context",
-  );
+  assert.ok(ui.get("Planning project"), "and the detail pane keeps the project context");
   const result = ui.get("Open lane Shared lane, alpha and beta, Active");
   assert.equal(result.props.accessibilityRole, "button");
   assert.match(ui.text(), /One aim across projects/);
@@ -192,24 +172,29 @@ test("866 rendered: the all-projects scope is labelled and reaches lanes the cho
     "the chosen project does not reach another project's lane",
   );
   ui.press("Search lanes in all projects");
-  assert.equal(
-    ui.get("Search lanes in all projects").props.accessibilityState.selected,
-    true,
-  );
+  assert.equal(ui.get("Search lanes in all projects").props.accessibilityState.selected, true);
   assert.ok(ui.get("Open lane Beta lane, beta, Active"));
   // 1909: the scope options are soft pills, not accent-filled buttons.
   const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
   const allScope = () => ui.get("Search lanes in all projects");
   const chosenScope = () => ui.get("Search lanes in alpha");
   assert.equal(allScope().props.style.borderWidth, undefined, "no border at rest");
-  assert.equal(allScope().props.style.backgroundColor, pill(0.145), "the selected scope takes the selected pill");
+  assert.equal(
+    allScope().props.style.backgroundColor,
+    pill(0.145),
+    "the selected scope takes the selected pill",
+  );
   assert.equal(chosenScope().props.style.backgroundColor, pill(0.045), "the other scope rests");
   chosenScope().props.onHoverIn();
   assert.equal(chosenScope().props.style.backgroundColor, pill(0.08), "hover steps the pill up");
   chosenScope().props.onHoverOut();
   assert.equal(chosenScope().props.style.backgroundColor, pill(0.045));
   allScope().props.onHoverIn();
-  assert.equal(allScope().props.style.backgroundColor, pill(0.145), "hovering the selected scope keeps it selected");
+  assert.equal(
+    allScope().props.style.backgroundColor,
+    pill(0.145),
+    "hovering the selected scope keeps it selected",
+  );
   allScope().props.onHoverOut();
 });
 
@@ -218,11 +203,7 @@ test("a board without a detail pane keeps the plan and opens the open lane in a 
   const closed = (await mountTab({ compact: true })).ui;
   assert.ok(closed.get("Planning plan"));
   assert.ok(closed.get("Browse all lanes"));
-  assert.equal(
-    closed.query("Planning lane"),
-    undefined,
-    "no lane pane beside the plan",
-  );
+  assert.equal(closed.query("Planning lane"), undefined, "no lane pane beside the plan");
   assert.equal(closed.ofType("Modal").length, 0);
   // Narrow with a lane open: the plan stays and the lane is a modal.
   const { ui, log } = await mountTab({
@@ -240,11 +221,7 @@ test("a board without a detail pane keeps the plan and opens the open lane in a 
     "dismissing the lane modal never says Close lane",
   );
   ui.press("Close");
-  assert.deepEqual(
-    log.steps,
-    ["plan"],
-    "closing the modal returns to the plan",
-  );
+  assert.deepEqual(log.steps, ["plan"], "closing the modal returns to the plan");
   // Wide: the lane is the pane beside the plan, never a modal.
   const wide = (await mountTab({ step: "lane", selectedLane: "s1" })).ui;
   assert.ok(wide.get("Planning lane"));
@@ -320,10 +297,7 @@ test("866 rendered: empty browse and empty search copy say what is actually abse
     })
   ).ui;
   scoped.press("Browse all lanes");
-  assert.match(
-    scoped.text(),
-    /No lanes in this scope\. Search all projects to look wider\./,
-  );
+  assert.match(scoped.text(), /No lanes in this scope\. Search all projects to look wider\./);
   scoped.press("Search lanes in all projects");
   assert.ok(
     scoped.get("Open lane Beta lane, beta, Active"),
@@ -349,10 +323,7 @@ test("866 rendered: loading, failed and stale reads stay distinct from empty", a
     await mountTab({ lanesLoading: true, lanesError: "queue.snapshot failed" })
   ).ui;
   firstReadFailed.press("Browse all lanes");
-  assert.match(
-    firstReadFailed.text(),
-    /Couldn't load lanes: queue.snapshot failed/,
-  );
+  assert.match(firstReadFailed.text(), /Couldn't load lanes: queue.snapshot failed/);
   assert.doesNotMatch(firstReadFailed.text(), /Loading lanes…/);
   const failed = (
     await mountTab({

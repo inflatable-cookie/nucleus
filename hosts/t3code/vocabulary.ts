@@ -35,16 +35,7 @@ const t3Modes: Partial<Record<RuntimeMode, NativeMode>> = {
   auto: { modeId: "auto" },
   "full-access": { modeId: "full-access" },
 };
-const allLevels = sameLevels(
-  "off",
-  "minimal",
-  "low",
-  "medium",
-  "high",
-  "xhigh",
-  "max",
-  "ultra",
-);
+const allLevels = sameLevels("off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra");
 const reasoning = (key: string): ProviderTranslation => ({
   key,
   thinking: allLevels,
@@ -56,12 +47,8 @@ const reasoning = (key: string): ProviderTranslation => ({
  * carries the translated instance (`pi`, `claudeAgent`), so a launch translates
  * back to the canonical provider through this lookup rather than guessing.
  */
-export const t3codeTranslation = (
-  key: string,
-): ProviderTranslation | undefined =>
-  Object.values(t3codeVocabulary.providers).find(
-    (entry) => entry && entry.key === key,
-  );
+export const t3codeTranslation = (key: string): ProviderTranslation | undefined =>
+  Object.values(t3codeVocabulary.providers).find((entry) => entry && entry.key === key);
 
 /** The canonical provider one T3 instance id belongs to, or null. */
 export const t3codeProviderOf = (key: string): CanonicalProvider | null =>
@@ -109,15 +96,7 @@ export const t3codeVocabulary: HostVocabulary = {
     pi: {
       key: "pi",
       thinkingOption: "thinking",
-      thinking: sameLevels(
-        "off",
-        "minimal",
-        "low",
-        "medium",
-        "high",
-        "xhigh",
-        "max",
-      ),
+      thinking: sameLevels("off", "minimal", "low", "medium", "high", "xhigh", "max"),
       modes: t3Modes,
     },
     grok: reasoning("grok"),

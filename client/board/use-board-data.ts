@@ -1,10 +1,5 @@
 import { useMemo, useState } from "react";
-import {
-  keepPreviousData,
-  skipToken,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { keepPreviousData, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import * as api from "../../shared/board-contracts";
 import {
   effectiveSelection,
@@ -24,7 +19,6 @@ import type { RecordNoticeValue } from "../task/parts";
 
 /** The board's tabs. #866 folded Lanes into Planning; PR #403 removed QA runs. */
 export type BoardTab = "queue" | "planning";
-
 
 /**
  * The board's record reads (leads, decisions and plans). The Rust engine pushes
@@ -127,8 +121,8 @@ export function usePlanningData({
   const { lanes, members, taskCounts } = useMemo(() => {
     const members = new Map<api.LaneView, RustTask[]>();
     const taskCounts = new Map<string, { live: number; attention: number }>();
-    const lanes = (planQuery.data ?? []).flatMap(plan => {
-      const project = projects?.find(candidate => candidate.key === plan.project);
+    const lanes = (planQuery.data ?? []).flatMap((plan) => {
+      const project = projects?.find((candidate) => candidate.key === plan.project);
       const byLane = new Map<string, RustTask[]>();
       const counts = { live: 0, attention: 0 };
       for (const task of rustTasks ?? []) {
@@ -145,7 +139,7 @@ export function usePlanningData({
         }
       }
       if (rustTasks) taskCounts.set(plan.project, counts);
-      return (plan.laneViews ?? []).map(lane => {
+      return (plan.laneViews ?? []).map((lane) => {
         const rows = byLane.get(lane.key) ?? [];
         const liveByPhase: Record<string, number> = {};
         const live = [];
@@ -155,9 +149,12 @@ export function usePlanningData({
             const at = task.lifecycle.finishedAtMs;
             const prUrl = task.pullRequest?.url ?? null;
             recentOutcomes.push({
-              taskId: task.identity.id, title: task.title ?? task.reference ?? task.identity.reference,
-              outcome: task.phase, finishedAt: at == null ? null : new Date(at).toISOString(),
-              prNumber: pullRequestNumber(prUrl), prUrl,
+              taskId: task.identity.id,
+              title: task.title ?? task.reference ?? task.identity.reference,
+              outcome: task.phase,
+              finishedAt: at == null ? null : new Date(at).toISOString(),
+              prNumber: pullRequestNumber(prUrl),
+              prUrl,
             });
           } else {
             live.push(task);
@@ -165,17 +162,20 @@ export function usePlanningData({
           }
         }
         recentOutcomes.sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
-        const view = { ...lane, liveByPhase, attentionCount: live.filter(needsAttention).length, terminalCount: recentOutcomes.length, recentOutcomes };
+        const view = {
+          ...lane,
+          liveByPhase,
+          attentionCount: live.filter(needsAttention).length,
+          terminalCount: recentOutcomes.length,
+          recentOutcomes,
+        };
         if (rustTasks) members.set(view, live);
         return view;
       });
     });
     return { lanes, members, taskCounts };
   }, [planQuery.data, projects, rustTasks]);
-  const planningProjects = effectiveSelection(
-    projects ?? [],
-    scope.projects,
-  ).length
+  const planningProjects = effectiveSelection(projects ?? [], scope.projects).length
     ? scopedProjects(projects ?? [], scope.projects)
     : [...(projects ?? [])].sort((a, b) => a.name.localeCompare(b.name));
   const {
@@ -195,10 +195,11 @@ export function usePlanningData({
     },
     onLeaveLane,
   );
-  const planningLaneRecord = lanes.find((lane) =>
-    lane.key === planningLane &&
-    Boolean(planningLaneProject) &&
-    laneProjects(lane, projects ?? []).some(({ key }) => key === planningLaneProject),
+  const planningLaneRecord = lanes.find(
+    (lane) =>
+      lane.key === planningLane &&
+      Boolean(planningLaneProject) &&
+      laneProjects(lane, projects ?? []).some(({ key }) => key === planningLaneProject),
   );
   const planningLaneRef =
     planningLaneProject && planningLaneRecord
@@ -206,9 +207,10 @@ export function usePlanningData({
       : null;
   const documentQuery = useQuery({
     queryKey: ["nucleus", "lane-document", planningLaneProject, planningLane],
-    queryFn: planningLaneProject && planningLane
-      ? () => fetchLaneDocument({ project: planningLaneProject, key: planningLane })
-      : skipToken,
+    queryFn:
+      planningLaneProject && planningLane
+        ? () => fetchLaneDocument({ project: planningLaneProject, key: planningLane })
+        : skipToken,
     enabled: tab === "planning" && Boolean(planningLaneRef),
     refetchInterval: false,
     staleTime: Infinity,
@@ -217,11 +219,7 @@ export function usePlanningData({
   // chooser shows, so the lane screen's counts are the lane's own (#867). A lane no project lists falls
   // back to the projects in scope, as it did before (#866).
   const planningLaneProjects = planningLaneRecord
-    ? lanePlaces(
-        planningLaneRecord,
-        projects ?? [],
-        planQuery.data ?? [],
-      ).map((place) => place.key)
+    ? lanePlaces(planningLaneRecord, projects ?? [], planQuery.data ?? []).map((place) => place.key)
     : [];
   const planningLeads = planningLaneLeads(
     boardLeads,
@@ -274,10 +272,7 @@ export function useBoardAct({
   const queryClient = useQueryClient();
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
-  async function act(
-    fn: () => Promise<unknown>,
-    into: "board" | "record" = "board",
-  ) {
+  async function act(fn: () => Promise<unknown>, into: "board" | "record" = "board") {
     setBusy(true);
     if (into === "board") setError("");
     else setRecordNotice(null);

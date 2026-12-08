@@ -3,10 +3,7 @@ import { Text, View } from "react-native";
 import { Button, LabelHelp, TextLink, muted, type Colors } from "./controls";
 import { roles, space } from "./design";
 import { errorText } from "./error-text";
-const runwayStates: Record<
-  import("../shared/schema/lanes").LaneRunway["state"],
-  string
-> = {
+const runwayStates: Record<import("../shared/schema/lanes").LaneRunway["state"], string> = {
   ready: "Ready",
   running: "Running",
   waiting_at_gate: "Waiting at gate",
@@ -51,9 +48,7 @@ export function LaneRunwayProgress({
         setError("Lane changed. Review its current state.");
       }
     } catch {
-      setError(
-        "Could not refresh the lane. Try refreshing again before resuming.",
-      );
+      setError("Could not refresh the lane. Try refreshing again before resuming.");
     } finally {
       setBusy(false);
     }
@@ -66,9 +61,7 @@ export function LaneRunwayProgress({
     try {
       await onResume(current.id);
     } catch (error_) {
-      setError(
-        `${errorText(error_)} Checking the lane before another attempt.`,
-      );
+      setError(`${errorText(error_)} Checking the lane before another attempt.`);
       if (current) await refresh(current.id);
     } finally {
       setBusy(false);
@@ -76,12 +69,7 @@ export function LaneRunwayProgress({
   };
   const taskLink = (task: (typeof runway.tasks)[number]) =>
     onOpenTask ? (
-      <TextLink
-        key={task.id}
-        c={c}
-        text={task.reference}
-        onPress={() => onOpenTask(task.id)}
-      />
+      <TextLink key={task.id} c={c} text={task.reference} onPress={() => onOpenTask(task.id)} />
     ) : (
       <Text key={task.id} style={muted(c)}>
         {task.reference}
@@ -94,8 +82,7 @@ export function LaneRunwayProgress({
       </Text>
       {current && (
         <Text style={muted(c)}>
-          {current.type === "phase" ? "Current phase" : "Current gate"} ·{" "}
-          {current.title}
+          {current.type === "phase" ? "Current phase" : "Current gate"} · {current.title}
         </Text>
       )}
       <View style={{ flexDirection: "row", flexWrap: "wrap", gap: space.sm }}>
@@ -103,11 +90,7 @@ export function LaneRunwayProgress({
           <LabelHelp c={c} label="Gate" text="This lane is at a gate." />
         )}
         {runway.stalled && (
-          <LabelHelp
-            c={c}
-            label="Stalled"
-            text="The planner has not acted on the lane wake."
-          />
+          <LabelHelp c={c} label="Stalled" text="The planner has not acted on the lane wake." />
         )}
         {runway.churn && (
           <LabelHelp
@@ -128,21 +111,15 @@ export function LaneRunwayProgress({
             {item.title}
           </Text>
           {detail && item.intent && <Text style={muted(c)}>{item.intent}</Text>}
-          {detail &&
-            runway.tasks
-              .filter((task) => task.phaseId === item.id)
-              .map(taskLink)}
+          {detail && runway.tasks.filter((task) => task.phaseId === item.id).map(taskLink)}
         </View>
       ))}
       {detail && runway.history.length > 0 && (
         <View style={{ gap: space.xxs }}>
-          <Text style={{ color: roles(c).foreground, fontWeight: "600" }}>
-            Edit history
-          </Text>
+          <Text style={{ color: roles(c).foreground, fontWeight: "600" }}>Edit history</Text>
           {runway.history.map((edit, index) => (
             <Text key={`${edit.atMs}-${index}`} style={muted(c)}>
-              {edit.actor} · {new Date(edit.atMs).toLocaleString()} ·{" "}
-              {edit.summary}
+              {edit.actor} · {new Date(edit.atMs).toLocaleString()} · {edit.summary}
             </Text>
           ))}
         </View>

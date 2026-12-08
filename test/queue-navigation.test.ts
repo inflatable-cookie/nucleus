@@ -9,16 +9,7 @@ import { inboxViews } from "../shared/inbox-board";
 test("the menu is Planning, Needs you, Leads, Papercuts, Queue, Working, In review and Closing; QA runs is not a board view", () => {
   assert.deepEqual(
     inboxViews.map((view) => view.label),
-    [
-      "Planning",
-      "Needs you",
-      "Leads",
-      "Papercuts",
-      "Queue",
-      "Working",
-      "In review",
-      "Closing",
-    ],
+    ["Planning", "Needs you", "Leads", "Papercuts", "Queue", "Working", "In review", "Closing"],
   );
 });
 
@@ -34,10 +25,7 @@ test("header controls expose icon-only Settings, Refresh and Pause or Resume in 
   );
   assert.equal(running[2].disabled, false);
   const paused = headerControls(true, true, false);
-  assert.deepEqual(
-    [paused[2].icon, paused[2].label],
-    ["Play", "Resume orchestration"],
-  );
+  assert.deepEqual([paused[2].icon, paused[2].label], ["Play", "Resume orchestration"]);
   assert.equal(headerControls(false, false, false)[2].disabled, true);
   assert.equal(headerControls(false, true, true)[1].disabled, true);
 });
@@ -63,20 +51,10 @@ test("Settings keeps shared sections and the operator GitHub section behind the 
   );
   assert.deepEqual(
     settingsViews.map((view) => view.short),
-    [
-      "Limits",
-      "Profiles",
-      "Projects",
-      "Hosts",
-      "Storage",
-      "GitHub",
-      "MCP",
-      "Devices",
-    ],
+    ["Limits", "Profiles", "Projects", "Hosts", "Storage", "GitHub", "MCP", "Devices"],
   );
   const operator = settingsViews.filter(
-    ({ id }) =>
-      id !== "github-accounts" && id !== "mcp-tokens" && id !== "devices",
+    ({ id }) => id !== "github-accounts" && id !== "mcp-tokens" && id !== "devices",
   );
   for (const views of [operator, [...settingsViews]]) {
     assert.ok(
@@ -95,10 +73,7 @@ test("Backups and Telemetry are not Settings sections", () => {
 test("open-task predicate keeps terminal tasks with either origin error", async () => {
   const { isOpenTask } = await import("../shared/queue-navigation");
   assert.equal(isOpenTask({ phase: "cancelled" }), false);
-  assert.equal(
-    isOpenTask({ phase: "done", originLookupError: "unavailable" }),
-    true,
-  );
+  assert.equal(isOpenTask({ phase: "done", originLookupError: "unavailable" }), true);
   assert.equal(isOpenTask({ phase: "done", originError: "unavailable" }), true);
   assert.equal(isOpenTask({ phase: "queued" }), true);
 });

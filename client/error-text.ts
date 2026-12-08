@@ -8,7 +8,11 @@ import { formatSchemaRefusal } from "../shared/schema-refusal";
  * the error's own message.
  */
 export function errorText(error: unknown): string {
-  if (typeof error === "object" && error !== null && Array.isArray((error as { issues?: unknown }).issues))
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    Array.isArray((error as { issues?: unknown }).issues)
+  )
     return formatSchemaRefusal(error);
   return error instanceof Error ? error.message : String(error);
 }
@@ -38,9 +42,15 @@ function readErrorDetail(error: unknown): string {
       try {
         const parsed = JSON.parse(trimmed) as unknown;
         // The serialised shape is the issues array itself.
-        const issues = Array.isArray(parsed) ? parsed : isRecord(parsed) ? parsed.issues : undefined;
+        const issues = Array.isArray(parsed)
+          ? parsed
+          : isRecord(parsed)
+            ? parsed.issues
+            : undefined;
         if (Array.isArray(issues)) return formatSchemaRefusal({ issues });
-      } catch { /* not a refusal dump; show the string itself */ }
+      } catch {
+        /* not a refusal dump; show the string itself */
+      }
     }
     return error;
   }

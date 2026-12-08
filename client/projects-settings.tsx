@@ -18,14 +18,12 @@ import { roles, space, touchSlop, touchTarget, type } from "./design";
 import { Popover } from "./popover";
 import { formatLocalDateTime } from "../shared/date-time";
 import { ProjectEditor, type ProjectEditActions } from "./project-editor";
-import {
-  withoutHostPaths,
-  } from "./project-helpers";
+import { withoutHostPaths } from "./project-helpers";
 import {
   type ProjectArchiveAudit,
   type ProjectSettings,
   type ProjectSettingsRow,
-  } from "../shared/board-contracts";
+} from "../shared/board-contracts";
 
 /*
  * Settings → Projects (lane `nucleus-ui`, "Projects in Settings, replacing
@@ -45,9 +43,7 @@ export {
 } from "./project-helpers";
 
 /** Names compare without case, then by key. */
-export function sortProjectRows(
-  rows: readonly ProjectSettingsRow[],
-): ProjectSettingsRow[] {
+export function sortProjectRows(rows: readonly ProjectSettingsRow[]): ProjectSettingsRow[] {
   return [...rows].sort(
     (a, b) =>
       a.project.name.localeCompare(b.project.name, undefined, {
@@ -127,15 +123,7 @@ function ProblemIcon({
   );
 }
 
-function ArchiveActor({
-  c,
-  actor,
-  actorLabel,
-}: {
-  c: Colors;
-  actor: string;
-  actorLabel?: string;
-}) {
+function ArchiveActor({ c, actor, actorLabel }: { c: Colors; actor: string; actorLabel?: string }) {
   const r = roles(c);
   const [open, setOpen] = useState(false);
   const anchor = useRef<ViewInstance | null>(null);
@@ -222,13 +210,7 @@ function MissingArchiveAudit({ c }: { c: Colors }) {
   );
 }
 
-function ArchiveAudit({
-  c,
-  archive,
-}: {
-  c: Colors;
-  archive: ProjectArchiveAudit | null;
-}) {
+function ArchiveAudit({ c, archive }: { c: Colors; archive: ProjectArchiveAudit | null }) {
   const r = roles(c);
   const metaStyle = {
     color: r.muted,
@@ -244,11 +226,7 @@ function ArchiveAudit({
     <View style={{ gap: space.xxs, paddingBottom: space.xs }}>
       <View style={{ ...row, gap: space.xxs }}>
         <Text style={metaStyle}>{`Archived ${when} by `}</Text>
-        <ArchiveActor
-          c={c}
-          actor={archive.actor}
-          actorLabel={archive.actorLabel}
-        />
+        <ArchiveActor c={c} actor={archive.actor} actorLabel={archive.actorLabel} />
       </View>
       <Text
         selectable
@@ -346,18 +324,11 @@ function ProjectRow({
         {/* A fixed slot, so status words line up whether or not a row has a problem. */}
         <View style={{ width: 20, alignItems: "center" }}>
           {entry.problems.length > 0 && (
-            <ProblemIcon
-              c={c}
-              name={name}
-              problems={entry.problems}
-              color={r.warning}
-            />
+            <ProblemIcon c={c} name={name} problems={entry.problems} color={r.warning} />
           )}
         </View>
       </View>
-      {entry.archived && (
-        <ArchiveAudit c={c} archive={entry.archive ?? null} />
-      )}
+      {entry.archived && <ArchiveAudit c={c} archive={entry.archive ?? null} />}
       {archiveFailure && (
         <Text
           accessibilityRole="alert"
@@ -526,16 +497,12 @@ export function ProjectsSection({
             <ProblemIcon
               c={c}
               name="Projects"
-              problems={[
-                `Couldn't refresh projects: ${withoutHostPaths(errorText(query.error))}`,
-              ]}
+              problems={[`Couldn't refresh projects: ${withoutHostPaths(errorText(query.error))}`]}
               color={r.warning}
             />
           )}
         </View>
-        {!data && query.isPending && (
-          <Text style={muted(c)}>Loading projects…</Text>
-        )}
+        {!data && query.isPending && <Text style={muted(c)}>Loading projects…</Text>}
         {!data && Boolean(query.error) && (
           <View style={{ gap: space.xs, alignItems: "flex-start" }}>
             <Text
