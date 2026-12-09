@@ -2878,10 +2878,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   assert.equal(taskReads(), beforePause, "pausing reuses the loaded task list");
   dispatch = { ...dispatch, mode: "running" };
   emit("settings");
-  await eventually(
-    () => !selector("Draining · 1 active"),
-    "resuming clears the draining pill",
-  );
+  await eventually(() => !selector("Draining · 1 active"), "resuming clears the draining pill");
 
   const beforeLeads = planningReads().length;
   await click("Leads, 4");
