@@ -197,12 +197,7 @@ function invokeWith(
       };
     if (method === "lead.board") return { cards: leads, links: [] };
     if (method === "decision.list") return decisions;
-    if (
-      method === "queue.plans" ||
-      method === "papercut.list" ||
-      method === "draft.list" ||
-      method === "project.owner-candidates"
-    )
+    if (method === "queue.plans" || method === "papercut.list" || method === "draft.list")
       return [];
     void input;
     return {};

@@ -22,12 +22,6 @@ const project = (key: string) => ({
   name: key,
   repositories: [repo(key)],
   primary: repo(key),
-  owner: {
-    agentId: "thread",
-    assignedBy: "operator",
-    assignedAt: "2026-10-03T00:00:00.000Z",
-    note: "",
-  },
 });
 const projects = [project("consumer-b-v2"), project("project-a-accelerator")];
 

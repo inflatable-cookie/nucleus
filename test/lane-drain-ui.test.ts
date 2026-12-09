@@ -98,12 +98,6 @@ const project = (drain: LaneView["drain"]): Project =>
     version: 1,
     repositories: [repoA],
     primary: repoA,
-    owner: {
-      agentId: "thread",
-      assignedBy: "operator",
-      assignedAt: "2026-10-03T00:00:00.000Z",
-      note: "",
-    },
     ...(drain ? { drain } : {}),
   });
 const plan: ProjectPlan = {

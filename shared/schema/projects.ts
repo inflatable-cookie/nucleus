@@ -9,41 +9,6 @@ export const projectRepositorySchema = z
   })
   .strict();
 
-/** Spec 042: the thread that owns a project's project-level prompts. `assignedBy` is "operator" or the claiming agent's id. */
-const projectOwnerSchema = z
-  .object({
-    agentId: z.string().trim().min(1).max(300),
-    assignedBy: z.string().trim().min(1).max(300),
-    assignedAt: z.string(),
-    note: z.string().max(4000).default(""),
-  })
-  .strict();
-
-/** A name the operator and other threads use to address one registered thread. */
-export const projectAgentNameSchema = z
-  .string()
-  .trim()
-  .min(1)
-  .max(64)
-  .regex(/^[a-z0-9][a-z0-9-]*$/, "Agent name uses lowercase letters, digits and dashes");
-
-/**
- * Task 1110: one named, non-task thread a project registers (a planner, lead or
- * cross-section coordinator). A thread holds at most one name per project, and a
- * name always resolves to one thread: renaming or reassigning it replaces the
- * entry and revokes its participant ticket.
- */
-const projectAgentSchema = z
-  .object({
-    name: projectAgentNameSchema,
-    purpose: z.string().trim().min(1).max(400),
-    agentId: z.string().trim().min(1).max(300),
-    hostId: z.string().trim().min(1).max(240),
-    registeredBy: z.string().trim().min(1).max(300),
-    registeredAt: z.string(),
-  })
-  .strict();
-
 /** The project registry accepts a nonempty display name of at most 240 UTF-8 bytes. */
 export const projectNameSchema = z
   .string()
@@ -72,25 +37,17 @@ export const projectSchema = z
     primary: projectRepositorySchema.nullable(),
     // Spec 041: the open next-aim episode while the project's board is drained; operational, re-forms from activity.
     drain: laneDrainSchema.nullable().default(null),
-    // Spec 042, retired 2026-11-02 (Spec 058 cutover 5): the owner role is gone. The field stays on
-    // old rows — and on projects the one-time migration converted — as readable history; nothing routes by it.
-    owner: projectOwnerSchema.nullable().optional(),
-    ownerMissingAt: z.string().nullable().optional(),
-    ownerCheckedAt: z.string().nullable().optional(),
     // Spec 058 (task 540): the fallback planner thread that answers this project's delegated
-    // questions and receives `to: {project}`; `name` is its address in `agents`. It grants nothing else.
+    // questions and receives `to: {project}`. It grants nothing else.
     planner: z
       .object({
         agentId: z.string().trim().min(1).max(300),
-        name: projectAgentNameSchema.optional(),
         setBy: z.string().trim().min(1).max(300),
         setAt: z.string(),
       })
       .strict()
       .nullable()
       .optional(),
-    // Task 1110: every named, non-task thread the project registers. Absent on rows written before it.
-    agents: z.array(projectAgentSchema).max(100).optional(),
     // Spec 070 ruling 70: opt in to requiring the approved head to contain the current base tip before merge.
     requireUpToDateBase: z.boolean().optional(),
     preMergeCheck: z.string().trim().min(1).max(1000).nullable().optional(),

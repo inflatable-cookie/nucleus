@@ -372,7 +372,7 @@ test("parking is retired: Settings → Projects has no Park or Unpark", async ()
   }
 });
 
-test("Rust Settings opens a project without requesting owner candidates or showing a planner warning", async () => {
+test("Settings opens a project with its planner host offline and shows no planner warning", async () => {
   const data = settingsOf([
     row("suite", "Suite", [repo("acme/suite")], {
       planner: "paseo-synthetic:planner-paseo",
@@ -411,7 +411,6 @@ test("Rust Settings opens a project without requesting owner candidates or showi
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  let candidateReads = 0;
   const invoke = async (method: string, input: unknown) => {
     if (method === "queue.ui-snapshot") return board;
     if (method === "backup.list") return { snapshots: [], localError: null };
@@ -427,10 +426,6 @@ test("Rust Settings opens a project without requesting owner candidates or showi
     }
     // The saved list answers at once, and so does the focused read of the open project.
     if (method === "project.settings") return data;
-    if (method === "project.owner-candidates") {
-      candidateReads++;
-      throw new Error("Transport not connected (status: disconnected)");
-    }
     return never();
   };
   const ui = mount(
@@ -457,7 +452,6 @@ test("Rust Settings opens a project without requesting owner candidates or showi
     await settle(() => Boolean(ui.query("Suite")), "list renders with the Paseo host offline");
     ui.press("Suite");
     await settle(() => Boolean(ui.query("Project name")), "opened project is visible");
-    assert.equal(candidateReads, 0);
     assert.doesNotMatch(ui.text(), /Couldn't load threads/);
     // The planner is shown by its saved id and is not reported gone; saved fields stay enabled.
     assert.equal(ui.text().includes("Gone"), false);

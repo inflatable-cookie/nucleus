@@ -55,12 +55,6 @@ const project = {
   name: "App",
   repositories: [repo],
   primary: repo,
-  owner: {
-    agentId: "thread",
-    assignedBy: "operator",
-    assignedAt: "2026-10-03T00:00:00.000Z",
-    note: "",
-  },
 };
 const board = {
   revision: 1,

@@ -17,7 +17,6 @@ const project = (key: string, ...repos: ReturnType<typeof repo>[]) =>
     version: 4,
     repositories: repos,
     primary: repos[0],
-    owner: null,
   }) as unknown as Project;
 const consumer = project("consumer-b-v2", repo("consumer"));
 const accelerator = project("project-a-accelerator", repo("project-a"));
