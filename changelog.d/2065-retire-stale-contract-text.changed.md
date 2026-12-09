@@ -1,0 +1,1 @@
+The Nucleus skill now says MCP client tokens are operator-only and gives the stdin shape for each planning command that reads stdin. The retired host-run, repository-hook and telemetry contracts are marked historical, and retired working rules and wire-name text are removed or corrected.

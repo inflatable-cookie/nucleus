@@ -1,18 +1,17 @@
-# Host run scheduling (contract 010, imported)
+# Host run scheduling (contract 010, historical)
 
-Contract 010 assigns heavy-workload admission to Nucleus. Installed Effigy
-calls the hook supplied by its launcher. The retired TypeScript launcher set
-`EFFIGY_ADMISSION_HOOK`. The Rust launcher starts workers without that hook.
-The historical text below records the protocol and its original names.
-[Spec 035](../specs/035-host-run-scheduler.md) describes the previous implementation.
+Status: historical. This is the imported 2026-09-30 protocol and its original
+names, kept for the specs that governed the retired TypeScript scheduler. The
+Rust engine does not follow it: the Rust launcher starts workers without
+Effigy's admission hook (`EFFIGY_ADMISSION_HOOK` belonged to the retired
+launcher), and admission stays in Nucleus. [Spec 035](../specs/035-host-run-scheduler.md)
+records the previous implementation.
 
 ---
 
-
-Status: agreed between the Nucleus and Queue Chatterboxes, 2026-09-30. Queue
-implements it first; Nucleus shadows it and takes it over at cutover
-(contract 007 (Nucleus contract, not imported)). One open ruling is listed at the
-end.
+Original status (2026-09-30): agreed between the Nucleus and Queue Chatterboxes.
+Queue implemented it first; Nucleus was to shadow it and take it over at
+cutover (contract 007, not imported). One ruling was open at the end.
 
 Tom (2026-09-30, Queue Spec 031): "The QA lease we added to Effigy should have
 been a Queue feature - Effigy should be the runtime that executes QA, Queue and

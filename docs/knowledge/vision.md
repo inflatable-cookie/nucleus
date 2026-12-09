@@ -61,17 +61,3 @@ This repository is the one system: a small Rust engine with T3 as its host
 (Tom, 2026-11-02). The earlier hosts, roles and lifecycle are retired
 ([Spec 070 rulings 1, 2, 5 and 28](specs/070-small-engine.md#rulings)); their
 history lives in the changelog and in the specs they governed.
-
-## Nucleus wire names
-
-The session wire is `nucleus_*`: launches register `nucleus_report`,
-`nucleus_ask` and `nucleus_message`, set `NUCLEUS_*` variables, and write only
-`nucleus.*` identity labels with the `nucleus` plugin value. The retired
-`northstar_*` tools, `NORTHSTAR_*` variables and `northstar.*` labels are
-never emitted and never accepted for a live session.
-
-Stored history keeps its recorded names readable: an archived or terminal
-thread, and a process group recorded before Nucleus, are read through the old
-labels and the old process-identity marker. A split identity is refused
-rather than guessed, and nothing renames what is stored. Briefs are the only
-instruction route; committed handoffs are retired.

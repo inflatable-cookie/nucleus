@@ -14,8 +14,9 @@ These commands are hidden from `nucleus --help`; list them with `nucleus help --
 `nucleus projects.get` reads the project IDs, the repository entries and
 `settings.revision`.
 
-- `nucleus project.update PROJECT REVISION --reason TEXT` replaces one complete
-  entry from `settings.value.projects` on stdin. Keep the existing repository
+- `nucleus project.update PROJECT REVISION --reason TEXT` reads one project
+  object on stdin, in the shape of an entry from `projects.get`, and replaces
+  that project's entry. Keep the existing repository
   entries in order. To re-register an explicitly removed origin, append its
   `origin`, absolute `path` and `base`. Nucleus verifies its T3 checkout on
   planner first contact or dispatch.
@@ -78,11 +79,13 @@ returns at. Times are Unix milliseconds.
   estimated pause after a top-up, with the exact deadline from
   `limitedGroups`, and only for a group listed in `fallbackGroups`.
 
-## MCP client tokens
+## MCP client tokens (operator only)
 
-`nucleus mcp.token.create NAME` prints a token once. `nucleus mcp.token.list`
-lists token metadata and `nucleus mcp.token.revoke ID_OR_NAME` revokes one. The
-same actions are in Board Settings → MCP Tokens. External HTTP clients connect
+The service accepts these routes from the operator only and refuses a planner's
+call, so a planner never creates, lists or revokes a token. `nucleus
+mcp.token.create NAME` prints a token once. `nucleus mcp.token.list` lists token
+metadata and `nucleus mcp.token.revoke ID_OR_NAME` revokes one. The same actions
+are in Board Settings → MCP Tokens. External HTTP clients connect
 to the loopback `/mcp` endpoint with a Bearer token; local stdio clients run
 `nucleus mcp` with `--token`, `--token-env VAR` or `NUCLEUS_MCP_TOKEN` and
 `--endpoint`.
