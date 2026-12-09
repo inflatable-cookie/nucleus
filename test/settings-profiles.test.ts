@@ -1064,34 +1064,33 @@ void test("nucleus#970: the Refresh tooltip names the stored catalog's age", asy
   );
 });
 
-for (const compact of [false, true])
-  void test("nucleus#970: while the first catalog read is in flight, no row reads unavailable", async () => {
-    await load();
-    const state = fixture();
-    state.profiles = [
-      {
-        id: "sol",
-        name: "Sol",
-        provider: "codex",
-        model: "gpt-5",
-        notes: "",
-      },
-    ];
-    state.catalogAnswer = () => new Promise(() => {});
-    const ui = mount(screenTree(state));
-    try {
-      await settle(() => ui.text().includes("Profiles"));
-      ui.press("Profiles");
-      await settle(() => ui.text().includes("Sol") && state.catalogReads.length > 0);
-      assert.equal(ui.query("Sol: Unavailable"), undefined);
-      assert.equal(
-        ui.get("Refresh providers and models").props.accessibilityHint,
-        "Refresh providers and models",
-      );
-    } finally {
-      ui.update(h("View", null));
-    }
-  });
+void test("nucleus#970: while the first catalog read is in flight, no row reads unavailable", async () => {
+  await load();
+  const state = fixture();
+  state.profiles = [
+    {
+      id: "sol",
+      name: "Sol",
+      provider: "codex",
+      model: "gpt-5",
+      notes: "",
+    },
+  ];
+  state.catalogAnswer = () => new Promise(() => {});
+  const ui = mount(screenTree(state));
+  try {
+    await settle(() => ui.text().includes("Profiles"));
+    ui.press("Profiles");
+    await settle(() => ui.text().includes("Sol") && state.catalogReads.length > 0);
+    assert.equal(ui.query("Sol: Unavailable"), undefined);
+    assert.equal(
+      ui.get("Refresh providers and models").props.accessibilityHint,
+      "Refresh providers and models",
+    );
+  } finally {
+    ui.update(h("View", null));
+  }
+});
 
 void test("nucleus#1322: the model picker shows each model's name and its model ID, once when they match", async () => {
   await load();
@@ -1413,31 +1412,30 @@ const ROLE_WINDOWS: Partial<Record<"worker" | "reviewer", RoleWindow>> = {
   reviewer: { counts: { "profile:b": 1, "profile:c": 2 }, sample: 3 },
 };
 
-for (const compact of [false, true])
-  void test("nucleus#1502: the usage view strip shows its count and view in a tooltip on hover", async () => {
-    await load();
-    const ui = mount(
-      usageTree(ALL_WINDOW, false, {
-        sample: 50,
-        roles: { ...ROLE_WINDOWS, reviewer: { counts: {}, sample: 0 } },
-      }),
+void test("nucleus#1502: the usage view strip shows its count and view in a tooltip on hover", async () => {
+  await load();
+  const ui = mount(
+    usageTree(ALL_WINDOW, false, {
+      sample: 50,
+      roles: { ...ROLE_WINDOWS, reviewer: { counts: {}, sample: 0 } },
+    }),
+  );
+  try {
+    await settle(() => ui.text().includes("Profiles"));
+    ui.press("Profiles");
+    await settle(() => Boolean(ui.query("Workers")));
+    ui.press("Workers");
+    await settle(() => Boolean(ui.query(/Sol A, workers: 5 of 15 recent assignments/)));
+    ui.get("Sol A, workers: 5 of 15 recent assignments").props.onHoverIn();
+    await settle(() => ui.text().includes("Sol A, workers: 5 of 15 recent assignments"));
+    assert.ok(
+      ui.text().includes("Sol A, workers: 5 of 15 recent assignments"),
+      "the tooltip names the view, count and sample",
     );
-    try {
-      await settle(() => ui.text().includes("Profiles"));
-      ui.press("Profiles");
-      await settle(() => Boolean(ui.query("Workers")));
-      ui.press("Workers");
-      await settle(() => Boolean(ui.query(/Sol A, workers: 5 of 15 recent assignments/)));
-      ui.get("Sol A, workers: 5 of 15 recent assignments").props.onHoverIn();
-      await settle(() => ui.text().includes("Sol A, workers: 5 of 15 recent assignments"));
-      assert.ok(
-        ui.text().includes("Sol A, workers: 5 of 15 recent assignments"),
-        "the tooltip names the view, count and sample",
-      );
-    } finally {
-      ui.update(h("View", null));
-    }
-  });
+  } finally {
+    ui.update(h("View", null));
+  }
+});
 
 void test("Settings Profiles creates a profile from the host catalog and shows the unavailable one with its reason", async () => {
   await load();

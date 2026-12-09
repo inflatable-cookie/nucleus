@@ -149,15 +149,12 @@ function LoadFailure({
 
 function OpenedProject({
   c,
-  compact,
   entry,
   data,
   error,
   refetch,
   actions,
   back,
-  onBack,
-  onOpenProject,
   r,
 }: {
   c: Colors;

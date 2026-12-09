@@ -1146,26 +1146,27 @@ fn command_options(
             ("hold", Command::Hold(String::new()))
         },
     ];
+    // A dirty review is answered by its own command, so it has no answer here.
+    let answer_for = |question: &Question| match question {
+        Question::Retry { .. }
+        | Question::Repair(Repair::MergeUnanswered | Repair::MergeReceiptContradicted) => {
+            Some(Answer::Retry)
+        }
+        Question::Work { .. } | Question::Repair(_) => Some(Answer::Work("Continue work".into())),
+        Question::DirtyReview { .. } => None,
+        Question::Allowance { .. } => Some(Answer::Extend),
+        Question::Accept { head } | Question::BatchExceptions { head, .. } => {
+            Some(Answer::Accept {
+                head: head.clone(),
+                reason: "Accept verified source".into(),
+            })
+        }
+    };
     if let Some(question) = task.question()
-        && !matches!(question, Question::DirtyReview { .. })
+        && let Some(answer) = answer_for(question)
         && task.operator_decline().is_none()
         && !(inbox_enabled && task.operator_question().is_some())
     {
-        let answer = match question {
-            Question::Retry { .. }
-            | Question::Repair(Repair::MergeUnanswered | Repair::MergeReceiptContradicted) => {
-                Answer::Retry
-            }
-            Question::Work { .. } | Question::Repair(_) => Answer::Work("Continue work".into()),
-            Question::DirtyReview { .. } => {
-                unreachable!("dirty reviews do not have an answer command")
-            }
-            Question::Allowance { .. } => Answer::Extend,
-            Question::Accept { head } | Question::BatchExceptions { head, .. } => Answer::Accept {
-                head: head.clone(),
-                reason: "Accept verified source".into(),
-            },
-        };
         commands.push(("answer", Command::Answer(answer)));
     }
     let check = |command| match state.preflight(

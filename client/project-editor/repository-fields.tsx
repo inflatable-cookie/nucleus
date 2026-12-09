@@ -1,4 +1,3 @@
-import React from "react";
 import { Text, View } from "react-native";
 import { FieldCaption, type Colors } from "../controls";
 import { space, type } from "../design";

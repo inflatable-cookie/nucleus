@@ -1,5 +1,10 @@
 //! Service entry points for the isolated Rust task engine.
 
+#![cfg_attr(
+    not(test),
+    warn(clippy::unwrap_used, clippy::allow_attributes, clippy::unreachable)
+)]
+
 macro_rules! service_log {
     ($($arg:tt)*) => {
         crate::diagnostics::line(format_args!($($arg)*))

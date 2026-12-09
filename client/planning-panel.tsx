@@ -1,4 +1,4 @@
-import React, { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import type {
   LaneView,
@@ -94,7 +94,6 @@ function PlanEditor({
   busy,
   saveErrors,
   onOpenLane,
-  onOpenTask,
   onEdit,
   onSave,
   onCancel,

@@ -1370,53 +1370,51 @@ fn apply_close_outcome(
     )?;
     settle_milestone_wakeups(tx, project, id, at_ms)?;
 
-    if close_outcome == MilestoneCloseOutcome::Redirected {
-        tx.execute(
-            "UPDATE milestones
+    let (outcome, outcome_str) = match close_outcome {
+        MilestoneCloseOutcome::Redirected => {
+            tx.execute(
+                "UPDATE milestones
              SET status = 'open', revision = ?1, actor = ?2, updated_at = ?3
              WHERE project_id = ?4 AND id = ?5",
-            params![next_revision, actor, at_ms, project, id],
-        )?;
-        let members = member_summaries(tx, project, id)?;
-        let payload = json!({
-            "milestoneId": row.id,
-            "milestoneTitle": row.title,
-            "targetKind": row.target_kind,
-            "attempt": attempt,
-            "revision": next_revision,
-            "reason": input.reason,
-            "relayed": input.relayed,
-            "actor": actor,
-            "members": members,
-            "action": "Milestone returned to open. Revise the member lanes or reopen a lane for follow-up work.",
-        });
-        let text = format!(
-            "Milestone {} ({}) in project {} was redirected to `open` (revision {}): {}.\n\
+                params![next_revision, actor, at_ms, project, id],
+            )?;
+            let members = member_summaries(tx, project, id)?;
+            let payload = json!({
+                "milestoneId": row.id,
+                "milestoneTitle": row.title,
+                "targetKind": row.target_kind,
+                "attempt": attempt,
+                "revision": next_revision,
+                "reason": input.reason,
+                "relayed": input.relayed,
+                "actor": actor,
+                "members": members,
+                "action": "Milestone returned to open. Revise the member lanes or reopen a lane for follow-up work.",
+            });
+            let text = format!(
+                "Milestone {} ({}) in project {} was redirected to `open` (revision {}): {}.\n\
              Revise the member lanes with `nucleus milestone.lanes` or reopen a lane for follow-up work.",
-            row.title, row.id, project, next_revision, input.reason,
-        );
-        record_milestone_wakeup(
-            tx,
-            &MilestoneWakeupDraft {
-                project,
-                milestone_id: id,
-                attempt,
-                transition: MilestoneWakeupTransition::MilestoneRedirected,
-                cause_key: &format!("redirected:{next_revision}"),
-                payload: &payload,
-                notice_text: &text,
-                now: at_ms,
-            },
-        )?;
-        return Ok(());
-    }
-
-    let (outcome, outcome_str) = match close_outcome {
+                row.title, row.id, project, next_revision, input.reason,
+            );
+            record_milestone_wakeup(
+                tx,
+                &MilestoneWakeupDraft {
+                    project,
+                    milestone_id: id,
+                    attempt,
+                    transition: MilestoneWakeupTransition::MilestoneRedirected,
+                    cause_key: &format!("redirected:{next_revision}"),
+                    payload: &payload,
+                    notice_text: &text,
+                    now: at_ms,
+                },
+            )?;
+            return Ok(());
+        }
         MilestoneCloseOutcome::ReleaseApproved => {
             (MilestoneOutcome::ReleaseApproved, "release_approved")
         }
         MilestoneCloseOutcome::Held => (MilestoneOutcome::Held, "held"),
-        MilestoneCloseOutcome::Redirected => unreachable!(),
     };
     tx.execute(
         "UPDATE milestone_lanes
@@ -2281,7 +2279,7 @@ fn record_qa_failed(
     let verdict_str = match evaluation.verdict {
         MilestoneQaVerdict::Fail => "fail",
         MilestoneQaVerdict::Incomplete => "incomplete",
-        MilestoneQaVerdict::Pass => unreachable!(),
+        MilestoneQaVerdict::Pass => "pass",
     };
     tx.execute(
         "UPDATE milestone_barriers

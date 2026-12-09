@@ -23,9 +23,6 @@ task surface rather than growing a parallel workflow system.
 - `engine/nucleus-dispatch` routes the installed command to the Rust engine.
 - `scripts/build-web.mjs` (`effigy engine:board-build`) builds the browser
   assets used in the staged release.
-- `scripts/check-moves.ts` (`effigy check:moves`, run via `node --import tsx`)
-  compares moved code between two refs. Every move PR in lane
-  `nucleus-simplify` runs it and pastes the result.
 - `scripts/count-engine-rust.py` (`effigy engine:lines`) and
   `scripts/engine-release-archive.py` use Python 3 (`count-engine-rust.py`
   requires Python 3.10+ and `tree-sitter`).

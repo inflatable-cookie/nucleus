@@ -216,12 +216,6 @@ run = "node scripts/install-engine-release.mjs {args}"
 description = "Installs a staged engine release"
 group = "release"
 
-# Proves a move PR changed no moved code; see scripts/check-moves.ts.
-[tasks."check:moves"]
-run = "node --import tsx scripts/check-moves.ts {args}"
-description = "Verifies files moved without changing their contents"
-group = "qa"
-
 # Fast checks first: a type or docs failure surfaces in seconds, not after the unit stage.
 [tasks.qa]
 run = [

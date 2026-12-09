@@ -1,6 +1,5 @@
 import { createSettler, boardDark } from "./support/fixtures";
 import type { BoardLead } from "../shared/schema/leads";
-import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -34,8 +33,7 @@ const h = React.createElement;
 /** Dark-theme palette: every themed style resolves to one of these tokens. */
 const dark = boardDark;
 const c = dark as never;
-const head = "a".repeat(40),
-  at = "2026-10-27T00:00:00.000Z";
+const at = "2026-10-27T00:00:00.000Z";
 const LONG_TITLE =
   "Board cards keep the title to two lines when the task title runs well past what a narrow column can show, so the reader still sees where the task starts";
 
@@ -138,15 +136,6 @@ function mountRustBoard(
     ),
   );
 }
-
-/** The second project's repository and row, for a queue holding back tasks in two projects. */
-const otherRepo = { origin: "owner/other", path: "/other" };
-const otherProject = {
-  key: "other",
-  name: "Other",
-  repositories: [otherRepo],
-  primary: otherRepo,
-};
 
 /**
  * The list's page sentinel, observed for one test (nucleus#1608). `scrollToEnd` scrolls the
@@ -567,7 +556,7 @@ void test("the Leads tag filter narrows the list; papercuts have no filter and t
   }
 });
 
-void test("the Leads tag survives view changes while triage pages reset", async (t) => {
+void test("the Leads tag survives view changes while triage pages reset", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -645,23 +634,6 @@ const nodeText = (node: HostNode | string): string =>
  * highlight around the task button and, beside it, the row's flags and
  * controls, which sit outside the button.
  */
-const rowFrame = (
-  tree: { ofType(type: string): HostNode[] },
-  label: RegExp,
-): HostNode | undefined =>
-  tree
-    .ofType("View")
-    .find(
-      (node) =>
-        node.props.style?.borderRadius === 8 &&
-        node.props.style?.marginHorizontal === 8 &&
-        node.children.some(
-          (child) =>
-            typeof child !== "string" &&
-            child.type === "Pressable" &&
-            label.test(String(child.props.accessibilityLabel ?? "")),
-        ),
-    );
 const nodeHas = (node: HostNode | string, match: (node: HostNode) => boolean): boolean =>
   typeof node === "string"
     ? false
@@ -887,7 +859,7 @@ void test("lead-only and papercut-only repositories render T3 project badges on 
       }),
     ];
     const rpcFor =
-      (snapshot: ReturnType<typeof board>) => async (method: string, input: unknown) => {
+      (snapshot: ReturnType<typeof board>) => async (method: string, _input: unknown) => {
         if (method === "queue.ui-snapshot") return snapshot;
         if (method === "lead.board") return { cards: leads };
         if (method === "decision.list") return [];

@@ -214,24 +214,25 @@ impl NoticeClaim {
             Self::ReportReady(recorded) => {
                 service.save(&recorded, row.task.clone(), outcome).await?;
             }
-            other => {
+            Self::PrerequisiteRelease(release) => {
                 let mut state = service.state.lock().await;
-                match other {
-                    Self::PrerequisiteRelease(release) => {
-                        state
-                            .store
-                            .reopen_prerequisite_notice(id, release, audit, outcome)?;
-                    }
-                    Self::Completion(retry) => state.store.set_completion_notice(
-                        id,
-                        None,
-                        None,
-                        Some(retry || rejected),
-                        outcome,
-                    )?,
-                    Self::Profile => state.store.record_task_effect(id, outcome)?,
-                    Self::ReportReady(_) => unreachable!(),
-                }
+                state
+                    .store
+                    .reopen_prerequisite_notice(id, release, audit, outcome)?;
+            }
+            Self::Completion(retry) => {
+                let mut state = service.state.lock().await;
+                state.store.set_completion_notice(
+                    id,
+                    None,
+                    None,
+                    Some(retry || rejected),
+                    outcome,
+                )?;
+            }
+            Self::Profile => {
+                let mut state = service.state.lock().await;
+                state.store.record_task_effect(id, outcome)?;
             }
         }
         Ok(())

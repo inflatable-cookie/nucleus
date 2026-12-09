@@ -132,20 +132,18 @@ impl Store {
             return Ok(Vec::new());
         };
         let mut result = Vec::new();
-        for lane in lanes
-            .iter()
-            .filter(|lane| !matches!(lane.disposition, LaneDisposition::Open))
-        {
+        for lane in lanes {
+            let status = match lane.disposition {
+                LaneDisposition::Done { .. } => "done",
+                LaneDisposition::Dropped { .. } => "dropped",
+                LaneDisposition::Open => continue,
+            };
             if let Some(step) = steps.iter().find(|step| step.key == lane.key) {
                 let closed_at = self.connection.query_row(
                     "SELECT at_ms FROM planning_history WHERE project=?1 AND kind='lane' AND id=?2
                      AND action='status' AND json_extract(snapshot, '$.status')=?3
                      ORDER BY sequence DESC LIMIT 1",
-                    params![project, lane.key, match lane.disposition {
-                        LaneDisposition::Done { .. } => "done",
-                        LaneDisposition::Dropped { .. } => "dropped",
-                        LaneDisposition::Open => unreachable!(),
-                    }], |row| row.get(0),
+                    params![project, lane.key, status], |row| row.get(0),
                 ).optional()?;
                 result.push((step.clone(), closed_at));
             }

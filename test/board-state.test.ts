@@ -82,7 +82,7 @@ const board = {
 
 let fullFetches = 0;
 let leadRows: unknown[] = [];
-const invoke = async (method: string, input: unknown) => {
+const invoke = async (method: string, _input: unknown) => {
   if (method === "queue.ui-snapshot") {
     fullFetches++;
     // Keep the first board fetch in flight across the second surface's mount.

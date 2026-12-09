@@ -39,6 +39,7 @@ export const boardShellPlugin: Plugin = {
       const shell = resolve(import.meta.dirname, "../../client/shell");
       if (path === shell || path === `${shell}/index`)
         return { path: resolve(import.meta.dirname, "board-shell.ts"), external: true };
+      return undefined;
     });
   },
 };

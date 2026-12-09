@@ -1,5 +1,4 @@
 import { Text, View } from "react-native";
-import React from "react";
 import { muted, type Colors } from "../controls";
 import { plainCardText } from "./plain-text";
 import type { BadgeTone } from "../../shared/badge-tones";

@@ -146,12 +146,20 @@ if (process.argv[1] && import.meta.filename === resolve(process.argv[1])) {
   try {
     if (process.argv.length !== 2)
       throw new PublicationConfigError("Usage: node scripts/check-publication.mjs");
+    // Without names the check cannot find private text, so an empty denylist fails.
+    const names = publicationDenylist(process.cwd()).length;
     const findings = checkPublication(process.cwd());
+    if (!names)
+      findings.unshift(
+        "no private names are loaded: set NUCLEUS_PUBLICATION_DENYLIST or add .publication-denylist",
+      );
     if (findings.length) {
-      console.error(`Publication check failed:\n${findings.join("\n")}`);
+      console.error(
+        `Publication check failed (${names} private name(s) loaded):\n${findings.join("\n")}`,
+      );
       process.exitCode = 1;
     } else {
-      console.log("Publication check passed (Git index; private denylist is local and optional).");
+      console.log(`Publication check passed (${names} private name(s) loaded, Git index).`);
     }
   } catch (error) {
     const reason =

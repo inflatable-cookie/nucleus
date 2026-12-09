@@ -1,4 +1,4 @@
-import { createSettler, tick, settingsDark } from "./support/fixtures";
+import { createSettler, settingsDark } from "./support/fixtures";
 import { test } from "node:test";
 
 const iconOf = (node: {

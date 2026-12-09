@@ -51,6 +51,12 @@ const EXTENSIONS = [
 ];
 /** Changed paths that are documentation: checked by `effigy qa:docs`, not by tests. */
 const DOCS = /\.md$|^(?:docs|skills|changelog\.d)\//;
+/** Node tests under scripts/ run through `release:test`, outside `npm test`; the selector still names them. */
+const SCRIPT_TEST = /^scripts\/[^/]+\.test\.mjs$/;
+/** Board flows that nucleus-service's Rust tests spawn by literal path against a mounted board. */
+const MOUNTED_FLOW = /^test\/support\/mounted-[^/]+\.mjs$/;
+/** Changes that reach the mounted board: the board is bundled from the client, shared and builder sources. */
+const BOARD_BUNDLE = /^(?:client|shared)\/|^scripts\/build-web\.mjs$/;
 
 /** The most test files one affected run starts; the rest are deferred to milestone QA. */
 export const MAX_AFFECTED = 60;
@@ -62,7 +68,7 @@ export function isGraphNode(path) {
 }
 
 export function isTestFile(path) {
-  return TEST.test(path);
+  return TEST.test(path) || SCRIPT_TEST.test(path);
 }
 
 /** A declaration's implementation file: editing `x.d.mts` changes what imports `x.mjs`. */
@@ -177,7 +183,9 @@ export function selectAffected({ changed, files, sources, testFiles = files, max
   }
 
   const tests = new Set(
-    [...testFiles].filter((path) => isTestFile(path) && files.has(path)).sort(),
+    [...testFiles, ...[...files].filter((path) => SCRIPT_TEST.test(path))]
+      .filter((path) => isTestFile(path) && files.has(path))
+      .sort(),
   );
   // A test's own text plus the test-tree helpers it reaches, where paths can be named.
   const reached = new Map(
@@ -245,7 +253,8 @@ export function selectAffected({ changed, files, sources, testFiles = files, max
       while (queue.length) {
         const node = queue.shift();
         for (const importer of importers.get(node) ?? []) {
-          if (via.has(importer) || !importer.startsWith("test/")) continue;
+          if (via.has(importer) || !(importer.startsWith("test/") || SCRIPT_TEST.test(importer)))
+            continue;
           via.set(importer, node);
           queue.push(importer);
           if (tests.has(importer)) {
@@ -326,6 +335,19 @@ export function selectAffected({ changed, files, sources, testFiles = files, max
       unmapped.push(path);
   }
 
+  // A board flow runs under nucleus-service, so npm test never selects it. Name it
+  // when the change is the flow itself or a change that reaches the bundled board.
+  const flows = new Map();
+  const addFlow = (file, reason) => {
+    if (!flows.has(file)) flows.set(file, []);
+    flows.get(file).push(reason);
+  };
+  const mountedFlows = [...files].filter((path) => MOUNTED_FLOW.test(path)).sort();
+  for (const path of changed) {
+    if (MOUNTED_FLOW.test(path) && files.has(path)) addFlow(path, "changed flow");
+    else if (BOARD_BUNDLE.test(path))
+      for (const flow of mountedFlows) addFlow(flow, `board bundle ${path}`);
+  }
   // Nearest first: tier, then a direct import before a chain through test helpers,
   // then the test the most changed files reach, then path. The cap keeps the nearest.
   const ranked = [...reasons.keys()].sort(
@@ -341,6 +363,9 @@ export function selectAffected({ changed, files, sources, testFiles = files, max
     tests: selected.map((file) => ({ file, reasons: reasons.get(file) })),
     deferred: deferred.map((file) => ({ file, reasons: reasons.get(file) })),
     unmapped: unmapped.sort(),
+    flows: [...flows]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([file, reasons]) => ({ file, reasons })),
   };
 }
 
@@ -383,7 +408,7 @@ export function readRepository(base, head, paths = null) {
   const testFiles = files.has(ACTIVE_TESTS_PATH)
     ? JSON.parse(readBlobs(head, [ACTIVE_TESTS_PATH]).get(ACTIVE_TESTS_PATH))
     : activeTests;
-  const runnable = new Set(testFiles);
+  const runnable = new Set([...testFiles, ...[...files].filter((path) => SCRIPT_TEST.test(path))]);
   const nodes = [...files].filter(
     (path) => isGraphNode(path) && (!isTestFile(path) || runnable.has(path)),
   );
@@ -422,23 +447,40 @@ export function committedRunProblem(head, { cwd = process.cwd() } = {}) {
   return null;
 }
 
+/** Print a refusal and return the usage exit status. */
+function reject(message) {
+  console.error(message);
+  return 2;
+}
+
 function main(argv) {
+  // An unrecognised option is an error: a typo such as --rnu must not look like a clean, empty run.
+  const positional = argv.filter((arg) => !arg.startsWith("-"));
+  const unknown = argv.filter(
+    (arg) =>
+      arg.startsWith("-") &&
+      arg !== "--run" &&
+      !arg.startsWith("--head=") &&
+      !arg.startsWith("--paths="),
+  );
+  if (unknown.length || positional.length > 1) {
+    const extra = [...unknown, ...positional.slice(1)];
+    return reject(
+      `test:affected: unknown or extra argument ${extra.join(" ")}; usage: [base] [--run] [--head=<ref>] [--paths=<path,...>]`,
+    );
+  }
   const run = argv.includes("--run");
   const head = argv.find((arg) => arg.startsWith("--head="))?.slice("--head=".length) ?? "HEAD";
   const base = argv.find((arg) => !arg.startsWith("-")) ?? "origin/main";
   if (run) {
     const problem = committedRunProblem(head);
-    if (problem) {
-      console.error(`test:affected: refusing --run: ${problem}`);
-      return 2;
-    }
+    if (problem) return reject(`test:affected: refusing --run: ${problem}`);
   }
   let mergeBase;
   try {
     mergeBase = git(["merge-base", base, head]).trim().slice(0, 10);
   } catch {
-    console.error(`test:affected: no base ${base} (fetch it or pass a base)`);
-    return 2;
+    return reject(`test:affected: no base ${base} (fetch it or pass a base)`);
   }
   // --paths replaces the diff: measuring a named change's selection and run time.
   const paths =
@@ -449,15 +491,17 @@ function main(argv) {
       .filter(Boolean) ?? null;
   const repository = readRepository(base, head, paths);
   const { changed } = repository;
-  const { tests, deferred, unmapped } = selectAffected(repository);
+  const { tests, deferred, unmapped, flows } = selectAffected(repository);
   const dirty = paths ? "" : git(["status", "--porcelain", "--untracked-files=no"]).trim();
 
   console.log(
     `test:affected: ${changed.length} changed path(s) against ${mergeBase} (head ${head})`,
   );
   if (dirty) console.log("test:affected: uncommitted changes are not selected; commit first");
-  for (const { file, reasons } of tests) console.log(`  ${file}  ← ${reasons[0]}`);
-  console.log(`test:affected: ${tests.length} test file(s) affected`);
+  for (const { file, reasons } of [...tests, ...flows]) console.log(`  ${file}  ← ${reasons[0]}`);
+  console.log(
+    `test:affected: ${tests.length} test file(s) affected${flows.length ? `; ${flows.length} mounted board flow(s) run under nucleus-service, not npm test or --run (effigy engine:nextest -p nucleus-service)` : ""}`,
+  );
   if (deferred.length)
     console.log(
       `test:affected: ${deferred.length} more file(s) are past the ${MAX_AFFECTED}-file cap and deferred to milestone QA; this is not a finding`,

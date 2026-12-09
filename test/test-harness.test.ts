@@ -62,13 +62,13 @@ void test("an external store subscribes once while its snapshot reader identity 
 void test("a changed subscribe identity replaces the old subscription exactly once", () => {
   let snapshot = { count: 0 };
   const counters = { first: 0, second: 0, unsubscribes: 0 };
-  const first = (onChange: () => void) => {
+  const first = (_onChange: () => void) => {
     counters.first += 1;
     return () => {
       counters.unsubscribes += 1;
     };
   };
-  const second = (onChange: () => void) => {
+  const second = (_onChange: () => void) => {
     counters.second += 1;
     return () => {
       counters.unsubscribes += 1;

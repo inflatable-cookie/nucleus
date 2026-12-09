@@ -1,4 +1,3 @@
-import React from "react";
 import { Pressable, Text, View } from "react-native";
 import { Icon } from "../shell";
 import { Button, DropdownSelect, row, type Colors } from "../controls";

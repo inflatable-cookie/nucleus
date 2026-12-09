@@ -1,5 +1,5 @@
 import { errorText } from "./error-text";
-import React, { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ScrollView, Text, View, type ViewInstance } from "react-native";
 import {
   Button,

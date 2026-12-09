@@ -57,14 +57,6 @@ const project = {
   repositories: [repo],
   primary: repo,
 };
-const lane = (key: string) => ({
-  key,
-  title: key,
-  aim: "Aim",
-  status: "active",
-  repositories: [repo],
-  recentOutcomes: [],
-});
 const lead = (id: string, lanes: string[]): Input["leads"][number] => ({
   id,
   title: id,

@@ -1,5 +1,5 @@
 import { errorText as failureText } from "./error-text";
-import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Text, View } from "react-native";
 import {
   ActionButton,
