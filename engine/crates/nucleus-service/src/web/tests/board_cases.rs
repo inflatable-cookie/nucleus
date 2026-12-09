@@ -2851,3 +2851,49 @@ async fn board_pair_and_code_redemption_do_not_survive_concurrent_revocation() {
         json!({})
     );
 }
+
+#[tokio::test]
+async fn board_revocation_finishes_after_request_is_dropped() {
+    use std::time::Duration;
+    let (_home, service, api, _planner_host) = board_pair_fixture().await;
+    let board = service.board.get().unwrap().clone();
+    let cookie = pair_board(&api, &BOARD_KEY).await;
+    let hook = board.install_session_write_hook_for_test();
+    let (entered, _, _, _) = hook.snapshot();
+    hook.pause();
+    let request = tokio::spawn({
+        let api = api.clone();
+        async move { post_as(&api, "/v1/board/revoke", &BOARD_KEY, &json!({})).await }
+    });
+    assert!(hook.wait_entered(entered + 1, Duration::from_secs(2)).await);
+    request.abort();
+    let _ = request.await;
+    hook.resume();
+    // Taking the same disk lock waits for the detached revocation to commit.
+    board.flush_sessions_for_test().await;
+    let response =
+        browser_request(&api, Method::GET, "/api/engine/tasks", Some(&cookie), None).await;
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn planner_cannot_manage_mcp_tokens() {
+    let (_home, _service, api, _planner_host) = board_pair_fixture().await;
+    let path = "/v1/settings/mcp-tokens";
+    let response = get_as(&api, path, &PLANNER_KEY).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        json_body(response).await["error"],
+        "MCP token management requires an operator"
+    );
+    let response = post_as(&api, path, &PLANNER_KEY, &json!({"name":"fixture"})).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let response = post_as(
+        &api,
+        "/v1/settings/mcp-tokens/fixture/revoke",
+        &PLANNER_KEY,
+        &json!({}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}

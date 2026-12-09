@@ -101,8 +101,7 @@ async fn answer_inbox(
             .answer_inbox_for_planner(&scope, &id, request)
             .await
     })
-    .await
-    .map_err(|_| ServiceError::Input)??;
+    .await??;
     Ok(Json(decision))
 }
 
@@ -136,8 +135,7 @@ async fn revoke_board(
             .revoke_for_planner(service, &scope, &revision, &reason)
             .await
     })
-    .await
-    .map_err(|_| ApiError::BoardUnavailable)??;
+    .await??;
     Ok(Json(json!({"revoked": revoked})))
 }
 
@@ -150,8 +148,7 @@ async fn set_dispatch(
     // Finish the change and its record even if the HTTP client disconnects.
     let changed =
         tokio::spawn(async move { api.service.set_dispatch_for_planner(&scope, request).await })
-            .await
-            .map_err(|_| ServiceError::Input)??;
+            .await??;
     Ok(Json(changed))
 }
 
@@ -164,8 +161,7 @@ async fn set_hosts(
     // Finish the change and its record even if the HTTP client disconnects.
     let changed =
         tokio::spawn(async move { api.service.set_hosts_for_planner(&scope, request).await })
-            .await
-            .map_err(|_| ServiceError::Input)??;
+            .await??;
     Ok(Json(changed))
 }
 
@@ -178,8 +174,7 @@ async fn set_storage(
     // Finish the change and its record even if the HTTP client disconnects.
     let changed =
         tokio::spawn(async move { api.service.set_storage_for_planner(&scope, request).await })
-            .await
-            .map_err(|_| ServiceError::Input)??;
+            .await??;
     Ok(Json(changed))
 }
 
@@ -191,8 +186,7 @@ async fn set_profiles(
     let request = body(input)?;
     Ok(Json(
         tokio::spawn(async move { api.service.set_profiles_for_planner(&scope, request).await })
-            .await
-            .map_err(|_| ServiceError::Input)??,
+            .await??,
     ))
 }
 
@@ -204,8 +198,7 @@ async fn change_pause(
     let request = body(input)?;
     Ok(Json(
         tokio::spawn(async move { api.service.change_pause_for_planner(&scope, request).await })
-            .await
-            .map_err(|_| ServiceError::Input)??,
+            .await??,
     ))
 }
 
@@ -218,8 +211,7 @@ async fn edit_projects(
     // Keep publication and its audit together even if the client disconnects.
     let changed =
         tokio::spawn(async move { api.service.edit_projects_for_planner(&scope, request).await })
-            .await
-            .map_err(|_| ServiceError::Input)??;
+            .await??;
     Ok(Json(changed))
 }
 
@@ -249,8 +241,7 @@ async fn remove_project(
             .remove_project_for_planner(&scope, &project, request)
             .await
     })
-    .await
-    .map_err(|_| ServiceError::Input)?
+    .await?
     .map_err(removal_api_error)?;
     Ok(Json(removed))
 }

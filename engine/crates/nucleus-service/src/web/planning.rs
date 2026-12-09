@@ -256,8 +256,7 @@ async fn set_archived(
             .set_project_archived(&scope, project.as_deref(), archived, &reason)
             .await
     })
-    .await
-    .map_err(|_| ServiceError::Input)??;
+    .await??;
     Ok(Json(saved))
 }
 

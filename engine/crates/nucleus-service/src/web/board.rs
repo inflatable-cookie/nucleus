@@ -815,7 +815,8 @@ async fn revoke(
     if !matches!(authority, Authority::Operator { .. }) {
         return Err(ApiError::BoardOperator);
     }
-    Ok(Json(json!({"revoked": board.revoke_all().await?})))
+    let revoked = tokio::spawn(async move { board.revoke_all().await }).await??;
+    Ok(Json(json!({"revoked": revoked})))
 }
 
 #[cfg(test)]

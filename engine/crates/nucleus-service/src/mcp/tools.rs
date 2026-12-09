@@ -910,8 +910,7 @@ struct ItemEditArgs {
     id: String,
     title: String,
     body: String,
-    #[serde(default)]
-    lanes: Vec<String>,
+    lanes: Option<Vec<String>>,
     version: Option<i64>,
 }
 
@@ -922,13 +921,24 @@ async fn item_edit(service: &Service, actor: &McpActor, arguments: Value) -> Too
     let (mut state, project) = service
         .planning_state_in_scope(Some(&args.project), &scope)
         .await?;
+    let lanes = match args.lanes {
+        Some(lanes) => lanes,
+        None => {
+            state
+                .store
+                .item(&project, &args.id)?
+                .ok_or(nucleus_store::StoreError::PlanningMissing)?
+                .content
+                .lanes
+        }
+    };
     let saved = state.store.edit_item(
         &project,
         &args.id,
         ItemContent {
             title: args.title,
             body: args.body,
-            lanes: args.lanes,
+            lanes,
         },
         args.version,
         stamp(&authority),
