@@ -210,3 +210,59 @@ async fn a_shard_parent_title_leads_with_reference_shard_and_batch_title() {
         .into_owned();
     assert_eq!(desired, format!("{reference} · Shard 0 · {BATCH_TITLE}"));
 }
+
+#[tokio::test]
+async fn an_unreadable_shard_or_parent_does_not_stop_the_task_list_or_titles() {
+    let (fixture, id) = shard_fixture(0).await;
+    let sibling = fixture
+        .service
+        .state
+        .lock()
+        .await
+        .store
+        .batch_execution_ids(PARENT)
+        .unwrap()[1]
+        .clone();
+    let database = rusqlite::Connection::open(
+        fixture
+            .service
+            .storage
+            .database()
+            .path()
+            .join("engine.sqlite"),
+    )
+    .unwrap();
+    let damage = |task: &str| {
+        database
+            .execute(
+                "UPDATE tasks SET brief=json_set(brief, '$.text', 'Changed') WHERE id=?1",
+                [task],
+            )
+            .unwrap()
+    };
+
+    assert_eq!(damage(&sibling), 1);
+    {
+        let state = fixture.service.state.lock().await;
+        let parent = state.store.row(PARENT).unwrap().unwrap();
+        assert_eq!(
+            state
+                .task_attention_with_dependencies(&parent, || Ok(false))
+                .unwrap(),
+            crate::attention::TaskAttention::Attention
+        );
+        assert!(!state.has_preparing_stalled_shard(&parent.task).unwrap());
+    }
+
+    assert_eq!(damage(PARENT), 1);
+    desire_title(&fixture, &id).await;
+    let state = fixture.service.state.lock().await;
+    let desired = state
+        .store
+        .title_state(&fixture.thread)
+        .unwrap()
+        .expect("the healthy shard still titles its parent thread")
+        .receipt
+        .desired;
+    assert!(desired.ends_with("Shard 0"), "{desired}");
+}

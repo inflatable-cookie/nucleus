@@ -123,10 +123,15 @@ impl State {
                 ids.extend(gate.ids);
             }
             for id in ids {
-                if let Some(row) = self.store.row(&id)?
-                    && row.task.phase() != Phase::Done
-                {
-                    refs.push(row.reference().into_owned());
+                match self.store.row(&id) {
+                    Ok(Some(row)) if row.task.phase() != Phase::Done => {
+                        refs.push(row.reference().into_owned());
+                    }
+                    Ok(_) => {}
+                    Err(nucleus_store::StoreError::UnreadableTask(row)) => {
+                        refs.push(row.reference);
+                    }
+                    Err(error) => return Err(error),
                 }
             }
         }
@@ -165,9 +170,13 @@ impl State {
         let Some(shard) = self.store.batch_execution(&task.identity().id)? else {
             return Ok(None);
         };
-        let (reference, batch) = match self.store.row(&shard.task)? {
-            Some(parent) => (parent.reference().into_owned(), brief(&parent.task)),
-            None => (task.identity().reference.clone(), String::new()),
+        let (reference, batch) = match self.store.row(&shard.task) {
+            Ok(Some(parent)) => (parent.reference().into_owned(), brief(&parent.task)),
+            Ok(None) => (task.identity().reference.clone(), String::new()),
+            Err(nucleus_store::StoreError::UnreadableTask(parent)) => {
+                (parent.reference, String::new())
+            }
+            Err(error) => return Err(error),
         };
         Ok(Some(shard_title(&reference, shard.index, &batch)))
     }

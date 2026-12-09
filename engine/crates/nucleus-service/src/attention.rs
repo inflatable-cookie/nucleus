@@ -62,10 +62,14 @@ impl State {
                     .store
                     .batch_execution(&id)?
                     .ok_or(nucleus_store::StoreError::StaleTask)?;
-                let row = self
-                    .store
-                    .row(&id)?
-                    .ok_or(nucleus_store::StoreError::StaleTask)?;
+                let row = match self.store.row(&id) {
+                    Ok(row) => row.ok_or(nucleus_store::StoreError::StaleTask)?,
+                    Err(nucleus_store::StoreError::UnreadableTask(_)) => {
+                        phases.push((shard.phase, TaskAttention::Attention));
+                        continue;
+                    }
+                    Err(error) => return Err(error.into()),
+                };
                 let attention = if row.task.question().is_some()
                     || self.wait_reason(&id) == Some(WaitReason::EngineBlocked)
                 {
@@ -155,11 +159,15 @@ impl State {
             if self.wait_reason(&id) == Some(WaitReason::PreparingStalled) {
                 return Ok(true);
             }
-            if let Some(row) = self.store.row(&id)?
-                && !row.task.phase().is_terminal()
-                && self.role_observation(&row.task) == Some(RunState::PreparingStalled)
-            {
-                return Ok(true);
+            match self.store.row(&id) {
+                Ok(Some(row))
+                    if !row.task.phase().is_terminal()
+                        && self.role_observation(&row.task) == Some(RunState::PreparingStalled) =>
+                {
+                    return Ok(true);
+                }
+                Ok(_) | Err(nucleus_store::StoreError::UnreadableTask(_)) => {}
+                Err(error) => return Err(error),
             }
         }
         Ok(false)

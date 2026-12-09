@@ -504,6 +504,66 @@ mod wave_loop {
     }
 
     #[test]
+    fn an_unreadable_task_is_reported_and_the_rest_of_the_runway_reconciles() {
+        let scratch = tempfile::tempdir().unwrap();
+        let storage = fixture_storage(scratch.path());
+        let mut store = Store::open(&storage).unwrap();
+        runway(&mut store, &[phase("Build")]);
+        put_lane(&mut store, "later");
+        store
+            .replace_lane_runway(PROJECT, "later", &[phase("Check")], STAMP)
+            .unwrap();
+        store.activate_lane_runway(PROJECT, "later").unwrap();
+        linked(&mut store, "damaged", false);
+        linked(&mut store, "healthy", true);
+        fail(&mut store, "healthy");
+        let damaged = row(&store, "damaged").reference().into_owned();
+        let healthy = row(&store, "healthy").reference().into_owned();
+        let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+        let brief: String = db
+            .query_row("SELECT brief FROM tasks WHERE id='damaged'", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        db.execute(
+            "UPDATE tasks SET brief=json_set(brief, '$.text', 'Changed') WHERE id='damaged'",
+            [],
+        )
+        .unwrap();
+
+        assert!(tick(&mut store, 200));
+        assert!(
+            store
+                .lane_runway(PROJECT, "later")
+                .unwrap()
+                .wakeup
+                .is_some()
+        );
+        let notice = wake(&store);
+        let digest = prepare_for_other(&mut store, &notice.id, 200 + SETTLE);
+        assert!(
+            digest.contains(&format!("{damaged} · unreadable")),
+            "{digest}"
+        );
+        assert!(digest.contains(&format!("{healthy} · failed")), "{digest}");
+        assert!(!tick(&mut store, 300), "damage is reported once");
+
+        db.execute("UPDATE tasks SET brief=?1 WHERE id='damaged'", [brief])
+            .unwrap();
+        tick(&mut store, 400);
+        let notice = wake(&store);
+        let digest = prepare_for_other(&mut store, &notice.id, 400 + SETTLE);
+        assert!(!digest.contains("unreadable"), "{digest}");
+    }
+
+    fn prepare_for_other(store: &mut Store, id: &str, now: i64) -> String {
+        store
+            .prepare_runway_tell(id, None, now, |_| WaitObservation::Unobserved)
+            .unwrap()
+            .expect("current notice due")
+    }
+
+    #[test]
     fn wave_end_reconciles_after_restart_and_delivers_a_digest_once() {
         let scratch = tempfile::tempdir().unwrap();
         let storage = fixture_storage(scratch.path());

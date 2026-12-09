@@ -14,7 +14,8 @@ use super::{
     wait::{WaitObservation, task_evidence, timestamp},
 };
 use crate::{
-    Store, StoreError, TaskRow, TellState, TellSubmission, read_task_row, tells::insert_tell_in_tx,
+    Store, StoreError, TaskRow, TellState, TellSubmission, UnreadableTask, read_task_row,
+    tells::insert_tell_in_tx,
 };
 
 pub const RUNWAY_WAKEUP_PREFIX: &str = "lane-wakeup-runway-";
@@ -62,7 +63,9 @@ struct LaneLoop {
 }
 
 struct LinkedTask {
-    row: TaskRow,
+    /// A damaged row keeps its place in the lane's history but gives no evidence.
+    row: Result<TaskRow, Box<UnreadableTask>>,
+    stored_done: bool,
     admitted: i64,
     transition: i64,
     last_live: i64,
@@ -285,22 +288,28 @@ fn linked_tasks(db: &Connection, project: &str, lane: &str) -> Result<Vec<Linked
                 e.detail ->> '$.runwayActor', e.detail ->> '$.authority.planner.actor',
                 e.detail ->> '$.acceptance.owner.authority.planner.actor') END
               FROM events e WHERE e.task_id=linked.task_id AND e.sequence<linked.transition
-              ORDER BY e.sequence DESC LIMIT 1)
+              ORDER BY e.sequence DESC LIMIT 1),
+           EXISTS(SELECT 1 FROM tasks t WHERE t.id=linked.task_id AND t.phase='done')
          FROM linked ORDER BY admitted,task_id",
     )?;
     let mut linked = Vec::new();
     let mut rows = query.query(params![project, lane])?;
     while let Some(row) = rows.next()? {
         let id: String = row.get(0)?;
-        if let Some(task) = read_task_row(db, &id)? {
-            linked.push(LinkedTask {
-                row: task,
-                admitted: row.get(1)?,
-                transition: row.get(2)?,
-                last_live: row.get(3)?,
-                actor: row.get(4)?,
-            });
-        }
+        let task = match read_task_row(db, &id) {
+            Ok(Some(task)) => Ok(task),
+            Ok(None) => continue,
+            Err(StoreError::UnreadableTask(damaged)) => Err(damaged),
+            Err(error) => return Err(error),
+        };
+        linked.push(LinkedTask {
+            row: task,
+            admitted: row.get(1)?,
+            transition: row.get(2)?,
+            last_live: row.get(3)?,
+            actor: row.get(4)?,
+            stored_done: row.get(5)?,
+        });
     }
     Ok(linked)
 }
@@ -313,10 +322,30 @@ fn task_signals(
 ) -> Result<Signals, StoreError> {
     let mut signals = Signals::new();
     for linked in tasks {
-        let row = &linked.row;
-        if row.task.phase() == Phase::Done {
-            continue;
-        }
+        let row = match &linked.row {
+            Ok(row) if row.task.phase() == Phase::Done => continue,
+            Ok(row) => row,
+            Err(damaged) => {
+                if !linked.stored_done {
+                    signals.insert(
+                        format!(
+                            "task/{}/{}/unreadable",
+                            damaged.identity.id, linked.transition
+                        ),
+                        Signal {
+                            detail: Some(format!(
+                                "{} · unreadable · Stored task failed validation. Restore it from a verified backup.",
+                                damaged.reference
+                            )),
+                            // Nobody's own action caused this, so nobody's notice is withheld.
+                            actor: None,
+                            observed_version: None,
+                        },
+                    );
+                }
+                continue;
+            }
+        };
         let prefix = format!("task/{}/{}/", row.task.identity().id, linked.transition);
         let observed = wait(row);
         if matches!(observed, WaitObservation::Unobserved)
@@ -379,10 +408,12 @@ fn reconcile(
     let before = read_loop(tx, project, lane)?;
     let tasks = linked_tasks(tx, project, lane)?;
     let live = tasks.iter().any(|task| {
-        matches!(
-            task.row.task.phase(),
-            Phase::Queued | Phase::Working | Phase::Reviewing | Phase::Merging
-        )
+        task.row.as_ref().is_ok_and(|row| {
+            matches!(
+                row.task.phase(),
+                Phase::Queued | Phase::Working | Phase::Reviewing | Phase::Merging
+            )
+        })
     });
     let mut signals = task_signals(tx, &tasks, &before.signals, wait)?;
     let items = read_items(tx, project, lane)?;
@@ -715,9 +746,10 @@ fn digest(
     for task in linked_tasks(db, project, lane)? {
         if task.transition > previous
             && (!reminder || sent.is_none_or(|end| task.transition <= end))
-            && let Some(outcome) = finished_line(db, &task.row)?
+            && let Ok(row) = &task.row
+            && let Some(outcome) = finished_line(db, row)?
         {
-            let prefix = format!("task/{}/{}/", task.row.task.identity().id, task.transition);
+            let prefix = format!("task/{}/{}/", row.task.identity().id, task.transition);
             keys.retain(|key| !key.starts_with(&prefix));
             outcomes.push(outcome);
         }

@@ -358,6 +358,9 @@ impl Store {
             stamp.actor,
             wait::timestamp(stamp.at_ms)?,
         )?;
+        if runway.is_some() {
+            milestone_barrier::on_member_runway_changed(&tx, project, key, stamp)?;
+        }
         tx.commit()?;
         Ok(lane)
     }
