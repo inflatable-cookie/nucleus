@@ -560,13 +560,13 @@ void test("a scripts test is a test: a changed scripts module selects the script
 void test("a board flow is named when a change reaches the bundled board, and only then", () => {
   const files = new Set([
     "client/x.tsx",
-    "shared/y.ts",
+    "hosts/y.ts",
     "test/support/mounted-rust-task.mjs",
     "test/support/mounted-lane-outcomes.mjs",
   ]);
   const sources = new Map([
     ["client/x.tsx", "export const x = 1;"],
-    ["shared/y.ts", "export const y = 1;"],
+    ["hosts/y.ts", "export const y = 1;"],
     ["test/support/mounted-rust-task.mjs", ""],
     ["test/support/mounted-lane-outcomes.mjs", ""],
   ]);
@@ -577,7 +577,7 @@ void test("a board flow is named when a change reaches the bundled board, and on
   );
   assert.deepEqual(bundle.flows[0]?.reasons, ["board bundle client/x.tsx"]);
 
-  const unrelated = selectAffected({ changed: ["shared/y.ts"], files, sources });
+  const unrelated = selectAffected({ changed: ["hosts/y.ts"], files, sources });
   assert.deepEqual(unrelated.flows, []);
 
   const flow = selectAffected({
