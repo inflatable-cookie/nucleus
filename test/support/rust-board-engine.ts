@@ -22,6 +22,11 @@ import type {
   RustLane,
   RustProfileUsage,
 } from "../../client/web/rust-api";
+import { z } from "zod";
+
+function isLaneStatus(value: string): value is "open" | "done" | "dropped" {
+  return value === "open" || value === "done" || value === "dropped";
+}
 
 export const projectKey = (id: string) =>
   /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(id) && !id.startsWith("rust-id-")
@@ -303,8 +308,10 @@ export function engine(laneByProject: Record<string, RustLane> = {}) {
       const all: Record<string, { repositories: FixtureRepository[] }> = projects.projects;
       const from = Object.values(all).find((project) =>
         project.repositories.some((repo) => repo.origin === body.origin),
-      )!;
-      const repo = from.repositories.find((candidate) => candidate.origin === body.origin)!;
+      );
+      assert.ok(from);
+      const repo = from.repositories.find((candidate) => candidate.origin === body.origin);
+      assert.ok(repo);
       from.repositories = from.repositories.filter((candidate) => candidate !== repo);
       const destination = all[body.toProject];
       assert.ok(destination);
@@ -348,8 +355,12 @@ export function engine(laneByProject: Record<string, RustLane> = {}) {
       /^\/planning\/([^/]+)\/lanes\/([^/]+)(?:\/(status))?$/.exec(path) ?? [];
     if (laneProject && laneKey && laneByProject[laneProject]?.key === laneKey) {
       const lane = laneByProject[laneProject];
-      const input = JSON.parse(String(init?.body));
+      const parsed: unknown = JSON.parse(String(init?.body));
       if (init?.method === "PUT" && !laneAction) {
+        const input = z
+          .object({ version: z.number(), document: z.string() })
+          .passthrough()
+          .parse(parsed);
         if (input.version !== lane.version) {
           return Response.json({ error: "Lane version changed" }, { status: 409 });
         }
@@ -358,11 +369,12 @@ export function engine(laneByProject: Record<string, RustLane> = {}) {
         return json(lane);
       }
       if (init?.method === "POST" && laneAction === "status") {
+        const input = z
+          .object({ status: z.string(), note: z.string().optional() })
+          .passthrough()
+          .parse(parsed);
         dispositions.push(input);
-        if (
-          !["open", "done", "dropped"].includes(input.status) ||
-          (input.status !== "open" && !input.note?.trim())
-        ) {
+        if (!isLaneStatus(input.status) || (input.status !== "open" && !input.note?.trim())) {
           return Response.json({ error: "Invalid lane disposition" }, { status: 400 });
         }
         lane.status = input.status;
@@ -563,9 +575,9 @@ export async function mountProfilesPanel(
 
 // Builds the same web bundle the engine serves, for mounting in JSDOM.
 export async function buildBoardBundle(output: string) {
-  const { buildEngineBoard } = await (new Function(
+  const buildWeb = await (new Function(
     "return import('../../scripts/build-web.mjs')",
   )() as Promise<{ buildEngineBoard(path: string): Promise<void> }>);
-  await buildEngineBoard(output);
+  await buildWeb.buildEngineBoard(output);
   return readFile(join(output, "app.js"), "utf8");
 }
