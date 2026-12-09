@@ -1,0 +1,1 @@
+Expired run scratch roots and released test temp directories with read-only nested folders now have owner directory permissions repaired without following symlinks and are removed in one housekeeping pass; roots that still fail stay in place and are logged once instead of repeating every pass.

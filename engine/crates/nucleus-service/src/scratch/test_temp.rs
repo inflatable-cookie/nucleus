@@ -13,7 +13,14 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(not(test))]
 use super::barge_cli::BargeCli;
-use super::{allocate, relative_path, write_owned};
+use super::{
+    allocate,
+    dir_tree::{
+        FailureLog, RemoveOutcome, evict_barge_with_repair, remove_dir_with_marker,
+        repair_dir_permissions,
+    },
+    relative_path, write_owned,
+};
 use crate::ServiceError;
 
 const RECEIPT: &str = ".nucleus-test-temp.json";
@@ -140,6 +147,35 @@ enum Placement {
     Failed(ServiceError),
 }
 
+pub(crate) enum ReleaseAttempt {
+    Released,
+    Pending,
+    Failed(String),
+}
+
+fn remove_restored_dir(path: &Path) -> std::io::Result<()> {
+    let mut reclaimed = 0;
+    match remove_dir_with_marker(path, RESTORED_MARKER, None, None, &mut reclaimed) {
+        Ok(RemoveOutcome::Completed) => Ok(()),
+        Ok(RemoveOutcome::BudgetExhausted | RemoveOutcome::WrongDevice) => Err(
+            std::io::Error::other("restored test temp removal incomplete"),
+        ),
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => {
+            if repair_dir_permissions(path, None).is_ok() {
+                match remove_dir_with_marker(path, RESTORED_MARKER, None, None, &mut reclaimed)? {
+                    RemoveOutcome::Completed => Ok(()),
+                    RemoveOutcome::BudgetExhausted | RemoveOutcome::WrongDevice => Err(
+                        std::io::Error::other("restored test temp removal incomplete"),
+                    ),
+                }
+            } else {
+                Err(error)
+            }
+        }
+        Err(error) => Err(error),
+    }
+}
+
 impl BargeScratch {
     fn pin(&self, barge: &barge::Barge) -> Result<(), String> {
         barge
@@ -149,8 +185,19 @@ impl BargeScratch {
     }
 
     fn release(&self, barge: &barge::Barge, sweep_trash: impl FnOnce() -> bool) -> bool {
+        matches!(
+            self.release_attempt(barge, sweep_trash),
+            ReleaseAttempt::Released
+        )
+    }
+
+    fn release_attempt(
+        &self,
+        barge: &barge::Barge,
+        sweep_trash: impl FnOnce() -> bool,
+    ) -> ReleaseAttempt {
         if !self.area_key.starts_with("scratch-") || !self.area_key.ends_with("/nucleus") {
-            return false;
+            return ReleaseAttempt::Pending;
         }
         let area = match barge.find_area(&self.area_key) {
             Ok(area) => area,
@@ -159,50 +206,70 @@ impl BargeScratch {
                     // A restored directory is Nucleus's to remove even when the
                     // area record is gone.
                     Some(restored) => self.release_restored(restored, sweep_trash),
-                    None => !has_trash_entry(&self.root.path) || sweep_trash(),
+                    None if !has_trash_entry(&self.root.path) || sweep_trash() => {
+                        ReleaseAttempt::Released
+                    }
+                    None => ReleaseAttempt::Pending,
                 };
             }
-            Err(_) => return false,
+            Err(_) => return ReleaseAttempt::Pending,
         };
         let Ok(listing) = area.list_without_bytes() else {
-            return false;
+            return ReleaseAttempt::Pending;
         };
         let Some(listed) = listing.get(&self.root.id) else {
             // Only a directory Nucleus itself restored carries a matching
             // marker; anything else at the path is not ours to delete.
             return match &self.restored {
                 Some(restored) => self.release_restored(restored, sweep_trash),
-                None => !has_trash_entry(&self.root.path) || sweep_trash(),
+                None if !has_trash_entry(&self.root.path) || sweep_trash() => {
+                    ReleaseAttempt::Released
+                }
+                None => ReleaseAttempt::Pending,
             };
         };
         if listed.path != self.root.path {
             return match &self.restored {
                 Some(restored) => self.release_restored(restored, sweep_trash),
-                None => {
-                    matches!(
-                        self.root.path.symlink_metadata(),
-                        Err(error) if error.kind() == ErrorKind::NotFound
-                    ) && (!has_trash_entry(&self.root.path) || sweep_trash())
+                None if matches!(
+                    self.root.path.symlink_metadata(),
+                    Err(error) if error.kind() == ErrorKind::NotFound
+                ) && (!has_trash_entry(&self.root.path) || sweep_trash()) =>
+                {
+                    ReleaseAttempt::Released
                 }
+                None => ReleaseAttempt::Pending,
             };
         }
         if listed.pinned
             && let Err(error) = area.unpin(&self.root.id)
             && error.kind() != barge::ErrorKind::NotFound
         {
-            return false;
+            return ReleaseAttempt::Pending;
         }
-        match area.evict(&self.root.id) {
+        match evict_barge_with_repair(&area, &self.root.id, &self.root.path) {
             Ok(eviction) => {
-                eviction.deleted
+                if eviction.deleted
                     && eviction.area == self.area_key
                     && eviction.id == self.root.id
                     && eviction.path == self.root.path
+                {
+                    ReleaseAttempt::Released
+                } else {
+                    ReleaseAttempt::Pending
+                }
             }
             Err(error) if error.kind() == barge::ErrorKind::NotFound => {
-                !has_trash_entry(&self.root.path) || sweep_trash()
+                if !has_trash_entry(&self.root.path) || sweep_trash() {
+                    ReleaseAttempt::Released
+                } else {
+                    ReleaseAttempt::Pending
+                }
             }
-            Err(_) => false,
+            Err(error) if error.kind() == barge::ErrorKind::Io => {
+                ReleaseAttempt::Failed(error.to_string())
+            }
+            Err(_) => ReleaseAttempt::Pending,
         }
     }
 
@@ -210,21 +277,31 @@ impl BargeScratch {
         &self,
         restored: &RestoredRoot,
         sweep_trash: impl FnOnce() -> bool,
-    ) -> bool {
+    ) -> ReleaseAttempt {
         match self.root.path.symlink_metadata() {
             // Nothing of Nucleus's is left; confirm Barge holds no trash.
             Err(error) if error.kind() == ErrorKind::NotFound => {
-                !has_trash_entry(&self.root.path) || sweep_trash()
+                if !has_trash_entry(&self.root.path) || sweep_trash() {
+                    ReleaseAttempt::Released
+                } else {
+                    ReleaseAttempt::Pending
+                }
             }
             Ok(metadata) if metadata.is_dir() => {
                 let ours = fs::read(self.root.path.join(RESTORED_MARKER))
                     .ok()
                     .and_then(|bytes| serde_json::from_slice::<RestoredRoot>(&bytes).ok())
                     .is_some_and(|marker| marker.token == restored.token);
-                ours && fs::remove_dir_all(&self.root.path).is_ok()
+                if !ours {
+                    return ReleaseAttempt::Pending;
+                }
+                match remove_restored_dir(&self.root.path) {
+                    Ok(()) => ReleaseAttempt::Released,
+                    Err(error) => ReleaseAttempt::Failed(error.to_string()),
+                }
             }
             // A symlink or a file there was not created by the restoration.
-            Ok(_) | Err(_) => false,
+            Ok(_) | Err(_) => ReleaseAttempt::Pending,
         }
     }
 }
@@ -853,25 +930,60 @@ pub(crate) fn prepare_test_temp(
 
 /// Reconcile test temp leases for inactive runs without waiting for run scratch
 /// reclaim. A failed release stays pending so the next sweep retries it.
+#[cfg(test)]
 pub(crate) fn collect_released_test_temp(
     root: &StorageDirectory,
     custody: &nucleus_work::Custody,
-    mut inactive: impl FnMut(&str) -> bool,
-    mut clear: impl FnMut(&Path) -> bool,
+    inactive: impl FnMut(&str) -> bool,
+    clear: impl FnMut(&Path) -> bool,
     mut release: impl FnMut(&BargeScratch) -> bool,
 ) -> Result<(), ServiceError> {
+    let mut failure_log = FailureLog::default();
+    let _ = collect_released_test_temp_with_failures(
+        root,
+        custody,
+        &mut failure_log,
+        inactive,
+        clear,
+        |scratch| {
+            if release(scratch) {
+                ReleaseAttempt::Released
+            } else {
+                ReleaseAttempt::Pending
+            }
+        },
+    )?;
+    Ok(())
+}
+
+pub(crate) fn collect_released_test_temp_with_failures(
+    root: &StorageDirectory,
+    custody: &nucleus_work::Custody,
+    failure_log: &mut FailureLog,
+    mut inactive: impl FnMut(&str) -> bool,
+    mut clear: impl FnMut(&Path) -> bool,
+    mut release: impl FnMut(&BargeScratch) -> ReleaseAttempt,
+) -> Result<Vec<String>, ServiceError> {
     let leases = root.path().join(LEASES);
     match leases.symlink_metadata() {
         Ok(metadata) if metadata.is_dir() => {}
         Ok(_) => return Err(ServiceError::Ticket),
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            failure_log.clear_all();
+            return Ok(Vec::new());
+        }
         Err(error) => return Err(error.into()),
     }
     let entries = match fs::read_dir(&leases) {
         Ok(entries) => entries,
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            failure_log.clear_all();
+            return Ok(Vec::new());
+        }
         Err(error) => return Err(error.into()),
     };
+    let mut seen_keys = Vec::new();
+    let mut failures = Vec::new();
     for entry in entries {
         let entry = entry?;
         let key = entry.file_name();
@@ -881,30 +993,74 @@ pub(crate) fn collect_released_test_temp(
         {
             continue;
         }
-        let bytes = fs::read(entry.path())?;
-        let lease: Lease = serde_json::from_slice(&bytes).map_err(StoreError::from)?;
+        seen_keys.push(key.clone());
+        let bytes = match fs::read(entry.path()) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                if let Some(line) = failure_log.record(&key, &error.to_string()) {
+                    failures.push(line);
+                }
+                continue;
+            }
+        };
+        let lease: Lease = match serde_json::from_slice(&bytes) {
+            Ok(lease) => lease,
+            Err(error) => {
+                if let Some(line) = failure_log.record(&key, &error.to_string()) {
+                    failures.push(line);
+                }
+                continue;
+            }
+        };
         let relative = relative_path(&lease.instance);
         if relative.file_name() != Some(entry.file_name().as_os_str()) || !inactive(&lease.instance)
         {
             continue;
         }
         let scratch = lease.allocation.scratch;
-        if scratch.root.path.try_exists()? && !clear(&scratch.root.path) {
-            continue;
+        match scratch.root.path.try_exists() {
+            Ok(true) if !clear(&scratch.root.path) => continue,
+            Ok(_) => {}
+            Err(error) => {
+                if let Some(line) = failure_log.record(&key, &error.to_string()) {
+                    failures.push(line);
+                }
+                continue;
+            }
         }
         root.verify().map_err(nucleus_work::WorkError::from)?;
         let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-        if matches!(root.path().join(&relative).symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound)
-            && release(&scratch)
+        if !matches!(root.path().join(&relative).symlink_metadata(), Err(error) if error.kind() == ErrorKind::NotFound)
+        {
+            continue;
+        }
+        let mut attempt = release(&scratch);
+        if matches!(attempt, ReleaseAttempt::Released) {
             // A placement may have journalled a root it could not give back;
             // the lease stays until Barge confirms each one.
-            && lease.allocation.discarded.iter().all(&mut release)
-        {
-            fs::remove_file(entry.path())?;
-            nucleus_core::durability::sync_all(&fs::File::open(&leases)?)?;
+            for discarded in &lease.allocation.discarded {
+                attempt = release(discarded);
+                if !matches!(attempt, ReleaseAttempt::Released) {
+                    break;
+                }
+            }
+        }
+        match attempt {
+            ReleaseAttempt::Released => {
+                fs::remove_file(entry.path())?;
+                nucleus_core::durability::sync_all(&fs::File::open(&leases)?)?;
+                failure_log.clear(&key);
+            }
+            ReleaseAttempt::Pending => {}
+            ReleaseAttempt::Failed(reason) => {
+                if let Some(line) = failure_log.record(&key, &reason) {
+                    failures.push(line);
+                }
+            }
         }
     }
-    Ok(())
+    failure_log.retain_keys(&seen_keys);
+    Ok(failures)
 }
 
 pub(crate) fn release_test_temp_with(
@@ -912,13 +1068,24 @@ pub(crate) fn release_test_temp_with(
     scratch: &BargeScratch,
     barge: Option<&barge::Barge>,
 ) -> bool {
+    matches!(
+        release_test_temp_attempt(root, scratch, barge),
+        ReleaseAttempt::Released
+    )
+}
+
+pub(crate) fn release_test_temp_attempt(
+    root: &StorageDirectory,
+    scratch: &BargeScratch,
+    barge: Option<&barge::Barge>,
+) -> ReleaseAttempt {
     let opened;
     let barge = match barge {
         Some(barge) => barge,
-        None if cfg!(test) => return false,
+        None if cfg!(test) => return ReleaseAttempt::Pending,
         None => {
             let Ok(barge) = barge::Barge::open() else {
-                return false;
+                return ReleaseAttempt::Pending;
             };
             opened = barge;
             &opened
@@ -937,7 +1104,7 @@ pub(crate) fn release_test_temp_with(
             .and_then(|area| area.sweep_trash())
             .is_ok_and(|report| report.kept.is_empty())
     };
-    scratch.release(barge, sweep_trash)
+    scratch.release_attempt(barge, sweep_trash)
 }
 
 #[cfg(test)]
@@ -2521,5 +2688,194 @@ mod tests {
         )
         .unwrap();
         assert!(!lease.exists());
+    }
+
+    struct RestoreModeGuard {
+        path: PathBuf,
+        mode: u32,
+    }
+
+    impl Drop for RestoreModeGuard {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(self.mode));
+        }
+    }
+
+    #[tokio::test]
+    async fn released_restored_test_temp_with_readonly_nested_dirs_and_external_symlink_removes_in_one_pass()
+     {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (done_task, done_instance) = done_reservation("t-restored-readonly", &head);
+        record_tasks(&service, &[&done_task]).await;
+
+        let external = tempfile::tempdir().unwrap();
+        let outside_dir = external.path().join("outside-dir");
+        fs::create_dir(&outside_dir).unwrap();
+        fs::set_permissions(&outside_dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let _outside_guard = RestoreModeGuard {
+            path: outside_dir.clone(),
+            mode: 0o700,
+        };
+
+        let area_dir = fixture.ram.join("gone-area");
+        fs::create_dir_all(&area_dir).unwrap();
+        let restored_path = area_dir.join("restored-root");
+        fs::create_dir_all(&restored_path).unwrap();
+        fs::set_permissions(&restored_path, fs::Permissions::from_mode(0o700)).unwrap();
+        let token = "restored-readonly-token".to_owned();
+        write_marker(
+            &restored_path,
+            &RestoredRoot {
+                token: token.clone(),
+            },
+        )
+        .unwrap();
+        let nested_pkg = restored_path.join("node_modules/pkg");
+        fs::create_dir_all(&nested_pkg).unwrap();
+        fs::write(nested_pkg.join("index.js"), b"module.exports = {};").unwrap();
+        symlink(&outside_dir, restored_path.join("ext-dir")).unwrap();
+        fs::set_permissions(&nested_pkg, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(
+            restored_path.join("node_modules"),
+            fs::Permissions::from_mode(0o555),
+        )
+        .unwrap();
+
+        let key = relative_path(&done_instance)
+            .file_name()
+            .unwrap()
+            .to_owned();
+        let lease = Lease {
+            instance: done_instance,
+            allocation: Allocation {
+                scratch: BargeScratch {
+                    area_key: "scratch-00000000000000000000000000000000/nucleus".into(),
+                    volume_name: RAM.into(),
+                    root: BargeRoot {
+                        id: "33445566778899aa".into(),
+                        path: restored_path.clone(),
+                    },
+                    restored: Some(RestoredRoot { token }),
+                },
+                local_only: false,
+                fallback_reason: None,
+                discarded: Vec::new(),
+            },
+        };
+        root.ensure_child(Path::new(LEASES)).unwrap();
+        record(&root.path().join(LEASES).join(&key), &lease).unwrap();
+
+        let runtime = tokio::runtime::Handle::current();
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            })
+            .await;
+
+        assert!(!restored_path.exists());
+        assert!(!root.path().join(LEASES).join(&key).exists());
+        assert_eq!(
+            fs::symlink_metadata(&outside_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o500
+        );
+    }
+
+    #[tokio::test]
+    async fn released_test_temp_persistent_failure_stays_in_place_and_logs_once() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (done_task, done_instance) = done_reservation("t-restored-persist", &head);
+        record_tasks(&service, &[&done_task]).await;
+
+        let area_dir = fixture.ram.join("locked-area");
+        fs::create_dir_all(&area_dir).unwrap();
+        let restored_path = area_dir.join("restored-stuck");
+        fs::create_dir_all(&restored_path).unwrap();
+        fs::set_permissions(&restored_path, fs::Permissions::from_mode(0o700)).unwrap();
+        let token = "restored-stuck-token".to_owned();
+        write_marker(
+            &restored_path,
+            &RestoredRoot {
+                token: token.clone(),
+            },
+        )
+        .unwrap();
+        let nested = restored_path.join("readonly");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("item"), b"stuck").unwrap();
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(&area_dir, fs::Permissions::from_mode(0o500)).unwrap();
+        let area_guard = RestoreModeGuard {
+            path: area_dir.clone(),
+            mode: 0o700,
+        };
+
+        let key = relative_path(&done_instance)
+            .file_name()
+            .unwrap()
+            .to_owned();
+        let key_text = key.to_string_lossy().into_owned();
+        let lease = Lease {
+            instance: done_instance,
+            allocation: Allocation {
+                scratch: BargeScratch {
+                    area_key: "scratch-00000000000000000000000000000000/nucleus".into(),
+                    volume_name: RAM.into(),
+                    root: BargeRoot {
+                        id: "445566778899aabb".into(),
+                        path: restored_path.clone(),
+                    },
+                    restored: Some(RestoredRoot { token }),
+                },
+                local_only: false,
+                fallback_reason: None,
+                discarded: Vec::new(),
+            },
+        };
+        root.ensure_child(Path::new(LEASES)).unwrap();
+        let lease_path = root.path().join(LEASES).join(&key);
+        record(&lease_path, &lease).unwrap();
+
+        for _ in 0..2 {
+            let barge = fixture.barge.clone();
+            let runtime = tokio::runtime::Handle::current();
+            service
+                .sweep_released_test_temp_with(Some(barge), move |scratch_root| {
+                    runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+                })
+                .await;
+            assert!(restored_path.is_dir());
+            assert!(restored_path.join(RESTORED_MARKER).is_file());
+            assert!(lease_path.is_file());
+        }
+
+        let matching_logs = crate::diagnostics::TEST_LINES
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| {
+                line.contains("run test scratch housekeeping:") && line.contains(&key_text)
+            })
+            .count();
+        assert_eq!(matching_logs, 1, "failure must be logged exactly once");
+
+        drop(area_guard);
+        let runtime = tokio::runtime::Handle::current();
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            })
+            .await;
+        assert!(!restored_path.exists());
+        assert!(!lease_path.exists());
     }
 }
