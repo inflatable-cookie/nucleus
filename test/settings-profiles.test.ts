@@ -3,8 +3,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { t3HostCatalog } from "../hosts/t3code/catalog";
-import { configProvider } from "../hosts/t3code/config";
+import { t3Catalog } from "./support/t3-catalog";
 import { t3codeVocabulary } from "../hosts/t3code/vocabulary";
 import { nightlyProviders } from "./support/pool-shapes";
 import { mount, required, useNativeStubs } from "./support/render";
@@ -1107,10 +1106,7 @@ for (const compact of [false, true])
 test("nucleus#1322: the model picker shows each model's name and its model ID, once when they match", async () => {
   await load();
   // A synthetic second upstream shares the Deepseek label, so only the ID tells them apart.
-  const host = canonicalCatalog(
-    t3codeVocabulary,
-    t3HostCatalog(nightlyProviders().map((provider) => configProvider.parse(provider))),
-  );
+  const host = canonicalCatalog(t3codeVocabulary, t3Catalog(nightlyProviders()));
   const pi = host.providers.find((provider) => provider.key === "pi")!;
   const [firstModel, secondModel] = pi.models;
   assert.ok(firstModel);

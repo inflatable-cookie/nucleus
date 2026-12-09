@@ -4,8 +4,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
-import { t3HostCatalog } from "../hosts/t3code/catalog";
-import { configProvider } from "../hosts/t3code/config";
+import { t3Catalog } from "./support/t3-catalog";
 import { t3codeVocabulary } from "../hosts/t3code/vocabulary";
 import { canonicalCatalog } from "../shared/profile-vocabulary";
 import type { HostCatalog } from "../shared/host";
@@ -21,11 +20,7 @@ useNativeStubs();
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#123" }) as never;
 
-function t3Catalog(): HostCatalog {
-  return t3HostCatalog(configProvider.array().parse(nightlyProviders()));
-}
-
-const canonicalT3Catalog = () => canonicalCatalog(t3codeVocabulary, t3Catalog());
+const canonicalT3Catalog = () => canonicalCatalog(t3codeVocabulary, t3Catalog(nightlyProviders()));
 
 async function editor(
   catalog: HostCatalog,
