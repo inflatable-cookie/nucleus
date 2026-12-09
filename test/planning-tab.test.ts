@@ -128,10 +128,7 @@ test("041-1 roadmap view splits bands, counts tasks and leads, and keeps the Dra
   );
   const [firstNow] = view.now;
   assert.ok(firstNow);
-  assert.deepEqual(
-    [firstNow.tasksLive, firstNow.tasksDone, firstNow.openLeads],
-    [2, 5, 1],
-  );
+  assert.deepEqual([firstNow.tasksLive, firstNow.tasksDone, firstNow.openLeads], [2, 5, 1]);
   assert.deepEqual(
     view.now.map((s) => s.doneWhenMissing),
     [false, true],
