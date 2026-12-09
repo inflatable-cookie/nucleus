@@ -34,7 +34,7 @@ export type LeadListFacts = {
  * reads the complete body and history through item.get; this projection never carries bodies,
  * versions or history, so its size does not grow with them.
  */
-export const LEAD_PREVIEW_MAX = 400;
+const LEAD_PREVIEW_MAX = 400;
 
 export const boardLeadSchema = z
   .object({
