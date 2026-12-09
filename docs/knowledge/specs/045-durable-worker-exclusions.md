@@ -1,6 +1,6 @@
 # 045 — Durable task worker exclusions
 
-Status: implemented
+Status: historical TypeScript implementation; not part of the current Rust engine.
 Owner: Nucleus runtime maintainers
 Created: 2026-10-05
 Decision owner: planner

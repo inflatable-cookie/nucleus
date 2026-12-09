@@ -1,6 +1,6 @@
 # 009 — Shared telemetry snapshot and metric repair
 
-Status: implemented
+Status: historical TypeScript implementation; not part of the current Rust engine.
 Owner: Nucleus telemetry maintainers
 Created: 2026-09-15
 Governing refs: `docs/knowledge/contracts/durable-telemetry.md`,

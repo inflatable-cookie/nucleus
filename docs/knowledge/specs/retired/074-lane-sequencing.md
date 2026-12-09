@@ -1,7 +1,7 @@
 # Spec 074 — Autonomous lane sequences and checkpoints
 
-Status: superseded by [Spec 076](../076-lane-runways.md) (Tom, 2026-12-07). This
-spec describes the live engine until the runway build lands; then it retires.
+Status: retired after [Spec 076](../076-lane-runways.md) was implemented
+(2026-12-07). This is a historical design and migration record.
 Audience: planners, Board and engine maintainers
 
 ## Problem and authority

@@ -1,7 +1,7 @@
 # Spec 076 — Lane runways
 
-Status: approved (Tom, 2026-12-07: "Yeah this sounds great. Let's get it
-going."); replaces [Spec 074](retired/074-lane-sequencing.md) once built
+Status: implemented; approved by Tom on 2026-12-07 ("Yeah this sounds great.
+Let's get it going."). Replaces [Spec 074](retired/074-lane-sequencing.md).
 Audience: planners, Board and engine maintainers
 
 ## Problem
@@ -48,9 +48,15 @@ The lane's state is derived:
 | `drained` | Every item is done, and the lane is not yet closed. |
 
 A task can carry a lane and a phase. `task.add --lane LANE` links the task to
-the lane's current phase automatically. Lane completion stays the explicit
-`lane.status done` from [Spec 041](041-planning-roadmap.md#lane-close-out);
-a drained runway never closes the lane by itself.
+the lane's current phase automatically. Lane completion stays explicit; see
+[Lane completion](#lane-completion). A drained runway never closes the lane by
+itself.
+
+### Lane completion
+
+The planner closes a lane explicitly with `lane.status done` and a non-empty
+note. A drained runway never closes the lane. Milestone member completion uses
+this lane status ([Spec 075](075-milestones.md#member-completion)).
 
 ## Rules
 

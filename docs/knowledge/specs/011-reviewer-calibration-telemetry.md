@@ -1,6 +1,6 @@
 # 011 — Reviewer calibration telemetry
 
-Status: implemented
+Status: historical TypeScript implementation; not part of the current Rust engine.
 Owner: Nucleus telemetry and review maintainers
 Created: 2026-09-15
 Governing refs: `docs/knowledge/contracts/orchestration.md`,

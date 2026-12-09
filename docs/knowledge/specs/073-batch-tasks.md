@@ -692,7 +692,7 @@ pending wave review has approved):
 
 Spec 073 establishes the design baseline. Implementation proceeds in four cuts
 matching the `batch-tasks` lane, respecting the
-[production Rust line budget](070-small-engine.md#production-rust-budget):
+[production Rust line counts](070-small-engine.md#production-rust-line-counts):
 
 1. **Cut 1 — Admission, manifest validation and durable store:**
    Add `queue.batch` to `BriefPolicy`, manifest JSON validation and deterministic

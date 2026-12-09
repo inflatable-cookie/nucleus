@@ -1,6 +1,6 @@
 # 025 — Outcome query
 
-Status: implemented
+Status: historical TypeScript implementation; not part of the current Rust engine.
 Owner: Nucleus runtime maintainers
 Created: 2026-09-26
 Decision owner: Tom

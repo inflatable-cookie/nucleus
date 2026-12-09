@@ -1,6 +1,6 @@
 # 036 — Operator role reassignment after worker intent
 
-Status: implemented
+Status: historical TypeScript implementation; not part of the current Rust engine.
 Owner: Nucleus runtime maintainers
 Created: 2026-10-01
 Decision owner: Tom
