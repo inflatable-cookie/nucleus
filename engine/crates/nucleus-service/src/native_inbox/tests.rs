@@ -386,7 +386,7 @@ async fn preview_opens_once_per_connection_and_each_claimed_ui_has_one_attempt()
     );
 
     inbox.host_stream_ended(Ok(()));
-    inbox.host_stream_ended(Err(HostError::Unavailable));
+    inbox.host_stream_ended(Err(HostError::Authentication));
     synchronize_preview_session(&service).await;
     reconcile().await.unwrap();
     reconcile().await.unwrap();

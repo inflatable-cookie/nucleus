@@ -119,7 +119,10 @@ impl NativeInbox {
     }
 
     pub(super) fn host_stream_ended(&self, result: Result<(), HostError>) {
-        if matches!(result, Err(HostError::Unavailable | HostError::Timeout)) {
+        if matches!(
+            result,
+            Err(HostError::Authentication | HostError::Unavailable | HostError::Timeout)
+        ) {
             let mut session = self.preview_session.lock().expect("preview session");
             *session = None;
             self.preview_pending.store(false, Ordering::Relaxed);

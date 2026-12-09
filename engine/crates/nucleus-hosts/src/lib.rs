@@ -125,6 +125,8 @@ impl std::fmt::Debug for LaunchRequest<'_> {
 pub enum HostError {
     #[error("the host endpoint, credential or role profile is invalid")]
     Configuration,
+    #[error("T3 rejected the configured credential")]
+    Authentication,
     #[error("the host could not be reached")]
     Unavailable,
     #[error("the host read or mutation timed out")]
@@ -149,6 +151,8 @@ pub enum HostError {
     RetainedBindingChanged,
     #[error("the host observation or mutation outcome is unknown")]
     Uncertain,
+    #[error("the host write was withheld before sending")]
+    Withheld,
     #[error("T3 rejected the pinned parent hold")]
     ParentHoldRejected,
     #[error(

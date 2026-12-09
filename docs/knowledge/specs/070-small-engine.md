@@ -710,9 +710,10 @@ Later decisions carry their own attribution.
       request in flight at a time.
     - Writes (merge, review, branch delete) are spaced at least one second
       apart.
-    - Rate limits come from GitHub's response headers. A retry deadline or
-      reset time pauses that account's requests until the deadline, as today.
-      A secondary limit backs off for at least a minute.
+    - A rate limit pauses that account's requests until the applicable
+      deadline. Use the primary reset only when GitHub reports zero remaining
+      requests. Honor `Retry-After` and use a one-minute backoff when no
+      applicable deadline is available (planner, 2026-12-09).
     - Reads that GitHub can answer as unchanged use conditional requests.
       Per-commit verification facts, such as whether a merge commit is on the
       base, are reused rather than read again on every pass.
@@ -982,8 +983,9 @@ Every action is idempotent:
   the possible send's late-reply window. If that check remains inconclusive,
   the task shows a blocked cause and waits for a task or T3 session change.
   An engine restart also reconciles it again. The row stays visible during
-  uncertainty and while a role starts or runs. A guard that proves a command
-  never reached T3 records that outcome separately from unknown delivery.
+  uncertainty and while a role starts or runs. A write declined by its guard
+  is reported as withheld before sending. An HTTP 401
+  during T3 connection setup surfaces as a rejected credential.
 - An open repair question is rechecked against the next fresh observation. If
   that observation shows the condition has cleared, retire the question and
   decide again through the same gates. Unknown evidence keeps the question open.

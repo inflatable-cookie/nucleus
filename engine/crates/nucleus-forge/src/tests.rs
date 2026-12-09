@@ -132,6 +132,216 @@ fn pull(head: char, merged: bool) -> Value {
 }
 
 #[tokio::test]
+async fn finds_the_single_open_pull_for_the_task_branch_and_base() {
+    let listed = json!({"html_url": PR_URL});
+    let (forge, calls) = server(vec![
+        Some(json!([])),
+        Some(json!([listed])),
+        Some(json!([listed, listed])),
+    ]);
+    let branches = branches();
+
+    assert_eq!(forge.find_open(&branches).await.unwrap(), None);
+    assert_eq!(
+        forge.find_open(&branches).await.unwrap(),
+        Some(branches.target(PR_URL).unwrap())
+    );
+    assert!(matches!(
+        forge.find_open(&branches).await,
+        Err(ForgeError::Ambiguous)
+    ));
+
+    for call in calls.join().unwrap() {
+        assert_eq!(
+            call.method_and_path.trim_end(),
+            "GET /repos/example/fixture/pulls?state=open&head=example%3Ans-task-1&base=main&per_page=2 HTTP/1.1"
+        );
+    }
+}
+
+#[tokio::test]
+async fn branch_cleanup_checks_for_open_pulls_across_bases() {
+    let (forge, calls) = server(vec![
+        Some(json!({"data":{"repository":{"pullRequests":{"totalCount":0}}}})),
+        Some(json!({"data":{"repository":{"pullRequests":{"totalCount":1}}}})),
+        Some(
+            json!({"data":{"repository":{"pullRequests":{"totalCount":0}}},
+            "errors":[{"message":"lookup incomplete"}]}),
+        ),
+    ]);
+    let branches = branches();
+    assert!(!forge.has_open_branch_pr(&branches).await.unwrap());
+    assert!(forge.has_open_branch_pr(&branches).await.unwrap());
+    assert!(matches!(
+        forge.has_open_branch_pr(&branches).await,
+        Err(ForgeError::Incomplete)
+    ));
+
+    for call in calls.join().unwrap() {
+        assert_eq!(call.method_and_path.trim_end(), "POST /graphql HTTP/1.1");
+        let body = call.body.unwrap();
+        assert_eq!(
+            body["variables"],
+            json!({"owner":"example","repo":"fixture","head":"ns-task-1"})
+        );
+        assert!(
+            body["query"]
+                .as_str()
+                .unwrap()
+                .contains("pullRequests(headRefName:$head,states:OPEN,first:1)")
+        );
+    }
+}
+
+#[tokio::test]
+async fn published_branches_include_later_pages_and_their_advertised_heads() {
+    let full_page: Vec<_> = (0..100)
+        .map(|i| json!({"name": format!("work/{i}"), "commit":{"sha":sha('a')}}))
+        .collect();
+    let (forge, calls) = server(vec![
+        Some(json!(full_page)),
+        Some(json!([{"name":"main","commit":{"sha":sha('b')}}])),
+    ]);
+    let published = forge.published_branches(&branches()).await.unwrap();
+    let mut expected: Vec<_> = (0..100).map(|i| (format!("work/{i}"), sha('a'))).collect();
+    expected.push(("main".into(), sha('b')));
+    assert_eq!(published, expected);
+    let calls = calls.join().unwrap();
+    for (index, call) in calls.iter().enumerate() {
+        assert_eq!(
+            call.method_and_path.trim_end(),
+            format!(
+                "GET /repos/example/fixture/branches?per_page=100&page={} HTTP/1.1",
+                index + 1
+            )
+        );
+    }
+}
+
+#[tokio::test]
+async fn review_entry_reads_the_base_and_binds_the_author_to_an_open_head() {
+    let open = pull('a', false);
+    let mut fork = open.clone();
+    fork["head"]["repo"]["full_name"] = json!("contributor/fixture");
+    let (forge, calls) = server(vec![
+        Some(open.clone()),
+        Some(open.clone()),
+        Some(open),
+        Some(fork),
+        Some(pull('a', true)),
+    ]);
+    let target = Branches::for_review_entry("example/fixture", "main")
+        .unwrap()
+        .target(PR_URL)
+        .unwrap();
+
+    assert_eq!(
+        forge
+            .review_entry_base("example/fixture", PR_URL)
+            .await
+            .unwrap(),
+        "main"
+    );
+    assert_eq!(
+        forge
+            .review_entry_author(&target, &sha('a'))
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("fixture-author")
+    );
+    for head in ['c', 'a', 'a'] {
+        assert_eq!(
+            forge
+                .review_entry_author(&target, &sha(head))
+                .await
+                .unwrap(),
+            None
+        );
+    }
+    for call in calls.join().unwrap() {
+        assert_eq!(
+            call.method_and_path.trim_end(),
+            format!("GET {PR_PATH} HTTP/1.1")
+        );
+    }
+}
+
+#[tokio::test]
+async fn review_entry_commit_messages_stop_at_the_recorded_head() {
+    let full_page = vec![json!({"sha":sha('a'),"commit":{"message":"Earlier change"}}); 100];
+    let last_page = json!([
+        {"sha":sha('d'),"commit":{"message":"Recorded head\n\nCommit details"}},
+        {"sha":sha('e'),"commit":{"message":"Later change"}}
+    ]);
+    let (forge, calls) = server(vec![
+        Some(json!(full_page)),
+        Some(last_page.clone()),
+        Some(last_page),
+    ]);
+    let target = branches().target(PR_URL).unwrap();
+    let mut expected = vec!["Earlier change".to_owned(); 100];
+    expected.push("Recorded head\n\nCommit details".into());
+    assert_eq!(
+        forge
+            .review_entry_messages(&target, &sha('d'))
+            .await
+            .unwrap(),
+        Some(expected)
+    );
+    assert_eq!(
+        forge
+            .review_entry_messages(&target, &sha('f'))
+            .await
+            .unwrap(),
+        None
+    );
+    let calls = calls.join().unwrap();
+    for (call, page) in calls.iter().zip([1, 2, 1]) {
+        assert_eq!(
+            call.method_and_path.trim_end(),
+            format!("GET {PR_PATH}/commits?per_page=100&page={page} HTTP/1.1")
+        );
+    }
+}
+
+#[tokio::test]
+async fn only_an_open_non_draft_pull_at_the_expected_head_is_reviewable() {
+    let mut open = pull('a', false);
+    open["draft"] = json!(false);
+    let mut draft = open.clone();
+    draft["draft"] = json!(true);
+    let mut closed = open.clone();
+    closed["state"] = json!("closed");
+    let (forge, calls) = server(vec![
+        Some(open.clone()),
+        Some(open),
+        Some(draft),
+        Some(pull('a', false)),
+        Some(closed),
+    ]);
+    let target = branches().target(PR_URL).unwrap();
+    assert!(forge.open_reviewable(&target, &sha('a')).await.unwrap());
+    for head in ['c', 'a', 'a', 'a'] {
+        assert!(!forge.open_reviewable(&target, &sha(head)).await.unwrap());
+    }
+    assert_eq!(calls.join().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn merge_observation_returns_the_verified_base_tip_with_checks() {
+    let (forge, calls) = server(vec![Some(pull('a', false)), Some(checks('a', "SUCCESS"))]);
+    let target = branches().target(PR_URL).unwrap();
+    let (observed, base) = forge.observe_merge_with_base(&target).await.unwrap();
+    assert_eq!(base, sha('b'));
+    assert!(matches!(
+        observed,
+        Forge::Open { pr, checks: CheckState::Ready } if pr.head == sha('a')
+    ));
+    assert_eq!(calls.join().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn review_description_is_bound_to_the_verified_open_head() {
     let mut open = pull('a', false);
     open["body"] = json!("Current review evidence");
@@ -638,12 +848,15 @@ async fn a_rate_limited_put_returns_the_deadline_without_readback() {
 #[tokio::test]
 async fn a_secondary_limit_body_defers_even_when_primary_requests_remain() {
     let target = branches().target(PR_URL).expect("target");
-    let reset = UNIX_EPOCH + Duration::from_secs(2_000_000_000);
-    for (headers, expected) in [
-        ("X-RateLimit-Remaining: 100\r\n", None),
+    for (headers, seconds) in [
+        ("X-RateLimit-Remaining: 100\r\n", 60),
         (
             "X-RateLimit-Remaining: 100\r\nX-RateLimit-Reset: 2000000000\r\n",
-            Some(reset),
+            60,
+        ),
+        (
+            "X-RateLimit-Remaining: 100\r\nX-RateLimit-Reset: 2000000000\r\nRetry-After: 15\r\n",
+            15,
         ),
     ] {
         let before = SystemTime::now();
@@ -661,10 +874,10 @@ async fn a_secondary_limit_body_defers_even_when_primary_requests_remain() {
         let MergeWrite::Deferred { until } = attempt.write else {
             panic!("expected retry deadline")
         };
-        assert!(until >= before + Duration::from_mins(1));
-        if let Some(expected) = expected {
-            assert_eq!(until, expected);
-        }
+        let delay = Duration::from_secs(seconds);
+        assert!((before + delay..=SystemTime::now() + delay).contains(&until));
+        assert!(matches!(forge.branch_head(&branches(), "main").await,
+                Err(ForgeError::Deferred { until: read_until }) if read_until == until));
         assert_eq!(calls.join().expect("no readback").len(), 5);
     }
 }
@@ -672,10 +885,18 @@ async fn a_secondary_limit_body_defers_even_when_primary_requests_remain() {
 #[tokio::test]
 async fn a_graphql_rate_error_uses_the_reset_before_interpreting_partial_data() {
     let target = branches().target(PR_URL).expect("target");
-    for headers in [
-        "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 2000000000\r\n",
-        "X-RateLimit-Reset: 2000000000\r\n",
+    for (headers, delay) in [
+        (
+            "X-RateLimit-Remaining: 0\r\nX-RateLimit-Reset: 2000000000\r\n",
+            None,
+        ),
+        ("X-RateLimit-Reset: 2000000000\r\n", Some(60)),
+        (
+            "X-RateLimit-Reset: 2000000000\r\nRetry-After: 20\r\n",
+            Some(20),
+        ),
     ] {
+        let before = SystemTime::now();
         let (forge, calls) = scripted(vec![
             Some(FixtureReply::ok(pull('a', false))),
             Some(FixtureReply {
@@ -687,10 +908,17 @@ async fn a_graphql_rate_error_uses_the_reset_before_interpreting_partial_data() 
                 }),
             }),
         ]);
-        assert!(
-            matches!(forge.merge_and_readback(&task_with_approval(), &target, false, admit_merge).await,
-            Err(ForgeError::Deferred { until }) if until == UNIX_EPOCH + Duration::from_secs(2_000_000_000))
-        );
+        let Err(ForgeError::Deferred { until }) = forge
+            .merge_and_readback(&task_with_approval(), &target, false, admit_merge)
+            .await
+        else {
+            panic!("expected retry deadline");
+        };
+        if let Some(delay) = delay.map(Duration::from_secs) {
+            assert!((before + delay..=SystemTime::now() + delay).contains(&until));
+        } else {
+            assert_eq!(until, UNIX_EPOCH + Duration::from_secs(2_000_000_000));
+        }
         assert_eq!(calls.join().expect("no further calls").len(), 2);
     }
 }
@@ -2218,7 +2446,7 @@ async fn account_deadlines_and_write_spacing_follow_identity_across_bearers() {
         Some(FixtureReply::ok(json!({}))),
         Some(FixtureReply {
             status: 403,
-            headers: "Retry-After: 1\r\n",
+            headers: "Retry-After: 15\r\n",
             body: json!({"message":"secondary rate limit"}),
         }),
         Some(FixtureReply::ok(json!({"id":11, "login":"reviewer"}))),
@@ -2249,7 +2477,8 @@ async fn account_deadlines_and_write_spacing_follow_identity_across_bearers() {
     let Err(ForgeError::Deferred { until }) = reviewer.authenticated_user().await else {
         panic!("secondary throttle")
     };
-    assert!(until >= before + Duration::from_mins(1));
+    let delay = Duration::from_secs(15);
+    assert!((before + delay..=SystemTime::now() + delay).contains(&until));
     let refreshed = operator
         .with_review_bearer("replacement-bearer", same)
         .await

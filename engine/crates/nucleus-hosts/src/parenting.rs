@@ -928,10 +928,11 @@ impl T3 {
                     Ok(outcome == PruneOutcome::Pruned)
                 },
             )
-            .await?;
+            .await;
         match reply {
-            Reply::Value(_) => Ok(outcome),
-            Reply::Failure(_) => Err(HostError::Uncertain),
+            Ok(Reply::Value(_)) | Err(HostError::Withheld) => Ok(outcome),
+            Ok(Reply::Failure(_)) => Err(HostError::Uncertain),
+            Err(error) => Err(error),
         }
     }
 
@@ -952,7 +953,6 @@ impl T3 {
         if !same_row() {
             return Ok(false);
         }
-        let mut sent = false;
         let reply = self
             .rpc
             .call_guarded(
@@ -963,15 +963,14 @@ impl T3 {
                     "commandId": write.command,
                 }),
                 Read::Background,
-                || {
-                    sent = same_row() && dispatch_running();
-                    Ok(sent)
-                },
+                || Ok(same_row() && dispatch_running()),
             )
-            .await?;
+            .await;
         match reply {
-            Reply::Value(_) => Ok(sent),
-            Reply::Failure(_) => Err(HostError::Uncertain),
+            Ok(Reply::Value(_)) => Ok(true),
+            Err(HostError::Withheld) => Ok(false),
+            Ok(Reply::Failure(_)) => Err(HostError::Uncertain),
+            Err(error) => Err(error),
         }
     }
 

@@ -248,10 +248,12 @@ impl T3 {
                     })
                 },
             )
-            .await?
+            .await
         {
-            Reply::Value(_) => Ok(self.title_matches(&target, title)),
-            Reply::Failure(_) => Err(HostError::Uncertain),
+            Ok(Reply::Value(_)) => Ok(self.title_matches(&target, title)),
+            Err(HostError::Withheld) => Ok(false),
+            Ok(Reply::Failure(_)) => Err(HostError::Uncertain),
+            Err(error) => Err(error),
         }
     }
 }

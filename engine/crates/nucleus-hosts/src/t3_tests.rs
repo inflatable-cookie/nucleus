@@ -89,6 +89,7 @@ enum Response {
         tokio::sync::oneshot::Receiver<()>,
     ),
     Failure(Value),
+    Disconnect,
 }
 
 #[expect(
@@ -190,6 +191,10 @@ async fn server(steps: Vec<(&'static str, Response)>) -> (T3, JoinHandle<Vec<Req
                 }
                 Response::Failure(cause) => {
                     json!({"_tag":"Exit","requestId":id,"exit":{"_tag":"Failure","cause":cause}})
+                }
+                Response::Disconnect => {
+                    seen.push(request);
+                    break;
                 }
                 Response::Chunk(values) => {
                     json!({"_tag":"Chunk","requestId":id,"values":values})
@@ -3469,12 +3474,12 @@ async fn failed_inbox_write_releases_effect_claim_so_retry_writes() {
     assert_eq!(retry.command_id(), command_id);
     host.write_inbox(retry).await.unwrap();
 
-    // After success, the same command ID is deduplicated while the shell has not moved.
+    // After success, the guard withholds the same command ID while the shell has not moved.
     let InboxStep::Wake(duplicate) = host.prepare_inbox(&target, &pending).await.unwrap() else {
         panic!("expected inbox wake duplicate");
     };
     assert_eq!(duplicate.command_id(), command_id);
-    host.write_inbox(duplicate).await.unwrap();
+    assert_eq!(host.write_inbox(duplicate).await, Err(HostError::Withheld));
 
     let dispatches: Vec<Value> = requests
         .await
@@ -3486,6 +3491,79 @@ async fn failed_inbox_write_releases_effect_claim_so_retry_writes() {
     assert_eq!(dispatches.len(), 2);
     assert_eq!(dispatches[0]["commandId"], command_id);
     assert_eq!(dispatches[1]["commandId"], command_id);
+}
+
+#[tokio::test]
+async fn a_disconnected_guarded_write_keeps_delivery_unknown() {
+    use crate::rpc::{CallError, Read};
+
+    let (host, requests) = server(vec![(
+        "orchestration.dispatchCommand",
+        Response::Disconnect,
+    )])
+    .await;
+    let payload =
+        json!({"type": "thread.archive", "threadId": THREAD, "commandId": "fixture-archive"});
+    let result = host
+        .rpc
+        .call_write("orchestration.dispatchCommand", &payload, Read::One, || {
+            Ok(true)
+        })
+        .await;
+    assert!(matches!(
+        result,
+        Err(CallError::Unknown(HostError::Unavailable))
+    ));
+    let requests = requests.await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(requests[0].payload.get()).unwrap(),
+        payload
+    );
+}
+
+#[tokio::test]
+async fn an_unauthorized_websocket_upgrade_is_an_authentication_failure_before_send() {
+    use crate::rpc::{CallError, Read};
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let host = T3::new(&format!("http://{address}"), "fixture-key").unwrap();
+    let server = tokio::spawn(async move {
+        serve_ticket(&listener).await;
+        let (socket, _) = listener.accept().await.unwrap();
+        let result = accept_hdr_async(socket, reject_upgrade).await;
+        assert!(result.is_err());
+    });
+    let result = host
+        .rpc
+        .call_write(
+            "orchestration.dispatchCommand",
+            json!({"type": "thread.archive", "threadId": THREAD, "commandId": "fixture-archive"}),
+            Read::One,
+            || panic!("guard must not run before a failed handshake"),
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(CallError::NotSent(HostError::Authentication))
+    ));
+    assert_eq!(host.host_calls().get("orchestration.dispatchCommand"), None);
+    server.await.unwrap();
+}
+
+#[expect(
+    clippy::result_large_err,
+    reason = "Tungstenite requires this handshake callback signature"
+)]
+fn reject_upgrade(
+    request: &UpgradeRequest,
+    response: UpgradeResponse,
+) -> Result<UpgradeResponse, ErrorResponse> {
+    check_upgrade(request, response)?;
+    let mut error = ErrorResponse::new(None);
+    *error.status_mut() = tokio_tungstenite::tungstenite::http::StatusCode::UNAUTHORIZED;
+    Err(error)
 }
 
 #[tokio::test]
