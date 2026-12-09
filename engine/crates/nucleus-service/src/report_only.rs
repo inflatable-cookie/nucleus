@@ -262,12 +262,22 @@ pub(super) enum NoticeProgress {
     Spent,
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum ReportBasePin<'a> {
+    /// Capture the current published integration tip.
+    CurrentTip,
+    /// Require the current published integration tip to match this commit.
+    RequireTip(&'a Head),
+    /// Admit against an already-recorded pin even if the integration tip has moved on.
+    Recorded(&'a Head),
+}
+
 impl Service {
     pub(super) async fn capture_report_base(
         &self,
         identity: &Identity,
         route: &PlanningRepository,
-        expected: Option<&Head>,
+        pin_mode: ReportBasePin<'_>,
     ) -> Result<Head, ServiceError> {
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
@@ -275,14 +285,21 @@ impl Service {
             .verify_registered_checkout(identity, &route.checkout, &route.base)
             .await?;
         let branches = report_branches(identity, &checkout)?;
-        let head = self.forge.branch_head(&branches, &identity.base).await?;
-        if expected.is_some_and(|pin| *pin != head) {
-            return Err(ServiceError::ReportInput(
-                "origin integration head changed from the requested planning commit".into(),
-            ));
-        }
+        let tip = self.forge.branch_head(&branches, &identity.base).await?;
+        let target = match pin_mode {
+            ReportBasePin::CurrentTip => tip.clone(),
+            ReportBasePin::RequireTip(expected) => {
+                if *expected != tip {
+                    return Err(ServiceError::ReportInput(
+                        "origin integration head changed from the requested planning commit".into(),
+                    ));
+                }
+                tip.clone()
+            }
+            ReportBasePin::Recorded(recorded) => recorded.clone(),
+        };
         let step = "reading the integration checkout";
-        let pinned = head.clone();
+        let pinned = target.clone();
         let present = self
             .checkout_job(&checkout, step, Limit::Check, move |checkout| {
                 checkout.require_commit(&pinned)
@@ -293,15 +310,19 @@ impl Service {
             Err(error @ WorkError::Storage(_)) => return Err(error.into()),
             Err(_) => {
                 return Err(ServiceError::ReportInput(format!(
-                    "fetch origin/{} in the registered repository to make the pinned commit {head} available",
+                    "fetch origin/{} in the registered repository to make the pinned commit {target} available",
                     identity.base
                 )));
             }
         }
-        let pinned = head.clone();
+        let pinned = target.clone();
+        let published_tip = tip.clone();
         let published = self
             .checkout_job(&checkout, step, Limit::Check, move |checkout| {
-                Ok(checkout.integration_clean()? && checkout.contains(&local, &pinned)?)
+                Ok(checkout.integration_clean()?
+                    && (checkout.contains(&local, &pinned)?
+                        || (checkout.require_commit(&published_tip).is_ok()
+                            && checkout.contains(&local, &published_tip)?)))
             })
             .await?;
         if !published {
@@ -309,12 +330,14 @@ impl Service {
                 "report-only admission requires a clean, published integration checkout".into(),
             ));
         }
-        if self.forge.branch_head(&branches, &identity.base).await? != head {
+        if !matches!(pin_mode, ReportBasePin::Recorded(_))
+            && self.forge.branch_head(&branches, &identity.base).await? != target
+        {
             return Err(ServiceError::ReportInput(
                 "origin integration head changed during report-only admission; retry".into(),
             ));
         }
-        Ok(head)
+        Ok(target)
     }
 
     /// Use only the run ticket, never a controller credential, for the bound report lane.

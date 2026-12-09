@@ -1,0 +1,1 @@
+Fixed milestone QA admission and evaluation: milestone QA now fetches `origin/<base>` using the task ID and surfaces fetch errors, retries against a recorded pin after `main` moves, and treats missing slice exit codes as failures.

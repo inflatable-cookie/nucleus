@@ -159,7 +159,7 @@ impl Service {
             origin_thread,
         };
         let head = self
-            .capture_and_pin_qa_head(pending, &identity, &route, &admission_key)
+            .capture_and_pin_qa_head(pending, &identity, &route)
             .await?;
         self.commit_milestone_qa_task(pending, identity, route.checkout, head)
             .await
@@ -170,7 +170,6 @@ impl Service {
         pending: &PendingMilestoneQaAdmission,
         identity: &Identity,
         route: &crate::enrollment::PlanningRepository,
-        admission_key: &str,
     ) -> Result<Head, ServiceError> {
         let expected_pin = pending
             .pin_sha
@@ -180,28 +179,20 @@ impl Service {
             .map_err(|_| ServiceError::Input)?;
         if expected_pin.is_none() {
             let worktrees = self.worktrees();
-            if let Ok(checkout) =
-                worktrees.registered(&route.checkout, &route.repository, admission_key)
-            {
-                let base = route.base.clone();
-                let turn = self.merges.fetch_turn(checkout.repository());
-                if let Err(error) = self
-                    .fetch_registered(&checkout, turn.lock_owned().await, Limit::Check, move |c| {
-                        c.fetch_base(&base)
-                    })
-                    .await
-                {
-                    service_log!(
-                        "milestone QA fetch_base {}/{}: {error}",
-                        pending.project_id,
-                        pending.milestone_id
-                    );
-                }
-            }
-        }
-        let head = self
-            .capture_report_base(identity, route, expected_pin.as_ref())
+            let checkout =
+                worktrees.registered(&route.checkout, &route.repository, &identity.id)?;
+            let base = route.base.clone();
+            let turn = self.merges.fetch_turn(checkout.repository());
+            self.fetch_registered(&checkout, turn.lock_owned().await, Limit::Check, move |c| {
+                c.fetch_base(&base)
+            })
             .await?;
+        }
+        let pin_mode = expected_pin.as_ref().map_or(
+            crate::report_only::ReportBasePin::CurrentTip,
+            crate::report_only::ReportBasePin::Recorded,
+        );
+        let head = self.capture_report_base(identity, route, pin_mode).await?;
         if expected_pin.is_none() {
             let mut state = self.state.lock().await;
             state.store.record_milestone_qa_pin(
@@ -324,10 +315,135 @@ fn build_milestone_qa_brief(pending: &PendingMilestoneQaAdmission, pin_sha: &str
 
 #[cfg(test)]
 mod tests {
+    use std::sync::{Arc, Mutex as StdMutex};
+
+    use axum::{Json, Router, routing::get};
     use nucleus_core::profiles::BriefPolicy;
-    use nucleus_store::planning::MilestoneTargetKind;
+    use nucleus_forge::GitHub;
+    use nucleus_store::planning::{
+        CreateMilestoneInput, LaneDisposition, LaneDocument, MilestoneTargetKind, WriteAt,
+    };
+    use serde_json::json;
 
     use super::*;
+
+    async fn milestone_service_fixture() -> (
+        tempfile::TempDir,
+        Service,
+        Arc<StdMutex<Head>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let (home, mut service) =
+            crate::tests::registry_fixture(GitHub::new("fixture").expect("forge"));
+        let start = service.fixture().start.clone();
+        let forge_head = Arc::new(StdMutex::new(start));
+        let branch_head = Arc::clone(&forge_head);
+        let list_head = Arc::clone(&forge_head);
+        let (forge, forge_server) = crate::tests::serve_forge(
+            Router::new()
+                .route(
+                    &format!("/repos/{}/branches/main", crate::tests::REPOSITORY),
+                    get(move || {
+                        let sha = branch_head.lock().unwrap().clone();
+                        async move { Json(json!({"name": "main", "commit": {"sha": sha}})) }
+                    }),
+                )
+                .route(
+                    &format!("/repos/{}/branches", crate::tests::REPOSITORY),
+                    get(move || {
+                        let sha = list_head.lock().unwrap().clone();
+                        async move { Json(vec![json!({"name": "main", "commit": {"sha": sha}})]) }
+                    }),
+                ),
+        )
+        .await;
+        service.forge = forge;
+        (home, service, forge_head, forge_server)
+    }
+
+    fn push_upstream_commit(home: &tempfile::TempDir, name: &str, message: &str) -> Head {
+        let remote = home.path().join("remote.git");
+        let upstream = home.path().join(name);
+        crate::tests::git(
+            home.path(),
+            &[
+                "clone",
+                remote.to_str().unwrap(),
+                upstream.to_str().unwrap(),
+            ],
+        );
+        crate::tests::create_fixture_commit(&upstream, message);
+        crate::tests::git(&upstream, &["push", "origin", "main"]);
+        crate::tests::git(&upstream, &["rev-parse", "HEAD"])
+            .parse()
+            .expect("pushed upstream head")
+    }
+
+    async fn seed_closed_milestone(service: &Service, milestone_id: &str, lane_key: &str) {
+        let mut state = service.state.lock().await;
+        let project = crate::tests::REGISTERED_PROJECT;
+        let stamp = WriteAt {
+            actor: "planner",
+            at_ms: 100,
+        };
+        if state.store.lane(project, "qa").unwrap().is_none() {
+            state
+                .store
+                .put_lane(
+                    project,
+                    "qa",
+                    0,
+                    LaneDocument {
+                        title: "QA".into(),
+                        aim: "Qualify".into(),
+                        document: String::new(),
+                    },
+                    stamp,
+                )
+                .unwrap();
+        }
+        state
+            .store
+            .put_lane(
+                project,
+                lane_key,
+                0,
+                LaneDocument {
+                    title: lane_key.into(),
+                    aim: "Ship".into(),
+                    document: String::new(),
+                },
+                stamp,
+            )
+            .unwrap();
+        state
+            .store
+            .create_milestone(
+                project,
+                &CreateMilestoneInput {
+                    id: Some(milestone_id.into()),
+                    title: format!("Milestone {milestone_id}"),
+                    scope: "Verify".into(),
+                    target_kind: MilestoneTargetKind::MilestoneQa,
+                    report_lane_key: Some("qa".into()),
+                    lanes: vec![lane_key.into()],
+                },
+                Some(&format!("req-{milestone_id}")),
+                stamp,
+            )
+            .unwrap();
+        state
+            .store
+            .set_lane_status(
+                project,
+                lane_key,
+                LaneDisposition::Done {
+                    note: "Complete".into(),
+                },
+                stamp,
+            )
+            .unwrap();
+    }
 
     #[test]
     fn milestone_qa_brief_quotes_titles_with_yaml_delimiters() {
@@ -346,5 +462,181 @@ mod tests {
         let parsed = BriefPolicy::parse(&brief).expect("valid YAML frontmatter");
         assert_eq!(parsed.report_only, Some(true));
         assert_eq!(parsed.report_lane.as_deref(), Some("qa"));
+    }
+
+    #[tokio::test]
+    async fn milestone_qa_fetches_new_base_commit_before_pinning_and_surfaces_fetch_errors() {
+        let (home, service, forge_head, forge_server) = milestone_service_fixture().await;
+        let checkout = service.fixture().checkout;
+
+        // Advance origin/main without fetching in the registered checkout.
+        let advanced = push_upstream_commit(&home, "upstream-fetch", "advance origin main");
+        *forge_head.lock().unwrap() = advanced.clone();
+        assert!(
+            !std::process::Command::new("git")
+                .args([
+                    "-C",
+                    checkout.to_str().unwrap(),
+                    "cat-file",
+                    "-e",
+                    &format!("{advanced}^{{commit}}"),
+                ])
+                .status()
+                .unwrap()
+                .success(),
+            "registered checkout must not yet contain the new origin/main commit"
+        );
+
+        seed_closed_milestone(&service, "ms-fetch", "lane-fetch").await;
+        service.reconcile_milestones().await.unwrap();
+
+        let (pin_sha, task_id) = {
+            let state = service.state.lock().await;
+            let milestone = state
+                .store
+                .milestone(crate::tests::REGISTERED_PROJECT, "ms-fetch")
+                .unwrap()
+                .unwrap();
+            let barrier = milestone.current_barrier.expect("barrier opened");
+            (barrier.pin_sha, barrier.qa_task_id)
+        };
+        assert_eq!(pin_sha.as_deref(), Some(advanced.as_str()));
+        let task_id = task_id.expect("QA task admitted after fetching origin/main");
+        let row = service.task(&task_id).await.unwrap();
+        assert_eq!(
+            row.task.report_task().unwrap().planning_base.as_ref(),
+            Some(&advanced)
+        );
+
+        // A failing fetch surfaces an error instead of being swallowed.
+        seed_closed_milestone(&service, "ms-fetch-err", "lane-fetch-err").await;
+        let pending = {
+            let mut state = service.state.lock().await;
+            state
+                .store
+                .reconcile_milestones_store(200, |_| true)
+                .unwrap();
+            state
+                .store
+                .pending_milestone_qa_admissions(|_| true)
+                .unwrap()
+                .into_iter()
+                .find(|item| item.milestone_id == "ms-fetch-err")
+                .expect("pending milestone QA admission")
+        };
+        crate::tests::git(&checkout, &["config", "core.sshCommand", "false"]);
+        let error = service
+            .admit_pending_milestone_qa(&pending)
+            .await
+            .expect_err("fetch failure must be surfaced");
+        assert!(
+            matches!(error, ServiceError::Workspace(_)),
+            "expected Workspace error from failed fetch, got {error:?}"
+        );
+
+        drop(home);
+        forge_server.abort();
+    }
+
+    #[tokio::test]
+    async fn recorded_milestone_qa_pin_admits_after_main_moves() {
+        let (home, service, forge_head, forge_server) = milestone_service_fixture().await;
+        let checkout = service.fixture().checkout;
+        let recorded_pin = service.fixture().start;
+
+        // Seed a closed milestone and record its pin before origin/main moves on.
+        seed_closed_milestone(&service, "ms-pinned-behind", "lane-pinned-behind").await;
+        {
+            let mut state = service.state.lock().await;
+            state
+                .store
+                .reconcile_milestones_store(200, |_| true)
+                .unwrap();
+            state
+                .store
+                .record_milestone_qa_pin(
+                    crate::tests::REGISTERED_PROJECT,
+                    "ms-pinned-behind",
+                    1,
+                    recorded_pin.as_str(),
+                    201,
+                )
+                .unwrap();
+        }
+
+        // Advance origin/main past the recorded pin.
+        let moved_main = push_upstream_commit(&home, "upstream-moved", "move main past pin");
+        *forge_head.lock().unwrap() = moved_main.clone();
+        assert_ne!(recorded_pin, moved_main);
+
+        // 1. Local checkout still at recorded_pin; admission succeeds against recorded_pin.
+        service.reconcile_milestones().await.unwrap();
+        let task_id = {
+            let state = service.state.lock().await;
+            let barrier = state
+                .store
+                .milestone(crate::tests::REGISTERED_PROJECT, "ms-pinned-behind")
+                .unwrap()
+                .unwrap()
+                .current_barrier
+                .expect("barrier");
+            assert_eq!(barrier.pin_sha.as_deref(), Some(recorded_pin.as_str()));
+            barrier
+                .qa_task_id
+                .expect("QA task admitted against recorded pin")
+        };
+        let row = service.task(&task_id).await.unwrap();
+        assert_eq!(
+            row.task.report_task().unwrap().planning_base.as_ref(),
+            Some(&recorded_pin)
+        );
+
+        // 2. Local checkout fast-forwarded to moved_main (clean, published); admission still succeeds against recorded_pin.
+        crate::tests::git(&checkout, &["pull", "--ff-only", "origin", "main"]);
+        assert_eq!(
+            crate::tests::git(&checkout, &["rev-parse", "HEAD"]),
+            moved_main.as_str()
+        );
+        seed_closed_milestone(&service, "ms-pinned-ff", "lane-pinned-ff").await;
+        {
+            let mut state = service.state.lock().await;
+            state
+                .store
+                .reconcile_milestones_store(300, |_| true)
+                .unwrap();
+            state
+                .store
+                .record_milestone_qa_pin(
+                    crate::tests::REGISTERED_PROJECT,
+                    "ms-pinned-ff",
+                    1,
+                    recorded_pin.as_str(),
+                    301,
+                )
+                .unwrap();
+        }
+        service.reconcile_milestones().await.unwrap();
+        let task_id = {
+            let state = service.state.lock().await;
+            let barrier = state
+                .store
+                .milestone(crate::tests::REGISTERED_PROJECT, "ms-pinned-ff")
+                .unwrap()
+                .unwrap()
+                .current_barrier
+                .expect("barrier");
+            assert_eq!(barrier.pin_sha.as_deref(), Some(recorded_pin.as_str()));
+            barrier
+                .qa_task_id
+                .expect("QA task admitted against recorded pin after local fast-forward")
+        };
+        let row = service.task(&task_id).await.unwrap();
+        assert_eq!(
+            row.task.report_task().unwrap().planning_base.as_ref(),
+            Some(&recorded_pin)
+        );
+
+        drop(home);
+        forge_server.abort();
     }
 }

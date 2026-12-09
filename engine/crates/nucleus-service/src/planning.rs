@@ -558,8 +558,12 @@ impl Service {
         } = admission;
         let task = if policy.report_only == Some(true) {
             let destination = if let Some(lane) = &lane {
+                let pin_mode = planning_commit.as_ref().map_or(
+                    crate::report_only::ReportBasePin::CurrentTip,
+                    crate::report_only::ReportBasePin::RequireTip,
+                );
                 let head = self
-                    .capture_report_base(&identity, &route, planning_commit.as_ref())
+                    .capture_report_base(&identity, &route, pin_mode)
                     .await?;
                 Some((lane.clone(), head))
             } else {
