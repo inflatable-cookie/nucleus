@@ -12,13 +12,13 @@ implementation it describes.
 | [002 — Durable hook retry and isolated integration writes](002-durable-hook-retry-and-isolated-writes.md) | implemented; isolated integration writes to be retired (R5, 2026-10-31). Rust merge follows Spec 070 ruling 13. |
 | [003 — Post-dispatch task disposition](003-post-dispatch-task-disposition.md) | implemented |
 | [004 — Trusted host hook runners](004-trusted-host-hook-runners.md) | retired 2026-11-08; hooks name host tools without an approval registry |
-| [005 — Nucleus lifecycle telemetry](005-queue-telemetry.md) | implemented |
+| [005 — Nucleus lifecycle telemetry](005-queue-telemetry.md) | historical TypeScript implementation; not part of the Rust engine |
 | [006 — Terminal closeout projection convergence](006-terminal-closeout-projection-convergence.md) | implemented |
 | [007 — Reviewed-head pre-merge hooks](007-reviewed-head-pre-merge-hooks.md) | implemented (TypeScript). Current required checks belong to GitHub under Spec 070 ruling 13. |
 | [008 — Bounded worker checkpoint continuation](008-bounded-worker-checkpoint-continuation.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
-| [009 — Shared telemetry snapshot and metric repair](009-shared-telemetry-snapshot-and-metric-repair.md) | implemented |
+| [009 — Shared telemetry snapshot and metric repair](009-shared-telemetry-snapshot-and-metric-repair.md) | historical TypeScript implementation; not part of the Rust engine |
 | [010 — Automatic exact-identity hook replay](010-automatic-exact-identity-hook-replay.md) | implemented |
-| [011 — Reviewer calibration telemetry](011-reviewer-calibration-telemetry.md) | implemented |
+| [011 — Reviewer calibration telemetry](011-reviewer-calibration-telemetry.md) | historical TypeScript implementation; not part of the Rust engine |
 | [012 — Durable asynchronous Nucleus operations](012-durable-asynchronous-operations.md) | implemented |
 | [013 — Standalone Nucleus service and thin Paseo bridge](013-standalone-queue-service.md) | implemented (TypeScript service and Paseo bridge history). The Rust service boundary owns current transport. |
 | [015 — Prospective-merge pre-merge hooks](015-prospective-merge-pre-merge-hooks.md) | retired at the Rust cutover by Spec 070 ruling 13; TypeScript implementation is history |
@@ -30,21 +30,21 @@ implementation it describes.
 | [021 — Task numbers](021-task-numbers.md) | implemented |
 | [022 — Nucleus projects without manifests](022-queue-projects-without-manifests.md) | implemented |
 | [024 — Papercuts in Nucleus](024-papercuts.md) | implemented |
-| [025 — Outcome query](025-outcome-query.md) | implemented |
+| [025 — Outcome query](025-outcome-query.md) | historical TypeScript implementation; not part of the Rust engine |
 | [026 — Planning records in Nucleus](026-planning-records.md) | implemented |
 | [027 — Multi-repository projects](027-multi-repository-projects.md) | implemented |
-| [028 — Fresh sibling checkouts](028-fresh-sibling-checkouts.md) | implemented |
+| [028 — Fresh sibling checkouts](028-fresh-sibling-checkouts.md) | historical TypeScript implementation; not part of the Rust engine |
 | [028 — Store backups](028-store-backups.md) | historical TypeScript store record; the Rust capture in the file owns current backups |
 | [030 — Changing a task's routing without superseding it](030-routing-changes.md) | implemented |
 | [032 — Operator decisions](032-operator-decisions.md) | implemented |
 | [033 — Formal PR reviews under a separate reviewer identity](033-formal-pr-reviews.md) | implemented (TypeScript reference). Rust exact-head review follows Spec 070. |
 | [035 — Host run scheduler (Nucleus's side)](035-host-run-scheduler.md) | historical TypeScript implementation. Contract 010 describes the Effigy boundary. |
-| [036 — Operator role reassignment after worker intent](036-role-reassignment.md) | implemented |
+| [036 — Operator role reassignment after worker intent](036-role-reassignment.md) | historical TypeScript implementation; not part of the Rust engine |
 | [037 — Structured review findings](retired/037-structured-review-verdicts.md) | retired 2026-11-02 (Spec 058 cutover 2); verdicts stay ordinary reviewer evidence |
 | [038 — Bounded uncertain-merge reconciliation](038-bounded-uncertain-merge-reconciliation.md) | implemented |
 | [040 — Merge hold owners and release prompts](040-merge-hold-release-prompts.md) | implemented |
 | [041 — Planning roadmap and lane close-out](041-planning-roadmap.md) | implemented |
-| [045 — Durable task worker exclusions](045-durable-worker-exclusions.md) | implemented |
+| [045 — Durable task worker exclusions](045-durable-worker-exclusions.md) | historical TypeScript implementation; not part of the Rust engine |
 | [046 — Self-lifting merge holds](046-self-lifting-merge-holds.md) | implemented |
 | [050 — Owner task controls](050-owner-task-controls.md) | implemented (TypeScript command history). Spec 070 owns current commands. |
 | [051 — Interactive tasks](051-interactive-tasks.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
@@ -68,9 +68,9 @@ implementation it describes.
 | [071 — Detail views for tasks, leads and papercuts](071-detail-views.md) | approved; briefed |
 | [072 — External MCP server for planning and task control](072-mcp-server.md) | approved; design reference |
 | [073 — Big batch tasks with sharded paged waves and opt-in wave review](073-batch-tasks.md) | approved; design reference |
-| [074 — Autonomous lane sequences and checkpoints](retired/074-lane-sequencing.md) | superseded by Spec 076 (2026-12-07); describes the live engine until the runway build lands, then retires |
+| [074 — Autonomous lane sequences and checkpoints](retired/074-lane-sequencing.md) | retired after Spec 076 was implemented (2026-12-07); historical design and migration record |
 | [075 — Scope-bound milestones and barrier orchestration](075-milestones.md) | active (approved 2026-12-04); design reference |
-| [076 — Lane runways](076-lane-runways.md) | approved 2026-12-07; batches briefed |
+| [076 — Lane runways](076-lane-runways.md) | implemented; replaces Spec 074 |
 
 ## Host adapters
 

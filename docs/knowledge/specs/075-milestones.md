@@ -7,8 +7,8 @@ Audience: planners, Board and engine maintainers
 
 Lanes run on their own. [Spec 076](076-lane-runways.md) lets each lane move
 through its phases and gates without waiting for its siblings, and a
-lane closes when its planner records `lane.status` `done`
-([Spec 041](041-planning-roadmap.md#lane-close-out)). Nothing yet groups
+lane closes when its planner records `lane.status done` with a non-empty note
+([Spec 076](076-lane-runways.md#lane-completion)). Nothing yet groups
 parallel lanes under one named scope, checks their combined result, or brings
 the operator to a release decision. A milestone does that.
 
@@ -73,8 +73,8 @@ Wakeup transitions are `milestone_barrier_ready`, `milestone_qa_reported`,
 
 Reuse, not duplication:
 
-- Lane completion is the `planning_lanes` status, which Spec 041 and Spec 076
-  own. Runway state is Spec 076's.
+- Lane completion is the `planning_lanes` status described by
+  [Spec 076](076-lane-runways.md#lane-completion). Runway state is Spec 076's.
 - Release Readiness check-ins use the milestone's
   `check_in` state and `milestone_wakeups` delivered to the project's planner
   thread for operator–planner conversation (no `planning_decisions` card is

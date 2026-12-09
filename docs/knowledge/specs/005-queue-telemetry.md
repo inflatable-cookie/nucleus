@@ -1,6 +1,6 @@
 # 005 - Nucleus lifecycle telemetry
 
-Status: implemented
+Status: historical TypeScript implementation; not part of the current Rust engine.
 Owner: operator and Chatterbox
 Created: 2026-09-13
 Governing refs: `docs/knowledge/contracts/orchestration.md`,

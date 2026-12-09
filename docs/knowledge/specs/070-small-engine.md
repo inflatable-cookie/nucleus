@@ -22,8 +22,9 @@ had its own clear command, ID and refusals. On the same day, a brief timeout too
 four commands to clear (nucleus#1560), and one task had no command at all, because
 every route led into the same proof-gated launch (praxis#391).
 
-The production source line limit is recorded below. Repository validation
-selectors are owned by [AGENTS.md](../../../AGENTS.md).
+Production Rust line counts are informational only; the counting method is
+recorded below. Repository validation selectors are owned by
+[AGENTS.md](../../../AGENTS.md).
 
 The new engine:
 
@@ -922,14 +923,17 @@ counts as idle. The engine just decides again on the next pass.
 ### The decision table
 
 A pure function, `decide(task, observation) -> Action`, written as one exhaustive
-`match` on `(phase, run state, observation)`. The actions are:
+`match` on `(phase, run state, observation)`. The possible actions are:
 
-- `Launch(role)`
-- `Wait(reason, next_check)`
+- `Launch { role, via }`
+- `Wait(reason)`
 - `Advance(phase)`
-- `Merge`
-- `Close`
+- `Revoke`
+- `Merge { head }`
+- `RerunChecks { head, cancelled }`
+- `Close { commit, workspace }`
 - `Relaunch(role)`
+- `RemindReport`
 - `Ask(question)`
 - `Nothing`
 
@@ -996,6 +1000,10 @@ Every action is idempotent:
 
 ### Commands
 
+`nucleus next REF` returns a caller-specific task command list with each
+command's readiness. The set depends on task state, evidence and authority. Its
+command names can use underscores where the CLI uses hyphens.
+
 `queue.dependsOn` resolves on admission, promotion and eligible brief amendments.
 Use a task ID, `owner/repo#N`, `repo#N` or `#N` in the target task's repository.
 The engine stores task IDs. Before dispatch an authorized planner or operator
@@ -1042,18 +1050,22 @@ prerequisite references and any released wait as context.
 The board skips unrecognized `next` command names and logs a browser console
 warning once per name. It validates the readiness of each recognized command.
 
-| Command | Effect |
-|---|---|
-| `move REF PHASE` | Ends any live run and moves the task when preflight allows it. Return a delivered report to work with `move REF work --instruction TEXT`. |
-| `done REF --version V --lane KEY --artifact-version N --digest DIGEST --reason TEXT` | Accepts the exact delivered report for a lane-backed task. |
-| `done REF --reason TEXT` | The task planner or operator closes ordinary work without code to merge under ruling 71. |
-| `answer` | Answers the open question. Work guidance becomes a new brief version, retry clears the capped count, and authorized acceptance binds to the exact observed head. |
-| `cancel REF` | Sets `cancelled`, revokes the live run and clears the open question. Late answers are refused. Closeout waits for the exact run to settle and requires no worker report or PR. Dirty worktrees are retained. |
-| `amend` | Replaces the brief and records the new version; rejects changes to delivery policy or `queue.priority`. |
-| `hold` / `release` | Pause or unpause one task. |
-| `promote` / `demote` | Move a queued or capacity-waiting task between `promoted` and `normal` order. |
+| Next name | CLI command | Effect |
+|---|---|---|
+| `move` | `nucleus move REF PHASE [--instruction TEXT]` | Ends any live run and moves the task when preflight allows it. Next may list one entry per target phase. |
+| `move_work` | `nucleus move REF work --instruction TEXT` | Returns a delivered, blocked or errored report-only task to work. |
+| `done` | `nucleus done REF --reason TEXT [--version V --lane KEY --artifact-version N --digest DIGEST]` | Closes ordinary brief work under ruling 71, or accepts the exact delivered report for a lane-backed task. |
+| `answer` | `nucleus answer REF (work TEXT \| retry \| extend \| accept HEAD REASON)` | Answers the open question. Work guidance becomes a new brief version, retry clears the capped count, and authorized acceptance binds to the exact observed head. |
+| `cancel` | `nucleus cancel REF` | Sets `cancelled`, revokes the live run and clears the open question. Late answers are refused. Closeout waits for the exact run to settle and requires no worker report or PR. Dirty worktrees are retained. |
+| `amend` | `nucleus amend REF` | Replaces the brief and records the new version; rejects changes to delivery policy or `queue.priority`. |
+| `hold` / `release` | `nucleus hold REF REASON` / `nucleus release REF` | Place or release one task hold. |
+| `recheck` | `nucleus recheck REF --version V [--shard N]` | Rechecks a repaired task at the version shown by Next. |
+| `promote` / `demote` | `nucleus promote REF` / `nucleus demote REF` | Move a queued or capacity-waiting task between `promoted` and `normal` order. |
+| `set_dependencies` | `nucleus set-dependencies REF --version V [--reason TEXT] [PREREQUISITE ...]` | Replaces prerequisites before dispatch or changes a dependency wait after dispatch; after dispatch, `--reason` is required. |
+| `declare_author_models` | `nucleus declare-author-models REF --author-model PROVIDER/MODEL` | Records the author models for an unlaunched review-entry task. |
 
-`nucleus next REF` lists the commands available at the current version. For
+`nucleus next REF` gives the exact command list and readiness at the current
+version. For
 prerequisites, use `set-dependencies` before or after dispatch (with `--reason` after dispatch). See [milestone report acceptance](../contracts/milestone-qa.md).
 
 ### Hard gates
@@ -1068,14 +1080,13 @@ There are only two:
    the worktree, including when the only tracked changes are deletions at the
    exact published head. A clean cancelled checkout can retire after proof of publication.
 
-## Production Rust budget
+## Production Rust line counts
 
 Tom, 2026-11-24: "How are we doing on complexity? No horrible extra narrow fixes as issues come up? We need to stop this version from descending into madness like the TS version did."
 
-Every fix states its general rule and what it replaces. An independent review
-checks for special cases, duplicate paths and dead code before the milestone 3
-cutover. Since ruling 49 on 2026-12-04, production Rust line counts are
-informational only: there is no enforced ceiling or budget gate. The
+Ruling 49 on 2026-12-04 retired the enforced source-line ceiling. Production
+Rust line counts are informational only: there is no enforced ceiling or budget
+gate. The
 `scripts/count-engine-rust.py` counter and `effigy engine:lines` report counts
 without gating feature work. The measured baseline at
 `1d92ea014` is 41,785.

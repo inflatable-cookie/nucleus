@@ -9,6 +9,13 @@ plan, Planning tab), [Spec 019](019-lanes.md) (lanes),
 [Spec 040](040-merge-hold-release-prompts.md) (owner prompts and escalation),
 [Spec 032](032-operator-decisions.md) (decisions in the Tasks pipeline)
 
+> **Close-out — historical TypeScript behavior.** The Rust cutover retired the
+> time-based lane-drain episodes, including `lane.keep` and escalation, and
+> the project next-aim notices described here. Runway drain wakes are current;
+> runways and explicit lane completion are owned by
+> [Spec 076](076-lane-runways.md#lane-completion), and milestone barriers by
+> [Spec 075](075-milestones.md).
+
 ## Problem
 
 The Planning tab lists every selected project's lanes in one long column, so
