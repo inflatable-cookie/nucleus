@@ -1667,6 +1667,36 @@ impl Store {
             .is_ok_and(|policy| policy.notifies_origin_on_closeout())
     }
 
+    /// Record closeout completion notices for the task's origin (when owed) and
+    /// every explicitly registered watcher, then clear its active watchers.
+    pub(crate) fn enqueue_completion_notices(
+        tx: &Transaction<'_>,
+        task: &Task,
+        origin_owed: bool,
+    ) -> Result<(), StoreError> {
+        let id = &task.identity().id;
+        if origin_owed {
+            tx.execute(
+                "INSERT OR IGNORE INTO completion_notices (task_id, recipient, retry) VALUES (?1, '', 0)",
+                [id],
+            )?;
+            tx.execute(
+                "INSERT OR IGNORE INTO completion_notices (task_id, recipient, retry)
+                 SELECT task_id, thread, 0 FROM task_watchers
+                 WHERE task_id = ?1 AND (?2 IS NULL OR thread != ?2)",
+                params![id, task.identity().origin_thread.as_deref()],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT OR IGNORE INTO completion_notices (task_id, recipient, retry)
+                 SELECT task_id, thread, 0 FROM task_watchers WHERE task_id = ?1",
+                [id],
+            )?;
+        }
+        tx.execute("DELETE FROM task_watchers WHERE task_id = ?1", [id])?;
+        Ok(())
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "keep lifecycle, wave and audit writes in one transaction"
@@ -1699,26 +1729,11 @@ impl Store {
         if task.phase().is_terminal() {
             task_rows::forget(&tx, &task.identity().id)?;
             if !row.task.phase().is_terminal() {
-                let id = &task.identity().id;
-                if shard.is_none() && Self::completion_notice_owed(task) {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO completion_notices (task_id, recipient, retry) VALUES (?1, '', 0)",
-                        [id],
-                    )?;
-                    tx.execute(
-                        "INSERT OR IGNORE INTO completion_notices (task_id, recipient, retry)
-                         SELECT task_id, thread, 0 FROM task_watchers
-                         WHERE task_id = ?1 AND (?2 IS NULL OR thread != ?2)",
-                        params![id, task.identity().origin_thread.as_deref()],
-                    )?;
-                } else {
-                    tx.execute(
-                        "INSERT OR IGNORE INTO completion_notices (task_id, recipient, retry)
-                         SELECT task_id, thread, 0 FROM task_watchers WHERE task_id = ?1",
-                        [id],
-                    )?;
-                }
-                tx.execute("DELETE FROM task_watchers WHERE task_id = ?1", [id])?;
+                Self::enqueue_completion_notices(
+                    &tx,
+                    task,
+                    shard.is_none() && Self::completion_notice_owed(task),
+                )?;
             }
         }
         if let Some((prerequisites, clock)) = prerequisites {
@@ -2712,6 +2727,153 @@ mod completion_notice_tests {
                 watcher: None,
                 retry: false,
             }]
+        );
+    }
+
+    fn admit_batch(
+        store: &mut Store,
+        id: &str,
+        brief: &str,
+        origin_thread: Option<&str>,
+    ) -> String {
+        let mut batch_identity = identity(id);
+        batch_identity.origin_thread = origin_thread.map(str::to_owned);
+        let policy = nucleus_core::profiles::BatchPolicy {
+            shards: 1,
+            wave_size: 1,
+            ..nucleus_core::profiles::BatchPolicy::default()
+        };
+        let manifest: nucleus_core::batch::Manifest = serde_json::from_value(json!({
+            "version": 1,
+            "items": [{ "id": "item-0", "payload": {} }]
+        }))
+        .unwrap();
+        let assignment = manifest.partition(policy.shards).unwrap();
+        let admission = crate::batch::Admission {
+            policy,
+            manifest,
+            assignment,
+        };
+        let task = Task::new(batch_identity, brief.into(), None);
+        store
+            .create_with_facts(
+                &task,
+                &event("admitted"),
+                TaskAdmissionFacts {
+                    batch: Some(&admission),
+                    ..TaskAdmissionFacts::default()
+                },
+            )
+            .unwrap();
+        let shards = store.batch_execution_ids(id).unwrap();
+        assert_eq!(shards.len(), 1);
+        shards.into_iter().next().unwrap()
+    }
+
+    fn close_batch_shard(store: &mut Store, shard_id: &str) {
+        let row = store.row(shard_id).unwrap().unwrap();
+        let mut done = row.task.clone();
+        assert!(done.set_batch_phase(nucleus_core::Phase::Done));
+        save(store, &row, &done, &event("shard_done"));
+    }
+
+    #[test]
+    fn batch_closeout_preserves_explicit_watchers() {
+        let (_home, mut store) = fixture();
+
+        // Opt-out batch with an origin thread: explicitly registering the origin thread as a
+        // watcher must still produce a completion notice alongside other explicit watchers.
+        let opt_out_shard = admit_batch(&mut store, "batch-opt-out", OFF, Some("origin-planner"));
+        assert!(
+            store
+                .watch_task("batch-opt-out", "origin-planner", 10)
+                .unwrap()
+                .unwrap()
+                .1
+        );
+        assert!(
+            store
+                .watch_task("batch-opt-out", "other-planner", 11)
+                .unwrap()
+                .unwrap()
+                .1
+        );
+        close_batch_shard(&mut store, &opt_out_shard);
+        assert_eq!(
+            store.completion_notices("batch-opt-out").unwrap(),
+            vec![
+                crate::CompletionNotice {
+                    watcher: Some("origin-planner".into()),
+                    retry: false,
+                },
+                crate::CompletionNotice {
+                    watcher: Some("other-planner".into()),
+                    retry: false,
+                },
+            ]
+        );
+        assert_eq!(
+            store
+                .watcher_summary("batch-opt-out", Some("origin-planner"))
+                .unwrap(),
+            (0, false)
+        );
+
+        // Opt-in batch with an origin thread: origin gets one notice (watcher: None) and other
+        // explicit watchers get theirs without duplicating origin.
+        let opt_in_shard = admit_batch(&mut store, "batch-opt-in", PLAIN, Some("origin-planner"));
+        assert!(
+            store
+                .watch_task("batch-opt-in", "origin-planner", 12)
+                .unwrap()
+                .unwrap()
+                .1
+        );
+        assert!(
+            store
+                .watch_task("batch-opt-in", "other-planner", 13)
+                .unwrap()
+                .unwrap()
+                .1
+        );
+        close_batch_shard(&mut store, &opt_in_shard);
+        assert_eq!(
+            store.completion_notices("batch-opt-in").unwrap(),
+            vec![
+                crate::CompletionNotice {
+                    watcher: None,
+                    retry: false,
+                },
+                crate::CompletionNotice {
+                    watcher: Some("other-planner".into()),
+                    retry: false,
+                },
+            ]
+        );
+
+        // Opt-in batch with no origin thread still records the project-planner notice and every
+        // explicit watcher, matching ordinary task closeout.
+        let no_origin_shard = admit_batch(&mut store, "batch-no-origin", PLAIN, None);
+        assert!(
+            store
+                .watch_task("batch-no-origin", "other-planner", 14)
+                .unwrap()
+                .unwrap()
+                .1
+        );
+        close_batch_shard(&mut store, &no_origin_shard);
+        assert_eq!(
+            store.completion_notices("batch-no-origin").unwrap(),
+            vec![
+                crate::CompletionNotice {
+                    watcher: None,
+                    retry: false,
+                },
+                crate::CompletionNotice {
+                    watcher: Some("other-planner".into()),
+                    retry: false,
+                },
+            ]
         );
     }
 

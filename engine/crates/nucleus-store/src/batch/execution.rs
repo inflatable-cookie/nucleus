@@ -533,18 +533,7 @@ fn refresh_parent(
                 [&shard.task],
             )?;
 
-            tx.execute(
-                "INSERT OR IGNORE INTO completion_notices (task_id,recipient,retry)
-                 SELECT task_id,thread,0 FROM task_watchers WHERE task_id=?1 AND (?2 IS NULL OR thread != ?2)",
-                params![shard.task,parent.identity().origin_thread],
-            )?;
-            tx.execute("DELETE FROM task_watchers WHERE task_id=?1", [&shard.task])?;
-            if Store::completion_notice_owed(&parent) && parent.identity().origin_thread.is_some() {
-                tx.execute(
-                    "INSERT OR IGNORE INTO completion_notices VALUES (?1,'',0)",
-                    [&shard.task],
-                )?;
-            }
+            Store::enqueue_completion_notices(tx, &parent, Store::completion_notice_owed(&parent))?;
             append(
                 tx,
                 &shard.task,
