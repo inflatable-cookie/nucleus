@@ -1,0 +1,1 @@
+The board now keeps what the engine sends: batch shard rounds stay separate and live shards show as running, the never-filled lane last-activity field is removed, one unreadable task no longer hides the list, and answer decisions use the engine's typed fields.

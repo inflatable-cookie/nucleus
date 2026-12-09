@@ -52,7 +52,7 @@ test("1531 a project row's last activity keeps its lanes' own record times but n
   const lane = (
     key: string,
     repositories: (typeof repo)[],
-    times: { updatedAt: string; lastActivityAt: string; keepAt?: string },
+    times: { updatedAt: string; keepAt?: string },
   ) =>
     laneViewSchema.parse({
       id: key,
@@ -69,12 +69,10 @@ test("1531 a project row's last activity keeps its lanes' own record times but n
       liveByPhase: {},
       liveByRepository: {},
       terminalCount: 0,
-      lastActivityAt: times.lastActivityAt,
     });
   // A project with no work at all: its new lane's record is its last activity (review 6010408992).
   const fresh = lane("fresh", [repo], {
     updatedAt: "2026-11-21T09:00:00.000Z",
-    lastActivityAt: "2026-11-21T09:00:00.000Z",
   });
   assert.equal(
     projectLastActivity({ project, lanes: [fresh], tasks: [] }),
@@ -84,7 +82,6 @@ test("1531 a project row's last activity keeps its lanes' own record times but n
   const shared = lane("shared", [repo, other], {
     updatedAt: "2026-10-01T00:00:00.000Z",
     keepAt: "2026-10-05T00:00:00.000Z",
-    lastActivityAt: "2026-11-22T00:00:00.000Z",
   });
   assert.equal(
     projectLastActivity({ project, lanes: [shared], tasks: [] }),
@@ -93,7 +90,6 @@ test("1531 a project row's last activity keeps its lanes' own record times but n
   // Another project's lane never counts.
   const theirs = lane("theirs", [other], {
     updatedAt: "2026-11-22T00:00:00.000Z",
-    lastActivityAt: "2026-11-22T00:00:00.000Z",
   });
   assert.equal(projectLastActivity({ project, lanes: [theirs], tasks: [] }), null);
 });

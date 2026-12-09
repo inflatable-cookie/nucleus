@@ -1962,6 +1962,14 @@ async fn parent_transcript_aggregates_shard_role_cards() {
     assert_eq!(cards[0]["batchLabel"], "Shard 0 · Wave 1");
     assert_eq!(cards[1]["batchLabel"], "Shard 1 · Wave 1");
     assert_ne!(cards[0]["instance"], cards[1]["instance"]);
+    assert_eq!(
+        cards[0]["active"], true,
+        "a sent, unreported shard run is active"
+    );
+    assert_eq!(
+        cards[1]["active"], true,
+        "a sent, unreported shard run is active"
+    );
 }
 
 #[tokio::test]
@@ -2490,6 +2498,35 @@ async fn stalled_preparing_shard_surfaces_attention_and_recovers() {
     assert_eq!(
         next["shards"][0]["waitReason"], "preparing_stalled",
         "{next}"
+    );
+
+    // The revoked shard run stays bound and its card unended, but it is not active.
+    let detail = serde_json::to_value(
+        crate::web::task_detail_for(
+            &service,
+            PARENT,
+            &crate::web::ControllerScope::default(),
+            None,
+        )
+        .await
+        .unwrap(),
+    )
+    .unwrap();
+    let shard_cards: Vec<_> = detail["lifecycle"]["transcript"]["cards"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|card| {
+            card["batchLabel"]
+                .as_str()
+                .is_some_and(|label| label.starts_with("Shard 0"))
+        })
+        .collect();
+    assert_eq!(shard_cards.len(), 1, "{detail}");
+    assert!(
+        shard_cards[0]["active"].is_null(),
+        "a revoked shard run must not read as active: {}",
+        shard_cards[0]
     );
 
     // Publish the interrupted shell row so T3 confirms quiescence for run-1.

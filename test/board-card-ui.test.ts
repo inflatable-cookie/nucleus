@@ -1063,7 +1063,6 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
           liveByPhase: {},
           liveByRepository: {},
           terminalCount: 0,
-          lastActivityAt: null,
           recentOutcomes: [],
         },
       ],

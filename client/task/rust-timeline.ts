@@ -1,8 +1,9 @@
 /**
  * The task timeline (Spec 071, "Timeline bar"), derived from the engine's lifecycle:
  * equal steps, one segment per round on Working and Review, durations as values and
- * clock times only in tooltips. Liveness comes from the engine's active-run fact
- * (`activeSinceMs`), never from a card's start; times the engine did not record stay
+ * clock times only in tooltips. A parent attempt's liveness comes from the engine's
+ * active-run fact (`activeSinceMs`); a parallel shard attempt is live only while
+ * its card carries the engine's active fact. Times the engine did not record stay
  * unknown, and a cancelled task's timeline stops where it was cancelled.
  */
 import { formatSpan } from "../../shared/date-time";
@@ -12,6 +13,7 @@ import type {
   RustQuestion,
   RustTranscriptCard,
   RustTranscriptOutcome,
+  RustWait,
 } from "../web/rust-board";
 
 export type TimelineTone = "accent" | "danger" | "warning" | "success" | "muted";
@@ -43,7 +45,7 @@ export type TimelineStep = {
 export type TimelineContext = {
   phase: RustPhase;
   attention: "finished" | "attention" | "active" | "waiting";
-  wait: string | null;
+  wait: RustWait | null;
   question: RustQuestion | null;
   held: boolean;
   stateSinceMs: number | null;
@@ -52,6 +54,8 @@ export type TimelineContext = {
 
 type Round = {
   round: number;
+  /** The shard and wave this round belongs to, when the engine sends one. */
+  batchLabel: string | null;
   cards: RustTranscriptCard[];
   startedAtMs: number | null;
   endedAtMs: number | null;
@@ -93,10 +97,14 @@ export function roundsFor(
   for (const card of cards) {
     if (card.role !== role) continue;
     const number = card.round ?? rounds.length + 1;
-    let round = rounds.find((candidate) => candidate.round === number);
+    const batchLabel = card.batchLabel ?? null;
+    let round = rounds.find(
+      (candidate) => candidate.round === number && candidate.batchLabel === batchLabel,
+    );
     if (!round) {
       round = {
         round: number,
+        batchLabel,
         cards: [],
         startedAtMs: null,
         endedAtMs: null,
@@ -220,35 +228,44 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
     const currentFill = waiting ? "wait" : "solid";
 
     const segments: TimelineSegment[] = [];
-    /** The live attempt's own time, from the engine's active-run start. */
-    let attemptMs: number | null = null;
-    /** The live round's whole time; null when an earlier attempt has no recorded time. */
-    let liveMs: number | null = null;
     /** Each round's recorded time, null when any attempt that is not live lacks one. */
-    const roundMs = new Map<number, number | null>();
+    const roundMs = new Map<Round, number | null>();
+    /** Live attempts by round: parallel shards each keep their own. */
+    const liveAttemptMs = new Map<Round, number>();
     const lastRound = rounds.at(-1);
+    /** The final round of each shard (or the only group), for resting rounds. */
+    const lastByLabel = new Map<string | null, Round>();
+    for (const round of rounds) lastByLabel.set(round.batchLabel, round);
     for (const round of rounds) {
-      const last = round === lastRound;
       const latest = round.cards.at(-1);
-      // Live only while the engine reports an active run and the attempt has not reported.
+      const unreportedAttempt = latest !== undefined && !latest.ended && latest.outcome === null;
+      // A shard attempt runs beside its siblings under the parent, so the
+      // card's own active fact is its liveness evidence (a started, unended
+      // card alone proves nothing: a revoked run stays bound while the engine
+      // awaits quiescence); the parent attempt keeps the step's active-run
+      // fact, on the final round only.
       const live =
-        active &&
-        last &&
-        latest !== undefined &&
-        !latest.ended &&
-        latest.outcome === null &&
-        step.activeSinceMs !== null;
+        round.batchLabel !== null
+          ? !stopped && unreportedAttempt && latest?.active === true
+          : active && round === lastRound && unreportedAttempt && step.activeSinceMs !== null;
+      const attempt = live
+        ? Math.max(
+            0,
+            now -
+              (round.batchLabel !== null
+                ? (latest?.startedAtMs ?? now)
+                : (step.activeSinceMs ?? now)),
+          )
+        : null;
       const counted = round.cards.filter((card) => !(live && card === latest));
       const recorded = counted.some((card) => card.elapsedMs === null)
         ? null
         : counted.reduce((sum, card) => sum + (card.elapsedMs ?? 0), 0);
-      roundMs.set(round.round, recorded);
-      if (live) {
-        attemptMs = Math.max(0, now - (step.activeSinceMs ?? now));
-        liveMs = recorded === null ? null : recorded + attemptMs;
-      }
-      const resting = active && last && !live && paused(round.outcome);
-      const unreported = !live && latest !== undefined && !latest.ended && latest.outcome === null;
+      roundMs.set(round, recorded);
+      if (live && attempt !== null) liveAttemptMs.set(round, attempt);
+      const resting =
+        active && !live && lastByLabel.get(round.batchLabel) === round && paused(round.outcome);
+      const unreported = !live && unreportedAttempt;
       const words = live
         ? "in progress"
         : unreported
@@ -256,19 +273,22 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
             ? "stopped"
             : "not reported"
           : outcomeWords(round.outcome);
-      const ms = live ? liveMs : recorded;
+      const roundLiveMs = live && attempt !== null && recorded !== null ? recorded + attempt : null;
+      const ms = live ? roundLiveMs : recorded;
       const timing =
         ms !== null
           ? duration(ms)
-          : live && attemptMs !== null
-            ? `round time not recorded, this attempt ${duration(attemptMs)}`
+          : live && attempt !== null
+            ? `round time not recorded, this attempt ${duration(attempt)}`
             : "time not recorded";
       segments.push({
         fill: live || resting ? currentFill : "solid",
         tone: live || resting ? tone : unreported ? "muted" : outcomeTone(round.outcome),
-        label: [`${step.label} round ${round.round}`, words].filter(Boolean).join(" · "),
+        label: [`${step.label} round ${round.round}`, round.batchLabel, words]
+          .filter(Boolean)
+          .join(" · "),
         hint: [
-          [`Round ${round.round}`, words].filter(Boolean).join(" · "),
+          [`Round ${round.round}`, round.batchLabel, words].filter(Boolean).join(" · "),
           [round.model, timing].filter(Boolean).join(" · "),
           span(round.startedAtMs, live ? null : round.endedAtMs, now),
         ]
@@ -276,8 +296,25 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
           .join("\n"),
       });
     }
-    const lastLive = attemptMs !== null;
-    const lastResting = lastRound !== undefined && paused(lastRound.outcome);
+    const anyLive = liveAttemptMs.size > 0;
+    /** Live attempts in total, from each round's own start. */
+    const attemptMs = anyLive
+      ? [...liveAttemptMs.values()].reduce((sum, value) => sum + value, 0)
+      : null;
+    /** The sole live round's whole time; null when several rounds run or a time is unrecorded. */
+    const onlyLiveRound =
+      anyLive && liveAttemptMs.size === 1
+        ? rounds.find((round) => liveAttemptMs.has(round))
+        : undefined;
+    const onlyRecorded = onlyLiveRound ? (roundMs.get(onlyLiveRound) ?? null) : null;
+    const liveMs =
+      onlyLiveRound && onlyRecorded !== null
+        ? onlyRecorded + (liveAttemptMs.get(onlyLiveRound) ?? 0)
+        : null;
+    const lastLive = anyLive;
+    const lastResting = rounds.some(
+      (round) => lastByLabel.get(round.batchLabel) === round && paused(round.outcome),
+    );
     // A reported run that has not ended yet keeps its outcome; the next round waits for the end.
     if (active && !lastLive && !lastResting && (lastRound === undefined || lastRound.ended)) {
       // The current step before (or between) its runs, or a step with no rounds.
@@ -322,11 +359,14 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
     let ms: number | null = null;
     let live = false;
     if (role && rounds.length > 0) {
-      const totals = rounds.map((round) => roundMs.get(round.round) ?? null);
+      const totals = rounds.map((round) => {
+        const recorded = roundMs.get(round) ?? null;
+        return recorded === null ? null : recorded + (liveAttemptMs.get(round) ?? 0);
+      });
       if (!totals.includes(null)) {
-        ms = totals.reduce<number>((sum, value) => sum + (value ?? 0), 0) + (attemptMs ?? 0);
+        ms = totals.reduce<number>((sum, value) => sum + (value ?? 0), 0);
       }
-      live = attemptMs !== null;
+      live = anyLive;
     } else if (role && (step.elapsedMs !== null || step.activeSinceMs !== null)) {
       const running = active && step.activeSinceMs !== null;
       ms = (step.elapsedMs ?? 0) + (running ? Math.max(0, now - (step.activeSinceMs ?? now)) : 0);
@@ -340,17 +380,15 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
     const roundPrefix = role && lastNumber >= 2 ? `Round ${lastNumber}` : null;
     // An unknown round total stays unknown; the live attempt's own time is named as such.
     const shown =
-      attemptMs !== null && (liveMs === null || ms === null)
-        ? liveMs !== null && roundPrefix
-          ? duration(liveMs)
-          : `attempt ${duration(attemptMs)}`
-        : liveMs !== null && roundPrefix
-          ? duration(liveMs)
-          : ms === null
-            ? null
-            : live
-              ? duration(ms)
-              : formatSpan(ms);
+      liveMs !== null && roundPrefix
+        ? duration(liveMs)
+        : ms === null
+          ? attemptMs !== null
+            ? `attempt ${duration(attemptMs)}`
+            : null
+          : live
+            ? duration(ms)
+            : formatSpan(ms);
     const since =
       active && context.stateSinceMs !== null ? duration(now - context.stateSinceMs) : null;
     let waitingText: string | null = null;

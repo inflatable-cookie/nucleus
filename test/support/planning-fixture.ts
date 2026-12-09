@@ -121,7 +121,6 @@ export function planningFixture() {
       status: "active",
       createdAt: at,
       updatedAt: at,
-      lastActivityAt: at,
       liveByPhase: {},
       liveByRepository: {},
       terminalCount: 0,

@@ -92,7 +92,7 @@ test("026-14 Planning projects show live tasks and open leads", () => {
   assert.deepEqual(counts, { tasks: 1, leads: 1 });
 });
 
-test("041-1 roadmap view splits bands, counts tasks, leads and activity, and keeps the Drained flag empty", () => {
+test("041-1 roadmap view splits bands, counts tasks and leads, and keeps the Drained flag empty", () => {
   const lane = (key: string, live: number, done: number) =>
     ({
       key,
@@ -100,7 +100,6 @@ test("041-1 roadmap view splits bands, counts tasks, leads and activity, and kee
       aim: `Aim ${key}`,
       liveByPhase: { working: live },
       terminalCount: done,
-      lastActivityAt: "2026-10-02T10:00:00Z",
     }) as unknown as LaneView;
   const lead = (id: string, laneKey: string, state = "open") =>
     ({ id, state, lanes: [laneKey] }) as unknown as LeadListFacts;
@@ -129,10 +128,7 @@ test("041-1 roadmap view splits bands, counts tasks, leads and activity, and kee
   );
   const [firstNow] = view.now;
   assert.ok(firstNow);
-  assert.deepEqual(
-    [firstNow.tasksLive, firstNow.tasksDone, firstNow.openLeads, firstNow.lastActivityAt],
-    [2, 5, 1, "2026-10-02T10:00:00Z"],
-  );
+  assert.deepEqual([firstNow.tasksLive, firstNow.tasksDone, firstNow.openLeads], [2, 5, 1]);
   assert.deepEqual(
     view.now.map((s) => s.doneWhenMissing),
     [false, true],

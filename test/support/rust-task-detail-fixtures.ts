@@ -89,6 +89,8 @@ export const work = (revision: boolean) => ({ kind: "work", url: prUrl, summary:
 export type Fixture = {
   phase: string;
   stateLabel: string;
+  entry?: string;
+  answerForm?: string;
   attention: "finished" | "attention" | "active" | "waiting";
   wait?: string | null;
   waitDetail?: string | null;
@@ -152,7 +154,7 @@ export function engineTask(id: string, fixture: Fixture) {
       reference: `board-fixture#${id.length}`,
       repository,
       base: "main",
-      entry: "brief",
+      entry: fixture.entry ?? "brief",
     },
     title: `Fixture task ${id}`,
     number: 233,
@@ -194,6 +196,7 @@ export function engineTask(id: string, fixture: Fixture) {
     dependencyStatus,
     dependencyEdits: detail.dependencyEdits,
     commands: fixture.commands,
+    answerForm: fixture.answerForm,
   };
   return { detail, next, history: fixture.history ?? [] };
 }

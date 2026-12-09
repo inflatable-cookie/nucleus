@@ -29,7 +29,6 @@ const lane = {
   liveByPhase: { working: 1 },
   terminalCount: 0,
   recentOutcomes: [],
-  lastActivityAt: null,
 } as unknown as LaneView;
 
 const version = (number: number, text: string): LaneDocumentVersion => ({

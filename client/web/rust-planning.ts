@@ -97,7 +97,6 @@ function boardLane(
     liveByPhase: {},
     liveByRepository: {},
     terminalCount: 0,
-    lastActivityAt: null,
     recentOutcomes: [],
     ...(runway && { runway }),
   };
@@ -868,23 +867,9 @@ export function createRustPlanning(
         const saved = await rust.laneStatus(row.id, input.key, status);
         const view = boardLane(saved, row.project, row.board.key);
         if (!view) throw new Error(`Lane ${input.key} needs a title and aim.`);
-        const {
-          project,
-          liveByPhase,
-          liveByRepository,
-          terminalCount,
-          lastActivityAt,
-          recentOutcomes,
-          ...lane
-        } = view;
-        void [
-          project,
-          liveByPhase,
-          liveByRepository,
-          terminalCount,
-          lastActivityAt,
-          recentOutcomes,
-        ];
+        const { project, liveByPhase, liveByRepository, terminalCount, recentOutcomes, ...lane } =
+          view;
+        void [project, liveByPhase, liveByRepository, terminalCount, recentOutcomes];
         return lane;
       },
     ),

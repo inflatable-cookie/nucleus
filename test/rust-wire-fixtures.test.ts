@@ -34,14 +34,13 @@ function droppedKeys(input: Json, output: Json | undefined, path = "$"): string[
 void test("board parsers account for every field in the engine wire fixtures", async () => {
   const omissions = {
     // The list uses display state rather than dependency controls.
-    // Identity entry and origin belong to the engine, not the board card.
+    // Identity origin belongs to the engine, not the board card.
     list: [
       "$[].dependencyEdits.setDependencies",
       "$[].dependencyEdits.setPrerequisiteWait",
       "$[].dependencyStatus.blocking",
       "$[].dependencyStatus.dependencies",
       "$[].dependencyStatus.prerequisiteWait",
-      "$[].identity.entry",
       "$[].identity.origin_thread",
     ],
     // The digest, edit permissions and operator inbox flag are not rendered.
@@ -51,7 +50,6 @@ void test("board parsers account for every field in the engine wire fixtures", a
       "$.dependencyEdits.setDependencies",
       "$.dependencyEdits.setPrerequisiteWait",
       "$.dependencyStatus.prerequisiteWait",
-      "$.identity.entry",
       "$.identity.origin_thread",
       "$.operatorInbox",
     ],

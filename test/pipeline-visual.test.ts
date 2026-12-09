@@ -58,7 +58,6 @@ const laneView = (key: string) => ({
   liveByPhase: {},
   liveByRepository: {},
   terminalCount: 0,
-  lastActivityAt: null,
   recentOutcomes: [],
 });
 const lanes = [laneView("first"), laneView("second")];

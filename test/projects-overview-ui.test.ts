@@ -621,7 +621,6 @@ test("plan cards summarize runways and open lane detail", async () => {
     liveByPhase: {},
     liveByRepository: {},
     terminalCount: 0,
-    lastActivityAt: null,
     runway,
   });
   const plain = contract_laneViewSchema.parse({

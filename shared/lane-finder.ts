@@ -39,7 +39,6 @@ export type LaneFinderRow = {
   places: LanePlace[];
   /** True when more than one project lists the lane: its order is per project, never global. */
   shared: boolean;
-  lastActivityAt: string | null;
 };
 
 const statusOrder: Record<LaneView["status"], number> = {
@@ -143,7 +142,6 @@ export function laneFinderRows(input: {
         status: lane.status,
         places,
         shared: places.length > 1,
-        lastActivityAt: lane.lastActivityAt,
       } satisfies LaneFinderRow;
     })
     .filter((row) => row.places.some(inScope))

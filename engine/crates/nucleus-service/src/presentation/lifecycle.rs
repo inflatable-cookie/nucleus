@@ -110,6 +110,7 @@ impl Audit {
                         round: Some(resolved_round),
                         purpose,
                         batch_label,
+                        active: false,
                         thread_url: thread.as_deref().and_then(nucleus_hosts::thread_link),
                         provider,
                         provider_instance: None,
@@ -422,6 +423,7 @@ impl Audit {
                     round: Some(next_round),
                     purpose: purpose(task, launch.role, review_round),
                     batch_label: None,
+                    active: false,
                     thread_url: None,
                     provider: None,
                     provider_instance: None,
@@ -454,6 +456,15 @@ impl Audit {
             {
                 bind_card(card, thread, task.threads().profile(role));
             }
+        }
+        // Only the bound, unrevoked, unreported run is active; a revoked run
+        // stays bound (and its card unended) while quiescence is awaited.
+        let active_instance = task
+            .run()
+            .filter(|run| !task.phase().is_terminal() && !run.revoked() && run.report().is_none())
+            .map(|run| run.launch().instance.as_str());
+        for card in cards.iter_mut() {
+            card.active = active_instance == Some(card.instance.as_str());
         }
         self.transcript.question = task.question().cloned();
         self.transcript.question_url = task

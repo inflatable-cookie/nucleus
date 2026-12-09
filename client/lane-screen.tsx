@@ -657,7 +657,6 @@ export function LaneScreen({
       {glance("Finished", lane.terminalCount.toLocaleString())}
       {glance("Leads waiting", leadItems === undefined ? "…" : String(leadItems.length))}
       {glance("Papercuts waiting", cutItems === undefined ? "…" : String(cutItems.length))}
-      {glance("Last activity", lane.lastActivityAt ? decisionAge(lane.lastActivityAt) : "None yet")}
     </View>
   );
   const plansBox = (
