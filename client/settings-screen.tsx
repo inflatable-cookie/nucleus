@@ -76,7 +76,18 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
           // last rather than the board's row hiding the provider's.
           availability: mergeAvailability(state.availability, profileUsage.availability),
         }
-      : state;
+      : state
+        ? {
+            ...state,
+            assignments: {},
+            recentAssignments: {},
+            recentAssignmentSample: 0,
+            recentAssignmentRoles: {
+              worker: { counts: {}, sample: 0 },
+              reviewer: { counts: {}, sample: 0 },
+            },
+          }
+        : state;
   // A recorded retry time can pass while the screen is open. Wake then, so a
   // merged pause row follows its cause instead of keeping a finished one.
   const retryPending = nextRetry([
@@ -90,8 +101,8 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     queryFn: () => fetchProjectSettings({}),
     enabled: settingsTab === "projects",
   });
-  // The project open in the editor, and only it, gets its live planner, agent and
-  // responsible-thread state. Its key is cleared when the tab changes away.
+  // The project open in the editor, and only it, gets its live planner state.
+  // Its key is cleared when the tab changes away.
   const [focusKey, setFocusKey] = useState<string | null>(null);
   useEffect(() => {
     if (settingsTab !== "projects") setFocusKey(null);

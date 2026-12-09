@@ -1908,7 +1908,6 @@ async fn acp_keys(registry: &Registry, task: &str, actor: &str) -> (String, Stri
 async fn assert_board_reauthorized(board: &Router, cookie: &str, task_id: &str) {
     let session = board_get(board, "/api/engine/session", cookie).await;
     assert_eq!(session.status(), StatusCode::OK);
-    assert_eq!(json_body(session).await["planningProjects"], Value::Null);
     let tasks = board_get(board, "/api/engine/tasks", cookie).await;
     assert_eq!(tasks.status(), StatusCode::OK);
     let list = json_body(tasks).await;

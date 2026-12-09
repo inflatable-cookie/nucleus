@@ -1152,9 +1152,7 @@ async fn paired_board_gives_verified_planners_access_to_both_projects() {
     let operator_view = json_body(read("/api/engine/session", &operator).await).await;
     let planner_view = json_body(read("/api/engine/session", &planner).await).await;
     assert_eq!(operator_view["canEditSettings"], true);
-    assert_eq!(operator_view["planningProjects"], Value::Null);
     assert_eq!(planner_view["canEditSettings"], false);
-    assert_eq!(planner_view["planningProjects"], Value::Null);
     assert_ne!(operator_view["id"], planner_view["id"]);
     assert_eq!(
         planner_view,

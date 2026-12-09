@@ -1,7 +1,7 @@
 import { laneRunwaySchema } from "../shared/schema/lanes";
 import { z } from "zod";
 import { defineRpc } from "../shared/board-contracts";
-import { uiStateSchema } from "../shared/schema/state";
+import { profileUsageStateSchema, uiStateSchema } from "../shared/schema/state";
 
 /**
  * Board contracts only the Rust engine answers (Spec 070 ruling 8).
@@ -29,13 +29,7 @@ export const rustProjectArchive = defineRpc({
 export const rustProfileUsage = defineRpc({
   name: "rust.profile-usage",
   input: z.object({}).strict(),
-  output: uiStateSchema.pick({
-    availability: true,
-    assignments: true,
-    recentAssignments: true,
-    recentAssignmentSample: true,
-    recentAssignmentRoles: true,
-  }),
+  output: uiStateSchema.pick({ availability: true }).extend(profileUsageStateSchema.shape),
 });
 export const RUST_PROFILE_USAGE_KEY = ["nucleus", "rust-profile-usage"] as const;
 

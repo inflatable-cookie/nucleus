@@ -54,9 +54,6 @@ void test("Settings override removal stays locked across tab switches, distingui
     profiles: [],
     pool: [],
     availability: [],
-    assignments: {},
-    recentAssignments: {},
-    lanes: [],
     projects: [
       {
         key: "demo",

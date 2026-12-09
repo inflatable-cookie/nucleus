@@ -24,7 +24,6 @@ const base: DecisionView = {
     { id: "two", label: "Second", consequence: "Second consequence" },
   ],
   recommended: "First",
-  options: [],
   askedBy: { agentId: "thread", project: null },
   askerLabel: "Planner",
   links: { tasks: [], leads: [], papercuts: [] },

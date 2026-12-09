@@ -6,7 +6,6 @@ import { planGet, plans } from "../../shared/board-contracts";
 import { uiSnapshot } from "../../shared/board-contracts";
 import type { ProjectPlan } from "../../shared/schema/plans";
 import type { Project } from "../../shared/schema/projects";
-import { recentProjectActivity } from "./project-activity";
 
 const projectNames = { roadmap: "roadmap", idle: "idle", dormant: "dormant" };
 const repo = (name: string) => ({ origin: `fixture/${name}`, path: `/fixture/${name}` });
@@ -245,7 +244,6 @@ export function planningFixture() {
       createdAt: at,
       entries: idleEntries,
       savedEntries: idleEntries,
-      idle: { reason: "Benchmark roadmap complete. Waiting for your next direction.", at },
     },
     {
       project: projectNames.dormant,
@@ -282,12 +280,6 @@ export function planningFixture() {
     ],
     links: [],
   });
-  const projectActivity = [
-    ...recentProjectActivity([projects[0]], at).map((row) => ({ ...row, lastAt: at })),
-    { key: projectNames.idle, items: [], lastAt: null },
-    { key: projectNames.dormant, items: [], lastAt: null },
-  ];
-
   return {
     projectNames,
     tasks,
@@ -307,11 +299,7 @@ export function planningFixture() {
           profiles: [],
           pool: [],
           availability: [],
-          assignments: {},
-          recentAssignments: {},
           projects,
-          projectActivity,
-          lanes,
         });
       // The Rust board reads each project's lanes from its plan's laneViews. Every lane here sits
       // in the roadmap repository, so only the roadmap plan lists them.

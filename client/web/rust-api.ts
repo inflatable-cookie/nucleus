@@ -205,8 +205,6 @@ const boardSettings = allSettings.extend({
 const browserSession = z.object({
   id: z.string(),
   canEditSettings: z.boolean(),
-  // null is an unscoped controller; an empty list has no live project binding.
-  planningProjects: z.array(z.string()).nullable(),
 });
 export type RustBrowserSession = z.infer<typeof browserSession>;
 
@@ -265,7 +263,6 @@ export const planView = plan.extend({
       }),
     )
     .optional(),
-  idle: z.boolean(),
   runways: z.record(z.string(), laneRunwaySchema).optional(),
   stalledRunways: z.number().int().nonnegative().optional(),
 });

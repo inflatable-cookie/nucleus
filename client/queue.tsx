@@ -203,8 +203,8 @@ export function MainSurface({
             (planningActive ? planningProjectRows : state?.projects) ?? [],
             rustTasks.data,
           )
-        : (state?.queuedCounts ?? []),
-    [rustTasks.data, state?.projects, state?.queuedCounts, planningActive, planningProjectRows],
+        : [],
+    [rustTasks.data, state?.projects, planningActive, planningProjectRows],
   );
   // The selector's row actions (nucleus#1430) refresh the board after each save; Remove opens the shared removal dialog below.
   const projectSelector = useProjectSelectorActions(
@@ -216,21 +216,14 @@ export function MainSurface({
   const { leadsQuery, decisionsQuery, planQuery, staleRead, boardLeads, leadLinks } = records;
   const projectActivity = useMemo(
     () =>
-      (view === "planning" ? planningProjectRows : state?.projects) && rustTasks.data
+      rustTasks.data
         ? rustProjectActivity(
             (view === "planning" ? planningProjectRows : state?.projects) ?? [],
             rustTasks.data,
             leadsQuery.data?.activity ?? [],
           )
-        : (state?.projectActivity ?? []),
-    [
-      state?.projects,
-      state?.projectActivity,
-      planningProjectRows,
-      view,
-      rustTasks.data,
-      leadsQuery.data?.activity,
-    ],
+        : [],
+    [state?.projects, planningProjectRows, view, rustTasks.data, leadsQuery.data?.activity],
   );
   // The header's project select and the Projects overview order projects from the same inputs.
   // The board projection carries no task list (the Rust task read is the only one), so the
@@ -819,7 +812,6 @@ export function MainSurface({
                 repositoryBadges={repositoryBadges}
                 tasks={[]}
                 taskCounts={taskCounts}
-                queuedCounts={state?.queuedCounts ?? []}
                 readPlanVersion={(project, version) => readPlan({ project, version })}
                 lanePanel={lanePanel()}
               />

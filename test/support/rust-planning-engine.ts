@@ -250,8 +250,7 @@ export function planningEngine(now: () => number = Date.now) {
   const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input).replace("/api/engine", "");
     const method = init?.method ?? "GET";
-    if (path === "/session")
-      return json({ id: "operator-session", canEditSettings: true, planningProjects: null });
+    if (path === "/session") return json({ id: "operator-session", canEditSettings: true });
     const domain = /^\/settings\/(profiles|dispatch|projects|hosts|storage)$/.exec(path)?.[1];
     if (domain)
       return json(Object.entries(settings(projectSettings)).find(([key]) => key === domain)?.[1]);

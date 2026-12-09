@@ -940,7 +940,6 @@ export function PlanningTab({
   inbox: inboxLayout,
   repositoryBadges,
   tasks = [],
-  queuedCounts = [],
   taskCounts,
   readPlanVersion,
   c,
@@ -963,9 +962,8 @@ export function PlanningTab({
   lanePanel: ReactNode;
   /** Project badges by repository path, for the list rows and the roadmap header. */
   repositoryBadges?: Readonly<Record<string, ProjectBadge>>;
-  /** The board's live tasks and its held-back queued counts: a project row counts each task once (Spec 019). */
+  /** The board's live tasks: a project row counts each task once (Spec 019). */
   tasks?: readonly (PlanningStatusTask & PlanningActivityTask)[];
-  queuedCounts?: readonly { repoPath: string; count: number }[];
   taskCounts?: ReadonlyMap<string, { live: number; attention: number }>;
   /** Reads one saved version of a project's plan (`plan.get`), for History. */
   readPlanVersion?: (project: string, version: number) => Promise<ProjectPlan>;
@@ -1086,7 +1084,6 @@ export function PlanningTab({
         project: section.project,
         plan: section.latest,
         tasks,
-        queuedCounts,
       }),
       ...taskCounts?.get(section.project.key),
     };

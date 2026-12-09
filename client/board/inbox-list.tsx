@@ -6,6 +6,7 @@ import {
   type DecisionView,
   type BoardLead,
   type BoardLeadLink,
+  type LaneView,
   type UiQueueState,
 } from "../../shared/board-contracts";
 import {
@@ -73,7 +74,7 @@ export type InboxBoardInput = {
   state: UiQueueState | undefined;
   projects?: UiQueueState["projects"];
   selection: string[];
-  lanes?: UiQueueState["lanes"];
+  lanes?: LaneView[];
   boardLeads: readonly BoardLead[];
   leadLinks: readonly BoardLeadLink[];
   decisions: DecisionView[] | undefined;
@@ -91,7 +92,7 @@ export function useInboxBoard({
   state,
   projects = state?.projects,
   selection,
-  lanes = state?.lanes,
+  lanes = [],
   boardLeads,
   leadLinks,
   decisions,

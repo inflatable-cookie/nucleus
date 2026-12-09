@@ -30,7 +30,12 @@ import {
   THINKING_LEVELS,
 } from "../shared/profile-vocabulary";
 import type { HostCatalog, HostFeature, HostModel } from "../shared/host";
-import type { PoolEntry, Profile, UiQueueState } from "../shared/board-contracts";
+import type {
+  PoolEntry,
+  Profile,
+  ProfileUsageState,
+  UiQueueState,
+} from "../shared/board-contracts";
 import {
   WEIGHT_STOP_LABELS,
   WEIGHT_STOP_SPEECH,
@@ -184,7 +189,7 @@ export function ProfileRow({
   stored: NucleusProfile | null;
   compatibility: CompatibilityRead | undefined;
   catalog: HostCatalog | undefined;
-  state: UiQueueState | null;
+  state: (UiQueueState & ProfileUsageState) | null;
   visibleProfileIds: readonly string[];
   usageRole: UsageRole;
   usageReady?: boolean;
@@ -395,7 +400,7 @@ export function ProfileEditor({
   catalog: HostCatalog | undefined;
   initial: (NucleusProfile | Profile) | null;
   entry: PoolEntry | null;
-  state: UiQueueState | null;
+  state: (UiQueueState & ProfileUsageState) | null;
   busy: boolean;
   poolSaveStatus: string;
   actionStatus?: string;

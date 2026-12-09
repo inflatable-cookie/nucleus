@@ -50,7 +50,6 @@ void test("built board keeps same-key lanes and item labels in their project", a
       return Response.json({
         id: "fixture",
         canEditSettings: true,
-        planningProjects: null,
       });
     if (path === "/api/engine/theme") return Response.json({ theme: null });
     if (path === "/api/engine/events")

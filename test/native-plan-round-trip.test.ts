@@ -89,7 +89,7 @@ function nativeFake(entries: ReturnType<typeof seededPlan>, stalledRunways = 0) 
     const method = init?.method ?? "GET";
     const json = (body: unknown) => Response.json(body);
     if (path === "/session") {
-      return json({ id: "operator-session", canEditSettings: true, planningProjects: null });
+      return json({ id: "operator-session", canEditSettings: true });
     }
     if (path === "/settings/projects") {
       return json({

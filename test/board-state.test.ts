@@ -2,7 +2,6 @@ import { createSettler } from "./support/fixtures";
 import { uiSnapshot } from "../shared/board-contracts";
 import type { UiBoard } from "../shared/schema/state";
 import { test } from "node:test";
-import { recentProjectActivity } from "./support/project-activity";
 import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -77,11 +76,7 @@ const board = {
   profiles: [],
   pool: [],
   availability: [],
-  assignments: {},
-  recentAssignments: {},
-  lanes: [],
   projects: [project],
-  projectActivity: recentProjectActivity([project]),
 };
 
 let fullFetches = 0;

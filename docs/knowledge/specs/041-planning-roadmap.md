@@ -15,6 +15,11 @@ plan, Planning tab), [Spec 019](019-lanes.md) (lanes),
 > runways and explicit lane completion are owned by
 > [Spec 076](076-lane-runways.md#lane-completion), and milestone barriers by
 > [Spec 075](075-milestones.md).
+>
+> **Idle mark retired (nucleus#2053, 2026-12-09).** The plan `idle` mark and
+> the Planning tab's **Idle on purpose** group below are retired: nothing
+> produced the mark, so projects group as Active or Dormant only. The rulings
+> that describe the mark are kept as history.
 
 ## Problem
 

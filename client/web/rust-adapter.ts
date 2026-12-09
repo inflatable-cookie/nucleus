@@ -120,8 +120,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       .then((next) => {
         if (
           currentSession?.id === next.id &&
-          currentSession.canEditSettings === next.canEditSettings &&
-          JSON.stringify(currentSession.planningProjects) === JSON.stringify(next.planningProjects)
+          currentSession.canEditSettings === next.canEditSettings
         )
           return currentSession;
         currentSession = next;
@@ -236,9 +235,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     const profiles = all.profiles.value.profiles.map((entry) =>
       boardProfile(entry, effectiveProfileGroups),
     );
-    const rows = projectRows(all).filter(
-      ({ id }) => caller.planningProjects === null || caller.planningProjects.includes(id),
-    );
+    const rows = projectRows(all);
     const projectLimitOverrides: Record<string, number> = {};
     for (const { id, board, project } of rows) {
       if (project.archived || !Object.hasOwn(dispatch.projectSlotOverrides, id)) continue;
@@ -253,9 +250,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       ...modeFlags(dispatch.mode),
       error: [
         ...all.profileIssues,
-        ...Array.from(all.projectIssues).flatMap(([id, issue]) =>
-          caller.planningProjects === null || caller.planningProjects.includes(id) ? [issue] : [],
-        ),
+        ...Array.from(all.projectIssues).map(([, issue]) => issue),
       ].join("\n"),
       projectLimit: dispatch.projectDefaultSlots,
       usage: usageView(dispatch),
@@ -269,16 +264,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         [],
         all.profiles.value.pauseDetails ?? {},
       ),
-      assignments: {},
-      recentAssignments: {},
-      recentAssignmentSample: 0,
-      recentAssignmentRoles: {
-        worker: { counts: {}, sample: 0 },
-        reviewer: { counts: {}, sample: 0 },
-      },
-      projectActivity: [],
-      queuedCounts: [],
-      lanes: [],
       projects: rows.filter(({ project }) => !project.archived).map(({ board }) => board),
       projectBadges: undefined,
       // A saved T3 title refines the generated Nucleus project badge once bound.
@@ -358,10 +343,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
   async function planningProjects() {
     const [view, caller] = await Promise.all([readProjects(), session()]);
     const rows = Object.entries(view.settings.value.projects).flatMap(([id, project]) =>
-      !project.archived &&
-      (caller.planningProjects === null || caller.planningProjects.includes(id))
-        ? [{ project, board: boardProject(keys.key(id), project) }]
-        : [],
+      !project.archived ? [{ project, board: boardProject(keys.key(id), project) }] : [],
     );
     return {
       projects: rows.map(({ board }) => board),

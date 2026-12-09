@@ -1,7 +1,6 @@
 import { rustOrderRows } from "./support/rust-order-fixture";
 import { settle, boardDark } from "./support/fixtures";
 import { test } from "node:test";
-import { recentProjectActivity } from "./support/project-activity";
 import { leadActionHints } from "./support/lead-actions";
 import assert from "node:assert/strict";
 import React from "react";
@@ -50,22 +49,6 @@ const projectDProject = {
   repositories: [projectDRepo],
   primary: projectDRepo,
 };
-const laneView = (key: string) => ({
-  id: key,
-  key,
-  title: key === "first" ? "First" : "Second",
-  aim: `Aim ${key}`,
-  status: "active",
-  note: "",
-  repositories: [repo],
-  createdAt: "2026-09-27T00:00:00.000Z",
-  updatedAt: "2026-09-27T00:00:00.000Z",
-  closedAt: null,
-  liveByPhase: {},
-  terminalCount: 0,
-  recentOutcomes: [],
-});
-const lanes = [laneView("first"), laneView("second")];
 const plan = {
   project: "app",
   version: 1,
@@ -268,14 +251,7 @@ const board = {
   profiles: [],
   pool: [],
   availability: [],
-  assignments: {},
-  recentAssignments: {},
-  lanes,
   projects: [project],
-  projectActivity: [] as Array<{
-    key: string;
-    items: Array<{ id: string; at: string; executing: boolean }>;
-  }>,
   prStates: {},
 };
 const service = {
@@ -773,18 +749,15 @@ async function verifyViewport(compact: boolean) {
 
 void test("026-14/A2 the bundled Planning tab renders its roadmap in the dark theme", async () => {
   const MainSurface = await bundleMainSurface();
-  // A project with no recent activity is grouped as dormant, which the Planning tab folds away; this one has activity.
-  const previousProjects = board.projects;
-  const previousActivity = board.projectActivity;
-  board.projects = [
-    {
-      ...project,
-    },
-  ] as never;
-  board.projectActivity = recentProjectActivity(board.projects);
-  const ui = mount(tree(MainSurface, false));
+  // Live Rust tasks in the project keep it out of the Dormant group the Planning tab folds away.
+  const rpc: typeof invoke = async (method, input) => {
+    if (method === "rust.planning-projects")
+      return { projects: board.projects, canEditSettings: true };
+    return invoke(method, input);
+  };
+  const ui = mount(tree(MainSurface, false, rpc, false, await rustRows()));
   try {
-    await settleBoard(ui);
+    await settleUntil(ui, () => Boolean(ui.query("History, 1")), "Rust task counts did not load");
     navigationButton(ui, "Planning").props.onPress();
     await settleUntil(
       ui,
@@ -808,8 +781,6 @@ void test("026-14/A2 the bundled Planning tab renders its roadmap in the dark th
     assertDarkTheme(ui);
   } finally {
     unmount(ui);
-    board.projects = previousProjects;
-    board.projectActivity = previousActivity;
   }
 });
 
@@ -832,7 +803,6 @@ const decision = (over: Record<string, unknown>): DecisionFixture => ({
         { label: "release", consequence: "Cut from release." },
       ],
   recommended: over.recommended ?? "main",
-  options: ["main", "release"],
   askedBy: {
     agentId: "worker-1",
     project: { origin: "owner/app", path: "/app" },
