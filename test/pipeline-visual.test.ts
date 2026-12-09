@@ -56,7 +56,6 @@ const laneView = (key: string) => ({
   updatedAt: "2026-09-27T00:00:00.000Z",
   closedAt: null,
   liveByPhase: {},
-  liveByRepository: {},
   terminalCount: 0,
   recentOutcomes: [],
 });
@@ -813,14 +812,12 @@ type DecisionFixture = Record<string, unknown> & {
   id: string;
   status: string;
   answer: Record<string, unknown> | null;
-  withdrawal: Record<string, unknown> | null;
 };
 const decision = (over: Record<string, unknown>): DecisionFixture => ({
   id: "dec-fresh",
   version: 1,
   question: "Which branch do we cut?",
   headline: over.headline ?? over.question ?? "Which branch do we cut?",
-  context: "Release is Friday.",
   details: "Release is Friday.",
   choices: Object.hasOwn(over, "choices")
     ? over.choices
@@ -830,7 +827,6 @@ const decision = (over: Record<string, unknown>): DecisionFixture => ({
       ],
   recommended: over.recommended ?? "main",
   options: ["main", "release"],
-  recommendation: "Cut from main.",
   askedBy: {
     agentId: "worker-1",
     project: { origin: "owner/app", path: "/app" },
@@ -838,15 +834,10 @@ const decision = (over: Record<string, unknown>): DecisionFixture => ({
   links: { tasks: ["shared"], leads: ["lead-1"], papercuts: [] },
   status: "open",
   answer: null,
-  withdrawal: null,
-  supersededBy: null,
-  delivery: null,
   // Task 1183: the board names who asked — the task reference and role, never a bare thread ID.
   askerLabel: "project-a-accelerator#5747 worker",
   createdAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
   updatedAt: new Date().toISOString(),
-  versions: [],
-  stale: false,
   ...over,
 });
 

@@ -62,7 +62,7 @@ test("026-14 Planning tab reorders and moves lanes with their horizon", () => {
   ]);
 });
 
-// The plan, lane pane and lane modal are rendered in lane-finder-ui and lane-drain-ui.
+// The plan, lane pane and lane modal are rendered in lane-finder-ui.
 
 test("026-14 Planning projects show live tasks and open leads", () => {
   const repo = { origin: "owner/app", path: "/app" };
@@ -148,9 +148,6 @@ test("041-1 roadmap view splits bands, counts tasks and leads, and keeps the Dra
   assert.deepEqual(
     view.unplanned.map((s) => s.lane),
     ["u"],
-  );
-  assert.ok(
-    [...view.now, ...view.next, ...view.later, ...view.unplanned].every((s) => s.drained === null),
   );
 });
 

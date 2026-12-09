@@ -7,7 +7,7 @@ import { papercutRepositorySchema } from "./repository-identity";
  * and change no task, lead or papercut state. Every change is versioned and a
  * stale version is refused, as for leads.
  */
-const decisionStateSchema = z.enum(["open", "answered", "withdrawn", "superseded"]);
+const decisionStateSchema = z.enum(["open", "answered", "withdrawn"]);
 
 const decisionAskerSchema = z
   .object({
@@ -45,67 +45,6 @@ const decisionOvertakingReferenceSchema = z
   })
   .strict();
 
-const decisionWithdrawalSchema = z
-  .object({
-    reason: z.string().trim().min(1).max(4000),
-    withdrawnBy: z.string().min(1).max(240),
-    withdrawnAt: z.string(),
-  })
-  .strict();
-
-const decisionDeliverySchema = z
-  .object({
-    version: z.number().int().positive(),
-    status: z.enum(["pending", "intent", "delivered", "uncertain"]),
-    noticeId: z.string(),
-    agentId: z.string(),
-    text: z.string(),
-    error: z.string().default(""),
-    attempts: z.number().int().nonnegative().default(0),
-    deliveredAt: z.string().nullable().default(null),
-  })
-  .strict();
-
-const decisionVersionSchema = z
-  .object({
-    version: z.number().int().positive(),
-    question: z.string(),
-    context: z.string().nullable(),
-    options: z.array(z.string()),
-    recommendation: z.string().nullable(),
-    headline: z
-      .string()
-      .max(140)
-      .regex(/^[^\r\n]*$/)
-      .optional(),
-    choices: z
-      .array(
-        z
-          .object({
-            label: z.string().min(1).max(120),
-            consequence: z
-              .string()
-              .max(240)
-              .regex(/^[^\r\n]*$/),
-          })
-          .strict(),
-      )
-      .max(3)
-      .optional(),
-    recommended: z.string().max(120).optional(),
-    details: z.string().max(48000).nullable().optional(),
-    // Links join the content snapshot so a link-only edit has a history entry that records it.
-    // A snapshot written before links were recorded reads `null`, never empty links.
-    links: decisionLinksSchema.nullable().default(null),
-    status: decisionStateSchema,
-    answer: decisionAnswerSchema.nullable(),
-    withdrawal: decisionWithdrawalSchema.nullable(),
-    supersededBy: z.string().nullable(),
-    by: z.string(),
-    at: z.string(),
-  })
-  .strict();
-
 const decisionSchema = z
   .object({
     id: z.string(),
@@ -136,20 +75,14 @@ const decisionSchema = z
       .optional(),
     recommended: z.string().trim().min(1).max(120).optional(),
     details: z.string().max(48000).nullable().optional(),
-    context: z.string().max(20000).nullable().default(null),
     options: z.array(z.string().trim().min(1).max(200)).max(16).default([]),
-    recommendation: z.string().max(4000).nullable().default(null),
     overtakenBy: z.array(decisionOvertakingReferenceSchema).max(100).optional(),
     askedBy: decisionAskerSchema,
     links: decisionLinksSchema,
     status: decisionStateSchema,
     answer: decisionAnswerSchema.nullable().default(null),
-    withdrawal: decisionWithdrawalSchema.nullable().default(null),
-    supersededBy: z.string().nullable().default(null),
-    delivery: decisionDeliverySchema.nullable().default(null),
     createdAt: z.string(),
     updatedAt: z.string(),
-    versions: z.array(decisionVersionSchema).default([]),
   })
   .strict();
 
@@ -171,7 +104,6 @@ const identifiedDecisionChoiceSchema = z
   })
   .strict();
 
-/** `stale` is derived at read time: every linked task, lead and papercut is terminal, and none closed it. */
 /** `projectKey`: the Queue project the asking repository belongs to, derived on read; null for General or an unregistered repository. */
 // A view without `projectKey` (a reader or fixture from before #578, or a server
 // mid-roll) parses as no project, so its decisions still show.
@@ -194,7 +126,6 @@ export const decisionViewSchema = storedDecisionSchema
       .default(null),
     gate: z.boolean().optional(),
     projectName: z.string().optional(),
-    stale: z.boolean(),
     projectKey: z.string().nullable().default(null),
     askerLabel: z.string().min(1).max(240),
   })

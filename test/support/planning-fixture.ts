@@ -18,7 +18,6 @@ const project = (name: string): Project => ({
   version: 1,
   primary: repo(name),
   repositories: [repo(name)],
-  drain: null,
 });
 const projects: [Project, Project, Project] = [
   project(projectNames.roadmap),
@@ -122,7 +121,6 @@ export function planningFixture() {
       createdAt: at,
       updatedAt: at,
       liveByPhase: {},
-      liveByRepository: {},
       terminalCount: 0,
       ...input,
       ...facts,
@@ -154,13 +152,6 @@ export function planningFixture() {
       "Queue stops stalling or misreporting work silently: every stuck state has a visible cause and an exit.",
       {
         liveByPhase: { reviewing: 1, blocked: 1, working: 1, queued: 1 },
-        liveByRepository: { [roadmap.path]: 4 },
-        keep: {
-          at,
-          by: "operator",
-          reason:
-            "The recovery fixes have landed, but the launch batch still needed a manual restart after the last roll.",
-        },
       },
     ),
     fixtureLane(
@@ -169,7 +160,6 @@ export function planningFixture() {
       "Nucleus runs tasks in BB beside the other hosts, opt-in per repository.",
       {
         liveByPhase: { working: 1 },
-        liveByRepository: { [roadmap.path]: 1 },
       },
     ),
     fixtureLane(

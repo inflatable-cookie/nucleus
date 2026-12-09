@@ -169,8 +169,6 @@ export type RoadmapStep = {
   tasksDone: number;
   tasksLive: number;
   openLeads: number;
-  /** Spec 041: the open drain episode; its `since` is the flag's age. */
-  drained: { since: string } | null;
 };
 type RoadmapDone = {
   lane: string;
@@ -214,7 +212,6 @@ export function roadmapView(input: {
           lead.lanes.includes(entry.lane) &&
           (!lane?.project || !lead.projectKey || lead.projectKey === lane.project),
       ).length,
-      drained: lane?.drain ? { since: lane.drain.since } : null,
     };
   };
   return {

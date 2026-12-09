@@ -43,9 +43,8 @@ export type LaneFinderRow = {
 
 const statusOrder: Record<LaneView["status"], number> = {
   active: 0,
-  paused: 1,
-  done: 2,
-  abandoned: 3,
+  done: 1,
+  abandoned: 2,
 };
 
 /** A project's repository may have no known origin; a lane's always does (Spec 019). */

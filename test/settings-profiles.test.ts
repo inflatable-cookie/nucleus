@@ -163,7 +163,6 @@ const board = () => ({
   projects: [],
   projectLimitOverrides: {},
   projectInFlightLimitOverrides: {},
-  projectCapacities: [],
   prStates: {},
 });
 

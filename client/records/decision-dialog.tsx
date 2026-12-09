@@ -148,8 +148,6 @@ export function DecisionDialog({
               ? `Full question: ${decisionDetail.question}`
               : null,
             decisionDetail.details,
-            decisionDetail.context,
-            decisionDetail.recommendation,
             // A fallback asker names no thread: keep the full identity selectable here for forensics.
             decisionDetail.askerLabel === UNKNOWN_ASKER_LABEL
               ? `Asking thread: ${decisionDetail.askedBy.agentId}`
@@ -169,8 +167,7 @@ export function DecisionDialog({
       eyebrow={
         decisionDetail ? (
           <Text style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}>
-            {decisionDetail.status}
-            {decisionDetail.stale ? " · stale" : ""} ·{" "}
+            {decisionDetail.status} ·{" "}
             {decisionDetail.projectName ?? decisionProjectLabel(decisionDetail)} ·{" "}
             {decisionDetail.askerLabel ?? UNKNOWN_ASKER_LABEL} ·{" "}
             {decisionAge(decisionDetail.createdAt)}
@@ -195,17 +192,6 @@ export function DecisionDialog({
       {decisionDetail && (
         <>
           <RecordNotice notice={recordNotice} c={c} />
-          {decisionDetail.stale && decisionDetail.status === "open" && (
-            <Text
-              accessibilityRole="alert"
-              style={{
-                color: c.statusWarning,
-                fontSize: typeScale.metadata.fontSize,
-              }}
-            >
-              Stale: every linked task, lead and papercut has finished.
-            </Text>
-          )}
           <DetailSection title="Question" c={c}>
             <Markdown text={decisionDetail.headline ?? decisionDetail.question} c={c} />
           </DetailSection>
@@ -477,44 +463,9 @@ export function DecisionDialog({
               ))}
             </DetailSection>
           )}
-          {decisionDetail.status !== "open" && decisionDetail.status !== "answered" && (
-            <DetailSection
-              title={decisionDetail.status === "withdrawn" ? "Withdrawn" : "Superseded"}
-              c={c}
-            >
-              {decisionDetail.withdrawal && (
-                <>
-                  <Text
-                    selectable
-                    style={{
-                      color: c.foreground,
-                      fontSize: typeScale.body.fontSize,
-                      lineHeight: typeScale.body.lineHeight,
-                    }}
-                  >
-                    {decisionDetail.withdrawal.reason}
-                  </Text>
-                  <Text
-                    style={{
-                      ...muted(c),
-                      fontSize: typeScale.metadata.fontSize,
-                    }}
-                  >
-                    {decisionDetail.withdrawal.withdrawnBy} ·{" "}
-                    {new Date(decisionDetail.withdrawal.withdrawnAt).toLocaleString()}
-                  </Text>
-                </>
-              )}
-              {decisionDetail.supersededBy && (
-                <Text
-                  style={{
-                    ...muted(c),
-                    fontSize: typeScale.metadata.fontSize,
-                  }}
-                >
-                  Replaced by {decisionDetail.supersededBy}
-                </Text>
-              )}
+          {decisionDetail.status === "withdrawn" && (
+            <DetailSection title="Withdrawn" c={c}>
+              {null}
             </DetailSection>
           )}
           {decisionDetail.status === "open" && (

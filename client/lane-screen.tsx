@@ -79,7 +79,6 @@ const liveTaskCount = (lane: Pick<LaneView, "liveByPhase">) =>
 
 const statusWord: Record<LaneView["status"], string> = {
   active: "Active",
-  paused: "Paused",
   done: "Done",
   abandoned: "Abandoned",
 };
@@ -194,7 +193,7 @@ function RecordList({
 
 /**
  * The lane page (nucleus#867, redesigned in nucleus#1531): the title with its horizon,
- * open state and other plans; the aim in full; the finish line and why it is still open;
+ * open state and other plans; the aim in full; the finish line;
  * the plan's latest status note; what is in flight, waiting to start and recently
  * finished. A side column holds the document, the counts at a glance and the plans it is
  * in. Counts appear only where the read is complete; loading, failed and stale reads say
@@ -927,8 +926,8 @@ export function LaneScreen({
           {context && <Pill tone="accent" text={horizonTitle(context.horizon)} c={c} />}
           <Pill
             tone={open ? "success" : "muted"}
-            text={open ? (lane.status === "paused" ? "Paused" : "Open") : "Closed"}
-            label={`Lane ${open ? (lane.status === "paused" ? "paused" : "open") : "closed"}`}
+            text={open ? "Open" : "Closed"}
+            label={`Lane ${open ? "open" : "closed"}`}
             c={c}
           />
           {others.map((place) => (
@@ -987,16 +986,6 @@ export function LaneScreen({
           <Text selectable style={text}>
             {context?.doneWhen || "Not set"}
           </Text>
-          {lane.keep && (
-            <View style={{ paddingTop: space.xxs }}>
-              <Text selectable style={{ ...text, color: r.muted }}>
-                <Text style={{ color: r.foreground, fontWeight: "500" }}>
-                  Why it’s still open:{" "}
-                </Text>
-                {lane.keep.reason}
-              </Text>
-            </View>
-          )}
         </View>
       </View>
       {context?.note && (
@@ -1049,16 +1038,6 @@ export function LaneScreen({
       style={{ gap: space.md }}
     >
       {header}
-      {/* The drained-lane row's Nucleus-raised provenance (nucleus#1515): the escalation it answers. */}
-      {lane.drain?.escalatedAt && (
-        <Text
-          accessibilityLabel={`Nucleus-raised: ${name} drained and escalated to you; the plan owner has not answered the close-out prompt`}
-          style={{ ...meta, color: r.warning }}
-        >
-          Nucleus-raised · drained, escalated to you {decisionAge(lane.drain.escalatedAt)} · the
-          plan owner has not answered the close-out prompt
-        </Text>
-      )}
       {closing && onSetStatus && (
         <MarkDoneConfirm
           c={c}

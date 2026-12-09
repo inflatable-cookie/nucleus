@@ -49,11 +49,7 @@ test("1531 a project row's last activity is its own work however old", () => {
 
 test("1531 a project row's last activity keeps its lanes' own record times but not a shared lane's aggregate", () => {
   const other = { origin: "fixture/tool", path: "/fixture/tool" };
-  const lane = (
-    key: string,
-    repositories: (typeof repo)[],
-    times: { updatedAt: string; keepAt?: string },
-  ) =>
+  const lane = (key: string, repositories: (typeof repo)[], times: { updatedAt: string }) =>
     laneViewSchema.parse({
       id: key,
       key,
@@ -63,11 +59,7 @@ test("1531 a project row's last activity keeps its lanes' own record times but n
       repositories,
       createdAt: "2026-01-01T00:00:00.000Z",
       updatedAt: times.updatedAt,
-      keep: times.keepAt
-        ? { reason: "Waiting on a decision.", at: times.keepAt, by: "operator" }
-        : null,
       liveByPhase: {},
-      liveByRepository: {},
       terminalCount: 0,
     });
   // A project with no work at all: its new lane's record is its last activity (review 6010408992).
@@ -78,14 +70,13 @@ test("1531 a project row's last activity keeps its lanes' own record times but n
     projectLastActivity({ project, lanes: [fresh], tasks: [] }),
     "2026-11-21T09:00:00.000Z",
   );
-  // A shared lane: its record and keep count, but the other project's newer completion in it does not.
+  // A shared lane: its record counts, but the other project's newer activity in it does not.
   const shared = lane("shared", [repo, other], {
     updatedAt: "2026-10-01T00:00:00.000Z",
-    keepAt: "2026-10-05T00:00:00.000Z",
   });
   assert.equal(
     projectLastActivity({ project, lanes: [shared], tasks: [] }),
-    "2026-10-05T00:00:00.000Z",
+    "2026-10-01T00:00:00.000Z",
   );
   // Another project's lane never counts.
   const theirs = lane("theirs", [other], {

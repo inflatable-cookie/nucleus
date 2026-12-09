@@ -4,7 +4,6 @@ import { projectActivitySchema } from "../project-activity";
 import { projectDispatchLimitOverridesSchema } from "./settings/capacity";
 import { poolSchema, profileSchema } from "./settings/pool";
 import { usageViewSchema } from "./settings/usage";
-import { backupHealthSchema } from "./backup";
 import { laneViewSchema } from "./lanes";
 import { projectBadgeMapSchema, repositoryBadgeMapSchema } from "../t3/project-badge";
 
@@ -39,8 +38,6 @@ const stateSchema = z.object({
   paused: z.boolean(),
   dispatchHeld: z.boolean().default(false),
   error: z.string(),
-  /** Queue #650: live threads the operator stopped while paused and still waiting to resume. */
-  stoppedThreads: z.number().int().nonnegative().default(0),
   projectLimit: z.number(),
   usage: usageViewSchema.default({
     level: "normal",
@@ -52,26 +49,6 @@ const stateSchema = z.object({
   // re-bounds them: the group comes from the limits catalogue in
   // `shared/schema/settings/capacity.ts`, defaults included.
   projectLimitOverrides: projectDispatchLimitOverridesSchema.default({}),
-  projectCapacities: z
-    .array(
-      z
-        .object({
-          projectKey: z.string(),
-          projectName: z.string(),
-          occupiedSlots: z.number().int().nonnegative(),
-          slotLimit: z.number().int().nonnegative(),
-          inFlightTasks: z.number().int().nonnegative(),
-          inFlightLimit: z.number().int().nonnegative(),
-        })
-        .strict(),
-    )
-    .default([]),
-  // Spec 028: snapshot health rides the board, so the stale warning on a Settings tab
-  // is not a `backup.list` poll of its own.
-  backup: backupHealthSchema.default({
-    newestSnapshotAt: null,
-    localError: null,
-  }),
   profiles: z.array(profileSchema),
   pool: z.array(poolSchema),
   effectiveProfileGroups: z.record(z.string(), z.string()).optional(),

@@ -4859,14 +4859,6 @@ test("the board reads, edits, and closes the selected project's lane when keys c
     HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
     "Lantern lane closes",
   );
-  await assert.rejects(
-    adapter.rpc(contract_laneStatus, {
-      ...missing,
-      project: "lantern",
-      status: "paused",
-    }),
-    /supports Open/,
-  );
   await visible("Reopen lane Lantern delivery");
   ui.press("Reopen lane Lantern delivery");
   await visible("Mark done Lantern delivery");

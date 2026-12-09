@@ -46,7 +46,6 @@ test("Settings override removal stays locked across tab switches, distinguishes 
     error: "",
     dispatchHeld: false,
     occupiedSlots: 0,
-    stoppedThreads: 0,
     resumedThreads: 0,
     globalLimit: 32,
     projectLimit: 4,
@@ -67,18 +66,7 @@ test("Settings override removal stays locked across tab switches, distinguishes 
       },
     ],
     projectLimitOverrides: override === null ? {} : { demo: override },
-    projectCapacities: [
-      {
-        projectKey: "demo",
-        projectName: "Demo",
-        occupiedSlots: 0,
-        slotLimit: override ?? 4,
-        inFlightTasks: 0,
-        inFlightLimit: (override ?? 4) * 2,
-      },
-    ],
     prStates: {},
-    backup: { newestSnapshotAt: new Date().toISOString(), localError: null },
   });
 
   const projectSettingsPayload = () => ({
@@ -92,7 +80,6 @@ test("Settings override removal stays locked across tab switches, distinguishes 
 
           repositories: [{ origin: "owner/demo", path: "/demo" }],
           primary: { origin: "owner/demo", path: "/demo" },
-          drain: null,
         },
         repositories: [
           {

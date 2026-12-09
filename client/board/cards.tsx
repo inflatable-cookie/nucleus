@@ -608,9 +608,7 @@ export const DecisionCard = React.memo(function DecisionCard({
         state: "Probably overtaken",
         detail: `asked by ${asker}`,
       }
-    : decision.stale
-      ? { tone: "warning", state: "Stale", detail: `asked by ${asker}` }
-      : { tone: "warning", state: "Your answer", detail: `asked by ${asker}` };
+    : { tone: "warning", state: "Your answer", detail: `asked by ${asker}` };
   return (
     <BoardCard
       // An agent-written question is operational text: identifiers are sanitized in it.

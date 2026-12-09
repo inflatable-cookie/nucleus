@@ -54,7 +54,7 @@ export function projectLastActivity(input: {
   activity?: ProjectActivity;
   lanes?: readonly Pick<
     LaneView,
-    "repositories" | "project" | "createdAt" | "updatedAt" | "closedAt" | "keep"
+    "repositories" | "project" | "createdAt" | "updatedAt" | "closedAt"
   >[];
   tasks: readonly PlanningActivityTask[];
   plan?: Pick<ProjectPlan, "createdAt">;
@@ -74,7 +74,6 @@ export function projectLastActivity(input: {
       lane.createdAt,
       lane.updatedAt,
       lane.closedAt,
-      lane.keep?.at,
     ]),
   ].filter(
     (value): value is string =>
@@ -281,9 +280,8 @@ export function lanePlanContext(
   };
 }
 
-/** A lane is open while active or paused; done and abandoned are closed. */
-export const laneOpen = (lane: Pick<LaneView, "status">) =>
-  lane.status === "active" || lane.status === "paused";
+/** A lane is open while active; done and abandoned are closed. */
+export const laneOpen = (lane: Pick<LaneView, "status">) => lane.status === "active";
 
 /** The lane document's name: its first Markdown heading, else a plain fallback. */
 export function laneDocumentName(text: string | undefined): string {

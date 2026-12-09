@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { laneDrainSchema } from "./lanes";
 
 /** The same repository identity as outcomes, lanes and task numbers: normalised origin plus a local path hint. The path hint may be empty when only the origin is known. */
 export const projectRepositorySchema = z
@@ -35,8 +34,6 @@ export const projectSchema = z
       ),
     ),
     primary: projectRepositorySchema.nullable(),
-    // Spec 041: the open next-aim episode while the project's board is drained; operational, re-forms from activity.
-    drain: laneDrainSchema.nullable().default(null),
     // Spec 058 (task 540): the fallback planner thread that answers this project's delegated
     // questions and receives `to: {project}`. It grants nothing else.
     planner: z

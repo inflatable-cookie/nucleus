@@ -206,21 +206,14 @@ test("a decision card keeps stored IDs and hashes out of visible and accessible 
     ],
     recommended: `Keep ${uuid}`,
     details: null,
-    context: null,
     options: [],
-    recommendation: null,
     overtakenBy: [],
     askedBy: { agentId: "agent-asker", project: null },
     links: { tasks: [], leads: [], papercuts: [] },
     status: "open",
     answer: null,
-    withdrawal: null,
-    supersededBy: null,
-    delivery: null,
     createdAt: at,
     updatedAt: at,
-    versions: [],
-    stale: false,
     projectKey: "app",
   };
   const raw = new RegExp(`(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`, "i");
@@ -878,57 +871,6 @@ void test("2031 a dispatched item stays in the Papercuts list while the task fac
   }
 });
 
-test("a resumed-thread count never adds a header pill", async () => {
-  const { BoardHeader } = await import("../client/board/header");
-  const { PopoverHost } = await import("../client/popover");
-  const baseState = {
-    paused: false,
-    dispatchHeld: false,
-    stoppedThreads: 0,
-  };
-  const renderHeader = (stoppedThreads: number) =>
-    mount(
-      h(PluginRpcProvider, {
-        invoke: async () => ({ ok: true }),
-        children: h(
-          PopoverHost,
-          null,
-          h(BoardHeader, {
-            c,
-            state: { ...baseState, stoppedThreads } as never,
-            refetchState: async () => {},
-            busy: false,
-            act: async () => {},
-            error: "",
-            onDismissError: () => {},
-            readError: null,
-            staleRead: null,
-            inset: 16,
-            settingsOpener: null,
-            filter: null,
-            children: h("View", null),
-          }),
-        ),
-      }),
-    );
-  const idle = renderHeader(0);
-  try {
-    assert.doesNotMatch(
-      idle.text(),
-      /waiting to resume|Draining|Dispatch held|stopped/,
-      "an idle connected queue earns no pill",
-    );
-  } finally {
-    idle.update(h("View", null));
-  }
-  const stopped = renderHeader(2);
-  try {
-    assert.match(stopped.text(), /2 waiting to resume/, "stopped threads keep their pill");
-  } finally {
-    stopped.update(h("View", null));
-  }
-});
-
 // nucleus#1515 (Tom, 2026-11-21): every card is the same three-line row — the kind tile,
 // line 1 (reference or kind, project, age), the title, one status line — with flags only
 // for exceptions and buttons only where the row is the action.
@@ -1061,7 +1003,6 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
           updatedAt: at,
           closedAt: null,
           liveByPhase: {},
-          liveByRepository: {},
           terminalCount: 0,
           recentOutcomes: [],
         },
@@ -1182,22 +1123,15 @@ test("lead and decision rows keep project badges and ages", async () => {
       ],
       recommended: "This one",
       details: null,
-      context: null,
       options: [],
-      recommendation: null,
       overtakenBy: [],
       askedBy: { agentId: "agent-asker", project: repo },
       askerLabel: "the App planner",
       links: { tasks: [], leads: [], papercuts: [] },
       status: "open",
       answer: null,
-      withdrawal: null,
-      supersededBy: null,
-      delivery: null,
       createdAt: at,
       updatedAt: at,
-      versions: [],
-      stale: false,
       projectKey: "app",
     };
     const snapshot = {

@@ -253,16 +253,6 @@ function PlanEditor({
       <Text style={{ color: c.foreground, fontWeight: "600" }}>{item.title}</Text>
     </Pressable>
   );
-  // Spec 041: the Drained flag carries the episode's age; the prompt already went to the plan owner.
-  const drained = (item: RoadmapStep) =>
-    item.drained ? (
-      <Text
-        accessibilityLabel={`Drained ${item.lane}`}
-        style={{ color: c.statusWarning, fontSize: type.metadata.fontSize }}
-      >
-        Drained · {decisionAge(item.drained.since)}
-      </Text>
-    ) : null;
   const frame = (lane: string) => ({
     padding: space.xs,
     gap: space.xs,
@@ -296,7 +286,6 @@ function PlanEditor({
               {doneWhen(item)}
               {Boolean(item.note) && <Text style={muted(c)}>{item.note}</Text>}
               <Text style={{ ...muted(c), fontSize: type.metadata.fontSize }}>{counts(item)}</Text>
-              {drained(item)}
               {editing && controls(item, index, group)}
             </View>
           ) : (
@@ -317,7 +306,6 @@ function PlanEditor({
                 </Text>
               )}
               {doneWhen(item)}
-              {drained(item)}
               {editing && controls(item, index, group)}
             </View>
           ),
@@ -664,7 +652,6 @@ function PlanEditor({
 
 const statusWord: Record<LaneView["status"], string> = {
   active: "Active",
-  paused: "Paused",
   done: "Done",
   abandoned: "Abandoned",
 };

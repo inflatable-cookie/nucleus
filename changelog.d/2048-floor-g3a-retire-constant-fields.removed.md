@@ -1,0 +1,1 @@
+Remove lane, decision and board fields the engine never filled: lane drain and keep records, live-by-repository counts, the paused lane status, decision context, recommendation, versions, withdrawal, delivery, supersession and stale flags, and the stopped-thread, project-capacity and backup-health snapshot fields. Every screen renders as before.

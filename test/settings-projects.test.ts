@@ -50,7 +50,6 @@ function row(
       version: 1,
       repositories: repos,
       primary: required(repos[0], "the first repository"),
-      drain: null,
     },
     repositories: repos.map((repository, index) => ({
       repository,
@@ -92,10 +91,8 @@ const board = {
   projects: [],
   projectLimitOverrides: {},
   projectInFlightLimitOverrides: {},
-  projectCapacities: [],
   prStates: {},
   usage: { level: "normal", setLevel: "normal", until: null, expired: false },
-  backup: { newestSnapshotAt: new Date().toISOString(), localError: null },
 };
 
 async function screen(width: number, invoke: (method: string, input: unknown) => Promise<unknown>) {
@@ -391,7 +388,9 @@ test("a refused archive or restore names its engine error on the project row, an
     ui
       .ofType("Text")
       .filter((node) => node.props.accessibilityRole === "alert")
-      .map(textOf);
+      .map(textOf)
+      // This fixture serves no storage read, so the backup banner's own "No verified backup yet" alert is not a row alert.
+      .filter((text) => text !== "No verified backup yet");
 
   refusals.push({ status: 409, error: "the settings changed. Read them again before saving." });
   ui.press("Archive Nucleus");
@@ -612,7 +611,9 @@ test("archived project rows show current actor, reason and time, or unavailable 
     ui
       .ofType("Text")
       .filter((node) => node.props.accessibilityRole === "alert")
-      .map(textOf);
+      .map(textOf)
+      // This fixture serves no storage read, so the backup banner's own "No verified backup yet" alert is not a row alert.
+      .filter((text) => text !== "No verified backup yet");
 
   // Legacy row without actorLabel displays the raw actor, formatted time, and reason.
   assert.ok(
@@ -789,7 +790,9 @@ test("pre-binding archived project shows unavailable audit state in mounted Sett
     ui
       .ofType("Text")
       .filter((node) => node.props.accessibilityRole === "alert")
-      .map(textOf),
+      .map(textOf)
+      // This fixture serves no storage read, so the backup banner's own "No verified backup yet" alert is not a row alert.
+      .filter((text) => text !== "No verified backup yet"),
     [],
   );
   done(ui);

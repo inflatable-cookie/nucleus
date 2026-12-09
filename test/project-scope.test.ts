@@ -25,7 +25,6 @@ const project = (key: string, name: string, ...repos: ReturnType<typeof repo>[])
 
   repositories: repos,
   primary: repos[0] ?? null,
-  drain: null,
 });
 const consumer = project("consumer-b-v2", "consumer-b-v2", repo("consumer"), repo("consumer-web"));
 const projectA = project("project-a-accelerator", "project-a-accelerator", repo("project-a"));
@@ -379,7 +378,6 @@ test("1546 Planning menu counts the open lanes in scope, once per lane", () => {
     lane("consumer-only", "active", [repo("consumer-web")]),
     lane("done", "done", [repo("consumer")]),
     lane("abandoned", "abandoned", [repo("consumer")]),
-    lane("paused", "paused", [repo("project-a")]),
     lane("other", "active", [repo("other")]),
   ];
   // A lane two selected projects list counts once; closed and done lanes never count.

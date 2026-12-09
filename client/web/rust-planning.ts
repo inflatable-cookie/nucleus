@@ -65,7 +65,6 @@ export function boardProject(key: string, project: RustProject): api.Project {
     version: 1,
     repositories: repos,
     primary: repos[0] ?? null,
-    drain: null,
     ...(project.requireUpToDateBase ? { requireUpToDateBase: true } : {}),
     ...(project.preMergeCheck ? { preMergeCheck: project.preMergeCheck } : {}),
     ...(project.testTemp ? { testTemp: project.testTemp } : {}),
@@ -92,10 +91,7 @@ function boardLane(
     createdAt: "",
     updatedAt: "",
     closedAt: null,
-    drain: null,
-    keep: null,
     liveByPhase: {},
-    liveByRepository: {},
     terminalCount: 0,
     recentOutcomes: [],
     ...(runway && { runway }),
@@ -176,9 +172,7 @@ function boardDecision(
       ...option,
       consequence: "",
     })),
-    context: null,
     options: [],
-    recommendation: null,
     askedBy: { agentId: decision.author, project: primary },
     links: {
       tasks: decision.task ? [decision.task.taskId] : [],
@@ -198,13 +192,8 @@ function boardDecision(
             note: answer.note ?? "",
           }
         : null,
-    withdrawal: null,
-    supersededBy: null,
-    delivery: null,
     createdAt: iso(decision.createdAtMs),
     updatedAt: iso(answer?.answeredAtMs ?? decision.createdAtMs),
-    versions: [],
-    stale: false,
     projectKey: key,
     projectName: project.name,
     askerLabel: decision.authorLabel,
@@ -852,12 +841,10 @@ export function createRustPlanning(
       async (input: {
         key: string;
         project: string;
-        status: "active" | "paused" | "done" | "abandoned";
+        status: "active" | "done" | "abandoned";
         note?: string;
       }) => {
         const { row } = await projectLane(input.project, input.key);
-        if (input.status === "paused")
-          throw new Error("This engine supports Open, Done and Abandon.");
         const status =
           input.status === "done"
             ? { status: "done" as const, note: input.note ?? "" }
@@ -867,9 +854,8 @@ export function createRustPlanning(
         const saved = await rust.laneStatus(row.id, input.key, status);
         const view = boardLane(saved, row.project, row.board.key);
         if (!view) throw new Error(`Lane ${input.key} needs a title and aim.`);
-        const { project, liveByPhase, liveByRepository, terminalCount, recentOutcomes, ...lane } =
-          view;
-        void [project, liveByPhase, liveByRepository, terminalCount, recentOutcomes];
+        const { project, liveByPhase, terminalCount, recentOutcomes, ...lane } = view;
+        void [project, liveByPhase, terminalCount, recentOutcomes];
         return lane;
       },
     ),

@@ -518,11 +518,6 @@ test("the header names the horizon, open state and other plans; Mark done asks f
     h(LaneScreen, {
       lane: {
         ...lane,
-        keep: {
-          reason: "One more pass on the copy.",
-          at: "2026-11-20T00:00:00Z",
-          by: "operator",
-        },
       },
       project: "alpha",
       compact: false,
@@ -545,10 +540,7 @@ test("the header names the horizon, open state and other plans; Mark done asks f
     }),
   );
   assert.match(ui.text(), /Now\s*Open\s*Also on Beta project \(Later\)/);
-  assert.match(
-    textOf(ui.get("Finish line")),
-    /The plan reads plainly\.[\s\S]*Why it’s still open:[\s\S]*One more pass on the copy\./,
-  );
+  assert.match(textOf(ui.get("Finish line")), /The plan reads plainly\./);
   assert.match(
     textOf(ui.get("Latest status")),
     /Copy pass in review\.[\s\S]*the planner · just now/,

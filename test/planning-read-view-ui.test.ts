@@ -355,11 +355,6 @@ test("1531 wide: a lane page shows its finish line, why it is open, status, work
     const finish = textOf(ui.get("Finish line"));
     assert.match(finish, /Milestone QA passes and one observed week needs no manual unsticking\./);
     assert.match(
-      finish,
-      /Why it’s still open:[\s\S]*the launch batch still needed a manual restart/,
-      "keep.reason says why it is still open",
-    );
-    assert.match(
       textOf(ui.get("Latest status")),
       /Spec 067 is landing in six batches[\s\S]*the roadmap planner · just now/,
     );

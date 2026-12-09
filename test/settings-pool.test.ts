@@ -112,7 +112,6 @@ const board = (overrides: Record<string, unknown> = {}) => ({
   lanes: [],
   projects: [],
   projectLimitOverrides: {},
-  projectCapacities: [],
   prStates: {},
   ...overrides,
 });
