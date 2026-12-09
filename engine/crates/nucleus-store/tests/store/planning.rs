@@ -1778,6 +1778,193 @@ fn milestone_starts_immediately_when_a_done_members_runway_drains() {
 }
 
 #[test]
+fn lane_put_that_clears_a_done_members_runway_starts_the_barrier() {
+    use nucleus_store::planning::{
+        MilestoneStatus, RunwayItemDefinition, RunwayItemInput, RunwayItemKind,
+    };
+
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    for lane in ["delivery", "qa"] {
+        milestone_lane(&mut store, lane);
+    }
+    let follow_up = RunwayItemInput {
+        id: None,
+        definition: RunwayItemDefinition {
+            title: "Follow-up".into(),
+            kind: RunwayItemKind::Phase {
+                intent: "Complete the remaining runway work".into(),
+            },
+        },
+    };
+    store
+        .replace_lane_runway("project", "delivery", &[follow_up], STAMP)
+        .unwrap();
+    store
+        .create_milestone(
+            "project",
+            &qa_milestone("ms", &["delivery"]),
+            Some("create"),
+            STAMP,
+        )
+        .unwrap();
+    done_milestone_lane(&mut store, "delivery", STAMP);
+    let waiting = store.milestone("project", "ms").unwrap().unwrap();
+    assert_eq!(waiting.status, MilestoneStatus::Open);
+
+    store
+        .put_lane_with_runway(
+            "project",
+            "delivery",
+            1,
+            LaneDocument {
+                title: "delivery".into(),
+                aim: "Ship".into(),
+                document: String::new(),
+            },
+            Some(&[]),
+            STAMP,
+        )
+        .unwrap();
+    let started = store.milestone("project", "ms").unwrap().unwrap();
+    assert_eq!(started.status, MilestoneStatus::Qa);
+    assert_eq!(started.barriers.len(), 1);
+}
+
+#[test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep one damaged and one healthy QA attempt in one reconcile fixture"
+)]
+fn an_unreadable_qa_task_does_not_stop_the_other_milestones() {
+    use nucleus_core::{Head, Report, ReportDelivery};
+    use nucleus_store::planning::{MilestoneStatus, MilestoneWakeupTransition};
+
+    let scratch = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).unwrap();
+    for lane in ["one", "two", "qa"] {
+        milestone_lane(&mut store, lane);
+    }
+    let pin = "11111111111111111111111111111111111111ab";
+    let head: Head = pin.parse().unwrap();
+    let observed = Observation {
+        host: Observed::Unknown,
+        forge: Observed::Known(nucleus_core::Forge::Absent),
+        workspace: Observed::Known(Workspace::Clean(head.clone())),
+    };
+    for (at_ms, milestone, lane) in [(20, "damaged", "one"), (30, "healthy", "two")] {
+        done_milestone_lane(&mut store, lane, STAMP);
+        store
+            .create_milestone(
+                "project",
+                &qa_milestone(milestone, &[lane]),
+                Some(milestone),
+                WriteAt { at_ms, ..STAMP },
+            )
+            .unwrap();
+        let mut qa = Task::new_report_only(
+            Identity {
+                id: format!("qa-{milestone}"),
+                reference: format!("milestone:project:{milestone}:1"),
+                repository: "example/repo".into(),
+                base: "main".into(),
+                entry: Entry::Brief,
+                origin_thread: Some("planner".into()),
+            },
+            "---\nqueue:\n  complexity: medium\n  lanes: [qa]\n  reportOnly: true\n  reportLane: qa\n---\nQA".into(),
+            "project".into(),
+            Some(("qa".into(), head.clone())),
+        );
+        qa.reconcile(&observed);
+        store
+            .admit_milestone_qa_task(QaTaskAdmission {
+                project: "project",
+                milestone_id: milestone,
+                attempt: 1,
+                pin_sha: pin,
+                task: &qa,
+                event: &event("admitted"),
+                facts: TaskAdmissionFacts::default(),
+                at_ms,
+            })
+            .unwrap()
+            .unwrap();
+    }
+
+    // Report the first attempt so that it owes a notice before its row is damaged.
+    let before = store.row("qa-damaged").unwrap().unwrap();
+    let mut reported = before.task.clone();
+    let credential = reported
+        .reserve_grouped_launch(
+            &observed,
+            LaunchInputs {
+                scratch: None,
+                thread: "qa-worker".into(),
+                started_at: 40,
+                input: "qa".into(),
+            },
+            &[9; 32],
+            None,
+            "grp".into(),
+        )
+        .unwrap();
+    let instance = reported.run().unwrap().launch().instance.clone();
+    reported.record_send(&instance, 41).unwrap();
+    reported
+        .record_report(
+            &instance,
+            credential.as_bytes(),
+            Report::ReportReady(ReportDelivery {
+                artifact: Some(store.lane("project", "qa").unwrap().unwrap().artifact()),
+                headline: None,
+                summary: "Green".into(),
+                head: Some(head),
+            }),
+        )
+        .unwrap();
+    let mut ended = observed.clone();
+    ended.host = Observed::Known(nucleus_core::Host::Current {
+        instance,
+        state: RunState::Ended,
+    });
+    reported.reconcile(&ended);
+    assert_eq!(reported.phase(), Phase::ReportReady);
+    save_row(&mut store, &before, &reported, &event("reported")).unwrap();
+    store.reconcile_milestones_store(100, |_| true).unwrap();
+    let owed = store
+        .milestone("project", "damaged")
+        .unwrap()
+        .unwrap()
+        .pending_wakeups
+        .into_iter()
+        .find(|wake| wake.transition == MilestoneWakeupTransition::MilestoneQaReported)
+        .unwrap();
+
+    let before = store.row("qa-healthy").unwrap().unwrap();
+    let mut cancelled = before.task.clone();
+    cancelled
+        .command(Command::Cancel, &operator(), &observed)
+        .unwrap();
+    save_row(&mut store, &before, &cancelled, &event("cancelled")).unwrap();
+    Connection::open(storage.database().path().join("engine.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET brief=json_set(brief, '$.text', 'Changed') WHERE id='qa-damaged'",
+            [],
+        )
+        .unwrap();
+
+    assert!(store.reconcile_milestones_store(200, |_| true).unwrap());
+    let healthy = store.milestone("project", "healthy").unwrap().unwrap();
+    assert_eq!(healthy.status, MilestoneStatus::QaFailed);
+    let damaged = store.milestone("project", "damaged").unwrap().unwrap();
+    assert_eq!(damaged.status, MilestoneStatus::Qa);
+    assert!(store.milestone_wakeup_owed(&owed.id, 210).unwrap());
+}
+
+#[test]
 fn schema_30_with_barrier_after_upgrades_cleanly_to_31() {
     use nucleus_store::planning::MilestoneStatus;
     let scratch = tempfile::tempdir().unwrap();

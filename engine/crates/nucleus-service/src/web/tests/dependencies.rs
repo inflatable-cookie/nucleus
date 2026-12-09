@@ -257,6 +257,48 @@ async fn dependencies_admit_resolve_and_edit_without_host_reads() {
 }
 
 #[tokio::test]
+async fn an_unreadable_prerequisite_of_a_dispatched_task_keeps_the_listing() {
+    let (_home, service) = fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    let api = controller(Arc::clone(&service));
+    let (running, _, _) = reservation("worker", Entry::Brief, &service.fixture().start);
+    seed_task(&service, &running).await;
+    add(&service, "prerequisite", ADMIT).await;
+    let wait = json!({"set_dependencies":{
+        "version":1, "depends_on":["#2"], "reason":"publish the prerequisite"
+    }});
+    assert_eq!(
+        post_json(&api, "/v1/tasks/worker/commands", &BOARD_KEY, &wait).await,
+        StatusCode::OK
+    );
+    let parked = service.task("worker").await.unwrap();
+    service
+        .state
+        .lock()
+        .await
+        .observe_wait(&parked.task, Some(WaitReason::Prerequisite))
+        .unwrap();
+    rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .unwrap()
+        .execute(
+            "UPDATE tasks SET brief=json_set(brief, '$.text', 'Changed') WHERE id='prerequisite'",
+            [],
+        )
+        .unwrap();
+
+    let response = get_as(&api, "/v1/tasks", &BOARD_KEY).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let cards = json_body(response).await;
+    let worker = cards
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|card| card["identity"]["id"] == "worker")
+        .expect("worker card");
+    assert_eq!(worker["stateLabel"], "Waiting for #2");
+}
+
+#[tokio::test]
 async fn dispatched_tasks_cannot_wait_on_each_other() {
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let service = Arc::new(service);

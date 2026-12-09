@@ -19,8 +19,8 @@ use super::{
     MAX_TEXT_BYTES, Plan, PlanRecord, WriteAt, list, read,
 };
 use crate::{
-    EventDraft, Store, StoreError, TaskAdmissionFacts, TellSubmission, admit, load, numbers,
-    tells::insert_tell_in_tx,
+    EventDraft, Store, StoreError, TaskAdmissionFacts, TellSubmission, admit, numbers,
+    read_task_row, tells::insert_tell_in_tx,
 };
 
 pub const MILESTONE_WAKEUP_PREFIX: &str = "milestone-wakeup-";
@@ -1513,8 +1513,15 @@ impl Store {
                         Some((phase, Some(task_id))),
                     ) => {
                         phase == "qa"
-                            && load(&tx, &task_id)?
-                                .is_some_and(|row| row.task.phase() == Phase::ReportReady)
+                            && match read_task_row(&tx, &task_id) {
+                                Ok(row) => {
+                                    row.is_some_and(|row| row.task.phase() == Phase::ReportReady)
+                                }
+                                // Damage cannot disprove the recorded report. Settling would
+                                // lose the notice, because its cause is never recorded twice.
+                                Err(StoreError::UnreadableTask(_)) => true,
+                                Err(error) => return Err(error),
+                            }
                     }
                     _ => false,
                 }
@@ -1884,8 +1891,23 @@ fn first_incomplete_member(
 }
 
 fn reconcile_qa_task(tx: &Transaction<'_>, qa: QaAttempt<'_>) -> Result<bool, StoreError> {
-    let Some(task_row) = load(tx, qa.task_id)? else {
-        return Ok(false);
+    let task_row = match read_task_row(tx, qa.task_id) {
+        Ok(Some(row)) => row,
+        Ok(None) => return Ok(false),
+        // The attempt stays running until the row is restored; other milestones proceed.
+        Err(StoreError::UnreadableTask(damaged)) => {
+            log::warn!(
+                target: "nucleus::serve",
+                "milestone {}/{} attempt {}: skipped unreadable QA task {}: {}",
+                qa.row.project_id,
+                qa.row.id,
+                qa.attempt,
+                damaged.reference,
+                damaged.cause
+            );
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
     };
     let task = &task_row.task;
     let task_ref = task_row.reference().into_owned();
