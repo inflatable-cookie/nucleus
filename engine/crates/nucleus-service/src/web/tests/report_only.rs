@@ -1757,6 +1757,83 @@ async fn implementation_run_reads_its_brief_lane_and_refuses_others_and_writes()
 }
 
 #[tokio::test]
+async fn implementation_run_refuses_a_same_named_lane_in_another_project() {
+    const OTHER: &str = "other-product";
+    let fixture = ReportFixture::new().await;
+    fixture.admit_implementation_naming_qa().await;
+    let turn = fixture.reserve().await;
+
+    // Register a second project with its own repository, so task resolution
+    // still finds the fixture project, then seed a same-named `qa` lane there.
+    let snapshot = fixture
+        .service
+        .settings
+        .read::<nucleus_store::Projects>()
+        .expect("read projects");
+    let (saved, _) = fixture
+        .service
+        .settings
+        .edit(
+            &snapshot.revision,
+            |projects: &mut nucleus_store::Projects| {
+                let mut entry = projects
+                    .projects
+                    .get(PROJECT)
+                    .cloned()
+                    .expect("fixture project");
+                entry.name = "Other product".into();
+                entry.planner_claim = None;
+                entry.claimed_planner_threads.clear();
+                for repo in &mut entry.repositories {
+                    repo.origin = "fixture/other-repository".into();
+                    repo.host_project = None;
+                    repo.host_project_title = None;
+                    repo.planner_threads.clear();
+                }
+                projects.projects.insert(OTHER.to_owned(), entry);
+                Ok(())
+            },
+        )
+        .expect("register second project");
+    fixture.service.state.lock().await.settings.projects = Some(saved.value);
+    let seeded = put_as(
+        &fixture.api,
+        &format!("/v1/planning-current/lanes/qa?project={OTHER}"),
+        &BOARD_KEY,
+        &json!({"version": 0, "title": "qa", "aim": "other", "document": "other project qa"}),
+    )
+    .await;
+    assert_eq!(seeded.status(), StatusCode::OK);
+
+    let refused = get_as(
+        &fixture.api,
+        &turn.lane_for_project(OTHER, "qa"),
+        turn.key(),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(refused).await["error"],
+        "lane qa is not in this task's project"
+    );
+
+    let own = get_as(&fixture.api, &turn.lane("qa"), turn.key()).await;
+    assert_eq!(own.status(), StatusCode::OK);
+    let own = json_body(own).await;
+    assert!(!own.to_string().contains("other project qa"));
+    let other = fixture
+        .service
+        .state
+        .lock()
+        .await
+        .store
+        .lane(OTHER, "qa")
+        .unwrap()
+        .unwrap();
+    assert_eq!(other.document.document, "other project qa");
+}
+
+#[tokio::test]
 async fn report_lane_alone_admits_report_only_task_with_delivery_lane() {
     let fixture = ReportFixture::new().await;
     let tasks = format!("/v1/planning/{PROJECT}/tasks");
