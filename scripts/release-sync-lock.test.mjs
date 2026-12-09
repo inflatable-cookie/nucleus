@@ -18,7 +18,9 @@ import { prepareLocks, recoverLocks } from "./release-sync-lock.mjs";
 const cargo = 'version = 4\n\n[[package]]\nname = "nucleus-cli"\nversion = "0.1.0"\n';
 const npm = '{"name":"nucleus","version":"0.1.0","packages":{"":{"version":"0.1.0"}}}\n';
 function fixture(t) {
-  const root = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT || tmpdir(), "release-lock-test-"));
+  const root = mkdtempSync(
+    join(process.env.NUCLEUS_SCRATCH_ROOT || tmpdir(), "release-lock-test-"),
+  );
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "engine"));
   writeFileSync(join(root, "engine/Cargo.lock"), cargo);

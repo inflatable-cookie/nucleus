@@ -15,7 +15,9 @@ const names = [
   `nucleus-${tag}-aarch64-apple-darwin.tar.gz.sha256`,
 ];
 function fixture(t, state) {
-  const root = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT || tmpdir(), "release-github-test-"));
+  const root = mkdtempSync(
+    join(process.env.NUCLEUS_SCRATCH_ROOT || tmpdir(), "release-github-test-"),
+  );
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   const assets = join(root, "assets");
