@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 import { planningFixture } from "./support/planning-fixture";
 import { cardTitleColor } from "../client/design";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 /** Dark-theme palette standing in for the operator's Paseo theme. */
 const dark = boardDark;
@@ -21,7 +21,7 @@ const escapeRegExp = (value: string) => value.replaceAll(/[.*+?^${}()|[\]\\]/g, 
  * the board snapshot contract in wide, medium and narrow layouts.
  */
 
-test("1546 the Planning menu entry counts the open lanes in scope", async () => {
+void test("1546 the Planning menu entry counts the open lanes in scope", async () => {
   const fixture = planningFixture();
   // One lane two projects list: it counts once, whatever selects both.
   fixture.addLane({

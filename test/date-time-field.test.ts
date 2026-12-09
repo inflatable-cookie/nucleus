@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { formatLocalDateTime, monthGrid } from "../shared/date-time";
 
-test("the date field formats an instant in local time and lays a month out Monday first", () => {
+void test("the date field formats an instant in local time and lays a month out Monday first", () => {
   const instant = new Date(2026, 9, 22, 7, 5).toISOString();
   assert.equal(formatLocalDateTime(instant), "Thu 22 Oct 2026, 07:05");
   assert.equal(formatLocalDateTime("not a date"), "not a date");

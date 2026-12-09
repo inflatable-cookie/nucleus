@@ -14,7 +14,7 @@ import assert from "node:assert/strict";
  * Each assertion is about the owner's answer, not about its source text.
  */
 
-test("the rotation weight is five named stops with Default at the centre", () => {
+void test("the rotation weight is five named stops with Default at the centre", () => {
   assert.deepEqual(profileWeightSchema.options, ["fewest", "fewer", "default", "more", "most"]);
   assert.equal(
     profileWeightSchema.options[Math.floor(profileWeightSchema.options.length / 2)],
@@ -22,7 +22,7 @@ test("the rotation weight is five named stops with Default at the centre", () =>
   );
 });
 
-test("the capacity catalogue is the only place a limit is bounded and defaulted", () => {
+void test("the capacity catalogue is the only place a limit is bounded and defaulted", () => {
   assert.deepEqual(capacitySchema.parse({ revision: "v1", projectLimit: 3 }), {
     revision: "v1",
     projectLimit: 3,
@@ -60,7 +60,7 @@ test("the capacity catalogue is the only place a limit is bounded and defaulted"
   assert.equal(parsed.effective.hostCallLimit, capacityBounds.hostCallLimit.fallback);
 });
 
-test("availability keeps its set-payload tolerance", () => {
+void test("availability keeps its set-payload tolerance", () => {
   // Availability's own contract ignores extra keys from older callers.
   assert.deepEqual(
     availabilityMarkSchema.parse({

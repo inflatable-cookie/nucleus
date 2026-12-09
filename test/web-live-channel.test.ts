@@ -9,7 +9,7 @@ import {
 } from "../client/web/rust-board";
 import { waitFor } from "./support/fixtures";
 
-test("the reader splits native frames and keeps a partial one for the next read", () => {
+void test("the reader splits native frames and keeps a partial one for the next read", () => {
   const split = readLiveFrames(
     'retry: 3000\n\n: keepalive\n\nevent: refresh\ndata: {}\n\nevent: invalidate\ndata: {"taskId":"fixture","vers',
   );
@@ -27,7 +27,7 @@ test("the reader splits native frames and keeps a partial one for the next read"
   });
 });
 
-test("carriage returns are normalised before a frame is split", () => {
+void test("carriage returns are normalised before a frame is split", () => {
   const read = readLiveFrames("event: settings\r\ndata: {}\r\n\r");
   assert.deepEqual(read.frames, []);
   assert.deepEqual(readLiveFrames(read.rest + "\n"), {
@@ -36,7 +36,7 @@ test("carriage returns are normalised before a frame is split", () => {
   });
 });
 
-test("only valid native task notifications invalidate the projection", async () => {
+void test("only valid native task notifications invalidate the projection", async () => {
   const received: Array<[string | undefined, boolean | undefined]> = [];
   const controller = new AbortController();
   const payload =
@@ -77,7 +77,7 @@ test("only valid native task notifications invalidate the projection", async () 
 });
 
 for (const precedingRead of ["fulfills", "rejects"] as const) {
-  test(`a native push queues one trailing read when its preceding read ${precedingRead}`, async () => {
+  void test(`a native push queues one trailing read when its preceding read ${precedingRead}`, async () => {
     const client = new QueryClient();
     const queryKey = ["rust-board", "list"];
     const reads: AbortSignal[] = [];
@@ -146,7 +146,7 @@ for (const precedingRead of ["fulfills", "rejects"] as const) {
   });
 }
 
-test("stalled streams reconnect after complete frames stop, and teardown cancels the attempt", async (t) => {
+void test("stalled streams reconnect after complete frames stop, and teardown cancels the attempt", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { createRustBoardTransport, listenForRustChanges } =
     await import("../client/web/rust-board");
@@ -226,7 +226,7 @@ test("stalled streams reconnect after complete frames stop, and teardown cancels
   assert.equal(controllers.length, 3, "teardown prevents another reconnect");
 });
 
-test("a stalled request times out, while an authentication failure does not reconnect", async (t) => {
+void test("a stalled request times out, while an authentication failure does not reconnect", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { createRustBoardTransport, listenForRustChanges } =
     await import("../client/web/rust-board");

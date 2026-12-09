@@ -19,7 +19,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 
-test("the standalone board and its shared modules bundle for the browser", async (t) => {
+void test("the standalone board and its shared modules bundle for the browser", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "nucleus-browser-bundle-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   // The browser build cannot resolve Node built-ins through any reached module.
@@ -28,7 +28,7 @@ test("the standalone board and its shared modules bundle for the browser", async
   await Promise.all([access(join(directory, "app.js")), access(join(directory, "index.html"))]);
 });
 
-test(
+void test(
   "engine stage keeps release writes on the supplied builds directory",
   {
     skip: process.platform !== "darwin" || process.arch !== "arm64",

@@ -34,7 +34,7 @@ const decision = (id: string, createdAt: string): PipelineCard =>
     value: { id, createdAt },
   }) as unknown as PipelineCard;
 
-test("the menu lists Planning, Needs you, Leads, Papercuts, Queue, Working, In review and Closing, with no Active entry", () => {
+void test("the menu lists Planning, Needs you, Leads, Papercuts, Queue, Working, In review and Closing, with no Active entry", () => {
   assert.deepEqual(
     inboxViews.map((view) => view.id),
     ["planning", "needs", "leads", "papercuts", "queue", "working", "review", "closing"],
@@ -46,7 +46,7 @@ test("the menu lists Planning, Needs you, Leads, Papercuts, Queue, Working, In r
   for (const view of inboxViews) assert.ok(view.icon, `${view.id} carries its own icon`);
 });
 
-test("Working, In review and Closing each list their own column, with their own counts", () => {
+void test("Working, In review and Closing each list their own column, with their own counts", () => {
   const cards = board({
     Working: [decision("working", "2026-11-01T00:00:00.000Z")],
     Review: [decision("review", "2026-11-01T00:00:00.000Z")],
@@ -75,7 +75,7 @@ test("Working, In review and Closing each list their own column, with their own 
   assert.ok(!("active" in counts), "no Active aggregate remains");
 });
 
-test("Leads and Papercuts split the Triage column by tag, each with its own total", () => {
+void test("Leads and Papercuts split the Triage column by tag, each with its own total", () => {
   const triage = board({
     Triage: [lead("idea", ["idea"]), lead("cut", ["papercut"]), lead("plain")],
   });
@@ -97,7 +97,7 @@ test("Leads and Papercuts split the Triage column by tag, each with its own tota
   );
 });
 
-test("Needs you is one list, newest needing action first, across decisions", () => {
+void test("Needs you is one list, newest needing action first, across decisions", () => {
   const cards = board({
     Decisions: [
       decision("old-decision", "2026-11-01T00:00:00.000Z"),

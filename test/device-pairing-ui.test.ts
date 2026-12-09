@@ -1,11 +1,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
 import { createSettler } from "./support/fixtures";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#123" }) as never;
 const settle = createSettler({
@@ -14,7 +14,7 @@ const settle = createSettler({
   label: "Timed out waiting for pairing UI to settle",
 });
 
-test("DevicesSettings shows the short code and countdown after pressing Pair a device", async (t) => {
+void test("DevicesSettings shows the short code and countdown after pressing Pair a device", async (t) => {
   const { DevicesSettings } = await import("../client/web/device-pairing");
   let nowMs = 1_000_000;
   const requests: Array<{ url: string; method?: string; headers?: unknown }> = [];
@@ -47,7 +47,7 @@ test("DevicesSettings shows the short code and countdown after pressing Pair a d
   assert.match(ui.text(), /Code expired/);
 });
 
-test("DevicePairPrompt shows a code field, reports invalid codes, and calls onPaired on success", async (t) => {
+void test("DevicePairPrompt shows a code field, reports invalid codes, and calls onPaired on success", async (t) => {
   const { DevicePairPrompt } = await import("../client/web/device-pairing");
   let paired = 0;
   const calls: Array<{ url: string; body?: string }> = [];

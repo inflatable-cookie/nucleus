@@ -2,9 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, installNativeStubs, type HostNode } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#123" }) as never;
 const textOf = (node: HostNode | string): string =>
@@ -26,7 +26,7 @@ const project = (key: string) => ({
 const projects = [project("consumer-b-v2"), project("project-a-accelerator")];
 
 /** Queue #1391: the open project popover renders in the top layer, above the board columns. */
-test("the open project selector renders in the popover layer, not inside the header row", async () => {
+void test("the open project selector renders in the popover layer, not inside the header row", async () => {
   const { PopoverHost } = await import("../client/popover");
   const { ProjectSelector } = await import("../client/project-scope-controls");
   const ui = mount(

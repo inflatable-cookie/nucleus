@@ -31,7 +31,7 @@ const projectA = project("project-a-accelerator", "project-a-accelerator", repo(
 const other = project("other", "Other", repo("other"));
 const projects = [other, projectA, consumer];
 
-test("026-14b two selected projects scope every view to both; none means all", () => {
+void test("026-14b two selected projects scope every view to both; none means all", () => {
   const both = ["consumer-b-v2", "project-a-accelerator"];
   const contains = scopeContains(projects, both);
   assert.equal(
@@ -57,7 +57,7 @@ test("026-14b two selected projects scope every view to both; none means all", (
   assert.equal(selectionLabel(projects, both), "2 projects");
 });
 
-test("Spec 027 #11 retired 2026-11-22: no project is hidden; a quiet one is Dormant and All projects includes it", () => {
+void test("Spec 027 #11 retired 2026-11-22: no project is hidden; a quiet one is Dormant and All projects includes it", () => {
   const quiet = { ...projectA, version: 2 };
   const all = [other, quiet, consumer];
   assert.deepEqual(
@@ -83,13 +83,13 @@ test("Spec 027 #11 retired 2026-11-22: no project is hidden; a quiet one is Dorm
   );
 });
 
-test("026-14b a stale selected key is ignored rather than hiding everything", () => {
+void test("026-14b a stale selected key is ignored rather than hiding everything", () => {
   assert.deepEqual(effectiveSelection(projects, ["gone"]), []);
   assert.equal(scopeContains(projects, ["gone"])("/other", "owner/other"), true);
   assert.deepEqual(effectiveSelection([], ["gone"]), ["gone"], "kept until projects load");
 });
 
-test("026-14b an empty selection shows every project; clearing the last project restores them", () => {
+void test("026-14b an empty selection shows every project; clearing the last project restores them", () => {
   assert.deepEqual(
     scopedProjects(projects, []).map((p) => p.key),
     ["consumer-b-v2", "other", "project-a-accelerator"],
@@ -119,7 +119,7 @@ test("026-14b an empty selection shows every project; clearing the last project 
   );
 });
 
-test("026-14b the selector lists every project with filter, primary repository, counts and checkboxes", () => {
+void test("026-14b the selector lists every project with filter, primary repository, counts and checkboxes", () => {
   const tasks = [
     {
       repository: "owner/consumer-web",
@@ -154,7 +154,7 @@ test("026-14b the selector lists every project with filter, primary repository, 
   assert.deepEqual(toggleProject(["a", "b"], "a"), ["b"]);
 });
 
-test("1426 selector totals include every live phase and hidden queued tasks across member repositories", () => {
+void test("1426 selector totals include every live phase and hidden queued tasks across member repositories", () => {
   const multiRepo = project("multi", "Multi", repo("multi-a"), repo("multi-b"));
   const empty = project("empty", "Empty", repo("empty"));
   const tasks = [
@@ -237,7 +237,7 @@ test("1426 selector totals include every live phase and hidden queued tasks acro
   );
 });
 
-test("1421 single-select by default: a plain press replaces, Shift toggles one project", () => {
+void test("1421 single-select by default: a plain press replaces, Shift toggles one project", () => {
   assert.deepEqual(selectProject([], "a"), ["a"], "empty selects one");
   assert.deepEqual(selectProject(["a"], "b"), ["b"], "a single selection is replaced");
   assert.deepEqual(selectProject(["a", "b"], "c"), ["c"], "a multi-project selection is replaced");
@@ -261,7 +261,7 @@ test("1421 single-select by default: a plain press replaces, Shift toggles one p
   );
 });
 
-test("026-14b the selection persists in local storage, else for the session", () => {
+void test("026-14b the selection persists in local storage, else for the session", () => {
   const items = new Map<string, string>();
   const storage = {
     getItem: (key: string) => items.get(key) ?? null,
@@ -285,7 +285,7 @@ test("026-14b the selection persists in local storage, else for the session", ()
   assert.deepEqual(readProjectScope(undefined), { projects: [] });
 });
 
-test("1476: a legacy statusFilter=false selection opens as all projects; an active one is kept", () => {
+void test("1476: a legacy statusFilter=false selection opens as all projects; an active one is kept", () => {
   const stored = (value: unknown) => {
     const items = new Map<string, string>([["nucleus:project-scope", JSON.stringify(value)]]);
     return {
@@ -314,7 +314,7 @@ test("1476: a legacy statusFilter=false selection opens as all projects; an acti
   });
 });
 
-test("026-14b project scope migrates the old local key once and uses the Nucleus key after", () => {
+void test("026-14b project scope migrates the old local key once and uses the Nucleus key after", () => {
   const items = new Map<string, string>([
     [
       "northstar-queue:project-scope",
@@ -346,7 +346,7 @@ test("026-14b project scope migrates the old local key once and uses the Nucleus
   assert.equal(reads.get("northstar-queue:project-scope"), 1);
 });
 
-test("1476: the old key's statusFilter=false migrates to all projects", () => {
+void test("1476: the old key's statusFilter=false migrates to all projects", () => {
   const items = new Map<string, string>([
     [
       "northstar-queue:project-scope",
@@ -367,7 +367,7 @@ test("1476: the old key's statusFilter=false migrates to all projects", () => {
   });
 });
 
-test("1546 Planning menu counts the open lanes in scope, once per lane", () => {
+void test("1546 Planning menu counts the open lanes in scope, once per lane", () => {
   const lane = (key: string, status: string, repositories: ReturnType<typeof repo>[]) => ({
     key,
     status,
@@ -399,7 +399,7 @@ test("1546 Planning menu counts the open lanes in scope, once per lane", () => {
 
 // The header selector and its scope are rendered in board-project-lanes and project-scope-ui.
 
-test("repository matching prefers origin and falls back to path only when needed", () => {
+void test("repository matching prefers origin and falls back to path only when needed", () => {
   assert.equal(projectHasRepository(consumer, "/consumer", "owner/other"), false);
   assert.equal(projectHasRepository(consumer, "/elsewhere", "owner/consumer"), true);
   const mixed = project("orbit", "Orbit", {
@@ -414,7 +414,7 @@ test("repository matching prefers origin and falls back to path only when needed
   assert.equal(projectHasRepository(consumer, "", null), false);
 });
 
-test("1544 the selector counts active work plus open leads and papercuts, then sorts each group by total, activity and name", () => {
+void test("1544 the selector counts active work plus open leads and papercuts, then sorts each group by total, activity and name", () => {
   const NOW = Date.parse("2026-11-22T12:00:00.000Z");
   const iso = (ms: number) => new Date(ms).toISOString();
   const live = (id: string, path: string) => ({
@@ -502,7 +502,7 @@ test("1544 the selector counts active work plus open leads and papercuts, then s
   );
 });
 
-test("1529 held-back queued tasks count toward the selector order", () => {
+void test("1529 held-back queued tasks count toward the selector order", () => {
   const NOW = Date.parse("2026-11-22T12:00:00.000Z");
   const iso = (ms: number) => new Date(ms).toISOString();
   const qa = project("qa", "Qa", repo("qa"));
@@ -538,7 +538,7 @@ test("1529 held-back queued tasks count toward the selector order", () => {
   );
 });
 
-test("a repository-free project owns its unplanned native lanes", () => {
+void test("a repository-free project owns its unplanned native lanes", () => {
   const empty = { ...project("empty", "Empty"), primary: null };
   const lane = {
     key: "retained",

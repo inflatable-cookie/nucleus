@@ -14,7 +14,7 @@ const waitFor = createSettler({
   label: "Board bootstrap did not settle",
 });
 
-test("built board gates an existing session on a new link", async (t) => {
+void test("built board gates an existing session on a new link", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "board-bootstrap-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
   await promisify(execFile)(process.execPath, ["scripts/build-web.mjs", directory]);

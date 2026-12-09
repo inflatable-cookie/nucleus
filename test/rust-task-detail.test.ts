@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 import { waitFor } from "./support/fixtures";
 import type { RustTaskDetail } from "../client/web/rust-board";
 
@@ -52,7 +52,7 @@ globalThis.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
 let dialog: Promise<typeof import("../client/task/rust-task")> | undefined;
 const load = () => {
   if (!dialog) {
-    useNativeStubs();
+    installNativeStubs();
     dialog = import("../client/task/rust-task");
   }
   return dialog;
@@ -203,7 +203,7 @@ void test("a failed detail refresh keeps the task visible and offers retry", asy
   );
 });
 
-test("working: no panel, a live round, the worker's activity and routine actions", async () => {
+void test("working: no panel, a live round, the worker's activity and routine actions", async () => {
   const { ui } = await open("working", {
     phase: "working",
     stateLabel: "Working",
@@ -281,7 +281,7 @@ test("working: no panel, a live round, the worker's activity and routine actions
   assert.ok(ui.query("State: Working"), "status sits under the title");
 });
 
-test("batch Progress card shows aggregate state and per-shard status with an opened PR link", async () => {
+void test("batch Progress card shows aggregate state and per-shard status with an opened PR link", async () => {
   const pr = "https://github.com/example/board-fixture/pull/234";
   const { ui, detail } = await open("batch", {
     phase: "working",
@@ -411,7 +411,7 @@ test("batch Progress card shows aggregate state and per-shard status with an ope
   assert.equal(opened[before], pr, "the shard PR action opens its URL");
 });
 
-test("planner question: a warning panel with the Answer form collapsed, then answered", async () => {
+void test("planner question: a warning panel with the Answer form collapsed, then answered", async () => {
   const question = {
     work: {
       prompt: "Delete the v1 importer now, or keep it behind a flag?",
@@ -480,7 +480,7 @@ test("planner question: a warning panel with the Answer form collapsed, then ans
   });
 });
 
-test("changes on round 2: Review stays lit amber, the PR card shows the latest findings", async () => {
+void test("changes on round 2: Review stays lit amber, the PR card shows the latest findings", async () => {
   const { ui } = await open("changes", {
     phase: "working",
     stateLabel: "Changes",
@@ -582,7 +582,7 @@ test("changes on round 2: Review stays lit amber, the PR card shows the latest f
   assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel", "Amend"]);
 });
 
-test("merging with checks pending: a drifting merge step and the wait line, no panel", async () => {
+void test("merging with checks pending: a drifting merge step and the wait line, no panel", async () => {
   const { ui } = await open("merging", {
     // As the engine serves it: the checks wait carries no sentence of its own.
     phase: "merging",
@@ -643,7 +643,7 @@ test("merging with checks pending: a drifting merge step and the wait line, no p
   assert.deepEqual(actions(ui), ["Hold", "Move, Move", "Cancel"]);
 });
 
-test("done: the merged PR comes first, steps are complete and there is no footer", async () => {
+void test("done: the merged PR comes first, steps are complete and there is no footer", async () => {
   const finished = now - 2 * HOUR;
   const { ui } = await open("done", {
     phase: "done",
@@ -758,7 +758,7 @@ const mergeCards = () => [
   }),
 ];
 
-test("blocked with Recheck: a mechanical merge block leads with Recheck, which posts the version", async () => {
+void test("blocked with Recheck: a mechanical merge block leads with Recheck, which posts the version", async () => {
   const { ui } = await open("blocked", {
     // As the engine serves a forge refusal: `external_merge_blocked`, its sentence, and Recheck offered.
     phase: "merging",
@@ -801,7 +801,7 @@ test("blocked with Recheck: a mechanical merge block leads with Recheck, which p
   });
 });
 
-test("a repair question is a block with Answer and no Recheck, as the engine offers it", async () => {
+void test("a repair question is a block with Answer and no Recheck, as the engine offers it", async () => {
   const { ui } = await open("repair", {
     // As the engine serves it: `wait: question`, a warning step, no sentence, and no Recheck.
     phase: "merging",
@@ -850,7 +850,7 @@ test("a repair question is a block with Answer and no Recheck, as the engine off
   });
 });
 
-test("a dirty review shows its paths and recovery without an answer action", async () => {
+void test("a dirty review shows its paths and recovery without an answer action", async () => {
   const { ui } = await open("dirty-review", {
     phase: "reviewing",
     stateLabel: "Reviewing · planner",
@@ -883,7 +883,7 @@ test("a dirty review shows its paths and recovery without an answer action", asy
   assert.ok(!ui.query("Open answer"));
 });
 
-test("an unanswered merge offers one resend, and only when the engine offers an answer", async () => {
+void test("an unanswered merge offers one resend, and only when the engine offers an answer", async () => {
   for (const offered of [true, false]) {
     const id = offered ? "resend" : "resend-inbox";
     const { ui } = await open(id, {
@@ -916,7 +916,7 @@ test("an unanswered merge offers one resend, and only when the engine offers an 
   }
 });
 
-test("a contradicted merge receipt shows the conflict and offers one resend when offered", async () => {
+void test("a contradicted merge receipt shows the conflict and offers one resend when offered", async () => {
   const { ui } = await open("receipt-contradicted", {
     phase: "merging",
     stateLabel: "Merging · Tom",
@@ -948,7 +948,7 @@ test("a contradicted merge receipt shows the conflict and offers one resend when
   );
 });
 
-test("queued on a prerequisite: the prerequisites, Promoted, and Cancel asks first", async () => {
+void test("queued on a prerequisite: the prerequisites, Promoted, and Cancel asks first", async () => {
   const { ui } = await open("queued", {
     phase: "queued",
     stateLabel: "Queued · prerequisite",
@@ -1028,7 +1028,7 @@ test("queued on a prerequisite: the prerequisites, Promoted, and Cancel asks fir
   assert.deepEqual(posts.find(({ path }) => path === "/tasks/queued/commands")?.command, "cancel");
 });
 
-test("an audit with no PR finishes with Done and a reason", async () => {
+void test("an audit with no PR finishes with Done and a reason", async () => {
   const { ui } = await open("audit", {
     phase: "working",
     stateLabel: "Working · planner",
@@ -1127,7 +1127,7 @@ void test("Hold, Done, Accept report and Return each keep their own reason", asy
   assert.equal(ui.get("Revision instruction").props.value, "Cover the second module");
 });
 
-test("every history record kind renders, and an unknown one is skipped", async () => {
+void test("every history record kind renders, and an unknown one is skipped", async () => {
   const at = (minutes: number) => ({ at: now - minutes * MINUTE });
   const { ui } = await open("history", {
     phase: "done",
@@ -1293,7 +1293,7 @@ const reviewSteps = (merge: Step["state"]) =>
     { key: "close", state: "todo" },
   );
 
-test("a new question resets the answer form, so an old draft never pairs with a new head", async () => {
+void test("a new question resets the answer form, so an old draft never pairs with a new head", async () => {
   const accept = (sha: string) => ({ accept: { head: sha } });
   const fixture = (sha: string): Fixture => ({
     phase: "merging",
@@ -1330,7 +1330,7 @@ test("a new question resets the answer form, so an old draft never pairs with a 
   });
 });
 
-test("without a committed verdict the PR shows no approval, and a reported review is evidence only", async () => {
+void test("without a committed verdict the PR shows no approval, and a reported review is evidence only", async () => {
   const { ui } = await open("no-verdict", {
     // The engine cleared the verdict after GitHub refused the head, keeping the PR binding.
     phase: "merging",
@@ -1352,7 +1352,7 @@ test("without a committed verdict the PR shows no approval, and a reported revie
   assert.match(ui.text(), /Round 1 · approved/);
 });
 
-test("a reported run stops ticking, and an unrecorded attempt keeps the total unknown", async () => {
+void test("a reported run stops ticking, and an unrecorded attempt keeps the total unknown", async () => {
   const { ui } = await open("reported", {
     phase: "reviewing",
     stateLabel: "Reviewing",
@@ -1386,7 +1386,7 @@ test("a reported run stops ticking, and an unrecorded attempt keeps the total un
   );
 });
 
-test("a cancelled task stops its timeline, shows where it stopped and keeps no panel", async () => {
+void test("a cancelled task stops its timeline, shows where it stopped and keeps no panel", async () => {
   const cancelled = now - HOUR;
   const { ui } = await open("cancelled", {
     phase: "cancelled",
@@ -1422,7 +1422,7 @@ test("a cancelled task stops its timeline, shows where it stopped and keeps no p
   assert.deepEqual(actions(ui), []);
 });
 
-test("a declined decision tells the planner to move or cancel, with no Answer", async () => {
+void test("a declined decision tells the planner to move or cancel, with no Answer", async () => {
   const { ui } = await open("declined", {
     phase: "merging",
     stateLabel: "Merging · declined",
@@ -1438,7 +1438,7 @@ test("a declined decision tells the planner to move or cancel, with no Answer", 
   assert.equal(ui.query("Answer"), undefined);
 });
 
-test("a full history page with no milestones still offers the next page", async () => {
+void test("a full history page with no milestones still offers the next page", async () => {
   const sparse = Array.from({ length: 30 }, (_, index) => ({
     sequence: 100 - index,
     content: { at: now - index * MINUTE },
@@ -1470,7 +1470,7 @@ test("a full history page with no milestones still offers the next page", async 
   await waitFor(() => ui.text().includes("Merged"), 5000, "the next page loads");
 });
 
-test("a prerequisite edit saves against the version it opened at and keeps the draft on conflict", async () => {
+void test("a prerequisite edit saves against the version it opened at and keeps the draft on conflict", async () => {
   const dependency = (n: number) => ({
     taskId: `t-${n}`,
     reference: `fixture#${n}`,
@@ -1529,7 +1529,7 @@ test("a prerequisite edit saves against the version it opened at and keeps the d
   );
 });
 
-test("a retried round with an unrecorded attempt keeps its total unknown and names the live attempt", async () => {
+void test("a retried round with an unrecorded attempt keeps its total unknown and names the live attempt", async () => {
   const { ui, client } = await open("retry", {
     phase: "working",
     stateLabel: "Working",
@@ -1597,7 +1597,7 @@ test("a retried round with an unrecorded attempt keeps its total unknown and nam
   assert.doesNotMatch(tip, /first-attempt-model|→/);
 });
 
-test("a cancelled, unreported attempt with no time stays unknown rather than 0m", async () => {
+void test("a cancelled, unreported attempt with no time stays unknown rather than 0m", async () => {
   const { ui } = await open("cancel-unknown", {
     phase: "cancelled",
     stateLabel: "Cancelled",
@@ -1627,7 +1627,7 @@ test("a cancelled, unreported attempt with no time stays unknown rather than 0m"
   assert.doesNotMatch(ui.text(), /\b0m\b/);
 });
 
-test("an open prerequisite draft survives a refresh that empties the list, and the conflict that follows", async () => {
+void test("an open prerequisite draft survives a refresh that empties the list, and the conflict that follows", async () => {
   const dependency = {
     taskId: "t-1",
     reference: "fixture#1",

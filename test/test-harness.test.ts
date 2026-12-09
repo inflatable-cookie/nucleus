@@ -6,7 +6,7 @@ import { mount } from "./support/render";
 const h = React.createElement;
 
 // A store subscription is keyed by subscribe, not the changing snapshot reader.
-test("an external store subscribes once while its snapshot reader identity changes, and still follows the store", () => {
+void test("an external store subscribes once while its snapshot reader identity changes, and still follows the store", () => {
   let snapshot = { count: 0 };
   const listeners = new Set<() => void>();
   const counters = { subscribes: 0, unsubscribes: 0, renders: 0 };
@@ -59,7 +59,7 @@ test("an external store subscribes once while its snapshot reader identity chang
   );
 });
 
-test("a changed subscribe identity replaces the old subscription exactly once", () => {
+void test("a changed subscribe identity replaces the old subscription exactly once", () => {
   let snapshot = { count: 0 };
   const counters = { first: 0, second: 0, unsubscribes: 0 };
   const first = (onChange: () => void) => {
@@ -96,7 +96,7 @@ test("a changed subscribe identity replaces the old subscription exactly once", 
   assert.equal(tree.text(), "count 2");
 });
 
-test("a store whose snapshot is never the same value still trips the render-loop guard", () => {
+void test("a store whose snapshot is never the same value still trips the render-loop guard", () => {
   function Unstable() {
     const value = React.useSyncExternalStore(
       () => () => {},
@@ -111,7 +111,7 @@ test("a store whose snapshot is never the same value still trips the render-loop
   );
 });
 
-test("effects run children before parents in sibling and hook order", () => {
+void test("effects run children before parents in sibling and hook order", () => {
   const calls: string[] = [];
   function Child({ name, version }: { name: string; version: number }) {
     React.useEffect(() => {

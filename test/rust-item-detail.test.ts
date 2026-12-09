@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 import { waitFor } from "./support/fixtures";
 import { planningEngine, type StoredItem } from "./support/rust-planning-engine";
 import type { RustTask } from "../client/web/rust-board";
@@ -45,7 +45,7 @@ let modules:
   | undefined;
 const load = () => {
   if (!modules) {
-    useNativeStubs();
+    installNativeStubs();
     modules = (async () => {
       const loaded = await Promise.all([
         import("../client/records/rust-item"),
@@ -183,7 +183,7 @@ const footer = (ui: ReturnType<typeof mount>) =>
     .all(/^(Park|Open drop for) (lead|papercut)$/)
     .map((node) => node.props.accessibilityLabel as string);
 
-test("lead · open: Send to planner has one button with no repository or complexity selects, then shows With planner since and Send again", async () => {
+void test("lead · open: Send to planner has one button with no repository or complexity selects, then shows With planner since and Send again", async () => {
   const engine = planningEngine();
   const recipient = "01adc496-18f0-4b9e-a22c-d1acb7facdab";
   engine.setRecipient("acowtancy", recipient);
@@ -244,7 +244,7 @@ test("lead · open: Send to planner has one button with no repository or complex
   });
 });
 
-test("papercut · open: the panel shows why no planner can start, until the message reaches one", async () => {
+void test("papercut · open: the panel shows why no planner can start, until the message reaches one", async () => {
   const cause = "Can't start a planner: no T3 project matches example/orchard-web";
   const item = papercut({ id: "i-cold", title: "No planner yet" });
   // An outcome names the history entry of its send: the second one here, after filing.
@@ -277,7 +277,7 @@ test("papercut · open: the panel shows why no planner can start, until the mess
   assert.ok(!later.ui.text().includes(cause), "a resolved cause leaves the panel");
 });
 
-test("papercut · open: an earlier send's progress never replaces the latest send's result", async () => {
+void test("papercut · open: an earlier send's progress never replaces the latest send's result", async () => {
   const item = papercut({ id: "i-again", title: "Sent twice" });
   const earlier = "Can't start a planner: T3's model list hasn't arrived yet";
   const latest = "Can't start a planner: no T3 project matches example/orchard-web";
@@ -316,7 +316,7 @@ test("papercut · open: an earlier send's progress never replaces the latest sen
   }
 });
 
-test("lead · open: a stale view refuses Send to planner and reloads", async () => {
+void test("lead · open: a stale view refuses Send to planner and reloads", async () => {
   const engine = planningEngine();
   engine.seed("acowtancy", lead({ id: "i-stale", title: "Stale lead" }), {
     actor: "planner",
@@ -330,7 +330,7 @@ test("lead · open: a stale view refuses Send to planner and reloads", async () 
   assert.equal(ui.query("Send lead to planner again"), undefined);
 });
 
-test("papercut · open: Send to planner records new planner thread when no planner is live", async () => {
+void test("papercut · open: Send to planner records new planner thread when no planner is live", async () => {
   const engine = planningEngine();
   engine.seed(
     "orchard",
@@ -344,7 +344,7 @@ test("papercut · open: Send to planner records new planner thread when no plann
   assert.match(ui.text(), /new planner thread/);
 });
 
-test("lead · parked: reason, who parked it, revisit date, Send to planner and Reopen", async () => {
+void test("lead · parked: reason, who parked it, revisit date, Send to planner and Reopen", async () => {
   const engine = planningEngine();
   engine.setThreadTitle("Tom", "Tom");
   engine.setRecipient("acowtancy", "planner-acowtancy");
@@ -384,7 +384,7 @@ test("lead · parked: reason, who parked it, revisit date, Send to planner and R
   assert.deepEqual(panels(ui), ["Send to planner"]);
 });
 
-test("lead · promoted: the linked task card opens the task; the body collapses", async () => {
+void test("lead · promoted: the linked task card opens the task; the body collapses", async () => {
   const engine = planningEngine();
   engine.setThreadTitle("Tom", "Tom");
   engine.setProjectSettings("acowtancy", { claimedPlannerThreads: ["planner"] });
@@ -422,7 +422,7 @@ test("lead · promoted: the linked task card opens the task; the body collapses"
   assert.match(ui.text(), /Filed\s*Acowtancy planner/);
 });
 
-test("papercut · open: park from the footer with a reason and revisit day", async () => {
+void test("papercut · open: park from the footer with a reason and revisit day", async () => {
   const engine = planningEngine();
   engine.seed(
     "nucleus",
@@ -446,7 +446,7 @@ test("papercut · open: park from the footer with a reason and revisit day", asy
   assert.match(ui.text(), /After the resolution commands land\./);
 });
 
-test("papercut · parked and due: warning state; changing the revisit day parks again; drop takes a disposition", async () => {
+void test("papercut · parked and due: warning state; changing the revisit day parks again; drop takes a disposition", async () => {
   const engine = planningEngine();
   const revisitAt = new Date(now - DAY).toISOString();
   const item = papercut({ id: "i-twice", title: "next prints the wait twice" });
@@ -487,7 +487,7 @@ test("papercut · parked and due: warning state; changing the revisit day parks 
   assert.match(ui.text(), /Superseded by the next view\./);
 });
 
-test("papercut · dropped as completed: outcome panel with the note and who dropped it; Reopen", async () => {
+void test("papercut · dropped as completed: outcome panel with the note and who dropped it; Reopen", async () => {
   const engine = planningEngine();
   engine.setThreadTitle("Tom", "Tom");
   const item = papercut({ id: "i-count", title: "Header count includes archived tasks" });
@@ -518,7 +518,7 @@ test("papercut · dropped as completed: outcome panel with the note and who drop
   assert.equal(engine.writes.at(-1)?.path, "/planning/nucleus/items/i-count/reopen");
 });
 
-test("lead drop records deprecated with the note; leads offer no disposition", async () => {
+void test("lead drop records deprecated with the note; leads offer no disposition", async () => {
   const engine = planningEngine();
   engine.seed("acowtancy", lead({ id: "i-drop", title: "Drop me" }), {
     actor: "planner",
@@ -538,7 +538,7 @@ test("lead drop records deprecated with the note; leads offer no disposition", a
   });
 });
 
-test("edit saves at the opened version; after a refusal the saved version is shown before anything is replaced", async () => {
+void test("edit saves at the opened version; after a refusal the saved version is shown before anything is replaced", async () => {
   const engine = planningEngine();
   engine.seed("acowtancy", lead({ id: "i-edit", title: "Before" }), {
     actor: "planner",
@@ -578,7 +578,7 @@ test("edit saves at the opened version; after a refusal the saved version is sho
   );
 });
 
-test("after a refusal, Replace writes the operator's draft over the version shown", async () => {
+void test("after a refusal, Replace writes the operator's draft over the version shown", async () => {
   const engine = planningEngine();
   engine.seed("nucleus", papercut({ id: "i-replace", title: "Original" }), {
     actor: "planner",
@@ -598,7 +598,7 @@ test("after a refusal, Replace writes the operator's draft over the version show
   assert.equal(engine.item("nucleus", "i-replace").body, "My rewrite.");
 });
 
-test("item authors and activity actors use engine labels with raw IDs in tooltips", async () => {
+void test("item authors and activity actors use engine labels with raw IDs in tooltips", async () => {
   const engine = planningEngine();
   const planner = "mcp:launch:planner-example";
   const unknown = "mcp:launch:unknown-example";
@@ -701,7 +701,7 @@ test("item authors and activity actors use engine labels with raw IDs in tooltip
   assert.match(operator.ui.text(), /Operator/);
 });
 
-test("drop keeps the opened version despite an intervening edit", async () => {
+void test("drop keeps the opened version despite an intervening edit", async () => {
   const engine = planningEngine();
   const item = papercut({ id: "stale", title: "Original" });
   engine.seed("nucleus", item, { actor: "planner", atMs: now });
@@ -717,7 +717,7 @@ test("drop keeps the opened version despite an intervening edit", async () => {
   assert.equal((engine.writes.at(-1)?.body as { version: number }).version, 1);
 });
 
-test("an acknowledged drop retries only the failed detail refresh", async () => {
+void test("an acknowledged drop retries only the failed detail refresh", async () => {
   const engine = planningEngine();
   engine.seed("nucleus", papercut({ id: "refresh", title: "Refresh" }), {
     actor: "planner",
@@ -783,7 +783,7 @@ async function eventCount(
 const writesTo = (engine: ReturnType<typeof planningEngine>, suffix: string) =>
   engine.writes.filter((write) => write.method !== "GET" && write.path.endsWith(suffix)).length;
 
-test("an acknowledged park keeps one event when the item read is lost; Retry refresh reads and never parks again", async () => {
+void test("an acknowledged park keeps one event when the item read is lost; Retry refresh reads and never parks again", async () => {
   const engine = planningEngine();
   engine.seed("nucleus", papercut({ id: "i-park-lost", title: "Park with a lost read" }), {
     actor: "planner",
@@ -812,7 +812,7 @@ test("an acknowledged park keeps one event when the item read is lost; Retry ref
   assert.equal(await eventCount(engine, "i-park-lost", "park"), 1, "a reload appends nothing");
 });
 
-test("an acknowledged edit keeps its save when the item read is lost; the retry reads without saving again", async () => {
+void test("an acknowledged edit keeps its save when the item read is lost; the retry reads without saving again", async () => {
   const engine = planningEngine();
   engine.seed("acowtancy", lead({ id: "i-edit-lost", title: "Before the lost read" }), {
     actor: "planner",
@@ -849,7 +849,7 @@ test("an acknowledged edit keeps its save when the item read is lost; the retry 
   );
 });
 
-test("an acknowledged reopen keeps one event when the item read is lost; the retry only reads", async () => {
+void test("an acknowledged reopen keeps one event when the item read is lost; the retry only reads", async () => {
   const engine = planningEngine();
   const item = papercut({ id: "i-reopen-lost", title: "Reopen with a lost read" });
   const parked = { ...item, state: "parked" as const, reason: "Later.", revisitAt: null };
@@ -875,7 +875,7 @@ test("an acknowledged reopen keeps one event when the item read is lost; the ret
   assert.equal(await eventCount(engine, "i-reopen-lost", "reopen"), 1, "a reload appends nothing");
 });
 
-test("an acknowledged send to planner keeps one assessment when the item read is lost", async () => {
+void test("an acknowledged send to planner keeps one assessment when the item read is lost", async () => {
   const engine = planningEngine();
   engine.seed("acowtancy", lead({ id: "i-assess-lost", title: "Assess with a lost read" }), {
     actor: "planner",
@@ -904,7 +904,7 @@ test("an acknowledged send to planner keeps one assessment when the item read is
   );
 });
 
-test("a delayed item read holds the view on its pending write until it answers, then shows the saved item", async () => {
+void test("a delayed item read holds the view on its pending write until it answers, then shows the saved item", async () => {
   const engine = planningEngine();
   engine.seed("nucleus", papercut({ id: "i-park-slow", title: "Park with a slow read" }), {
     actor: "planner",
@@ -938,7 +938,7 @@ test("a delayed item read holds the view on its pending write until it answers, 
   assert.equal(await eventCount(engine, "i-park-slow", "park"), 1);
 });
 
-test("an engine refusal leaves the form open with the reason and writes nothing", async () => {
+void test("an engine refusal leaves the form open with the reason and writes nothing", async () => {
   const engine = planningEngine();
   engine.seed("nucleus", papercut({ id: "i-refused", title: "Refused park" }), {
     actor: "planner",
@@ -960,7 +960,7 @@ test("an engine refusal leaves the form open with the reason and writes nothing"
   assert.equal(await eventCount(engine, "i-refused", "park"), 0);
 });
 
-test("an unconfirmed park response with a lost item read offers only a read; the engine's park is kept and not sent again", async () => {
+void test("an unconfirmed park response with a lost item read offers only a read; the engine's park is kept and not sent again", async () => {
   const engine = planningEngine();
   engine.seed("nucleus", papercut({ id: "i-unconfirmed", title: "Unconfirmed park" }), {
     actor: "planner",
@@ -1007,7 +1007,7 @@ test("an unconfirmed park response with a lost item read offers only a read; the
   assert.equal(await eventCount(engine, "i-unconfirmed", "park"), 1);
 });
 
-test("an unconfirmed park response with a readable item shows the saved state at once", async () => {
+void test("an unconfirmed park response with a readable item shows the saved state at once", async () => {
   const engine = planningEngine();
   engine.seed("nucleus", papercut({ id: "i-readable", title: "Readable after loss" }), {
     actor: "planner",
@@ -1048,7 +1048,7 @@ function editResponseLost(engine: ReturnType<typeof planningEngine>, id: string,
   };
 }
 
-test("an unconfirmed edit that the engine applied closes the draft and shows the stored text", async () => {
+void test("an unconfirmed edit that the engine applied closes the draft and shows the stored text", async () => {
   const engine = planningEngine();
   engine.seed("acowtancy", lead({ id: "i-edit-applied", title: "Before" }), {
     actor: "planner",
@@ -1073,7 +1073,7 @@ test("an unconfirmed edit that the engine applied closes the draft and shows the
   assert.equal(await eventCount(engine, "i-edit-applied", "edit", "acowtancy"), 1);
 });
 
-test("an unconfirmed edit the engine did not apply keeps the draft beside the stored version, and nothing is sent again", async () => {
+void test("an unconfirmed edit the engine did not apply keeps the draft beside the stored version, and nothing is sent again", async () => {
   const engine = planningEngine();
   engine.seed("acowtancy", lead({ id: "i-edit-unapplied", title: "Before" }), {
     actor: "planner",
@@ -1102,7 +1102,7 @@ test("an unconfirmed edit the engine did not apply keeps the draft beside the st
   assert.equal(await eventCount(engine, "i-edit-unapplied", "edit", "acowtancy"), 0);
 });
 
-test("an unconfirmed applied edit with a lost read closes the draft once the retry reads the item", async () => {
+void test("an unconfirmed applied edit with a lost read closes the draft once the retry reads the item", async () => {
   const engine = planningEngine();
   engine.seed("acowtancy", lead({ id: "i-edit-retry", title: "Before" }), {
     actor: "planner",
@@ -1141,7 +1141,7 @@ test("an unconfirmed applied edit with a lost read closes the draft once the ret
   assert.equal(await eventCount(engine, "i-edit-retry", "edit", "acowtancy"), 1);
 });
 
-test("an unconfirmed unapplied edit with a lost read keeps the draft beside the saved version after retry", async () => {
+void test("an unconfirmed unapplied edit with a lost read keeps the draft beside the saved version after retry", async () => {
   const engine = planningEngine();
   engine.seed("acowtancy", lead({ id: "i-edit-retry-unapplied", title: "Before" }), {
     actor: "planner",

@@ -3,11 +3,11 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
 import { createSettler } from "./support/fixtures";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#123" }) as never;
 // Query notifications use timers; a turn count can expire before their timer runs.
@@ -104,7 +104,7 @@ const tabsOf = (ui: Awaited<ReturnType<typeof screen>>) =>
   ui.get("Settings sections").children.filter((node): node is Node => typeof node !== "string");
 const SECTIONS = ["Dispatch limits", "Profiles", "Projects", "Hosts", "Storage", "Devices"];
 
-test("one row of five tabs at every width, the same at a narrow host, the Paseo settings column and a wide page", async (t) => {
+void test("one row of five tabs at every width, the same at a narrow host, the Paseo settings column and a wide page", async (t) => {
   // nucleus#963: no dropdown and no rail; the host's compact flag changes nothing.
   for (const [width, compact] of [
     [390, true],
@@ -140,7 +140,7 @@ test("one row of five tabs at every width, the same at a narrow host, the Paseo 
   }
 });
 
-test("the tabs show the short labels and keep the full names for a screen reader", async (t) => {
+void test("the tabs show the short labels and keep the full names for a screen reader", async (t) => {
   const ui = await screen(688, invokeBoard, true);
   t.after(() => ui.update(h("View")));
   await settle(() => ui.text().includes("Usage level"));
@@ -157,7 +157,7 @@ test("the tabs show the short labels and keep the full names for a screen reader
   );
 });
 
-test("each tab opens its section and stays ticked; the content takes the full width", async () => {
+void test("each tab opens its section and stays ticked; the content takes the full width", async () => {
   const ui = await screen(1024, invokeBoard);
   await settle(() => ui.text().includes("Usage level"));
   for (const section of ["Profiles", "Dispatch limits"] as const) {
@@ -180,7 +180,7 @@ test("each tab opens its section and stays ticked; the content takes the full wi
   ui.update(h("View"));
 });
 
-test("projects distinguish loading, failure and empty results", async () => {
+void test("projects distinguish loading, failure and empty results", async () => {
   let rejectProjects!: (e: Error) => void;
   const pending = new Promise((_resolve, reject) => {
     rejectProjects = reject;
@@ -202,7 +202,7 @@ test("projects distinguish loading, failure and empty results", async () => {
   ui.update(h("View"));
 });
 
-test("Settings backup health banner distinguishes fresh, stale, missing and failing backups and opens Storage", async (t) => {
+void test("Settings backup health banner distinguishes fresh, stale, missing and failing backups and opens Storage", async (t) => {
   const { BACKUP_STALE_AFTER_MS } = await import("../shared/schema/backup");
   const { workStorageStateSchema } = await import("../shared/schema/work-storage");
   const now = Date.now();
@@ -316,7 +316,7 @@ test("Settings backup health banner distinguishes fresh, stale, missing and fail
   failingUi.update(h("View"));
 });
 
-test("the raw QueueSettingsScreen embed keeps no standalone framing or Back control, while StandaloneSettingsScreen adds responsive insets, readable width and a themed Back control", async () => {
+void test("the raw QueueSettingsScreen embed keeps no standalone framing or Back control, while StandaloneSettingsScreen adds responsive insets, readable width and a themed Back control", async () => {
   const { QueueSettingsScreen, StandaloneSettingsScreen } =
     await import("../client/settings-screen");
   const { hintSettingsSection } = await import("../client/settings-hint");
@@ -428,7 +428,7 @@ test("the raw QueueSettingsScreen embed keeps no standalone framing or Back cont
   standalone.update(h("View"));
 });
 
-test("Profiles holds the Subscriptions list beneath the profiles, with its empty and loading states", async () => {
+void test("Profiles holds the Subscriptions list beneath the profiles, with its empty and loading states", async () => {
   const ui = await screen(688, invokeBoard, true);
   await settle(() => ui.text().includes("Usage level"));
   ui.press("Profiles");
@@ -471,7 +471,7 @@ test("Profiles holds the Subscriptions list beneath the profiles, with its empty
   loading.update(h("View"));
 });
 
-test("long subscription group names stay in their row with accessible controls", async () => {
+void test("long subscription group names stay in their row with accessible controls", async () => {
   const group = "a-very-long-subscription-group-name-that-would-overrun-a-narrow-settings-column";
   const state = {
     ...board,

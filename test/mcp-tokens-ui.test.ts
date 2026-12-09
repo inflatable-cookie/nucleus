@@ -2,13 +2,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
 import { createSettler } from "./support/fixtures";
 import { formatLocalDateTime } from "../shared/date-time";
 import type { McpToken } from "../shared/schema/mcp-tokens";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#123" }) as never;
 const settle = createSettler({
@@ -17,7 +17,7 @@ const settle = createSettler({
   label: "Timed out waiting for MCP tokens UI to settle",
 });
 
-test("McpTokensSettings lists active and revoked tokens, copies endpoint, creates once, and revokes", async (t) => {
+void test("McpTokensSettings lists active and revoked tokens, copies endpoint, creates once, and revokes", async (t) => {
   const { McpTokensSettings } = await import("../client/web/mcp-tokens");
   const createdMs = 1_800_000_000_000;
   const lastUsedMs = 1_800_003_600_000;
@@ -148,7 +148,7 @@ test("McpTokensSettings lists active and revoked tokens, copies endpoint, create
   );
 });
 
-test("McpTokensSettings reconciles committed creates and revokes when responses are lost", async (t) => {
+void test("McpTokensSettings reconciles committed creates and revokes when responses are lost", async (t) => {
   const { McpTokensSettings } = await import("../client/web/mcp-tokens");
   const createdMs = 1_800_000_000_000;
   const revokedMs = 1_800_005_000_000;
@@ -290,7 +290,7 @@ test("McpTokensSettings reconciles committed creates and revokes when responses 
   assert.equal(revokeCalls, 2);
 });
 
-test("McpTokensSettings preserves uncertainty for pre-existing same-name tokens and delayed in-flight creates", async (t) => {
+void test("McpTokensSettings preserves uncertainty for pre-existing same-name tokens and delayed in-flight creates", async (t) => {
   const { McpTokensSettings } = await import("../client/web/mcp-tokens");
   const createdMs = 1_800_000_000_000;
   let tokens: McpToken[] = [

@@ -76,8 +76,6 @@ export default defineConfig({
           },
           // Existing react-hooks/exhaustive-deps findings in these paths are deferred and counted by the ratchet.
           { files: ["client/**"], rules: { "react-hooks/exhaustive-deps": "off" } },
-          // Existing react-hooks/rules-of-hooks findings in these paths are deferred and counted by the ratchet.
-          { files: ["test/**"], rules: { "react-hooks/rules-of-hooks": "off" } },
           // Existing react/immutability findings in these paths are deferred and counted by the ratchet.
           { files: ["client/**"], rules: { "react/immutability": "off" } },
           // Existing react/no-children-prop findings in these paths are deferred and counted by the ratchet.
@@ -92,8 +90,6 @@ export default defineConfig({
           { files: ["scripts/**"], rules: { "require-yield": "off" } },
           // Existing typescript/no-explicit-any findings in these paths are deferred and counted by the ratchet.
           { files: ["test/**"], rules: { "typescript/no-explicit-any": "off" } },
-          // Existing typescript/no-floating-promises findings in these paths are deferred and counted by the ratchet.
-          { files: ["scripts/**", "test/**"], rules: { "typescript/no-floating-promises": "off" } },
           // Existing typescript/no-import-type-side-effects findings in these paths are deferred and counted by the ratchet.
           {
             files: ["client/**", "test/**"],

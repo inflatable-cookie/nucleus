@@ -68,7 +68,7 @@ function fixture(t, state) {
   return { root, assets, output, env };
 }
 
-test("release check distinguishes absent, complete and conflicting assets", (t) => {
+void test("release check distinguishes absent, complete and conflicting assets", (t) => {
   for (const [state, expected] of [
     ["absent", false],
     ["complete", true],

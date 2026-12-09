@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { formatSpan, withDay, withMinute } from "../shared/date-time";
 
-test("choosing a minute keeps the repeated DST hour the picker is showing", () => {
+void test("choosing a minute keeps the repeated DST hour the picker is showing", () => {
   // 25 Oct 2026: London clocks go back at 02:00 BST, so 01:00–01:59 happens twice.
   const second = new Date("2026-10-25T01:30:00Z"); // the second 01:30 (GMT)
   assert.equal(second.getHours(), 1);
@@ -18,7 +18,7 @@ test("choosing a minute keeps the repeated DST hour the picker is showing", () =
   );
 });
 
-test("re-selecting the day shown keeps the repeated DST hour; another day keeps the wall time", () => {
+void test("re-selecting the day shown keeps the repeated DST hour; another day keeps the wall time", () => {
   const second = new Date("2026-10-25T01:30:00Z"); // the second 01:30 (GMT)
   assert.equal(withDay(second, 2026, 9, 25).toISOString(), "2026-10-25T01:30:00.000Z");
   const next = withDay(second, 2026, 9, 26);

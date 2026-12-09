@@ -2,7 +2,7 @@ import { rustOrderRows } from "./support/rust-order-fixture";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 import { rustTaskCard } from "./support/rust-task-card";
 import {
   pipelineBoard,
@@ -14,7 +14,7 @@ import {
   type LiveTaskFacts,
 } from "../shared/pipeline-board";
 
-useNativeStubs();
+installNativeStubs();
 type ListModule = typeof import("../client/board/inbox-list");
 let RustListRows: ListModule["RustListRows"];
 const load = async () => {
@@ -101,14 +101,14 @@ const pipelineColumns = [
 const all = (view: ReturnType<typeof board>) =>
   pipelineColumns.flatMap((name) => view.cards[name]).map((card) => card.id);
 
-test("026 leads land in Triage; done and promoted leads leave unless keeping a live draft or task", () => {
+void test("026 leads land in Triage; done and promoted leads leave unless keeping a live draft or task", () => {
   assert.deepEqual(
     board({ leads: [lead("lead", [])] }).cards.Triage.map((card) => card.id),
     ["lead"],
   );
 });
 
-test("the board is one set of columns: each card once whatever its lane count, lanes kept on the card", () => {
+void test("the board is one set of columns: each card once whatever its lane count, lanes kept on the card", () => {
   // Tom, 2026-11-08: the swim-lane view is retired; the board never splits by lane.
   const view = board({
     leads: [
@@ -127,7 +127,7 @@ test("the board is one set of columns: each card once whatever its lane count, l
   assert.deepEqual(Object.keys(view.counts), [...pipelineColumns]);
 });
 
-test("026-14b two selected projects share one pipeline; none means all", () => {
+void test("026-14b two selected projects share one pipeline; none means all", () => {
   const otherRepo = { origin: "owner/other", path: "/other" },
     thirdRepo = { origin: "owner/third", path: "/third" };
   const otherProject = {
@@ -173,7 +173,7 @@ test("026-14b two selected projects share one pipeline; none means all", () => {
   );
 });
 
-test("026-14b a saved selection naming a removed project shows all, as the other views do", () => {
+void test("026-14b a saved selection naming a removed project shows all, as the other views do", () => {
   const leads = [lead("live", ["first"])];
   assert.deepEqual(
     board({
@@ -219,7 +219,7 @@ const decision = (
   ...extra,
 });
 
-test("032 the decisions view sits ahead of Attention and holds agent decisions only", () => {
+void test("032 the decisions view sits ahead of Attention and holds agent decisions only", () => {
   const view = board({
     leads: [lead("live", ["first"])],
     decisions: [decision("d1", { leads: ["live"] }), decision("d2", {})] as Input["decisions"],
@@ -237,7 +237,7 @@ test("032 the decisions view sits ahead of Attention and holds agent decisions o
   assert.equal(view.counts.Decisions, 2);
 });
 
-test("032 a decision carries the lanes of its linked leads and papercuts; an unlinked decision has none", () => {
+void test("032 a decision carries the lanes of its linked leads and papercuts; an unlinked decision has none", () => {
   const view = board({
     leads: [lead("lead-1", ["first"]), { ...lead("cut-1", ["second"]), tags: ["papercut"] }],
     decisions: [
@@ -256,7 +256,7 @@ test("032 a decision carries the lanes of its linked leads and papercuts; an unl
   assert.deepEqual(lanesOf("d2"), [], "an unlinked decision has no lanes");
 });
 
-test("papercut decision links scope through tagged lead facts", () => {
+void test("papercut decision links scope through tagged lead facts", () => {
   const other = { origin: "owner/other", path: "/other" };
   const otherProject = {
     key: "other",
@@ -293,7 +293,7 @@ test("papercut decision links scope through tagged lead facts", () => {
   assert.equal(outside.cards.Decisions.length, 0);
 });
 
-test("032 decisions scope by their links, then by the asker's project, and answered ones leave the board", () => {
+void test("032 decisions scope by their links, then by the asker's project, and answered ones leave the board", () => {
   const other = { origin: "owner/other", path: "/other" };
   const otherProject = {
     key: "other",
@@ -338,7 +338,7 @@ test("032 decisions scope by their links, then by the asker's project, and answe
   );
 });
 
-test("032 General decisions stay visible under a project filter when linked leads belong elsewhere", () => {
+void test("032 General decisions stay visible under a project filter when linked leads belong elsewhere", () => {
   const other = { origin: "owner/project-d", path: "/project-d" };
   const otherProject = {
     key: "project-d",
@@ -367,7 +367,7 @@ test("032 General decisions stay visible under a project filter when linked lead
   );
 });
 
-test("032 the age label stays coarse", async () => {
+void test("032 the age label stays coarse", async () => {
   const { decisionAge, relativeAge } = await import("../shared/pipeline-board");
   const now = Date.parse("2026-09-29T12:00:00.000Z");
   // The numeric form the Rust card uses reads the same instants as the TypeScript age.
@@ -390,7 +390,7 @@ test("032 the age label stays coarse", async () => {
   );
 });
 
-test("long columns hold every card and the header counts them all", () => {
+void test("long columns hold every card and the header counts them all", () => {
   const view = board({
     leads: Array.from({ length: 300 }, (_, index) => lead(`bulk-${index}`, ["first"])),
   });
@@ -401,7 +401,7 @@ test("long columns hold every card and the header counts them all", () => {
 // 026-12a (one shared card and one list scroll) and 026-13 (no Lanes or QA destination) are
 // rendered by card-list-paging; their source scans are retired.
 
-test("026-15a inbox rows open their detail, and only a queued task offers the priority action", async (t) => {
+void test("026-15a inbox rows open their detail, and only a queued task offers the priority action", async (t) => {
   await load();
   const queued = rustTaskCard("task-001", "queued");
   const done = rustTaskCard("task-002", "done");
@@ -467,7 +467,7 @@ void test("2005 mounted Rust-wire regression: RustListRows renders BoardCard and
   assert.deepEqual(picked, ["captured-needs"]);
 });
 
-test("032 a linked promoted lead outside the card set places its decision through link facts alone", () => {
+void test("032 a linked promoted lead outside the card set places its decision through link facts alone", () => {
   const promoted = { id: "promoted-1", lanes: ["first"], repositories: [repo] };
   const view = board({
     leads: [lead("lead-1", ["second"])],
@@ -492,7 +492,7 @@ test("032 a linked promoted lead outside the card set places its decision throug
   );
 });
 
-test("Triage cards: one state line per lead or papercut, operator order, and pages of eight", () => {
+void test("Triage cards: one state line per lead or papercut, operator order, and pages of eight", () => {
   const cut = card("old-cut", { tags: ["papercut"] });
   const idle = card("idle-lead", { tags: ["idea"] });
   const waiting = card("waiting-lead", { tags: ["idea"] });

@@ -47,7 +47,7 @@ const moved = (
 ) =>
   `${imports}\nimport { LIMIT } from './limits';\n// Comments and layout may change.\n${head}(task: { id: string }): string {\n    ${body}\n}\n`;
 
-test("an unchanged move passes, and a changed body is caught", (t) => {
+void test("an unchanged move passes, and a changed body is caught", (t) => {
   const unchanged = repo(
     t,
     { "server/old.ts": OLD },
@@ -84,7 +84,7 @@ test("an unchanged move passes, and a changed body is caught", (t) => {
   assert.match(result.detail, /body differs at token .*Waiting on/);
 });
 
-test("losing or gaining async is a difference, because synchronous stays synchronous", (t) => {
+void test("losing or gaining async is a difference, because synchronous stays synchronous", (t) => {
   const dir = repo(
     t,
     { "server/old.ts": OLD },
@@ -101,7 +101,7 @@ test("losing or gaining async is a difference, because synchronous stays synchro
   assert.equal(result.ok, false);
 });
 
-test("a receiver rewrite is forgiven only when named", (t) => {
+void test("a receiver rewrite is forgiven only when named", (t) => {
   const owner =
     "export class Stops {\n  async stop(id: string) { return this.resolution.store.update(id, 'stopped'); }\n}\n";
   const dir = repo(t, { "server/old.ts": OLD }, { "server/stops.ts": owner });
@@ -120,7 +120,7 @@ test("a receiver rewrite is forgiven only when named", (t) => {
   assert.equal(forgiven.ok, true);
 });
 
-test("a name that now resolves to another module is a difference", (t) => {
+void test("a name that now resolves to another module is a difference", (t) => {
   const dir = repo(
     t,
     { "server/old.ts": OLD },
@@ -138,7 +138,7 @@ test("a name that now resolves to another module is a difference", (t) => {
   assert.match(result.detail, /`digest` came from server\/store, now from server\/other/);
 });
 
-test("a name that never moved is reported", (t) => {
+void test("a name that never moved is reported", (t) => {
   const dir = repo(t, { "server/old.ts": OLD }, { "server/old.ts": OLD });
   const [result] = checkMoves({
     repo: dir,
@@ -151,7 +151,7 @@ test("a name that never moved is reported", (t) => {
   assert.match(result.detail, /did not move/);
 });
 
-test("a move into the host package remains visible to the checker", (t) => {
+void test("a move into the host package remains visible to the checker", (t) => {
   const dir = repo(
     t,
     { "server/old.ts": "export function answer() { return 42; }" },
@@ -163,7 +163,7 @@ test("a move into the host package remains visible to the checker", (t) => {
   );
 });
 
-test("moves into each current runtime owner remain visible to the checker", (t) => {
+void test("moves into each current runtime owner remain visible to the checker", (t) => {
   for (const owner of ["core", "service", "hosts"]) {
     const source = "export function answer() { return 42; }";
     const dir = repo(t, { "server/old.ts": source }, { "server/old.ts": "" });

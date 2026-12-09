@@ -47,7 +47,7 @@ function sourceFiles(dir: string): string[] {
   });
 }
 
-test("no screen file carries a font size, radius or colour literal", () => {
+void test("no screen file carries a font size, radius or colour literal", () => {
   const files = sourceFiles(join(root, "client"));
   assert.ok(files.length > 20, "the scan found the screen sources");
   const offenders: string[] = [];
@@ -64,7 +64,7 @@ test("no screen file carries a font size, radius or colour literal", () => {
   );
 });
 
-test("the scan flags a new literal and passes a token read", () => {
+void test("the scan flags a new literal and passes a token read", () => {
   assert.equal(
     findTokenLiterals(`<Text style={{ fontSize: 12 }}>hi</Text>`).length,
     1,

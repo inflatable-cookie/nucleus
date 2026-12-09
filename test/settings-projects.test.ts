@@ -18,11 +18,11 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, required, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, installNativeStubs, type HostNode } from "./support/render";
 import { type ProjectSettings, type ProjectSettingsRow } from "../shared/schema/project-settings";
 
 const settle = createSettler({}, (label) => `${label} did not settle`);
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const syntheticHome = ["", "Users", "example"].join("/");
 const dark = settingsDark as never;
@@ -120,7 +120,7 @@ function openProjects(ui: Awaited<ReturnType<typeof screen>>, width: number) {
 }
 const done = (ui: { update(next: React.ReactElement): void }) => ui.update(h("View"));
 
-test("helpers: implicit repositories and host paths", async () => {
+void test("helpers: implicit repositories and host paths", async () => {
   const { implicitRepositories, withoutHostPaths } = await import("../client/project-helpers");
   const rows = [
     implicit("acme/zeta"),
@@ -146,7 +146,7 @@ test("helpers: implicit repositories and host paths", async () => {
   );
 });
 
-test("wide and narrow: one-line rows sorted by name, one problem icon with its tooltip in the overlay layer", async () => {
+void test("wide and narrow: one-line rows sorted by name, one problem icon with its tooltip in the overlay layer", async () => {
   const long =
     "A project name long enough to run past the settings column on a phone and keep going";
   const data = settingsOf([
@@ -213,7 +213,7 @@ test("wide and narrow: one-line rows sorted by name, one problem icon with its t
   }
 });
 
-test("the filter appears above 12 rows and matches names or repositories", async () => {
+void test("the filter appears above 12 rows and matches names or repositories", async () => {
   const many = Array.from({ length: 13 }, (_, index) =>
     index === 7
       ? row("repo07", "Custom Seven", [repo("acme/repo07"), repo("acme/project-f")])
@@ -257,7 +257,7 @@ test("the filter appears above 12 rows and matches names or repositories", async
   done(ui);
 });
 
-test("loading, empty, failure with Retry, and a stale list that keeps its rows", async () => {
+void test("loading, empty, failure with Retry, and a stale list that keeps its rows", async () => {
   const { ProjectsSection } = await import("../client/projects-settings");
   const { PopoverHost } = await import("../client/popover");
   let retried = 0;
@@ -316,7 +316,7 @@ test("loading, empty, failure with Retry, and a stale list that keeps its rows",
   done(ui);
 });
 
-test("a refused archive or restore names its engine error on the project row, and the same button retries it", async () => {
+void test("a refused archive or restore names its engine error on the project row, and the same button retries it", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
   const { rustProjectArchive } = await import("../client/rust-contracts");
@@ -459,7 +459,7 @@ test("a refused archive or restore names its engine error on the project row, an
   done(ui);
 });
 
-test("archived project rows show current actor, reason and time, or unavailable evidence without resurfacing an earlier archive", async () => {
+void test("archived project rows show current actor, reason and time, or unavailable evidence without resurfacing an earlier archive", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
   const { rustProjectArchive } = await import("../client/rust-contracts");
@@ -685,7 +685,7 @@ test("archived project rows show current actor, reason and time, or unavailable 
   done(ui);
 });
 
-test("pre-binding archived project shows unavailable audit state in mounted Settings -> Projects", async () => {
+void test("pre-binding archived project shows unavailable audit state in mounted Settings -> Projects", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
   const { projectSettings } = await import("../shared/board-contracts");

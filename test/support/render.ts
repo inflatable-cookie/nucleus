@@ -2,7 +2,7 @@
  * A minimal synchronous renderer for client component tests. It runs function
  * components with useState, useRef, useEffect, useMemo and useCallback, renders
  * host elements as plain nodes and dispatches presses and text changes. Import
- * client modules after `useNativeStubs()` so react-native resolves to host stubs.
+ * client modules after `installNativeStubs()` so react-native resolves to host stubs.
  */
 import * as nodeModule from "node:module";
 import React from "react";
@@ -12,7 +12,7 @@ import { bindBoardShell } from "../../client/shell";
 
 const stub = new URL("./native-stub.mjs", import.meta.url).href;
 /** Resolve react-native Flow source to host-string stubs. */
-export function useNativeStubs() {
+export function installNativeStubs() {
   const { registerHooks } = nodeModule as unknown as {
     registerHooks(hooks: {
       resolve(

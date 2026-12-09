@@ -128,7 +128,7 @@ function accepted(exit) {
   return exit.value;
 }
 
-test("T3 replays accepted hold receipts and still refuses rejected command IDs after restart", async () => {
+void test("T3 replays accepted hold receipts and still refuses rejected command IDs after restart", async () => {
   const root = await mkdtemp(join(scratch, "t3-receipts-"));
   try {
     const workspace = join(root, "workspace");

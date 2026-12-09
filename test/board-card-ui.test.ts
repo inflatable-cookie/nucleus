@@ -7,7 +7,7 @@ import { recentProjectActivity } from "./support/project-activity";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, required, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, installNativeStubs, type HostNode } from "./support/render";
 import { observeIntersections } from "./support/intersection";
 import { acrossViews, openPlanning, openView, planningEntry } from "./support/inbox";
 
@@ -16,7 +16,7 @@ const LEAD_PREVIEW_MAX = 400;
 // UI lane step 2 (Tom, 2026-11-07): a board task card says what is happening, what is
 // waiting and who or what moves it next; IDs, lanes, profiles and timestamps move to the
 // task view. Synthetic rows only; the rendered tree is read through the render helper.
-useNativeStubs();
+installNativeStubs();
 type QueueModule = typeof import("../client/queue");
 type CardsModule = typeof import("../client/board/cards");
 type LeadCardsModule = typeof import("../client/board/triage-lead-card");
@@ -192,7 +192,7 @@ function invokeWith(
   };
 }
 
-test("a decision card keeps stored IDs and hashes out of visible and accessible text", async () => {
+void test("a decision card keeps stored IDs and hashes out of visible and accessible text", async () => {
   await load();
   const uuid = "7a3c4bc4-e0db-48bb-9071-4ae6f3a09222";
   const digest = "79768fb6010d5f4859798c1040303dff4a9cb3697ad3f773f755480d4a4164a8";
@@ -296,7 +296,7 @@ const triagePapercuts = (count: number) =>
     }),
   );
 
-test("a long papercut and a long lead render as three-line rows with a one-line title", async () => {
+void test("a long papercut and a long lead render as three-line rows with a one-line title", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -366,7 +366,7 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
   }
 });
 
-test("Papercuts load the next page near the end and keep the real total", async (t) => {
+void test("Papercuts load the next page near the end and keep the real total", async (t) => {
   await load();
   const pager = pagingObserver(t);
   let mounted: ReturnType<typeof mountBoard> | undefined;
@@ -387,7 +387,7 @@ test("Papercuts load the next page near the end and keep the real total", async 
   }
 });
 
-test("Leads load the next page near the end and keep the real total", async (t) => {
+void test("Leads load the next page near the end and keep the real total", async (t) => {
   await load();
   const pager = pagingObserver(t);
   let mounted: ReturnType<typeof mountBoard> | undefined;
@@ -409,7 +409,7 @@ test("Leads load the next page near the end and keep the real total", async (t) 
   }
 });
 
-test("Leads fill a tall pane, and changing the tag or view resets the page", async (t) => {
+void test("Leads fill a tall pane, and changing the tag or view resets the page", async (t) => {
   await load();
   const pager = pagingObserver(t);
   let mounted: ReturnType<typeof mountBoard> | undefined;
@@ -452,7 +452,7 @@ test("Leads fill a tall pane, and changing the tag or view resets the page", asy
   }
 });
 
-test("switching views at a tall viewport fills a short list without a new layout", async (t) => {
+void test("switching views at a tall viewport fills a short list without a new layout", async (t) => {
   await load();
   const pager = pagingObserver(t);
   let mounted: ReturnType<typeof mountBoard> | undefined;
@@ -483,7 +483,7 @@ test("switching views at a tall viewport fills a short list without a new layout
   }
 });
 
-test("the Leads tag filter sits in the list header row, beside the title and the item count", async () => {
+void test("the Leads tag filter sits in the list header row, beside the title and the item count", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -526,7 +526,7 @@ test("the Leads tag filter sits in the list header row, beside the title and the
   }
 });
 
-test("the Leads tag filter narrows the list; papercuts have no filter and the menu count stays the inbox total", async () => {
+void test("the Leads tag filter narrows the list; papercuts have no filter and the menu count stays the inbox total", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -568,7 +568,7 @@ test("the Leads tag filter narrows the list; papercuts have no filter and the me
   }
 });
 
-test("the Leads tag survives view changes while triage pages reset", async (t) => {
+void test("the Leads tag survives view changes while triage pages reset", async (t) => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -605,7 +605,7 @@ test("the Leads tag survives view changes while triage pages reset", async (t) =
   }
 });
 
-test("a Triage card names its project, not its repository, when the two are named differently", async () => {
+void test("a Triage card names its project, not its repository, when the two are named differently", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -668,7 +668,7 @@ const nodeHas = (node: HostNode | string, match: (node: HostNode) => boolean): b
     ? false
     : match(node) || node.children.some((child) => nodeHas(child, match));
 
-test("single-kind views drop the kind word from line 1; mixed lists keep it", async () => {
+void test("single-kind views drop the kind word from line 1; mixed lists keep it", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -875,7 +875,7 @@ void test("2031 a dispatched item stays in the Papercuts list while the task fac
 // line 1 (reference or kind, project, age), the title, one status line — with flags only
 // for exceptions and buttons only where the row is the action.
 
-test("lead-only and papercut-only repositories render T3 project badges on the board and keep folders on non-T3 boards", async () => {
+void test("lead-only and papercut-only repositories render T3 project badges on the board and keep folders on non-T3 boards", async () => {
   await load();
   let t3Mounted: ReturnType<typeof mountBoard> | undefined;
   let plainMounted: ReturnType<typeof mountBoard> | undefined;
@@ -967,7 +967,7 @@ test("lead-only and papercut-only repositories render T3 project badges on the b
   }
 });
 
-test("Planning lists its projects as inbox rows, grouped, with the selected surface on the open one", async () => {
+void test("Planning lists its projects as inbox rows, grouped, with the selected surface on the open one", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -1089,7 +1089,7 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
   }
 });
 
-test("lead and decision rows keep project badges and ages", async () => {
+void test("lead and decision rows keep project badges and ages", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -1203,7 +1203,7 @@ test("lead and decision rows keep project badges and ages", async () => {
   }
 });
 
-test("the narrow header keeps the title, and its project selector becomes an icon that keeps the selection", async () => {
+void test("the narrow header keeps the title, and its project selector becomes an icon that keeps the selection", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {

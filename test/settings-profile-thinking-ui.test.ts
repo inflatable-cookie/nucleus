@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 import { t3Catalog } from "./support/t3-catalog";
 import { t3codeVocabulary } from "../hosts/t3code/vocabulary";
 import { canonicalCatalog } from "../shared/profile-vocabulary";
@@ -17,7 +17,7 @@ import { waitFor } from "./support/fixtures";
  * canonical values, and no host's thinking carrier (T3's Pi `thinking`, its
  * `reasoningEffort` select) appears again as a feature field.
  */
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#123" }) as never;
 
@@ -59,7 +59,7 @@ async function editor(
 const controls = (ui: Awaited<ReturnType<typeof editor>>, name: string) =>
   ui.all(new RegExp(`^${name}, `));
 
-test("a model whose host carries thinking as a feature shows exactly one Thinking and one Mode control and no thinking or reasoning field", async () => {
+void test("a model whose host carries thinking as a feature shows exactly one Thinking and one Mode control and no thinking or reasoning field", async () => {
   const merged = canonicalT3Catalog();
   // Muse 1.3 grind after migration: T3 carries Pi's level as its `thinking` option.
   const ui = await editor(merged, {
@@ -94,7 +94,7 @@ test("a model whose host carries thinking as a feature shows exactly one Thinkin
   assert.equal(codex.all(/^Service Tier, /).length, 0);
 });
 
-test("a thinking carrier the migration kept shows under the one Thinking control, and choosing a level replaces it and keeps other options", async () => {
+void test("a thinking carrier the migration kept shows under the one Thinking control, and choosing a level replaces it and keeps other options", async () => {
   const merged = canonicalT3Catalog();
   // The migration left this clash as stored: level low, T3's Pi carrier max.
   const calls: Array<{ method: string; input: any }> = [];
@@ -128,7 +128,7 @@ test("a thinking carrier the migration kept shows under the one Thinking control
   assert.equal(ui.query("Stored thinking option"), undefined);
 });
 
-test("a stored level outside this model's list shows as unavailable in the one Thinking control, so another level can replace it", async () => {
+void test("a stored level outside this model's list shows as unavailable in the one Thinking control, so another level can replace it", async () => {
   const ui = await editor(canonicalT3Catalog(), {
     id: "synthetic-odd",
     name: "Odd",
@@ -142,7 +142,7 @@ test("a stored level outside this model's list shows as unavailable in the one T
   assert.ok(ui.query("Thinking: Medium"));
 });
 
-test("a saved model no host reports keeps its retained thinking shown and repairable through the one Thinking control", async () => {
+void test("a saved model no host reports keeps its retained thinking shown and repairable through the one Thinking control", async () => {
   // The migration kept this clash; its model is retired, so no catalog lists it.
   const calls: Array<{ method: string; input: any }> = [];
   const ui = await editor(

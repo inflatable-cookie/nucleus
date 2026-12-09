@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-test("shell injection preserves hook and component identities synchronously", async () => {
+void test("shell injection preserves hook and component identities synchronously", async () => {
   const shell = await import("../client/shell");
   const first = {
     useRpc: () => () => Promise.resolve(undefined),

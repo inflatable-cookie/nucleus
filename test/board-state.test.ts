@@ -10,7 +10,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // entry. A static import keeps them in the same module cache the client bundle's
 // own SDK imports resolve to (one React context instance).
 import { PluginRpcProvider } from "./support/board-shell";
-import { boardShellPlugin, mount, required, useNativeStubs } from "./support/render";
+import { boardShellPlugin, mount, required, installNativeStubs } from "./support/render";
 import { acrossViews, openView, planningEntry, showInView } from "./support/inbox";
 /** The inbox lists one view at a time; card reads reach every view (support/inbox.ts). */
 const mountInbox = (element: React.ReactElement) => acrossViews(mount(element));
@@ -19,7 +19,7 @@ import { createRequire } from "node:module";
 
 import { BOARD_STATE_KEY } from "../client/board-state";
 
-useNativeStubs();
+installNativeStubs();
 
 type QueueModule = typeof import("../client/queue");
 let queue: QueueModule;
@@ -134,7 +134,7 @@ function surfaceTree(client: QueryClient) {
  * real time so react-query's batching and in-flight stub timers can land. */
 const settle = createSettler({ attempts: 300, intervalMs: 5, label: "the surface did not settle" });
 
-test("two board surfaces hydrate one board projection: a surface mounting after the board is cached renders at once and both keep planning", async () => {
+void test("two board surfaces hydrate one board projection: a surface mounting after the board is cached renders at once and both keep planning", async () => {
   await load();
   const client = new QueryClient();
   const first = mountInbox(surfaceTree(client));
@@ -164,7 +164,7 @@ test("two board surfaces hydrate one board projection: a surface mounting after 
   second.update(h("View", null));
 });
 
-test("026 rendered bundle in dark theme lists leads and papercuts as separate menu views and filters only leads by tag", async () => {
+void test("026 rendered bundle in dark theme lists leads and papercuts as separate menu views and filters only leads by tag", async () => {
   await loadBundle();
   // The board read's narrow card rows; lead.get still serves the full record on selection.
   // A briefed lead has left Triage through its own projection filter, so its tag must not
@@ -313,7 +313,7 @@ function mountDomainBoard(
   );
 }
 
-test("377 rendered: the Leads list reads the bounded lead.board projection and no full lead record", async () => {
+void test("377 rendered: the Leads list reads the bounded lead.board projection and no full lead record", async () => {
   await load();
   const board = domainBoard();
   const client = new QueryClient({
@@ -331,7 +331,7 @@ test("377 rendered: the Leads list reads the bounded lead.board projection and n
   }
 });
 
-test("an unavailable decision read stays visible on the board", async () => {
+void test("an unavailable decision read stays visible on the board", async () => {
   await load();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -367,7 +367,7 @@ function boardWithRevision(revision: number, leads: number, projectLimit = 5) {
   };
 }
 
-test("a board read keeps newer projections and a replacement can restart its revision", async () => {
+void test("a board read keeps newer projections and a replacement can restart its revision", async () => {
   await load();
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },

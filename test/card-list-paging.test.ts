@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, required, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, installNativeStubs, type HostNode } from "./support/render";
 import { rustTaskCard } from "./support/rust-task-card";
 import { observeIntersections } from "./support/intersection";
 import { groupRustTasks, type RustBoardView, type RustTask } from "../client/web/rust-board";
@@ -9,7 +9,7 @@ import { groupRustTasks, type RustBoardView, type RustTask } from "../client/web
 // nucleus#1608: a card list loads its next page as its end comes near view. These run the
 // real list component on Rust adapter task shapes; the observer is a stand-in that the
 // test fires when the sentinel scrolls into view.
-useNativeStubs();
+installNativeStubs();
 type ListModule = typeof import("../client/board/inbox-list");
 let RustListRows: ListModule["RustListRows"];
 const load = async () => {
@@ -57,7 +57,7 @@ const cards = (tree: ReturnType<typeof mount>) => tree.all(/^task-\d{3}$/).lengt
 
 const sentinel = (tree: ReturnType<typeof mount>) => tree.query(/^Show \d+ more tasks?$/);
 
-test("scrolling the Queue list with 60 tasks loads pages 2 and 3 without a click", async (t) => {
+void test("scrolling the Queue list with 60 tasks loads pages 2 and 3 without a click", async (t) => {
   await load();
   const { enter } = observeIntersections(t);
   const tree = mountList(t, list("queue", tasks(60)));
@@ -71,7 +71,7 @@ test("scrolling the Queue list with 60 tasks loads pages 2 and 3 without a click
   assert.equal(sentinel(tree), undefined, "no sentinel once every task shows");
 });
 
-test("keyboard focus moving past the last loaded card loads the next page", async (t) => {
+void test("keyboard focus moving past the last loaded card loads the next page", async (t) => {
   await load();
   observeIntersections(t);
   const tree = mountList(t, list("queue", tasks(60)));
@@ -80,7 +80,7 @@ test("keyboard focus moving past the last loaded card loads the next page", asyn
   assert.equal(cards(tree), 50);
 });
 
-test("a view change starts again from the first page", async (t) => {
+void test("a view change starts again from the first page", async (t) => {
   await load();
   const { enter } = observeIntersections(t);
   const root = mountList(t, list("queue", tasks(60)));
@@ -90,7 +90,7 @@ test("a view change starts again from the first page", async (t) => {
   assert.equal(cards(root), 25, "the new view reads its own first page");
 });
 
-test("without an observer the list keeps one control for the next page", async (t) => {
+void test("without an observer the list keeps one control for the next page", async (t) => {
   await load();
   const globals = globalThis as { IntersectionObserver?: unknown };
   assert.equal(globals.IntersectionObserver, undefined);
@@ -101,7 +101,7 @@ test("without an observer the list keeps one control for the next page", async (
   assert.equal(sentinel(tree), undefined);
 });
 
-test("Inbox rows keep the grouped column's order and age", async (t) => {
+void test("Inbox rows keep the grouped column's order and age", async (t) => {
   await load();
   const now = Date.now();
   const entered = (row: RustTask, key: string, at: number): RustTask => ({
@@ -191,7 +191,7 @@ test("Inbox rows keep the grouped column's order and age", async (t) => {
   assert.match(queueText, /Orbit4h agoqueue-held/);
 });
 
-test("focus on the sentinel that loads a page moves to the page's first new card, so forward Tab reaches the new cards", async (t) => {
+void test("focus on the sentinel that loads a page moves to the page's first new card, so forward Tab reaches the new cards", async (t) => {
   const { resolve } = await import("node:path");
   const { build } = await import("esbuild");
   const { JSDOM } = await import("jsdom");

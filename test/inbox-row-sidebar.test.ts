@@ -2,13 +2,13 @@ import { boardDark, boardLight, themedMenu } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { useNativeStubs, mount, required, type HostNode } from "./support/render";
+import { installNativeStubs, mount, required, type HostNode } from "./support/render";
 import type { Colors } from "../client/design";
 
 // nucleus#1528: inbox rows read like a sidebar list — no dividers, a dimmed
 // hover/focus background, the selected surface when open — and the menu hovers
 // the same way. Real rows and menu entries, driven through the components.
-useNativeStubs();
+installNativeStubs();
 type BoardCards = typeof import("../client/board/cards");
 type BoardMenu = typeof import("../client/board/inbox-menu");
 type Design = typeof import("../client/design");
@@ -62,7 +62,7 @@ for (const [name, c] of [
   ["dark", dark],
   ["light", light],
 ] as const) {
-  test(`a ${name} row rests without dividers or borders, hovers dimmed and selects solid`, async () => {
+  void test(`a ${name} row rests without dividers or borders, hovers dimmed and selects solid`, async () => {
     await load();
     const expectedHover = design.hoverSurface(c);
     assert.notEqual(
@@ -142,7 +142,7 @@ for (const [name, c] of [
   });
 }
 
-test("menu text follows card-title color at rest, hover and selection without an indicator bar", async () => {
+void test("menu text follows card-title color at rest, hover and selection without an indicator bar", async () => {
   await load();
   const counts = {
     needs: 2,
@@ -224,7 +224,7 @@ for (const [name, c, titleColor] of [
   ["dark", dark, "rgba(240, 246, 252, 0.75)"],
   ["light", light, "rgba(31, 35, 40, 0.75)"],
 ] as const) {
-  test(`a ${name} row uses the regular sidebar title above its muted labels`, async () => {
+  void test(`a ${name} row uses the regular sidebar title above its muted labels`, async () => {
     await load();
     const ui = mount(
       h(cards.BoardCardVariantContext.Provider, {
@@ -309,7 +309,7 @@ function mountMenu(c: Colors, view: "working" | "leads" = "working") {
   );
 }
 
-test("menu entries hover and focus dimmed; the selected entry keeps its surface", async () => {
+void test("menu entries hover and focus dimmed; the selected entry keeps its surface", async () => {
   await load();
   const expectedHover = design.hoverSurface(dark);
   const ui = mountMenu(dark);
@@ -371,7 +371,7 @@ test("menu entries hover and focus dimmed; the selected entry keeps its surface"
   }
 });
 
-test("the themed menu keeps a selected surface without a foreground bar", async () => {
+void test("the themed menu keeps a selected surface without a foreground bar", async () => {
   await load();
   const c = themedMenu;
   const ui = mountMenu(c);
@@ -395,7 +395,7 @@ test("the themed menu keeps a selected surface without a foreground bar", async 
   }
 });
 
-test("themed zero-count entries quiet only their resting text", async () => {
+void test("themed zero-count entries quiet only their resting text", async () => {
   await load();
   const c = themedMenu;
   const ui = mountMenu(c);
@@ -425,7 +425,7 @@ test("themed zero-count entries quiet only their resting text", async () => {
   }
 });
 
-test("1546 the Planning entry counts the open lanes, dimmed at zero like the rest", async () => {
+void test("1546 the Planning entry counts the open lanes, dimmed at zero like the rest", async () => {
   await load();
   const ui = mountMenu(dark);
   try {

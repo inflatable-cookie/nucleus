@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 import { hostList } from "../shared/board-contracts";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const hosts = () => import("../client/hosts-settings");
 
@@ -69,7 +69,7 @@ async function mountHosts(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test("the host status card shows the label, its state and its endpoint, including next start", async () => {
+void test("the host status card shows the label, its state and its endpoint, including next start", async () => {
   // A saved endpoint equal to the running one adds no Next start row.
   const equal = await mountHosts({ list: hostListWith("http://127.0.0.1:3773/") });
   try {
@@ -108,7 +108,7 @@ test("the host status card shows the label, its state and its endpoint, includin
   }
 });
 
-test("an offline host reads Offline on the same card", async () => {
+void test("an offline host reads Offline on the same card", async () => {
   const offline = hostList.output.parse({
     hosts: [{ id: "t3", label: "T3 Code", endpoint: "http://127.0.0.1:3773/", state: "offline" }],
   });
@@ -121,7 +121,7 @@ test("an offline host reads Offline on the same card", async () => {
   }
 });
 
-test("an empty catalogue and a failed read each say so, and retry works", async () => {
+void test("an empty catalogue and a failed read each say so, and retry works", async () => {
   const empty = await mountHosts({ list: { hosts: [] } });
   try {
     assert.match(empty.ui.text(), /None yet/);
@@ -145,7 +145,7 @@ test("an empty catalogue and a failed read each say so, and retry works", async 
   }
 });
 
-test("a pending read says it is reading the host", async () => {
+void test("a pending read says it is reading the host", async () => {
   const { ui, done } = await mountHosts({ list: undefined, loading: true });
   try {
     assert.match(ui.text(), /Reading the host/);

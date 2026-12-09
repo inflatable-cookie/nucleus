@@ -9,9 +9,9 @@ import { createRequire } from "node:module";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
 import { PluginRpcProvider } from "./support/board-shell";
-import { boardShellPlugin, mount, required, useNativeStubs } from "./support/render";
+import { boardShellPlugin, mount, required, installNativeStubs } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 
 type SettingsModule = typeof import("../client/settings-screen");
 let settings: SettingsModule;
@@ -187,7 +187,7 @@ function screenTree(
   });
 }
 
-test("a live profile row is one line at narrow and wide sizes, with no By request status", async () => {
+void test("a live profile row is one line at narrow and wide sizes, with no By request status", async () => {
   await load();
   const model = "claude-sonnet-4-5-20250929";
   const longName = "A very long profile name that would otherwise truncate";
@@ -258,7 +258,7 @@ test("a live profile row is one line at narrow and wide sizes, with no By reques
   }
 });
 
-test("an empty or disconnected catalog marks nothing stale", async () => {
+void test("an empty or disconnected catalog marks nothing stale", async () => {
   await load();
   const pool = [entry("live"), { ...entry("opencode-go", "opencode-go"), enabled: false }];
   const empty = mount(screenTree(board({ profiles: [], pool })));
@@ -290,7 +290,7 @@ test("an empty or disconnected catalog marks nothing stale", async () => {
   unmount(disconnected);
 });
 
-test("the bundled dark Settings screen adds a project override from the picker and removes it", async () => {
+void test("the bundled dark Settings screen adds a project override from the picker and removes it", async () => {
   await loadBundle();
   const projectA = {
     key: "project-a",
@@ -556,7 +556,7 @@ test("the bundled dark Settings screen adds a project override from the picker a
   }
 });
 
-test("Settings has no Repositories section: per-repository overrides live in the opened project, the default in Projects → Defaults", async () => {
+void test("Settings has no Repositories section: per-repository overrides live in the opened project, the default in Projects → Defaults", async () => {
   await load();
   const ui = mount(screenTree(board()));
   try {
@@ -629,7 +629,7 @@ async function mountRevisionedLimits() {
   };
 }
 
-test("dark bundled Limits saves the edited slot at its displayed revision", async () => {
+void test("dark bundled Limits saves the edited slot at its displayed revision", async () => {
   const { ui, writes, close } = await mountRevisionedLimits();
   const heavy = "Heavy dispatch limit (slots, 0–96)";
   const project = "Per project dispatch limit (slots, 1–32)";
@@ -655,7 +655,7 @@ test("dark bundled Limits saves the edited slot at its displayed revision", asyn
   }
 });
 
-test("bundled Limits steppers enforce the Rust slot bounds for typing and buttons", async () => {
+void test("bundled Limits steppers enforce the Rust slot bounds for typing and buttons", async () => {
   const { ui, writes, close } = await mountRevisionedLimits();
   const project = "Per project dispatch limit (slots, 1–32)";
   try {
@@ -682,7 +682,7 @@ test("bundled Limits steppers enforce the Rust slot bounds for typing and button
   }
 });
 
-test("Spec 052: the usage slider lives under Dispatch limits, and saves a level with an end time picked from the calendar", async () => {
+void test("Spec 052: the usage slider lives under Dispatch limits, and saves a level with an end time picked from the calendar", async () => {
   await load();
   const sent: unknown[] = [];
   const ui = mount(
@@ -765,7 +765,7 @@ test("Spec 052: the usage slider lives under Dispatch limits, and saves a level 
   unmount(ui);
 });
 
-test("Dispatch limits has no Role demand section: roles carry no demand offsets (Tom, 2026-11-19)", async () => {
+void test("Dispatch limits has no Role demand section: roles carry no demand offsets (Tom, 2026-11-19)", async () => {
   await load();
   const ui = mount(
     screenTree(
@@ -785,7 +785,7 @@ test("Dispatch limits has no Role demand section: roles carry no demand offsets 
   unmount(ui);
 });
 
-test("Dispatch limits keeps explanations behind (?): hidden until hovered or pressed (Tom, 2026-10-22)", async () => {
+void test("Dispatch limits keeps explanations behind (?): hidden until hovered or pressed (Tom, 2026-10-22)", async () => {
   await load();
   const ui = mount(
     screenTree(
@@ -863,7 +863,7 @@ test("Dispatch limits keeps explanations behind (?): hidden until hovered or pre
   unmount(ui);
 });
 
-test("Spec 052: a usage expiry projected while the end-time picker is open keeps the picker and the draft", async () => {
+void test("Spec 052: a usage expiry projected while the end-time picker is open keeps the picker and the draft", async () => {
   await load();
   const until = new Date(Date.now() + 3_600_000).toISOString();
   const state = board({
@@ -896,7 +896,7 @@ test("Spec 052: a usage expiry projected while the end-time picker is open keeps
   unmount(ui);
 });
 
-test("settings tabs show the short labels and keep full accessible names", async () => {
+void test("settings tabs show the short labels and keep full accessible names", async () => {
   await load();
   const ui = mount(
     screenTree(
@@ -931,7 +931,7 @@ test("settings tabs show the short labels and keep full accessible names", async
   unmount(ui);
 });
 
-test("Spec 052: a profile row shows a status only for a problem; a frontier profile shows none at any level, and the editor has no By request", async () => {
+void test("Spec 052: a profile row shows a status only for a problem; a frontier profile shows none at any level, and the editor has no By request", async () => {
   await loadBundle();
   const until = new Date(Date.now() + 3_600_000).toISOString();
   const pool = [
@@ -1089,7 +1089,7 @@ test("Spec 052: a profile row shows a status only for a problem; a frontier prof
   }
 });
 
-test("Subscriptions: a group row names only its state; its counts and pause sit in the opened editor", async () => {
+void test("Subscriptions: a group row names only its state; its counts and pause sit in the opened editor", async () => {
   await load();
   const ui = mount(
     screenTree(
@@ -1121,7 +1121,7 @@ test("Subscriptions: a group row names only its state; its counts and pause sit 
   }
 });
 
-test("a problem shows an unboxed warning glyph; needing a request shows no glyph now By request is retired", async () => {
+void test("a problem shows an unboxed warning glyph; needing a request shows no glyph now By request is retired", async () => {
   await load();
   const dark = boardDark;
   const state = board({
@@ -1234,7 +1234,7 @@ test("a problem shows an unboxed warning glyph; needing a request shows no glyph
   }
 });
 
-test("the opened editor autosaves pool fields and keeps Remove at the bottom with a confirmation", async () => {
+void test("the opened editor autosaves pool fields and keeps Remove at the bottom with a confirmation", async () => {
   await load();
   const saved: unknown[] = [];
   const ui = mount(
@@ -1340,7 +1340,7 @@ async function openEditor(name = "Live model") {
 const layoutEditor = (ui: ReturnType<typeof mount>, width: number, name = "Live model") =>
   ui.get(`${name} editor`).props.onLayout({ nativeEvent: { layout: { width } } });
 
-test("the editor pairs Provider | Model and Weight | Capability from its own width, stacking only on a phone", async () => {
+void test("the editor pairs Provider | Model and Weight | Capability from its own width, stacking only on a phone", async () => {
   const { ui } = await openEditor();
   try {
     const pairs = [
@@ -1368,7 +1368,7 @@ const columns = (node: Node) =>
     (child): child is Node => typeof child !== "string" && child.type === "View",
   );
 
-test("Name shares the first row with Duplicate and Remove, with no caption above it", async () => {
+void test("Name shares the first row with Duplicate and Remove, with no caption above it", async () => {
   const { ui } = await openEditor();
   try {
     for (const width of [688, 390]) {
@@ -1396,7 +1396,7 @@ test("Name shares the first row with Duplicate and Remove, with no caption above
   }
 });
 
-test("Subscription takes its own row, Weight shares the Capability row, and the old stepper and its space are gone; By request is gone", async () => {
+void test("Subscription takes its own row, Weight shares the Capability row, and the old stepper and its space are gone; By request is gone", async () => {
   const { ui, saved } = await openEditor();
   try {
     layoutEditor(ui, 688);
@@ -1446,7 +1446,7 @@ test("Subscription takes its own row, Weight shares the Capability row, and the 
     unmount(ui);
   }
 });
-test("Weight and Capability are sliders with the chosen value beside the label, Default marked at the centre, and an unset capability marks no stop", async () => {
+void test("Weight and Capability are sliders with the chosen value beside the label, Default marked at the centre, and an unset capability marks no stop", async () => {
   const { ui, saved } = await openEditor();
   try {
     const weight = ui.get(/^Weight slider, /),
@@ -1539,7 +1539,7 @@ test("Weight and Capability are sliders with the chosen value beside the label, 
   }
 });
 
-test("a long profile name keeps Duplicate and Remove on the Name row", async () => {
+void test("a long profile name keeps Duplicate and Remove on the Name row", async () => {
   const name =
     "A very long profile name that goes on well past the width of the settings column on any phone";
   const { ui } = await openEditor(name);
@@ -1558,7 +1558,7 @@ test("a long profile name keeps Duplicate and Remove on the Name row", async () 
   }
 });
 
-test("a stop slider is one continuous track with stops and labels placed at their own positions", async () => {
+void test("a stop slider is one continuous track with stops and labels placed at their own positions", async () => {
   const { ui } = await openEditor();
   try {
     const slider = ui.get(/^Weight slider, /);
@@ -1605,7 +1605,7 @@ test("a stop slider is one continuous track with stops and labels placed at thei
   }
 });
 
-test("every Settings section aligns with the tab row: no inner side padding at any width", async () => {
+void test("every Settings section aligns with the tab row: no inner side padding at any width", async () => {
   await load();
   const ui = mount(
     screenTree(

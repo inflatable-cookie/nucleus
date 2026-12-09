@@ -3,10 +3,10 @@ import type { Project } from "../shared/schema/projects";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 import { projectNameProblem } from "../shared/project-scope";
 
-useNativeStubs();
+installNativeStubs();
 const load = () => import("../client/project-scope-controls");
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
@@ -83,7 +83,7 @@ function fakeDocument() {
   };
 }
 
-test("1430 rendered: the row ellipsis is labelled with the project and leaves the row's selection alone", async () => {
+void test("1430 rendered: the row ellipsis is labelled with the project and leaves the row's selection alone", async () => {
   const menu = rowActions();
   const picker = pickerProps({ projectActions: menu.value });
   const { ProjectSelector } = await load();
@@ -110,7 +110,7 @@ test("1430 rendered: the row ellipsis is labelled with the project and leaves th
   assert.equal(ui.query("Project selector"), undefined);
 });
 
-test("1430 rendered: no ellipsis without project actions, so hosts without them keep their rows", async () => {
+void test("1430 rendered: no ellipsis without project actions, so hosts without them keep their rows", async () => {
   const picker = pickerProps();
   const { ProjectSelector } = await load();
   const ui = mount(h(ProjectSelector, picker.props));
@@ -119,7 +119,7 @@ test("1430 rendered: no ellipsis without project actions, so hosts without them 
   assert.ok(ui.get(/^Project consumer-b-v2/));
 });
 
-test("1430 rendered: the ellipsis reveals on hover or focus with a hover pointer, and stays visible on touch and compact", async () => {
+void test("1430 rendered: the ellipsis reveals on hover or focus with a hover pointer, and stays visible on touch and compact", async () => {
   const globals = globalThis as { matchMedia?: unknown };
   const before = globals.matchMedia;
   const menu = rowActions();
@@ -156,7 +156,7 @@ test("1430 rendered: the ellipsis reveals on hover or focus with a hover pointer
   assert.equal(opacity(compact), 1);
 });
 
-test("1430 rendered: Rename validates the trimmed name, saves through the action and keeps the key", async () => {
+void test("1430 rendered: Rename validates the trimmed name, saves through the action and keeps the key", async () => {
   const menu = rowActions();
   const picker = pickerProps({ projectActions: menu.value });
   const { ProjectSelector } = await load();
@@ -188,7 +188,7 @@ test("1430 rendered: Rename validates the trimmed name, saves through the action
   assert.equal(ui.query("Name for consumer-b-v2"), undefined, "the editor closes on success");
 });
 
-test("1430 rendered: Remove from Nucleus hands the project to the shared dialog and closes the picker without a save", async () => {
+void test("1430 rendered: Remove from Nucleus hands the project to the shared dialog and closes the picker without a save", async () => {
   const menu = rowActions();
   const picker = pickerProps({ projectActions: menu.value });
   const { ProjectSelector } = await load();
@@ -202,7 +202,7 @@ test("1430 rendered: Remove from Nucleus hands the project to the shared dialog 
   assert.deepEqual(picker.changes, [], "no selection change");
 });
 
-test("1430 rendered: Remove is absent when the host has no removal dialog", async () => {
+void test("1430 rendered: Remove is absent when the host has no removal dialog", async () => {
   const menu = rowActions();
   const { remove: _remove, ...withoutRemove } = menu.value;
   const picker = pickerProps({ projectActions: withoutRemove });
@@ -214,7 +214,7 @@ test("1430 rendered: Remove is absent when the host has no removal dialog", asyn
   assert.ok(ui.get("Rename consumer-b-v2"));
 });
 
-test("1430 rendered: Escape closes an open row action first, and the picker on the next press", async () => {
+void test("1430 rendered: Escape closes an open row action first, and the picker on the next press", async () => {
   const doc = fakeDocument();
   try {
     const menu = rowActions();
@@ -234,7 +234,7 @@ test("1430 rendered: Escape closes an open row action first, and the picker on t
   }
 });
 
-test("1430: projectNameProblem applies Settings' name rule", () => {
+void test("1430: projectNameProblem applies Settings' name rule", () => {
   assert.equal(projectNameProblem("  Board  "), undefined);
   assert.equal(projectNameProblem(" "), "Name is empty");
   assert.equal(projectNameProblem("é".repeat(120)), undefined);
@@ -245,7 +245,7 @@ test("1430: projectNameProblem applies Settings' name rule", () => {
 const chevronIcon = (ui: ReturnType<typeof mount>, name: string) =>
   JSON.stringify(ui.get(`Project actions for ${name}`).children);
 
-test("1432 rendered: the chevron shows collapsed and expanded, and one project's panel is open at a time", async () => {
+void test("1432 rendered: the chevron shows collapsed and expanded, and one project's panel is open at a time", async () => {
   const menu = rowActions();
   const picker = pickerProps({ projectActions: menu.value });
   const { ProjectSelector } = await load();
@@ -273,7 +273,7 @@ test("1432 rendered: the chevron shows collapsed and expanded, and one project's
   assert.deepEqual(picker.changes, [], "disclosure never changes the selection");
 });
 
-test("1432 rendered: Rename replaces the row's name with a focused input, so one name shows while editing", async () => {
+void test("1432 rendered: Rename replaces the row's name with a focused input, so one name shows while editing", async () => {
   const menu = rowActions();
   const picker = pickerProps({ projectActions: menu.value });
   const { ProjectSelector } = await load();
@@ -311,7 +311,7 @@ test("1432 rendered: Rename replaces the row's name with a focused input, so one
   assert.ok(ui.get("Project selector"), "the picker stays open");
 });
 
-test("1432 rendered: Enter saves without selecting the row or closing the picker; an unchanged Enter just closes the editor", async () => {
+void test("1432 rendered: Enter saves without selecting the row or closing the picker; an unchanged Enter just closes the editor", async () => {
   const menu = rowActions();
   const picker = pickerProps({ projectActions: menu.value });
   const { ProjectSelector } = await load();
@@ -338,7 +338,7 @@ test("1432 rendered: Enter saves without selecting the row or closing the picker
   assert.ok(ui.get("Project selector"), "the picker stays open");
 });
 
-test("1432 rendered: a refused rename stays in the editor with the draft for a retry", async () => {
+void test("1432 rendered: a refused rename stays in the editor with the draft for a retry", async () => {
   let attempts = 0;
   const menu = rowActions({
     rename: () =>
@@ -361,7 +361,7 @@ test("1432 rendered: a refused rename stays in the editor with the draft for a r
   assert.equal(ui.query("Name for consumer-b-v2"), undefined, "the retry saves and closes");
 });
 
-test("1432 rendered: a rename that re-sorts the row keeps its key, the selection and the open picker", async () => {
+void test("1432 rendered: a rename that re-sorts the row keeps its key, the selection and the open picker", async () => {
   const menu = rowActions();
   const picker = pickerProps({
     projectActions: menu.value,
@@ -394,7 +394,7 @@ test("1432 rendered: a rename that re-sorts the row keeps its key, the selection
   assert.ok(ui.get("Project selector"));
 });
 
-test("1432 rendered: in the compact picker, Escape or back cancels a rename before it closes the picker", async () => {
+void test("1432 rendered: in the compact picker, Escape or back cancels a rename before it closes the picker", async () => {
   const menu = rowActions();
   const picker = pickerProps({ projectActions: menu.value, compact: true });
   const { ProjectSelector } = await load();
@@ -411,7 +411,7 @@ test("1432 rendered: in the compact picker, Escape or back cancels a rename befo
   assert.equal(ui.ofType("Modal").length, 0, "the next press closes the picker");
 });
 
-test("1432 rendered: Escape in the rename input cancels the edit and leaves the picker open", async () => {
+void test("1432 rendered: Escape in the rename input cancels the edit and leaves the picker open", async () => {
   const menu = rowActions();
   const picker = pickerProps({ projectActions: menu.value });
   const { ProjectSelector } = await load();
@@ -429,7 +429,7 @@ test("1432 rendered: Escape in the rename input cancels the edit and leaves the 
   assert.deepEqual(menu.calls, []);
 });
 
-test("1432 rendered: the compact modal's Escape keyup after a cancelled rename does not close the picker", async () => {
+void test("1432 rendered: the compact modal's Escape keyup after a cancelled rename does not close the picker", async () => {
   const doc = fakeDocument();
   try {
     const menu = rowActions();

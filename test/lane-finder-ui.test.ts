@@ -4,12 +4,12 @@ import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useState } from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 
 import type { PlanEdit, PlanningTab } from "../client/planning-panel";
 type PlanSection = Parameters<typeof PlanningTab>[0]["sections"][number];
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
 const repo = (name: string) => ({ origin: `owner/${name}`, path: `/${name}` });
@@ -121,7 +121,7 @@ async function mountTab(over: MountOver = {}) {
   return { ui: mount(h(Harness)), log };
 }
 
-test("866 rendered wide: the finder replaces the plan column, names project and status, and keeps the lane column", async () => {
+void test("866 rendered wide: the finder replaces the plan column, names project and status, and keeps the lane column", async () => {
   const { ui, log } = await mountTab();
   // The board header's project filter scopes Planning; it has no chooser of its own (Tom, 2026-11-21).
   assert.equal(ui.query(/^Project: /), undefined);
@@ -154,7 +154,7 @@ test("866 rendered wide: the finder replaces the plan column, names project and 
   assert.equal(ui.query("Lane search results"), undefined);
 });
 
-test("866 rendered: the all-projects scope is labelled and reaches lanes the chosen project does not list", async () => {
+void test("866 rendered: the all-projects scope is labelled and reaches lanes the chosen project does not list", async () => {
   const { ui } = await mountTab({ selection: ["alpha"] });
   // The scope buttons belong to the search, so they show once a search is open.
   assert.equal(ui.query("Search lanes in alpha"), undefined);
@@ -197,7 +197,7 @@ test("866 rendered: the all-projects scope is labelled and reaches lanes the cho
   allScope().props.onHoverOut();
 });
 
-test("a board without a detail pane keeps the plan and opens the open lane in a modal that returns to the plan", async () => {
+void test("a board without a detail pane keeps the plan and opens the open lane in a modal that returns to the plan", async () => {
   // Narrow, nothing open: the plan alone, and no modal.
   const closed = (await mountTab({ compact: true })).ui;
   assert.ok(closed.get("Planning plan"));
@@ -227,7 +227,7 @@ test("a board without a detail pane keeps the plan and opens the open lane in a 
   assert.equal(wide.ofType("Modal").length, 0);
 });
 
-test("866 rendered: searching all projects finds another project's lane and says so", async () => {
+void test("866 rendered: searching all projects finds another project's lane and says so", async () => {
   const { ui } = await mountTab({ selection: ["alpha"] });
   ui.type("Find lanes", "beta lane");
   assert.equal(
@@ -253,7 +253,7 @@ test("866 rendered: searching all projects finds another project's lane and says
   assert.equal(ui.query(/^Open lane Beta lane/), undefined);
 });
 
-test("866 rendered: browsing lists every lane in scope with an honest count; an empty search says so", async () => {
+void test("866 rendered: browsing lists every lane in scope with an honest count; an empty search says so", async () => {
   const { ui } = await mountTab();
   ui.press("Browse all lanes");
   const count = ui.get("Lane search count");
@@ -280,7 +280,7 @@ test("866 rendered: browsing lists every lane in scope with an honest count; an 
   assert.ok(ui.get("Planning plan"));
 });
 
-test("866 rendered: empty browse and empty search copy say what is actually absent", async () => {
+void test("866 rendered: empty browse and empty search copy say what is actually absent", async () => {
   // Browsing with no query is not a failed match: there is nothing to match yet.
   const empty = (await mountTab({ lanes: [] })).ui;
   empty.press("Browse all lanes");
@@ -310,7 +310,7 @@ test("866 rendered: empty browse and empty search copy say what is actually abse
   );
 });
 
-test("866 rendered: loading, failed and stale reads stay distinct from empty", async () => {
+void test("866 rendered: loading, failed and stale reads stay distinct from empty", async () => {
   let retried = 0;
   const loading = (await mountTab({ lanesLoading: true })).ui;
   loading.press("Browse all lanes");

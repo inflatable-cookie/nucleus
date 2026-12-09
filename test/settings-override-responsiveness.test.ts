@@ -4,8 +4,8 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
-useNativeStubs();
+import { mount, installNativeStubs, type HostNode } from "./support/render";
+installNativeStubs();
 const h = React.createElement;
 
 const dark = boardDarkFull;
@@ -26,7 +26,7 @@ function selectSettingsTab(ui: ReturnType<typeof mount>, label: string) {
   tab.props.onPress();
 }
 
-test("Settings override removal stays locked across tab switches, distinguishes save vs refresh latency, and surfaces refresh failure without retrying writes (nucleus#1495)", async () => {
+void test("Settings override removal stays locked across tab switches, distinguishes save vs refresh latency, and surfaces refresh failure without retrying writes (nucleus#1495)", async () => {
   const settings = await import("../client/settings-screen");
   const { hintSettingsSection } = await import("../client/settings-hint");
   hintSettingsSection("capacity");

@@ -6,7 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, required, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, installNativeStubs, type HostNode } from "./support/render";
 
 /*
  * Settings → Projects → Remove (lane `nucleus-ui`, "Projects in Settings", build
@@ -14,7 +14,7 @@ import { mount, required, useNativeStubs, type HostNode } from "./support/render
  * the section hint that opens Settings at Projects.
  */
 const settle = createSettler({}, (label) => `${label} did not settle`);
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const syntheticHome = ["", "Users", "example"].join("/");
 const dark = settingsDark as never;
@@ -66,7 +66,7 @@ async function sheet(props: Record<string, unknown>) {
   );
 }
 
-test("the section hint is taken once, by the next Settings screen or by one already showing", async () => {
+void test("the section hint is taken once, by the next Settings screen or by one already showing", async () => {
   const { hintSettingsSection, useSettingsSection } = await import("../client/settings-hint");
   function Screen() {
     const [section] = useSettingsSection("capacity");
@@ -88,7 +88,7 @@ test("the section hint is taken once, by the next Settings screen or by one alre
   plain.update(h("View"));
 });
 
-test("Remove only removes: no Move to, no Remove work; the preview and the removal never name a target", async () => {
+void test("Remove only removes: no Move to, no Remove work; the preview and the removal never name a target", async () => {
   const source = project("only-src", "Source"),
     other = project("only-dst", "Destination");
   const previews: unknown[] = [],
@@ -140,7 +140,7 @@ test("Remove only removes: no Move to, no Remove work; the preview and the remov
   done(ui);
 });
 
-test("the dialog frame: centred, full radius, fading, bounded width; each icon names its own control", async () => {
+void test("the dialog frame: centred, full radius, fading, bounded width; each icon names its own control", async () => {
   const source = project("frame-src", "Frame");
   const rpc = {
     ...noCancel,
@@ -167,7 +167,7 @@ test("the dialog frame: centred, full radius, fading, bounded width; each icon n
   done(ui);
 });
 
-test("loading, a failed preview without host paths, QA and the 256-task limit block, and a long name wraps", async () => {
+void test("loading, a failed preview without host paths, QA and the 256-task limit block, and a long name wraps", async () => {
   const long =
     "A project name long enough to run past the settings column on a phone and keep going";
   const source = project("blocked-src", long);
@@ -245,7 +245,7 @@ test("loading, a failed preview without host paths, QA and the 256-task limit bl
   done(failed);
 });
 
-test("Rust removal refuses open tasks in the shared dialog and requires a second confirmation", async () => {
+void test("Rust removal refuses open tasks in the shared dialog and requires a second confirmation", async () => {
   const source = project("rust-removal", "Rust project");
   let blocked = true;
   const requests: unknown[] = [];

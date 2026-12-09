@@ -45,12 +45,12 @@ function markupFor(style: { color: string; backgroundColor: string }): string {
   return renderToStaticMarkup(React.createElement(Text as never, { style } as never, "BA"));
 }
 
-test("the pinned oklch foreground and color-mix tint do not survive normalizeColor", () => {
+void test("the pinned oklch foreground and color-mix tint do not survive normalizeColor", () => {
   assert.equal(normalizeColor("oklch(74% .238 322.16)"), undefined);
   assert.equal(normalizeColor("color-mix(in srgb, currentColor 14%, transparent)"), undefined);
 });
 
-test("the dark badge converts to a foreground and tint the web runtime keeps", () => {
+void test("the dark badge converts to a foreground and tint the web runtime keeps", () => {
   const style = projectBadgeWebStyle(badge, true);
   assert.equal(style.color, "rgb(237, 106, 255)");
   assert.equal(style.backgroundColor, "rgba(237, 106, 255, 0.14)");
@@ -70,7 +70,7 @@ test("the dark badge converts to a foreground and tint the web runtime keeps", (
   assert.match(html, /BA/, "the monogram stays the text");
 });
 
-test("the light badge converts to its own foreground and tint in the same markup", () => {
+void test("the light badge converts to its own foreground and tint in the same markup", () => {
   const style = projectBadgeWebStyle(badge, false);
   assert.equal(style.color, "rgb(200, 0, 222)");
   assert.equal(style.backgroundColor, "rgba(200, 0, 222, 0.14)");
@@ -86,7 +86,7 @@ test("the light badge converts to its own foreground and tint in the same markup
   );
 });
 
-test("every palette entry converts to sRGB the web runtime keeps, at 14% alpha", () => {
+void test("every palette entry converts to sRGB the web runtime keeps, at 14% alpha", () => {
   for (const color of PALETTE) {
     for (const dark of [true, false]) {
       const entry: ProjectBadge = { monogram: "BA", color };
@@ -110,7 +110,7 @@ test("every palette entry converts to sRGB the web runtime keeps, at 14% alpha",
   }
 });
 
-test("no badge means no badge style: the card keeps the folder icon instead", () => {
+void test("no badge means no badge style: the card keeps the folder icon instead", () => {
   const html = renderToStaticMarkup(
     React.createElement(Text as never, { style: { color: "#a5acb8" } } as never, "biock-aase"),
   );

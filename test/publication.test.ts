@@ -24,7 +24,7 @@ function cli(root: string) {
   return spawnSync(process.execPath, [script], { cwd: root, env, encoding: "utf8" });
 }
 
-test("publication CLI accepts a clean tracked tree with no local denylist", () => {
+void test("publication CLI accepts a clean tracked tree with no local denylist", () => {
   const root = fixture({
     "README.md": "Project examples use example/repo, ~/work and /workspace/root/source.\n",
     "app/index.html": "<title>Board</title>",
@@ -35,7 +35,7 @@ test("publication CLI accepts a clean tracked tree with no local denylist", () =
   assert.match(result.stdout, /Publication check passed/);
 });
 
-test("publication CLI rejects planted private names without printing the private match", () => {
+void test("publication CLI rejects planted private names without printing the private match", () => {
   const secret = "private" + "-consumer-sample";
   const root = fixture({ "README.md": `Example: ${secret.toUpperCase()}.` });
   write(root, ".publication-denylist", `# Local names only\n${secret}\n`);
@@ -46,7 +46,7 @@ test("publication CLI rejects planted private names without printing the private
   console.log("Planted private-name sample: rejected.");
 });
 
-test("publication CLI rejects planted absolute home and volume paths including Windows homes", () => {
+void test("publication CLI rejects planted absolute home and volume paths including Windows homes", () => {
   for (const sample of [
     join("/", "Users", "example", "work"),
     join("/", "home", "example", "work"),
@@ -73,7 +73,7 @@ const unicodeJsonString = (value: string) =>
     .join("") +
   '"';
 
-test("publication CLI rejects JSON-escaped machine paths in keys and nested values", () => {
+void test("publication CLI rejects JSON-escaped machine paths in keys and nested values", () => {
   for (const sample of [
     join("/", "Users", "example", "work"),
     join("/", "Volumes", "example-volume", "work"),
@@ -94,7 +94,7 @@ test("publication CLI rejects JSON-escaped machine paths in keys and nested valu
   console.log("Planted JSON-escaped home/volume/Windows path samples: rejected.");
 });
 
-test("publication checks decoded JSON private names without printing the match", () => {
+void test("publication checks decoded JSON private names without printing the match", () => {
   const secret = "private-consumer-sample";
   for (const source of [
     `{"nested":[${unicodeJsonString(secret)}]}`,
@@ -109,7 +109,7 @@ test("publication checks decoded JSON private names without printing the match",
   }
 });
 
-test("publication preserves escaped regex syntax in JSON data and source files", () => {
+void test("publication preserves escaped regex syntax in JSON data and source files", () => {
   const pattern = String.raw`/^\/Volumes\/([^/]+)(?:\/|$)/`;
   const root = fixture({
     "patterns.json": JSON.stringify({ pattern, nested: ["example/repo", "~/work"] }),
@@ -119,7 +119,7 @@ test("publication preserves escaped regex syntax in JSON data and source files",
   assert.equal(result.status, 0, result.stderr);
 });
 
-test("publication CLI rejects planted evidence artifacts and binary data", () => {
+void test("publication CLI rejects planted evidence artifacts and binary data", () => {
   for (const [file, content] of [
     ["evidence/screenshot.png", Buffer.from([137, 80, 78, 71, 0])],
     ["notes/session.log", "Execution receipt"],
@@ -136,7 +136,7 @@ test("publication CLI rejects planted evidence artifacts and binary data", () =>
   console.log("Planted image, log, HTML diff and binary samples: rejected.");
 });
 
-test("publication redacts private filenames from CLI diagnostics", () => {
+void test("publication redacts private filenames from CLI diagnostics", () => {
   const name = "private-consumer";
   const root = fixture({ [`${name}.md`]: "Clean" });
   write(root, ".publication-denylist", name);
@@ -146,7 +146,7 @@ test("publication redacts private filenames from CLI diagnostics", () => {
   assert.ok(!result.stderr.includes(name));
 });
 
-test("publication scans indexed content even when the working tree differs", () => {
+void test("publication scans indexed content even when the working tree differs", () => {
   const root = fixture({ "README.md": "Clean" });
   write(root, "README.md", join("/", "Users", "example", "work"));
   assert.deepEqual(checkPublication(root, { env }), []);
@@ -160,7 +160,7 @@ test("publication scans indexed content even when the working tree differs", () 
   assert.match(checkPublication(root, { env }).join("\n"), /private name/);
 });
 
-test("publication allows designated assets and exact synthetic artifacts without hiding sensitive text", () => {
+void test("publication allows designated assets and exact synthetic artifacts without hiding sensitive text", () => {
   const image = Buffer.from([137, 80, 78, 71, 0]);
   const root = fixture({
     "docs/assets/diagram.png": image,
@@ -183,7 +183,7 @@ test("publication allows designated assets and exact synthetic artifacts without
   assert.match(checkPublication(root, { env }).join("\n"), /unlisted.log: evidence artifact/);
 });
 
-test("publication loads local configuration, honors environment precedence and fails for missing configured input", () => {
+void test("publication loads local configuration, honors environment precedence and fails for missing configured input", () => {
   const root = fixture({ "README.md": "Clean" });
   write(root, ".agents.local.env", 'NUCLEUS_PUBLICATION_DENYLIST="local-names.txt"\n');
   write(root, "local-names.txt", "# comment\n\nprivate-consumer\n");
@@ -203,7 +203,7 @@ test("publication loads local configuration, honors environment precedence and f
   );
 });
 
-test("publication synthetic volume exceptions apply only to the exact file and prefix", () => {
+void test("publication synthetic volume exceptions apply only to the exact file and prefix", () => {
   const sample = join("/", "Volumes", "example-volume", "queue");
   const root = fixture({ "test/backups-panel-ui.test.ts": sample });
   assert.deepEqual(checkPublication(root, { env }), []);
@@ -233,7 +233,7 @@ test("publication synthetic volume exceptions apply only to the exact file and p
   );
 });
 
-test("publication scans symlink targets without reading through them", () => {
+void test("publication scans symlink targets without reading through them", () => {
   const root = fixture({ "README.md": "Clean" });
   symlinkSync(join("/", "Users", "example", "nonexistent"), join(root, "machine-link"));
   symlinkSync("README.md", join(root, "portable-link"));
@@ -241,7 +241,7 @@ test("publication scans symlink targets without reading through them", () => {
   assert.deepEqual(checkPublication(root, { env }), ["machine-link: absolute home or volume path"]);
 });
 
-test("publication checks indexed files even if missing from the working tree", () => {
+void test("publication checks indexed files even if missing from the working tree", () => {
   const root = fixture({ "README.md": "Clean" });
   unlinkSync(join(root, "README.md"));
   assert.deepEqual(checkPublication(root, { env }), []);

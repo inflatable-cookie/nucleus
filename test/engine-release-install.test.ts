@@ -106,7 +106,7 @@ const refusals = [
 ] satisfies [string, RegExp][];
 
 for (const [fixtureCase, diagnostic] of refusals) {
-  test(`the installer refuses ${fixtureCase} and leaves no release`, (t) => {
+  void test(`the installer refuses ${fixtureCase} and leaves no release`, (t) => {
     const { root, releases, install } = fixture(t, fixtureCase);
     const result = install();
     assert.equal(result.status, 1, result.stderr);
@@ -116,7 +116,7 @@ for (const [fixtureCase, diagnostic] of refusals) {
   });
 }
 
-test("the installer publishes a complete release once", { skip: !native }, (t) => {
+void test("the installer publishes a complete release once", { skip: !native }, (t) => {
   const { releases, install } = fixture(t, "complete");
   const result = install();
   const release = join(releases, revision);

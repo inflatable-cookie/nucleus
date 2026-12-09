@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useState } from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#123" }) as never;
 
@@ -46,7 +46,7 @@ const options = [
   { value: "b", label: "Beta" },
 ];
 
-test("the menu opens under its trigger, ticks the current value and closes on choice", async () => {
+void test("the menu opens under its trigger, ticks the current value and closes on choice", async () => {
   const { ui, changes } = await harness({ options });
   assert.ok(ui.get("Choice, Alpha"), "the trigger names the current value");
   assert.equal(ui.query("Choice: Beta"), undefined, "the menu starts closed");
@@ -65,7 +65,7 @@ test("the menu opens under its trigger, ticks the current value and closes on ch
   ui.update(h("View"));
 });
 
-test("the trigger toggles the menu and group headers, placeholders and empty text read plainly", async () => {
+void test("the trigger toggles the menu and group headers, placeholders and empty text read plainly", async () => {
   const longLabel = `A very long option label that keeps going ${"and going ".repeat(20)}`;
   const grouped = [
     { value: "a", label: "Alpha", group: "First" },
@@ -116,7 +116,7 @@ test("the trigger toggles the menu and group headers, placeholders and empty tex
   disabled.ui.update(h("View"));
 });
 
-test("Escape or an outside press closes the menu without choosing", async () => {
+void test("Escape or an outside press closes the menu without choosing", async () => {
   const listeners = new Map<string, Set<(event: { key?: string; target?: unknown }) => void>>();
   (globalThis as unknown as { document: unknown }).document = {
     addEventListener: (
@@ -156,7 +156,7 @@ test("Escape or an outside press closes the menu without choosing", async () => 
   }
 });
 
-test("an option's detail is a muted second line in the menu and the closed trigger, and joins both accessible names", async () => {
+void test("an option's detail is a muted second line in the menu and the closed trigger, and joins both accessible names", async () => {
   type Node = { type: string; props: Record<string, any>; children: Array<Node | string> };
   const texts = (node: Node): string[] =>
     node.type === "Text"

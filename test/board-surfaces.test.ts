@@ -2,12 +2,12 @@ import { boardDarkFull, boardLight } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, installNativeStubs, type HostNode } from "./support/render";
 
 // nucleus#1540: the board reads like T3. Regions differ by surface step, cards and
 // controls draw no border at rest, and hover and selection come from the design
 // roles, never a literal. Real components, driven through their own handlers.
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 
 const dark = boardDarkFull;
@@ -44,7 +44,7 @@ for (const [name, palette] of [
   ["dark", dark],
   ["light", light],
 ] as const) {
-  test(`the ${name} roles derive hover, selected and hairline from the theme foreground`, async () => {
+  void test(`the ${name} roles derive hover, selected and hairline from the theme foreground`, async () => {
     const { roles, toneSurface, wash, hoverSurface, selectedSurface } = await design();
     const r = roles(palette);
     assert.equal(r.canvas, palette.surface0);
@@ -60,7 +60,7 @@ for (const [name, palette] of [
   });
 }
 
-test("a secondary button rests borderless and lightens with the hover role", async () => {
+void test("a secondary button rests borderless and lightens with the hover role", async () => {
   const { Button } = await controls();
   const { roles } = await design();
   const ui = mount(h(Button, { c, text: "Retry", onPress: () => {} }));
@@ -74,7 +74,7 @@ test("a secondary button rests borderless and lightens with the hover role", asy
   assert.equal(washes(ui).length, 0);
 });
 
-test("a pressable card rests borderless on the next surface step, hovers and selects with the roles", async () => {
+void test("a pressable card rests borderless on the next surface step, hovers and selects with the roles", async () => {
   const { SurfacePress, PaneSurfaceContext, useCardFill } = await controls();
   const { roles } = await design();
   function Card({ selected }: { selected: boolean }) {
@@ -117,7 +117,7 @@ test("a pressable card rests borderless on the next surface step, hovers and sel
   );
 });
 
-test("a board card draws no border; hover and selection are role washes over its fill", async () => {
+void test("a board card draws no border; hover and selection are role washes over its fill", async () => {
   const cards = await import("../client/board/cards");
   const { roles } = await design();
   const props = (selected: boolean) => ({
@@ -141,7 +141,7 @@ test("a board card draws no border; hover and selection are role washes over its
   assert.equal(washColor(ui), roles(c).selected);
 });
 
-test("a toned badge reads by its tinted fill, with no outline", async () => {
+void test("a toned badge reads by its tinted fill, with no outline", async () => {
   const { Badge } = await import("../client/board/badges");
   const { roles, toneSurface } = await design();
   const ui = mount(h(Badge, { label: "Dispatch held", tone: "warning", c, a11y: "Dispatch held" }));

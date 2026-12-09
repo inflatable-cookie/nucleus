@@ -27,7 +27,7 @@ function imports(path: string) {
     .filter((node) => node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier));
 }
 
-test("schema modules do not import the board contract surface", () => {
+void test("schema modules do not import the board contract surface", () => {
   for (const path of files(resolve(root, "schema"))) {
     for (const node of imports(path)) {
       const target = resolve(
@@ -39,7 +39,7 @@ test("schema modules do not import the board contract surface", () => {
   }
 });
 
-test("schema modules form an acyclic graph", () => {
+void test("schema modules form an acyclic graph", () => {
   const paths = files(resolve(root, "schema"));
   const modules = new Set(paths.map((path) => path.replace(/\.ts$/, "")));
   const graph = new Map(

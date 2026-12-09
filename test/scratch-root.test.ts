@@ -5,7 +5,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { configuredScratchRoot, scratchDirectory } from "../shared/scratch-root.mjs";
 
-test("scratch configuration requires an existing absolute root with no fallback", () => {
+void test("scratch configuration requires an existing absolute root with no fallback", () => {
   const root = mkdtempSync(join(tmpdir(), "scratch-config-"));
   assert.throws(() => configuredScratchRoot({}), /Set NUCLEUS_SCRATCH_ROOT/);
   assert.throws(() => configuredScratchRoot({ NUCLEUS_SCRATCH_ROOT: "relative" }), /absolute/);
@@ -16,7 +16,7 @@ test("scratch configuration requires an existing absolute root with no fallback"
   assert.equal(configuredScratchRoot({ NUCLEUS_SCRATCH_ROOT: root }), root);
 });
 
-test("scratch admission uses directory boundaries and refuses redirected paths", () => {
+void test("scratch admission uses directory boundaries and refuses redirected paths", () => {
   const fixture = mkdtempSync(join(tmpdir(), "scratch-boundary-"));
   const root = join(fixture, "root"),
     child = join(root, "run"),

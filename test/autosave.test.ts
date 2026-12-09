@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createAutoSave } from "../shared/autosave";
-test("autosave serializes in-flight edits and keeps the latest pending value", async () => {
+void test("autosave serializes in-flight edits and keeps the latest pending value", async () => {
   const writes: number[] = [],
     status: string[] = [];
   let release!: () => void;
@@ -21,7 +21,7 @@ test("autosave serializes in-flight edits and keeps the latest pending value", a
   assert.deepEqual(writes, [1, 3]);
   assert.equal(status.at(-1), "Saved");
 });
-test("text edits debounce, flush when leaving, and invalid input cancels pending edits", async () => {
+void test("text edits debounce, flush when leaving, and invalid input cancels pending edits", async () => {
   const writes: string[] = [];
   const saver = createAutoSave<string>(
     async (value) => {
@@ -39,7 +39,7 @@ test("text edits debounce, flush when leaving, and invalid input cancels pending
   await saver.flush();
   assert.deepEqual(writes, ["abc"]);
 });
-test("failed saves stay explicit and a later edit can recover", async () => {
+void test("failed saves stay explicit and a later edit can recover", async () => {
   const statuses: string[] = [];
   const saver = createAutoSave<number>(
     async (n) => {

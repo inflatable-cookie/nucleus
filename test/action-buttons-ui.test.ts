@@ -2,7 +2,7 @@ import { basicTheme } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, installNativeStubs, type HostNode } from "./support/render";
 
 /**
  * nucleus#999: one icon-only button per common action. Each action has one icon,
@@ -10,7 +10,7 @@ import { mount, useNativeStubs, type HostNode } from "./support/render";
  * where an icon would be ambiguous.
  */
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const theme = basicTheme;
 const c = theme as never;
@@ -30,7 +30,7 @@ const iconOf = (node: HostNode): string | undefined => {
 const textOf = (node: HostNode | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
 
-test("each common action has its own icon", async () => {
+void test("each common action has its own icon", async () => {
   const { ACTION_ICONS } = await controls();
   assert.deepEqual(ACTION_ICONS, {
     add: "Plus",
@@ -48,7 +48,7 @@ test("each common action has its own icon", async () => {
   assert.equal(new Set(icons).size, icons.length, "no two actions share an icon");
 });
 
-test("an action button is icon-only, names the action and its object, and shows the name as its tooltip on hover and keyboard focus", async () => {
+void test("an action button is icon-only, names the action and its object, and shows the name as its tooltip on hover and keyboard focus", async () => {
   const { ActionButton, ACTION_ICONS } = await controls();
   for (const action of Object.keys(ACTION_ICONS) as (keyof typeof ACTION_ICONS)[]) {
     const ui = mount(
@@ -76,7 +76,7 @@ test("an action button is icon-only, names the action and its object, and shows 
   assert.doesNotMatch(ui.text(), /Add profile/);
 });
 
-test("an action button keeps the 44-point reach, never takes the danger fill, and says why it is unavailable", async () => {
+void test("an action button keeps the 44-point reach, never takes the danger fill, and says why it is unavailable", async () => {
   const { ActionButton } = await controls();
   const { control, touchTarget } = await import("../client/design");
   let pressed = 0;
@@ -119,7 +119,7 @@ test("an action button keeps the 44-point reach, never takes the danger fill, an
   );
 });
 
-test("a busy action spins its icon and cannot be pressed again", async () => {
+void test("a busy action spins its icon and cannot be pressed again", async () => {
   const { ActionButton } = await controls();
   const node = mount(
     h(ActionButton, {
@@ -135,7 +135,7 @@ test("a busy action spins its icon and cannot be pressed again", async () => {
   assert.equal(node.props.accessibilityState.disabled, true);
 });
 
-test("a long label stays a one-line tooltip and the button keeps its square size", async () => {
+void test("a long label stays a one-line tooltip and the button keeps its square size", async () => {
   const { ActionButton, control } = {
     ...(await controls()),
     control: (await import("../client/design")).control,
@@ -149,7 +149,7 @@ test("a long label stays a one-line tooltip and the button keeps its square size
   assert.equal(ui.get(label).props.style.minWidth, control.height);
 });
 
-test("the board header gains nothing: Settings, Refresh and Pause stay its only controls", async () => {
+void test("the board header gains nothing: Settings, Refresh and Pause stay its only controls", async () => {
   const { headerControls } = await import("../shared/queue-navigation");
   assert.deepEqual(
     headerControls(false, true, false).map((control) => control.id),
@@ -161,7 +161,7 @@ test("the board header gains nothing: Settings, Refresh and Pause stay its only 
  * Button arms its enabled state in its own effect, after the press responder's.
  * A caller that must wait for the first click to register names the mark.
  */
-test("a button carries its armed test id only once it is enabled, and only when the caller names one", async () => {
+void test("a button carries its armed test id only once it is enabled, and only when the caller names one", async () => {
   const { Button } = await controls();
   const element = (disabled: boolean, armedTestID?: string) =>
     h(Button, {

@@ -3,14 +3,14 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { z } from "zod";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 import {
   workStorageStateSchema,
   type WorkStorageInput,
   type WorkStorageState,
 } from "../shared/schema/work-storage";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 // The dark theme roles the Settings screen paints with (Settings is dark-only for now).
 const dark = boardDarkFull as never;
@@ -61,7 +61,7 @@ const jsonResponse = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 
-test("Storage is its own page with one noun per path, its portable default, and the restart note", async () => {
+void test("Storage is its own page with one noun per path, its portable default, and the restart note", async () => {
   const ui = await panel({});
   assert.match(ui.text(), /Storage/);
   assert.match(textOf(ui.get("Storage")), /Storage/);
@@ -89,7 +89,7 @@ test("Storage is its own page with one noun per path, its portable default, and 
   ui.update(h("View"));
 });
 
-test("saving sends the edited paths, leaves an untouched work root alone, and says when it applies", async () => {
+void test("saving sends the edited paths, leaves an untouched work root alone, and says when it applies", async () => {
   const calls: WorkStorageInput[] = [];
   const ui = await panel({
     save: async (input: WorkStorageInput) => {
@@ -116,7 +116,7 @@ test("saving sends the edited paths, leaves an untouched work root alone, and sa
   ui.update(h("View"));
 });
 
-test("an environment-sourced path reads as in force and is never written by a save", async () => {
+void test("an environment-sourced path reads as in force and is never written by a save", async () => {
   const calls: WorkStorageInput[] = [];
   // The stored settings hold no scratch path; an environment override puts one in force.
   const envState = state();
@@ -155,7 +155,7 @@ test("an environment-sourced path reads as in force and is never written by a sa
   ui.update(h("View"));
 });
 
-test("a refused path is explained on the page and marks the control that was refused", async () => {
+void test("a refused path is explained on the page and marks the control that was refused", async () => {
   const ui = await panel({
     save: async () => {
       throw new Error("backupRoot must be inside workRoot (/workspace/volume)");
@@ -177,7 +177,7 @@ test("a refused path is explained on the page and marks the control that was ref
   ui.update(h("View"));
 });
 
-test("Reset paths restores every class default and keeps the work root", async () => {
+void test("Reset paths restores every class default and keeps the work root", async () => {
   const calls: WorkStorageInput[] = [];
   const ui = await panel({
     state: state({
@@ -201,7 +201,7 @@ test("Reset paths restores every class default and keeps the work root", async (
   ui.update(h("View"));
 });
 
-test("Storage renders database and configuration backup summaries with issue counts and retention", async () => {
+void test("Storage renders database and configuration backup summaries with issue counts and retention", async () => {
   const rustState = workStorageStateSchema.parse({
     workRoot: `${ROOT}/worktrees/nucleus`,
     worktreesRoot: `${ROOT}/worktrees/nucleus`,

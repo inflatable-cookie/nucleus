@@ -13,7 +13,7 @@ const project = projectSchema.parse({
   repositories: [repo],
   primary: repo,
 });
-test("1531 a project row's last activity is its own work however old", () => {
+void test("1531 a project row's last activity is its own work however old", () => {
   // The store's unwindowed lastAt covers work with no lane at all, past the three-day window.
   const activity = {
     key: "app",
@@ -47,7 +47,7 @@ test("1531 a project row's last activity is its own work however old", () => {
   assert.equal(projectLastActivity({ project, tasks: [] }), null);
 });
 
-test("1531 a project row's last activity keeps its lanes' own record times but not a shared lane's aggregate", () => {
+void test("1531 a project row's last activity keeps its lanes' own record times but not a shared lane's aggregate", () => {
   const other = { origin: "fixture/tool", path: "/fixture/tool" };
   const lane = (key: string, repositories: (typeof repo)[], times: { updatedAt: string }) =>
     laneViewSchema.parse({
@@ -85,7 +85,7 @@ test("1531 a project row's last activity keeps its lanes' own record times but n
   assert.equal(projectLastActivity({ project, lanes: [theirs], tasks: [] }), null);
 });
 
-test("1531 a project row counts a task in two lanes once, and adds the queued tasks the board holds back", () => {
+void test("1531 a project row counts a task in two lanes once, and adds the queued tasks the board holds back", () => {
   const task = (id: string, phase: string, lanes: string[]) =>
     ({
       id,

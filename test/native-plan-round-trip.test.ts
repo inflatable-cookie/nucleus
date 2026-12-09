@@ -146,7 +146,7 @@ function boardEntries(lanes: ReturnType<typeof seededPlan>) {
   }));
 }
 
-test("the board plan read preserves the native stalled runway count", async () => {
+void test("the board plan read preserves the native stalled runway count", async () => {
   const native = nativeFake(seededPlan(2), 2);
   const adapter = createRustAdapter(createRustApi(native.fetcher));
 
@@ -154,7 +154,7 @@ test("the board plan read preserves the native stalled runway count", async () =
   assert.equal(loaded?.stalledRunways, 2);
 });
 
-test("a native plan of 205 steps keeps its exact order, count, version and fields across the board round trip", async () => {
+void test("a native plan of 205 steps keeps its exact order, count, version and fields across the board round trip", async () => {
   const native = nativeFake(seededPlan(LANE_COUNT));
   const adapter = createRustAdapter(createRustApi(native.fetcher));
 
@@ -222,7 +222,7 @@ test("a native plan of 205 steps keeps its exact order, count, version and field
   );
 });
 
-test("the board refuses what the native store refuses, and no 205-step save is partial", async () => {
+void test("the board refuses what the native store refuses, and no 205-step save is partial", async () => {
   const native = nativeFake(seededPlan(LANE_COUNT));
   const adapter = createRustAdapter(createRustApi(native.fetcher));
   const base = boardEntries(seededPlan(LANE_COUNT));

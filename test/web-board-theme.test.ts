@@ -18,7 +18,7 @@ const themes: {
 } = JSON.parse(
   readFileSync(new URL("./fixtures/t3code-board-themes.json", import.meta.url), "utf8"),
 );
-test("the board maps cached T3 settings and published themes to its palette", () => {
+void test("the board maps cached T3 settings and published themes to its palette", () => {
   const stock = boardThemeFromT3({ settings: themes.stock, theme: null });
   assert.equal(stock?.themeId, null);
   assert.equal(stock?.appearance, "dark");
@@ -74,7 +74,7 @@ test("the board maps cached T3 settings and published themes to its palette", ()
   assert.equal(boardThemeFromT3({ settings: { defaultTheme: 42 }, theme: null }), null);
 });
 
-test("board interaction roles accept T3 colours and keep the existing host defaults", () => {
+void test("board interaction roles accept T3 colours and keep the existing host defaults", () => {
   const colors = {
     surface0: "#111318",
     surface1: "#1a1d24",
@@ -160,7 +160,7 @@ async function resolveViaHook(
   }
 }
 
-test("each built-in T3 palette uses its sidebar for board navigation and shares the canvas between list and detail", async (t) => {
+void test("each built-in T3 palette uses its sidebar for board navigation and shares the canvas between list and detail", async (t) => {
   const { window } = new JSDOM("<span></span>");
   t.after(() => window.close());
   const swatch = window.document.querySelector("span");
@@ -236,7 +236,7 @@ test("each built-in T3 palette uses its sidebar for board navigation and shares 
   }
 });
 
-test("a published palette without a sidebar shade uses its canvas for all board panes", async () => {
+void test("a published palette without a sidebar shade uses its canvas for all board panes", async () => {
   const canvas = "#162720";
   const theme = await resolveViaHook("dark", { colors: { surface0: canvas } }, (color) => color);
   const fills = roles(theme.colors);

@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { isHTMLElement } from "../client/dom-element";
-import { mount, required, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, installNativeStubs, type HostNode } from "./support/render";
 
 function rect(x: number, y: number, width: number, height: number): DOMRect {
   return {
@@ -22,7 +22,7 @@ function rect(x: number, y: number, width: number, height: number): DOMRect {
   };
 }
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const c = boardDarkFull as never;
 const noop = () => undefined;
@@ -36,7 +36,7 @@ const contains = (node: HostNode, label: string): boolean =>
       (child.props.accessibilityLabel === label || contains(child, label)),
   );
 
-test("a popover places below its anchor, flips at edges, clamps inside the layer, hides when scrolled out and can match anchor width", async (t) => {
+void test("a popover places below its anchor, flips at edges, clamps inside the layer, hides when scrolled out and can match anchor width", async (t) => {
   const rootDir = resolve(import.meta.dirname, "..");
   const result = await build({
     stdin: {
@@ -240,7 +240,7 @@ test("a popover places below its anchor, flips at edges, clamps inside the layer
   await waitFor(() => overlayBox()?.style.width === "300px", undefined, "matched anchor width");
 });
 
-test("a popover whose anchor sits above later siblings renders in the overlay layer, not inside its card", async () => {
+void test("a popover whose anchor sits above later siblings renders in the overlay layer, not inside its card", async () => {
   const { PopoverHost } = await import("../client/popover");
   const { Section, DropdownSelect, Button } = await import("../client/controls");
   function Screen() {
@@ -324,7 +324,7 @@ test("a popover whose anchor sits above later siblings renders in the overlay la
   ui.update(h("View"));
 });
 
-test("outside a host a popover renders in place, as before", async () => {
+void test("outside a host a popover renders in place, as before", async () => {
   const { Popover } = await import("../client/popover");
   function Owner() {
     const anchor = useRef(null);
