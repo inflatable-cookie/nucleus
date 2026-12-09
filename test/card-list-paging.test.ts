@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, required, installNativeStubs, type HostNode } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 import { rustTaskCard } from "./support/rust-task-card";
 import { observeIntersections } from "./support/intersection";
 import { groupRustTasks, type RustBoardView, type RustTask } from "../client/web/rust-board";

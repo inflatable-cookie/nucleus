@@ -1,5 +1,10 @@
 //! Own the default task worktrees beneath the configured work root.
 
+#![cfg_attr(
+    not(test),
+    warn(clippy::unwrap_used, clippy::allow_attributes, clippy::unreachable)
+)]
+
 mod custody;
 mod git;
 mod quarantine;

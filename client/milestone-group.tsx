@@ -1,4 +1,4 @@
-import React, { type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Text, View } from "react-native";
 import type { Milestone } from "../shared/board-contracts";
 import type { Colors } from "./controls";

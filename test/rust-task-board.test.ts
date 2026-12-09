@@ -29,8 +29,6 @@ import { projectDormantByActivity } from "../shared/project-activity";
 import { projectSchema } from "../shared/schema/projects";
 import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/project-badge";
 
-const repository = "https://github.com/example/board-fixture";
-
 void test("dirty review question names changed files and the recovery command", () => {
   const text = rustQuestionText({
     dirty_review: {
@@ -1745,6 +1743,7 @@ void test("a busy stream keeps one reader, one abort negotiation and one cancel"
                 `event: invalidate\ndata: {"taskId":"fixture","version":${delivered++}}\n\n`,
               ),
             );
+            return undefined;
           },
           cancel: () => {
             cancels.push(1);

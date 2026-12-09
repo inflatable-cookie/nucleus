@@ -1,7 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { PluginRpcProvider } from "./support/board-shell";
 import { mount, installNativeStubs, type HostNode } from "./support/render";
 
 installNativeStubs();

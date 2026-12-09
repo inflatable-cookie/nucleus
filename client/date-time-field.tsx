@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
 import { Button, muted, row, type Colors } from "./controls";
 import { roles, touchSlop, type, space, radius, overlay } from "./design";

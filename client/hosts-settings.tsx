@@ -1,4 +1,3 @@
-import React from "react";
 import { Text, View } from "react-native";
 import { Button, Section, muted, row, sectionCard, type Colors } from "./controls";
 import { radius, roles, space, type } from "./design";

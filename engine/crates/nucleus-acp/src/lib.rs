@@ -1,5 +1,10 @@
 //! The model-free Nucleus ACP agent. Stdio is reserved for ACP frames.
 
+#![cfg_attr(
+    not(test),
+    warn(clippy::unwrap_used, clippy::allow_attributes, clippy::unreachable)
+)]
+
 mod client;
 mod inbox;
 mod presentation;

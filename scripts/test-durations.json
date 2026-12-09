@@ -10,7 +10,6 @@
   "board-state.test.ts": 1.7,
   "board-surfaces.test.ts": 0.3,
   "card-list-paging.test.ts": 8.8,
-  "check-moves.test.ts": 3,
   "client-bundle.test.ts": 15.9,
   "client-design-tokens.test.ts": 0.9,
   "contracts-boundaries.test.ts": 0.8,

@@ -23,16 +23,35 @@ function write(root: string, file: string, content: string | Buffer) {
 function cli(root: string) {
   return spawnSync(process.execPath, [script], { cwd: root, env, encoding: "utf8" });
 }
+// A denylist outside the fixture repository, so its names are never indexed.
+const namesDir = mkdtempSync(join(tmpdir(), "publication-names-"));
+writeFileSync(join(namesDir, "names.txt"), "synthetic-consumer\n");
+const namedEnv = { ...env, NUCLEUS_PUBLICATION_DENYLIST: join(namesDir, "names.txt") };
+function namedCli(root: string) {
+  return spawnSync(process.execPath, [script], { cwd: root, env: namedEnv, encoding: "utf8" });
+}
 
-void test("publication CLI accepts a clean tracked tree with no local denylist", () => {
+void test("publication CLI refuses a clean tree when no private names are loaded", () => {
   const root = fixture({
     "README.md": "Project examples use example/repo, ~/work and /workspace/root/source.\n",
     "app/index.html": "<title>Board</title>",
   });
   write(root, "untracked.log", "Untracked evidence remains local.");
   const result = cli(root);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Publication check failed \(0 private name\(s\) loaded\)/);
+  assert.match(result.stderr, /no private names are loaded/);
+});
+
+void test("publication CLI accepts a clean tracked tree once a denylist loads names", () => {
+  const root = fixture({
+    "README.md": "Project examples use example/repo, ~/work and /workspace/root/source.\n",
+    "app/index.html": "<title>Board</title>",
+  });
+  write(root, "untracked.log", "Untracked evidence remains local.");
+  const result = namedCli(root);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Publication check passed/);
+  assert.match(result.stdout, /Publication check passed \(1 private name\(s\) loaded/);
 });
 
 void test("publication CLI rejects planted private names without printing the private match", () => {
@@ -115,7 +134,7 @@ void test("publication preserves escaped regex syntax in JSON data and source fi
     "patterns.json": JSON.stringify({ pattern, nested: ["example/repo", "~/work"] }),
     "matcher.mjs": `const pattern = ${pattern};\n`,
   });
-  const result = cli(root);
+  const result = namedCli(root);
   assert.equal(result.status, 0, result.stderr);
 });
 

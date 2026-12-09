@@ -1,5 +1,10 @@
 //! Observe GitHub pull requests and merge only at the authorized head.
 
+#![cfg_attr(
+    not(test),
+    warn(clippy::unwrap_used, clippy::allow_attributes, clippy::unreachable)
+)]
+
 mod review;
 mod wire;
 

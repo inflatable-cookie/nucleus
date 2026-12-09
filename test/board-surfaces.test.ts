@@ -2,7 +2,7 @@ import { boardDarkFull, boardLight } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, installNativeStubs, type HostNode } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 
 // nucleus#1540: the board reads like T3. Regions differ by surface step, cards and
 // controls draw no border at rest, and hover and selection come from the design

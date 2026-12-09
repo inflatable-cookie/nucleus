@@ -1,7 +1,7 @@
 import { RUST_PROFILE_USAGE_KEY, rustProfileUsage } from "./rust-contracts";
 import { errorText } from "./error-text";
 import { ProfilesPanel } from "./settings-profiles";
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { ScrollView, Text, View } from "react-native";
 import { replaceEqualDeep, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRpc, type BoardSurfaceProps } from "./shell";

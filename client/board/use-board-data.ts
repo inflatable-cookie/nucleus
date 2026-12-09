@@ -266,8 +266,6 @@ type OpenRecords = {
  */
 export function useBoardAct({
   recordProject,
-  selectedLeadId,
-  openPapercutId,
   openDecisionId,
   setRecordNotice,
 }: OpenRecords & {

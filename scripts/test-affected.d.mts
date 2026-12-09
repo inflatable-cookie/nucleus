@@ -12,6 +12,7 @@ export function selectAffected(input: {
   tests: { file: string; reasons: string[] }[];
   deferred: { file: string; reasons: string[] }[];
   unmapped: string[];
+  flows: { file: string; reasons: string[] }[];
 };
 export function readBlobs(ref: string, paths: string[]): Map<string, string>;
 export function readRepository(

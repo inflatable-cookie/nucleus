@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import { useRef, useState } from "react";
 import { Text, View, type ViewInstance } from "react-native";
 import type { LaneView, Project, ProjectPlan } from "../shared/board-contracts";
 import { lanePlaces } from "../shared/lane-finder";

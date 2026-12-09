@@ -1,4 +1,9 @@
 //! The task model and its decisions. Adapters supply observations and apply effects.
+
+#![cfg_attr(
+    not(test),
+    warn(clippy::unwrap_used, clippy::allow_attributes, clippy::unreachable)
+)]
 pub mod batch;
 
 pub mod acp;

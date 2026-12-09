@@ -3,6 +3,8 @@
 # to other Unix targets. Checking these targets together joins incompatible edges.
 [advisories]
 ignore = []
+# A yanked release is withdrawn by its publisher. Fail the gate, not just warn.
+yanked = "deny"
 
 [bans]
 # Transitive consumers still require different versions of some crates.

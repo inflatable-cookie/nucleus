@@ -179,8 +179,8 @@ void test("Rust board loads scoped collections on entry and shares them across v
     }
   };
   const h = React.createElement;
-  function Records({ view }: { view: "needs" | "planning" | "leads" | "queue" }) {
-    const { state, stateQuery } = useBoardState();
+  function Records(_props: { view: "needs" | "planning" | "leads" | "queue" }) {
+    const { state } = useBoardState();
     const records = useRecordQueries();
     const inbox = useInboxBoard({
       state,

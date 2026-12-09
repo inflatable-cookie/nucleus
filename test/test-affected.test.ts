@@ -529,3 +529,62 @@ void test("--run on a clean checkout at the head reports an empty selection and 
     assert.doesNotMatch(result.out, /tracked files differ|refusing/);
   });
 });
+
+void test("a scripts test is a test: a changed scripts module selects the scripts test that imports it", () => {
+  const result = selectAffected({
+    changed: ["scripts/tool.mjs"],
+    files: new Set(["scripts/tool.mjs", "scripts/tool.test.mjs", "scripts/other.test.mjs"]),
+    sources: new Map([
+      ["scripts/tool.mjs", "export const tool = 1;"],
+      ["scripts/tool.test.mjs", "import { tool } from './tool.mjs';"],
+      ["scripts/other.test.mjs", "export const other = 2;"],
+    ]),
+  });
+  assert.deepEqual(selected(result), ["scripts/tool.test.mjs"]);
+  assert.equal(isTestFile("scripts/tool.test.mjs"), true);
+  assert.equal(isTestFile("scripts/tool.mjs"), false);
+});
+
+void test("a board flow is named when a change reaches the bundled board, and only then", () => {
+  const files = new Set([
+    "client/x.tsx",
+    "core/y.ts",
+    "test/support/mounted-rust-task.mjs",
+    "test/support/mounted-lane-outcomes.mjs",
+  ]);
+  const sources = new Map([
+    ["client/x.tsx", "export const x = 1;"],
+    ["core/y.ts", "export const y = 1;"],
+    ["test/support/mounted-rust-task.mjs", ""],
+    ["test/support/mounted-lane-outcomes.mjs", ""],
+  ]);
+  const bundle = selectAffected({ changed: ["client/x.tsx"], files, sources });
+  assert.deepEqual(
+    bundle.flows.map((flow) => flow.file),
+    ["test/support/mounted-lane-outcomes.mjs", "test/support/mounted-rust-task.mjs"],
+  );
+  assert.deepEqual(bundle.flows[0]?.reasons, ["board bundle client/x.tsx"]);
+
+  const unrelated = selectAffected({ changed: ["core/y.ts"], files, sources });
+  assert.deepEqual(unrelated.flows, []);
+
+  const flow = selectAffected({
+    changed: ["test/support/mounted-rust-task.mjs"],
+    files,
+    sources,
+  });
+  assert.deepEqual(
+    flow.flows.map((entry) => entry.file),
+    ["test/support/mounted-rust-task.mjs"],
+  );
+  assert.deepEqual(flow.flows[0]?.reasons, ["changed flow"]);
+  assert.equal(isTestFile("test/support/mounted-rust-task.mjs"), false);
+});
+
+void test("an unrecognised option is refused rather than read as a clean, empty run", () => {
+  withHistory(({ dir, base }) => {
+    const result = runSelector(dir, [base, "--rnu"]);
+    assert.equal(result.status, 2);
+    assert.match(result.err, /unknown or extra argument --rnu/);
+  });
+});

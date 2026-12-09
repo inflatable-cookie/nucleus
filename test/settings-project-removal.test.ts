@@ -1,11 +1,9 @@
-import { createSettler, tick, settingsDark } from "./support/fixtures";
+import { tick, settingsDark } from "./support/fixtures";
 import type { Project } from "../shared/schema/projects";
 import type { ProjectManagementPreview } from "../shared/schema/project-management";
-import type { ProjectSettings, ProjectSettingsRow } from "../shared/schema/project-settings";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { PluginRpcProvider } from "./support/board-shell";
 import { mount, required, installNativeStubs, type HostNode } from "./support/render";
 
 /*
@@ -13,7 +11,6 @@ import { mount, required, installNativeStubs, type HostNode } from "./support/re
  * task 4): the scoped removal dialog behind the opened project's trash icon, and
  * the section hint that opens Settings at Projects.
  */
-const settle = createSettler({}, (label) => `${label} did not settle`);
 installNativeStubs();
 const h = React.createElement;
 const syntheticHome = ["", "Users", "example"].join("/");
@@ -29,21 +26,6 @@ const project = (key: string, name = key, version = 3): Project => ({
   version,
   repositories: [repo(`acme/${key}`)],
   primary: repo(`acme/${key}`),
-});
-const settingsRowOf = (p: Project): ProjectSettingsRow => ({
-  project: p,
-  repositories: p.repositories.map((repository, index) => ({
-    repository,
-    primary: index === 0,
-  })),
-  slots: { value: 4, override: null },
-  plannerLive: null,
-  plannerTicket: null,
-  problems: [],
-});
-const settingsOf = (projects: Project[]): ProjectSettings => ({
-  defaultSlots: 4,
-  projects: projects.map(settingsRowOf),
 });
 type Item = ProjectManagementPreview["items"][number];
 const previewOf = (

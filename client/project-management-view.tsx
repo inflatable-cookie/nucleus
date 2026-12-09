@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { Text, View } from "react-native";
 import * as api from "../shared/board-contracts";
 import { errorText } from "./error-text";

@@ -1,5 +1,10 @@
 //! The Rust engine's independent `SQLite` database.
 
+#![cfg_attr(
+    not(test),
+    warn(clippy::unwrap_used, clippy::allow_attributes, clippy::unreachable)
+)]
+
 mod allowance;
 mod backups;
 mod barge;

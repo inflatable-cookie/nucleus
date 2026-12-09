@@ -25,7 +25,6 @@ import { mount, required, installNativeStubs, type HostNode } from "./support/re
 const settle = createSettler({}, (label) => `${label} did not settle`);
 installNativeStubs();
 const h = React.createElement;
-const syntheticHome = ["", "Users", "example"].join("/");
 const dark = settingsDark as never;
 const textOf = (node: HostNode | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");

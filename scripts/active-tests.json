@@ -10,7 +10,6 @@
   "test/board-surfaces.test.ts",
   "test/card-list-paging.test.ts",
   "test/check-doc-anchors.test.ts",
-  "test/check-moves.test.ts",
   "test/client-bundle.test.ts",
   "test/client-design-tokens.test.ts",
   "test/contracts-boundaries.test.ts",

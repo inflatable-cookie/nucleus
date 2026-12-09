@@ -40,15 +40,6 @@ const project = {
   repositories: [repo],
   primary: repo,
 };
-const projectDRepo = { origin: "owner/project-d", path: "/project-d" };
-const projectDProject = {
-  key: "project-d",
-  name: "Project-D",
-  version: 1,
-
-  repositories: [projectDRepo],
-  primary: projectDRepo,
-};
 const plan = {
   project: "app",
   version: 1,
@@ -265,7 +256,7 @@ const service = {
 
 /** Methods the surface asked for, so one read replacing two is provable. */
 const rpcMethods: string[] = [];
-const invoke = async (method: string, input: unknown): Promise<unknown> => {
+const invoke = async (method: string, _input: unknown): Promise<unknown> => {
   rpcMethods.push(method);
   if (method === "queue.ui-snapshot") return board;
   if (method === "queue.service-state") return service;
@@ -514,14 +505,6 @@ function tree(
   });
 }
 
-/** Yield until the board read lands: the menu and open list have rendered. */
-const settleBoard = (ui: ReturnType<typeof mount>) =>
-  settle(() => Boolean(ui.query(/^Closing, \d+$/) && ui.query(/ list$/)), {
-    attempts: 400,
-    intervalMs: 5,
-    label: "the inbox board did not render",
-  });
-
 const settleUntil = (_ui: ReturnType<typeof mount>, probe: () => boolean, label: string) =>
   settle(probe, { attempts: 400, intervalMs: 5, label });
 
@@ -551,37 +534,6 @@ const navigationButton = (ui: ReturnType<typeof mount>, name: string) => {
 /** Open a menu view by name. */
 const openView = (ui: ReturnType<typeof mount>, name: string) =>
   navigationButton(ui, name).props.onPress();
-/** The views that list task and decision cards. */
-const cardViews = ["Needs you", "Queue", "Working", "In review", "Closing"] as const;
-/** A text's count summed over the card views; each card lives in exactly one. */
-const countAcross = (
-  ui: ReturnType<typeof mount>,
-  value: string,
-  views: readonly string[] = cardViews,
-) =>
-  views.reduce((sum, view) => {
-    openView(ui, view);
-    return sum + countText(ui, value);
-  }, 0);
-/** The first card whose label matches, leaving its view open. */
-const findCard = (
-  ui: ReturnType<typeof mount>,
-  match: (label: string) => boolean,
-  views: readonly string[] = cardViews,
-) => {
-  for (const view of views) {
-    openView(ui, view);
-    const card = ui
-      .ofType("Pressable")
-      .find((node) => match(String(node.props.accessibilityLabel)));
-    if (card) return card;
-  }
-  return undefined;
-};
-/** Close an open record: its modal backdrop below the wide layout, its pane's close control at it. */
-const closeRecord = (ui: ReturnType<typeof mount>, backdrop: string) =>
-  ui.press(ui.query(backdrop) ? backdrop : "Close detail");
-
 /** Every themed color resolves to the dark palette (or a fixed overlay literal). */
 function assertDarkTheme(ui: ReturnType<typeof mount>) {
   // A kind tile's tint is a palette role at low alpha (nucleus#1515), derived, not a literal.
@@ -626,124 +578,6 @@ function assertDarkTheme(ui: ReturnType<typeof mount>) {
   for (const node of ui.ofType("Text")) visit(node);
 }
 
-async function verifyViewport(compact: boolean) {
-  const MainSurface = await bundleMainSurface();
-  const ui = mount(tree(MainSurface, compact));
-  try {
-    await settleBoard(ui);
-    // Tom, 2026-11-21: the menu replaces the Tasks, Planning and QA runs tabs.
-    assert.deepEqual(navigationLabels(ui).map(viewName), [
-      "Planning",
-      "Needs you",
-      "Leads",
-      "Papercuts",
-      "Queue",
-      "Working",
-      "In review",
-      "Closing",
-    ]);
-    assert.ok(ui.get("Needs you list"), "the inbox opens on Needs you");
-    assert.equal(ui.query(/^Tasks( \(|$|, )/), undefined, "no Tasks tab remains");
-    assert.equal(ui.query(/^QA runs/), undefined, "QA runs is retired as a board surface");
-    assert.equal(ui.query("Board mode"), undefined, "the inbox has no Pipeline/Lanes mode toggle");
-    assert.equal(ui.all("Lanes").length, 0, "nothing is labelled Lanes");
-    openView(ui, "Planning");
-    assert.ok(ui.get("Find lanes"), "Planning carries lane discovery");
-    assert.equal(ui.query(/^Project: /), undefined, "Planning has no chooser of its own");
-    assert.ok(ui.query(/^Projects, /), "the header project selector scopes Planning");
-    openView(ui, "Queue");
-    assert.equal(ui.query("Find lanes"), undefined);
-    assert.equal(
-      countAcross(ui, "Parked (no slot held)"),
-      4,
-      "parked lifecycle tasks carry the no-slot badge",
-    );
-    // Each task card renders once, in exactly one view, whatever its lane count.
-    for (const phase of phases)
-      assert.equal(countAcross(ui, `Task ${phase}`), 1, `${phase} renders once`);
-    assert.equal(countAcross(ui, "Shared task"), 1, "a card in two lanes renders once");
-    openView(ui, "Queue");
-    assert.equal(countText(ui, "Task queued"), 1, "queued work is in Queue");
-    openView(ui, "Working");
-    assert.equal(countText(ui, "Task working"), 1, "working tasks open in Working");
-    openView(ui, "Closing");
-    assert.equal(countText(ui, "Task closing"), 1, "closing work is in Closing");
-    assert.equal(countText(ui, "Task working"), 0, "an entry shows only its own cards");
-    assert.equal(countText(ui, "Task closing"), 1);
-    // This fixture has no decisions: Needs you is one list with one empty state and a real zero.
-    openView(ui, "Needs you");
-    assert.ok(ui.query("Needs you list"), "Needs you is one list");
-    assert.equal(ui.query(/ section, \d+$/), undefined, "Needs you has no section headers");
-    const needs = Number(
-      String(ui.get(/^Needs you, \d+$/).props.accessibilityLabel).split(", ")[1],
-    );
-    assert.equal(countText(ui, `${needs} items`), 1, "the list counts its real total");
-    assert.equal(
-      ui.text().includes("Nothing here."),
-      needs === 0,
-      "an empty list says so, and a populated one does not",
-    );
-    assert.equal(
-      ui.query("Filter by project"),
-      undefined,
-      "no separate filter switch on the board",
-    );
-    assert.equal(
-      ui.ofType("Pressable").filter((node) => node.props.accessibilityRole === "switch").length,
-      0,
-      "the board holds no switch",
-    );
-    // Leads and Papercuts are menu entries of their own; only Leads has the tag filter (Tom, 2026-11-21).
-    openView(ui, "Leads");
-    await settleUntil(ui, () => countText(ui, "Lead one") === 1, "the Leads list did not render");
-    assert.equal(countText(ui, "Cut one"), 0, "papercuts sit in their own menu view");
-    assert.equal(ui.query(/^(Leads|Papercuts) tab, /), undefined, "no tab switch remains");
-    for (const label of ["Promote", "Approve", "Drop", "Check again"])
-      assert.equal(ui.query(label), undefined, `list rows render no ${label} button`);
-    assert.equal(
-      ui.ofType("Pressable").filter((node) => node.props.accessibilityRole === "toolbar").length,
-      0,
-      "no row action toolbar",
-    );
-    // The reserved papercut tag is not offered on Leads; the papercut list has no filter.
-    ui.press("Filter leads by tag, All tags (1)");
-    assert.equal(ui.query("Filter leads by tag: Papercut (1)"), undefined);
-    ui.press("Filter leads by tag: All tags (1)");
-    openView(ui, "Papercuts");
-    assert.equal(countText(ui, "Cut one"), 1);
-    assert.equal(ui.query(/^Filter leads by tag/), undefined, "papercuts have no tag filter");
-    openView(ui, "Leads");
-    assert.equal(countText(ui, "Lead one"), 1);
-    ui.press(/^Lead: Lead one, Status: /);
-    await settleUntil(
-      ui,
-      () => ui.query("Lead detail") !== undefined && ui.query("Check the brief") !== undefined,
-      "the lead detail did not load",
-    );
-    assert.ok(ui.get("Leads list"), "opening a lead keeps the Leads list");
-    assert.equal(ui.get("Approve the checked version").props.accessibilityState.disabled, true);
-    assert.match(ui.text(), /Lead has no brief to approve/);
-    assertDarkTheme(ui);
-    closeRecord(ui, "Close lead detail");
-    assert.equal(ui.query("Lead detail"), undefined);
-    openView(ui, "Papercuts");
-    ui.press(/^Papercut: Cut one, Status: /);
-    await settleUntil(
-      ui,
-      () =>
-        ui.query("Papercut detail") !== undefined && ui.query("Close as completed") !== undefined,
-      "the papercut detail did not load",
-    );
-    assert.ok(ui.get("Promote"));
-    assert.ok(ui.get("Close as completed"));
-    assertDarkTheme(ui);
-    closeRecord(ui, "Close papercut detail");
-    assertDarkTheme(ui);
-  } finally {
-    unmount(ui);
-  }
-}
-
 void test("026-14/A2 the bundled Planning tab renders its roadmap in the dark theme", async () => {
   const MainSurface = await bundleMainSurface();
   // Live Rust tasks in the project keep it out of the Dormant group the Planning tab folds away.
@@ -779,39 +613,6 @@ void test("026-14/A2 the bundled Planning tab renders its roadmap in the dark th
   } finally {
     unmount(ui);
   }
-});
-
-/** A Spec 032 decision fixture the mutating RPC stub below can answer or withdraw. */
-type DecisionFixture = Record<string, unknown> & {
-  id: string;
-  status: string;
-  answer: Record<string, unknown> | null;
-};
-const decision = (over: Record<string, unknown>): DecisionFixture => ({
-  id: "dec-fresh",
-  version: 1,
-  question: "Which branch do we cut?",
-  headline: over.headline ?? over.question ?? "Which branch do we cut?",
-  details: "Release is Friday.",
-  choices: Object.hasOwn(over, "choices")
-    ? over.choices
-    : [
-        { label: "main", consequence: "Cut from main." },
-        { label: "release", consequence: "Cut from release." },
-      ],
-  recommended: over.recommended ?? "main",
-  askedBy: {
-    agentId: "worker-1",
-    project: { origin: "owner/app", path: "/app" },
-  },
-  links: { tasks: ["shared"], leads: ["lead-1"], papercuts: [] },
-  status: "open",
-  answer: null,
-  // Task 1183: the board names who asked — the task reference and role, never a bare thread ID.
-  askerLabel: "project-a-accelerator#5747 worker",
-  createdAt: new Date(Date.now() - 3 * 3_600_000).toISOString(),
-  updatedAt: new Date().toISOString(),
-  ...over,
 });
 
 // Finding 1 (nucleus-ui): a loading or failed board read is never reported as an empty inbox.

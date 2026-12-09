@@ -6,7 +6,6 @@ export function RecordModal({
   label,
   title,
   eyebrow,
-  compact,
   c,
   onClose,
   inline = false,

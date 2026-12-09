@@ -2,7 +2,7 @@ import { boardDark, boardLight, themedMenu } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { installNativeStubs, mount, required, type HostNode } from "./support/render";
+import { installNativeStubs, mount, required } from "./support/render";
 import type { Colors } from "../client/design";
 
 // nucleus#1528: inbox rows read like a sidebar list — no dividers, a dimmed

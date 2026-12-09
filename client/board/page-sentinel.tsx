@@ -1,5 +1,5 @@
 import { isHTMLElement } from "../dom-element";
-import React, { useEffect, useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 import { Pressable, View } from "react-native";
 import { Button, row, type Colors } from "../controls";
 

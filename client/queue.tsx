@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Modal, Pressable, Text, View } from "react-native";
 import { useRpc, type BoardSurfaceProps } from "./shell";
 import { Dialog, muted, type Colors } from "./controls";
