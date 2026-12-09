@@ -129,6 +129,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error if the item is absent or the update fails.
+    #[cfg(test)]
     pub fn update_batch_item(&mut self, task: &str, item: &Item) -> Result<(), StoreError> {
         crate::one_row(self.connection.execute("UPDATE batch_items SET state=?3,sweep_eligible=?4,wave_number=?5,commit_sha=?6,note=?7,attempts=?8,updated_at_ms=?9 WHERE task_id=?1 AND item_id=?2", params![task,item.id,item.state,item.sweep_eligible,item.wave_number,item.commit_sha,item.note,item.attempts,item.updated_at_ms])?)
     }
@@ -204,6 +205,7 @@ impl Store {
     ///
     /// # Errors
     /// Returns an error on a stale version or database failure.
+    #[cfg(any(test, feature = "test-util"))]
     pub fn update_batch_shard(&mut self, task: &str, shard: &Shard) -> Result<(), StoreError> {
         let json = |value: &Option<serde_json::Value>| {
             value.as_ref().map(serde_json::to_string).transpose()

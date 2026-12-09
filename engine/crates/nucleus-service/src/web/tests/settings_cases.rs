@@ -563,3 +563,158 @@ async fn host_settings_reject_embedded_credentials_and_stage_the_endpoint() {
     );
     assert_eq!(after["active"], original["active"]);
 }
+
+async fn bad_settings_error(response: Response) -> String {
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    json_body(response).await["error"]
+        .as_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[tokio::test]
+async fn storage_and_hosts_writes_name_field_and_reason() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").expect("client"));
+    let service = Arc::new(service);
+    let api = settings_api(&service);
+
+    let storage = json_body(get_as(&api, "/v1/settings/storage", &BOARD_KEY).await).await;
+    let rev = &storage["settings"]["revision"];
+    let mut bad_storage = storage["settings"]["value"].clone();
+    bad_storage["workVolume"] = json!({"mount": "/fixture/volume", "volumeId": "secret-vol"});
+    let msg = bad_settings_error(
+        put_settings(
+            &api,
+            "/v1/settings/storage",
+            &BOARD_KEY,
+            &json!({"revision": rev, "value": bad_storage}),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        msg.contains("workVolume") && msg.contains("unknown field"),
+        "{msg}"
+    );
+    assert!(!msg.contains("secret-vol"), "{msg}");
+
+    let mut bad_retention = storage["settings"]["value"].clone();
+    bad_retention["retention"]["keepNewest"] = json!(0);
+    let msg = bad_settings_error(
+        put_settings(
+            &api,
+            "/v1/settings/storage",
+            &BOARD_KEY,
+            &json!({"revision": rev, "value": bad_retention}),
+        )
+        .await,
+    )
+    .await;
+    assert!(msg.contains("retention.keepNewest"), "{msg}");
+
+    let mut bad_log_root = storage["settings"]["value"].clone();
+    bad_log_root["logRoot"] = json!("relative/logs");
+    let msg = bad_settings_error(
+        put_settings(
+            &api,
+            "/v1/settings/storage",
+            &BOARD_KEY,
+            &json!({"revision": rev, "value": bad_log_root}),
+        )
+        .await,
+    )
+    .await;
+    assert!(msg.contains("logRoot") && msg.contains("absolute"), "{msg}");
+
+    let hosts = json_body(get_as(&api, "/v1/settings/hosts", &BOARD_KEY).await).await;
+    let hosts_rev = &hosts["settings"]["revision"];
+    let msg = bad_settings_error(
+        put_settings(
+            &api,
+            "/v1/settings/hosts",
+            &BOARD_KEY,
+            &json!({"revision": hosts_rev, "value": {"t3": "http://user:secret-type@localhost:8000/"}}),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        msg.starts_with("t3: ") && msg.contains("invalid type"),
+        "{msg}"
+    );
+    assert!(!msg.contains("secret-type"), "{msg}");
+
+    let msg = bad_settings_error(
+        put_settings(
+            &api,
+            "/v1/settings/hosts",
+            &BOARD_KEY,
+            &json!({"revision": hosts_rev, "value": {"t3": {"endpoint": "http://localhost:8000/", "credentialRef": "bad-secret"}}}),
+        )
+        .await,
+    )
+    .await;
+    assert!(msg.contains("t3.credentialRef"), "{msg}");
+    assert!(!msg.contains("bad-secret"), "{msg}");
+}
+
+#[tokio::test]
+async fn dispatch_profiles_and_token_writes_name_field_and_reason() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").expect("client"));
+    let service = Arc::new(service);
+    let api = settings_api(&service);
+
+    let dispatch = json_body(get_as(&api, "/v1/settings/dispatch", &BOARD_KEY).await).await;
+    let mut bad_dispatch = dispatch["value"].clone();
+    bad_dispatch["plannerModel"]["model"] = json!(" ");
+    let msg = bad_settings_error(
+        put_settings(
+            &api,
+            "/v1/settings/dispatch",
+            &BOARD_KEY,
+            &json!({"revision": dispatch["revision"], "value": bad_dispatch}),
+        )
+        .await,
+    )
+    .await;
+    assert!(msg.contains("plannerModel.model"), "{msg}");
+
+    let msg = bad_settings_error(
+        put_settings(
+            &api,
+            "/v1/settings/profiles/pauses/missing-group",
+            &BOARD_KEY,
+            &json!({"untilMs": now_ms() + 60_000}),
+        )
+        .await,
+    )
+    .await;
+    assert!(
+        msg.contains("group") && msg.contains("missing-group"),
+        "{msg}"
+    );
+
+    let msg = bad_settings_error(
+        put_settings(
+            &api,
+            "/v1/settings/profiles/pauses/missing-group",
+            &BOARD_KEY,
+            &json!({"untilMs": 1}),
+        )
+        .await,
+    )
+    .await;
+    assert!(msg.contains("untilMs") && msg.contains("future"), "{msg}");
+
+    let msg = bad_settings_error(
+        post_as(
+            &api,
+            "/v1/settings/mcp-tokens",
+            &BOARD_KEY,
+            &json!({"name": "   "}),
+        )
+        .await,
+    )
+    .await;
+    assert!(msg.contains("name"), "{msg}");
+}

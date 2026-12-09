@@ -12,7 +12,7 @@ use nucleus_store::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use super::{Api, ApiError, ControllerScope, body};
+use super::{Api, ApiError, ControllerScope, body, settings::settings_body};
 use crate::{
     ServiceError,
     checkout_cleanup::{CleanupView, DispositionRequest},
@@ -144,9 +144,9 @@ async fn revoke_board(
 async fn set_dispatch(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
-    input: Result<Json<SettingsChange>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<DispatchChanged>, ApiError> {
-    let request = body(input)?;
+    let request: SettingsChange = settings_body(input)?;
     // Finish the change and its record even if the HTTP client disconnects.
     let changed =
         tokio::spawn(async move { api.service.set_dispatch_for_planner(&scope, request).await })
@@ -158,9 +158,9 @@ async fn set_dispatch(
 async fn set_hosts(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
-    input: Result<Json<SettingsChange>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<SettingsViewChanged>, ApiError> {
-    let request = body(input)?;
+    let request: SettingsChange = settings_body(input)?;
     // Finish the change and its record even if the HTTP client disconnects.
     let changed =
         tokio::spawn(async move { api.service.set_hosts_for_planner(&scope, request).await })
@@ -172,9 +172,9 @@ async fn set_hosts(
 async fn set_storage(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
-    input: Result<Json<SettingsChange>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<SettingsViewChanged>, ApiError> {
-    let request = body(input)?;
+    let request: SettingsChange = settings_body(input)?;
     // Finish the change and its record even if the HTTP client disconnects.
     let changed =
         tokio::spawn(async move { api.service.set_storage_for_planner(&scope, request).await })
@@ -186,9 +186,9 @@ async fn set_storage(
 async fn set_profiles(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
-    input: Result<Json<SettingsChange>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let request = body(input)?;
+    let request: SettingsChange = settings_body(input)?;
     Ok(Json(
         tokio::spawn(async move { api.service.set_profiles_for_planner(&scope, request).await })
             .await
@@ -199,9 +199,9 @@ async fn set_profiles(
 async fn change_pause(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
-    input: Result<Json<PauseChange>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
-    let request = body(input)?;
+    let request: PauseChange = settings_body(input)?;
     Ok(Json(
         tokio::spawn(async move { api.service.change_pause_for_planner(&scope, request).await })
             .await
@@ -212,9 +212,9 @@ async fn change_pause(
 async fn edit_projects(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
-    input: Result<Json<ProjectsRequest>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<ProjectsChanged>, ApiError> {
-    let request = body(input)?;
+    let request: ProjectsRequest = settings_body(input)?;
     // Keep publication and its audit together even if the client disconnects.
     let changed =
         tokio::spawn(async move { api.service.edit_projects_for_planner(&scope, request).await })
@@ -240,9 +240,9 @@ async fn remove_project(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
     Path(project): Path<String>,
-    input: Result<Json<ProjectRemovalRequest>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<ProjectRemoved>, ApiError> {
-    let request = body(input)?;
+    let request: ProjectRemovalRequest = settings_body(input)?;
     // Keep removal, cleanup and audit custody together even if the client disconnects.
     let removed = tokio::spawn(async move {
         api.service

@@ -1990,6 +1990,20 @@ fn scheduled_backup_restores_the_live_rows_and_rotates_verified_utc_tiers() {
     capture(at + 6 * 3_600_000);
     assert_eq!(storage.scheduled_list().unwrap().verified.len(), 2);
     assert_eq!(fs::read(foreign).unwrap(), b"keep");
+
+    // A future-dated newest backup (even when an older recent backup exists)
+    // is treated as not recent and never suppresses new captures.
+    let future_file = root.join(format!(
+        "2099-01-01T00-00-00-000Z-rust-{}.hourly.sqlite.gz",
+        uuid::Uuid::new_v4()
+    ));
+    fs::write(&future_file, b"future fixture").unwrap();
+    assert!(
+        Store::scheduled_backup(storage.database(), &archives, at + 6 * 3_600_000 + 1_000)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(storage.scheduled_list().unwrap().verified.len(), 4);
 }
 
 fn occupancy_task(id: &str, repository: &str, weight: &str, phase: Option<&str>) -> Task {

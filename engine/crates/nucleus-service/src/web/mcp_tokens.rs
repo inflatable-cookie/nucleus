@@ -1,4 +1,4 @@
-use super::{Api, ApiError, body};
+use super::{Api, ApiError, settings::settings_body};
 use crate::{Service, now_ms};
 use axum::{
     Extension, Json, Router,
@@ -9,6 +9,7 @@ use axum::{
 use nucleus_core::Authority;
 use nucleus_store::{CreatedMcpToken, McpToken};
 use serde::Deserialize;
+use serde_json::Value;
 
 /// Identity of a successfully authenticated MCP client.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -109,16 +110,18 @@ async fn list(
 async fn create(
     State(api): State<Api>,
     Extension(authority): Extension<Authority>,
-    input: Result<Json<Create>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<CreatedMcpToken>, ApiError> {
     operator(&authority)?;
-    let input = body(input)?;
+    let input: Create = settings_body(input)?;
     let state = api.service.state.lock().await;
     let token = state
         .store
         .create_mcp_token(&input.name, i64::try_from(now_ms()).unwrap_or(i64::MAX))
         .map_err(|error| match error {
-            nucleus_store::StoreError::PlanningInput => ApiError::Invalid,
+            nucleus_store::StoreError::PlanningInput => ApiError::from(
+                nucleus_store::StorageError::InvalidSettings("name must not be empty".into()),
+            ),
             nucleus_store::StoreError::McpTokenNameConflict => {
                 ApiError::Conflict("an active MCP token already has this name")
             }

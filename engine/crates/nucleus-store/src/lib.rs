@@ -24,6 +24,7 @@ pub mod planning;
 mod project_events;
 mod review_publication;
 mod settings;
+mod settings_decode;
 mod settings_domains;
 mod task_rows;
 mod tells;
@@ -64,6 +65,7 @@ pub use settings::{
     Backups, BargePaths, EngineSettings, EngineStorage, LockedProfile, RetentionSettings,
     SettingsFile, SettingsSnapshot, SettingsValue, StorageError, StoragePlacement, VerifiedBackup,
 };
+pub use settings_decode::decode_settings;
 pub use settings_domains::{
     DispatchMode, DispatchSettings, Hosts, NamedProfile, PauseDetail, PlannerClaim, PlannerModel,
     Profiles, ProjectSettings, Projects, RemovedProject, RemovedRepository, RepositorySettings,

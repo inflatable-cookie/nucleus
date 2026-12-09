@@ -6,9 +6,11 @@ use crate::{
 use flate2::{Compression, read::MultiGzDecoder, write::GzEncoder};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs::{self, File},
     io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
+    sync::{LazyLock, Mutex},
 };
 use time::{OffsetDateTime, macros::format_description};
 use uuid::Uuid;
@@ -124,6 +126,15 @@ impl Store {
         root: &StorageDirectory,
         now_ms: u64,
     ) -> Result<Option<i64>, StoreError> {
+        Self::scheduled_backup_with(database, root, now_ms, log_clock_skew)
+    }
+
+    fn scheduled_backup_with(
+        database: &StorageDirectory,
+        root: &StorageDirectory,
+        now_ms: u64,
+        mut warn: impl FnMut(&str),
+    ) -> Result<Option<i64>, StoreError> {
         let mut captured_sequence = None;
         let now = OffsetDateTime::from_unix_timestamp_nanos(i128::from(now_ms) * 1_000_000)
             .map_err(|_| StorageError::Layout)?;
@@ -131,9 +142,14 @@ impl Store {
         root.ensure()?;
         let previous = listing(root)?;
         let newest = previous.iter().find(|c| c.rust && c.tier == "hourly");
-        let hourly = if let Some(last) = newest.filter(|c| now - c.at < time::Duration::hours(6)) {
+        let hourly = if let Some(last) =
+            newest.filter(|c| c.at <= now && now - c.at < time::Duration::hours(6))
+        {
             last.path.clone()
         } else {
+            if let Some(future) = newest.filter(|c| c.at > now) {
+                log_future_backup_once(root.path(), &previous, future, now, &mut warn);
+            }
             let path = database.path().join("engine.sqlite");
             let verified = Self::verified_copy(
                 &path,
@@ -246,4 +262,89 @@ fn link_copy(source: &Path, target: &Path) -> io::Result<()> {
         tmp.persist_noclobber(target).map_err(|e| e.error)?;
     }
     Ok(())
+}
+
+static CLOCK_SKEW_LOGGED: LazyLock<Mutex<HashSet<PathBuf>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+
+fn log_future_backup_once(
+    root: &Path,
+    previous: &[Copy],
+    future: &Copy,
+    now: OffsetDateTime,
+    warn: &mut impl FnMut(&str),
+) {
+    let mut logged = CLOCK_SKEW_LOGGED
+        .lock()
+        .expect("clock skew log lock poisoned");
+    logged.retain(|path| !path.starts_with(root) || previous.iter().any(|copy| copy.path == *path));
+    if logged.insert(future.path.clone()) {
+        let name = future
+            .path
+            .file_name()
+            .and_then(|value| value.to_str())
+            .unwrap_or("<unknown>");
+        warn(&format!(
+            "scheduled backup {name} has future timestamp {} (current time {}); capturing new backup",
+            future.at, now
+        ));
+    }
+}
+
+fn log_clock_skew(message: &str) {
+    if log::log_enabled!(target: "nucleus::serve", log::Level::Warn) {
+        log::warn!(target: "nucleus::serve", "{message}");
+    } else {
+        eprintln!("{} {message}", OffsetDateTime::now_utc());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{EngineStorage, settings::test_storage};
+
+    #[test]
+    fn future_dated_newest_backup_captures_and_logs_clock_skew_once() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().canonicalize().unwrap();
+        let engine_home = root.join("engine");
+        let storage = test_storage(&engine_home);
+        let _store = Store::open(&storage).unwrap();
+        let database = storage.database();
+        let archives = StorageDirectory::native(root.join("archives")).unwrap();
+        archives.ensure().unwrap();
+        let future_name = format!(
+            "2099-01-01T00-00-00-000Z-rust-{}.hourly.sqlite.gz",
+            Uuid::new_v4()
+        );
+        fs::write(archives.path().join(&future_name), b"future-fixture").unwrap();
+
+        let mut warnings = Vec::new();
+        let at_ms = 1_795_612_000_000;
+        let first = Store::scheduled_backup_with(database, &archives, at_ms, |msg| {
+            warnings.push(msg.to_owned());
+        })
+        .unwrap();
+        assert!(
+            first.is_some(),
+            "future newest backup must not suppress capture"
+        );
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains(&future_name));
+        assert!(warnings[0].contains("2099-01-01"));
+
+        let second = Store::scheduled_backup_with(database, &archives, at_ms + 1_000, |msg| {
+            warnings.push(msg.to_owned());
+        })
+        .unwrap();
+        assert!(
+            second.is_some(),
+            "repeated run still captures while future backup is newest"
+        );
+        assert_eq!(warnings.len(), 1, "clock skew warning must be logged once");
+
+        let resolved = EngineStorage::scheduled_directory(&engine_home, &archives).unwrap();
+        assert_eq!(resolved.path(), archives.path());
+    }
 }
