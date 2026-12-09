@@ -1,3 +1,4 @@
+import { basicTheme, waitFor } from "./support/fixtures";
 import type { DecisionView } from "../shared/schema/decisions";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -6,24 +7,11 @@ import { JSDOM } from "jsdom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, required, useNativeStubs } from "./support/render";
-import { waitFor } from "./support/budgets";
 
 useNativeStubs();
 const h = React.createElement;
 // Distinct surface steps prove a choice does not rest on the panel's own fill.
-const theme = {
-  accent: "#4a90e2",
-  accentForeground: "#ffffff",
-  surface0: "#101010",
-  surface1: "#181818",
-  surface2: "#202020",
-  border: "#333333",
-  foreground: "#f0f0f0",
-  foregroundMuted: "#9a9a9a",
-  statusSuccess: "#4caf50",
-  statusWarning: "#e0a800",
-  statusDanger: "#d9534f",
-} as const;
+const theme = basicTheme;
 const c = theme as never;
 /** The soft pill: a foreground wash at the `pillWash` step (nucleus#1909). */
 const pill = (alpha: number) => `rgba(240, 240, 240, ${alpha})`;

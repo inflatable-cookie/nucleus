@@ -1,3 +1,4 @@
+import { boardDarkFull, boardLight } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -9,27 +10,13 @@ import { mount, useNativeStubs, type HostNode } from "./support/render";
 useNativeStubs();
 const h = React.createElement;
 
-const dark = {
-  accent: "#1f6feb",
-  accentForeground: "#ffffff",
-  surface0: "#0d1117",
-  surface1: "#161b22",
-  surface2: "#30363d",
-  border: "#30363d",
-  foreground: "#f0f6fc",
-  foregroundMuted: "#8b949e",
-  statusSuccess: "#3fb950",
-  statusWarning: "#f0883e",
-  statusDanger: "#f85149",
-} as const;
+const dark = boardDarkFull;
 const light = {
-  ...dark,
-  surface0: "#ffffff",
-  surface1: "#f6f8fa",
-  surface2: "#e8eaee",
-  border: "#d0d7de",
-  foreground: "#1f2328",
-  foregroundMuted: "#59636e",
+  ...boardDarkFull,
+  ...boardLight,
+  accent: boardDarkFull.accent,
+  statusWarning: boardDarkFull.statusWarning,
+  statusDanger: boardDarkFull.statusDanger,
 } as const;
 const c = dark as never;
 const design = () => import("../client/design");

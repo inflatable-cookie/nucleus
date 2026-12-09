@@ -1,4 +1,5 @@
 import { rustOrderRows } from "./support/rust-order-fixture";
+import { boardDarkFull } from "./support/fixtures";
 import assert from "node:assert/strict";
 import { randomBytes, webcrypto } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -76,17 +77,9 @@ test("task-card progress shows batch totals and failures while leaving ordinary 
   useNativeStubs();
   const { RustTaskProgress } = await import("../client/task/rust-progress");
   const colors = {
+    ...boardDarkFull,
     accent: "#346cf1",
-    accentForeground: "#ffffff",
-    surface0: "#0d1117",
-    surface1: "#161b22",
-    surface2: "#30363d",
-    border: "#30363d",
-    foreground: "#f0f6fc",
-    foregroundMuted: "#8b949e",
     statusSuccess: "#19bc7d",
-    statusWarning: "#f0883e",
-    statusDanger: "#f85149",
   } as never;
   const batch: RustTask = {
     ...task("batch-progress", "working"),

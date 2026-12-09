@@ -1,3 +1,4 @@
+import { createSettler } from "./support/fixtures";
 import { uiSnapshot } from "../shared/board-contracts";
 import type { UiBoard } from "../shared/schema/state";
 import { test } from "node:test";
@@ -131,13 +132,7 @@ function surfaceTree(client: QueryClient) {
 
 /** Yield until the probe holds or the attempt budget runs out. Each attempt waits
  * real time so react-query's batching and in-flight stub timers can land. */
-async function settle(probe: () => boolean) {
-  for (let attempt = 0; attempt < 300; attempt++) {
-    if (probe()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.fail("the surface did not settle");
-}
+const settle = createSettler({ attempts: 300, intervalMs: 5, label: "the surface did not settle" });
 
 test("two board surfaces hydrate one board projection: a surface mounting after the board is cached renders at once and both keep planning", async () => {
   await load();

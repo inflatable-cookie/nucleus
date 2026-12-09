@@ -1,4 +1,5 @@
 import { rustOrderRows } from "./support/rust-order-fixture";
+import { settle, boardDark } from "./support/fixtures";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import { leadActionHints } from "./support/lead-actions";
@@ -21,18 +22,7 @@ useNativeStubs();
 const h = React.createElement;
 /** Dark-theme palette standing in for the operator's Paseo theme. Every themed
  * style in the board must resolve to one of these (or a fixed overlay literal). */
-const dark = {
-  accent: "#1f6feb",
-  accentForeground: "#ffffff",
-  surface0: "#0d1117",
-  surface1: "#161b22",
-  surface2: "#30363d",
-  border: "#30363d",
-  foreground: "#f0f6fc",
-  foregroundMuted: "#8b949e",
-  statusWarning: "#f0883e",
-  statusDanger: "#f85149",
-} as const;
+const dark = boardDark;
 const fixedLiterals = new Set(["#000", "rgba(0, 0, 0, 0.68)", "rgba(0,0,0,0.68)", "transparent"]);
 const c = dark as never;
 
@@ -330,8 +320,6 @@ const invoke = async (method: string, input: unknown): Promise<unknown> => {
   return {};
 };
 
-const tick = () => new Promise((resolve) => setTimeout(resolve, 5));
-
 /**
  * Bundle MainSurface with the fixture shell and render it in dark theme at
  * both viewport sizes.
@@ -549,22 +537,16 @@ function tree(
   });
 }
 
-/** Yield until the board read lands: the menu carries real counts and the open list has rendered. */
-async function settle(ui: ReturnType<typeof mount>) {
-  for (let attempt = 0; attempt < 400; attempt++) {
-    if (ui.query(/^Closing, \d+$/) && ui.query(/ list$/)) return;
-    await tick();
-  }
-  assert.fail("the inbox board did not render");
-}
+/** Yield until the board read lands: the menu and open list have rendered. */
+const settleBoard = (ui: ReturnType<typeof mount>) =>
+  settle(() => Boolean(ui.query(/^Closing, \d+$/) && ui.query(/ list$/)), {
+    attempts: 400,
+    intervalMs: 5,
+    label: "the inbox board did not render",
+  });
 
-async function settleUntil(ui: ReturnType<typeof mount>, probe: () => boolean, message: string) {
-  for (let attempt = 0; attempt < 400; attempt++) {
-    if (probe()) return;
-    await tick();
-  }
-  assert.fail(message);
-}
+const settleUntil = (_ui: ReturnType<typeof mount>, probe: () => boolean, label: string) =>
+  settle(probe, { attempts: 400, intervalMs: 5, label });
 
 function unmount(ui: ReturnType<typeof mount>) {
   ui.update(h("View", null));
@@ -671,7 +653,7 @@ async function verifyViewport(compact: boolean) {
   const MainSurface = await bundleMainSurface();
   const ui = mount(tree(MainSurface, compact));
   try {
-    await settle(ui);
+    await settleBoard(ui);
     // Tom, 2026-11-21: the menu replaces the Tasks, Planning and QA runs tabs.
     assert.deepEqual(navigationLabels(ui).map(viewName), [
       "Planning",
@@ -798,7 +780,7 @@ test("026-14/A2 the bundled Planning tab renders its roadmap in the dark theme",
   board.projectActivity = recentProjectActivity(board.projects);
   const ui = mount(tree(MainSurface, false));
   try {
-    await settle(ui);
+    await settleBoard(ui);
     navigationButton(ui, "Planning").props.onPress();
     await settleUntil(
       ui,

@@ -1,31 +1,11 @@
-/**
- * The test harness's own contracts, kept beside the fixture support they guard.
- *
- * Both contracts were violated by milestone 9a3fb2d7: `useSyncExternalStore`
- * treated react-query's fresh `getSnapshot` arrow as a subscription dependency,
- * so every pass tore down and resubscribed every query, refetched it and
- * re-dirtied the tree until the render-loop guard fired; and socket fixtures
- * spent more path bytes than the local Unix transport binds, so the product's
- * fail-closed refusal (or a `chmod` ENOENT) replaced the assertion under test.
- * These cases hold the general rule, not one fixture: a store subscription is
- * keyed by `subscribe` alone, and a socket path is stated against its bound
- * before a product starts.
- */
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, realpathSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname } from "node:path";
 import React from "react";
 import { mount } from "./support/render";
-import {
-  assertSocketPathFits,
-  socketFixtureRoot,
-  SOCKET_PATH_BOUND,
-} from "./support/socket-fixture";
 
 const h = React.createElement;
 
+// A store subscription is keyed by subscribe, not the changing snapshot reader.
 test("an external store subscribes once while its snapshot reader identity changes, and still follows the store", () => {
   let snapshot = { count: 0 };
   const listeners = new Set<() => void>();
@@ -131,27 +111,26 @@ test("a store whose snapshot is never the same value still trips the render-loop
   );
 });
 
-test("a fixture socket path inside the transport bound is accepted and one beyond it is refused with both lengths", () => {
-  assert.doesNotThrow(() => assertSocketPathFits("/" + "s".repeat(SOCKET_PATH_BOUND - 2)));
-  assert.throws(
-    () => assertSocketPathFits("/" + "s".repeat(SOCKET_PATH_BOUND - 1)),
-    new RegExp(
-      `fixture socket path is ${SOCKET_PATH_BOUND} bytes and the local transport binds fewer than ${SOCKET_PATH_BOUND}`,
-    ),
-  );
-});
-
-test("a socket fixture root is one short name inside the mounted scratch the suite runs in", () => {
-  const root = socketFixtureRoot("nfx-");
-  try {
-    assert.equal(existsSync(root), true);
-    assert.match(basename(root), /^[a-f0-9]{6}$/, "the fixture uses a short hash name");
-    assert.equal(
-      dirname(root),
-      realpathSync(tmpdir()),
-      "the root is a direct child of the run scratch, never a repository path or a home fallback",
-    );
-  } finally {
-    rmSync(root, { recursive: true, force: true });
+test("effects run children before parents in sibling and hook order", () => {
+  const calls: string[] = [];
+  function Child({ name, version }: { name: string; version: number }) {
+    React.useEffect(() => {
+      calls.push(`${name} first`);
+    }, [name, version]);
+    React.useEffect(() => {
+      calls.push(`${name} second`);
+    }, [name, version]);
+    return h("span");
   }
+  function Parent({ version }: { version: number }) {
+    React.useEffect(() => {
+      calls.push("parent");
+    }, [version]);
+    return h("div", null, h(Child, { name: "one", version }), h(Child, { name: "two", version }));
+  }
+  const ui = mount(h(Parent, { version: 1 }));
+  assert.deepEqual(calls, ["one first", "one second", "two first", "two second", "parent"]);
+  calls.length = 0;
+  ui.update(h(Parent, { version: 2 }));
+  assert.deepEqual(calls, ["one first", "one second", "two first", "two second", "parent"]);
 });

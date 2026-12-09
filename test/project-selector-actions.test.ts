@@ -1,3 +1,4 @@
+import { tick } from "./support/fixtures";
 import type { Project } from "../shared/schema/projects";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -21,7 +22,6 @@ const project = (key: string, ...repos: ReturnType<typeof repo>[]) =>
 const consumer = project("consumer-b-v2", repo("consumer"));
 const accelerator = project("project-a-accelerator", repo("project-a"));
 const projects = [consumer, accelerator];
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 /** The row actions, each recording its call. `overrides` replace one action. */
 function rowActions(overrides: Record<string, (...args: unknown[]) => unknown> = {}) {
@@ -184,7 +184,7 @@ test("1430 rendered: Rename validates the trimmed name, saves through the action
   assert.equal(save().props.disabled, false);
   ui.press("Save name for consumer-b-v2");
   assert.deepEqual(menu.calls, [["rename", consumer, "Consumer board"]]);
-  await settle();
+  await tick();
   assert.equal(ui.query("Name for consumer-b-v2"), undefined, "the editor closes on success");
 });
 
@@ -333,7 +333,7 @@ test("1432 rendered: Enter saves without selecting the row or closing the picker
   ui.type("Name for consumer-b-v2", "Consumer board ");
   ui.get("Name for consumer-b-v2").props.onSubmitEditing();
   assert.deepEqual(menu.calls, [["rename", consumer, "Consumer board"]]);
-  await settle();
+  await tick();
   assert.deepEqual(picker.changes, [], "the row was not activated");
   assert.ok(ui.get("Project selector"), "the picker stays open");
 });
@@ -352,11 +352,11 @@ test("1432 rendered: a refused rename stays in the editor with the draft for a r
   ui.press("Rename consumer-b-v2");
   ui.type("Name for consumer-b-v2", "Board");
   ui.press("Save name for consumer-b-v2");
-  await settle();
+  await tick();
   assert.match(ui.text(), /Name already taken/);
   assert.equal(ui.get("Name for consumer-b-v2").props.value, "Board", "the draft is kept");
   ui.press("Save name for consumer-b-v2");
-  await settle();
+  await tick();
   assert.equal(attempts, 2);
   assert.equal(ui.query("Name for consumer-b-v2"), undefined, "the retry saves and closes");
 });
@@ -374,7 +374,7 @@ test("1432 rendered: a rename that re-sorts the row keeps its key, the selection
   ui.press("Rename consumer-b-v2");
   ui.type("Name for consumer-b-v2", "zz board");
   ui.press("Save name for consumer-b-v2");
-  await settle();
+  await tick();
   // The refresh lands with the new name, which now sorts after the other project.
   const renamed = { ...consumer, name: "zz board" };
   ui.update(h(ProjectSelector, { ...picker.props, projects: [renamed, accelerator] }));

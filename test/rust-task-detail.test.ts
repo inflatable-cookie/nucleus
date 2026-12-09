@@ -10,7 +10,7 @@ import { afterEach, test } from "node:test";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mount, required, useNativeStubs } from "./support/render";
-import { waitFor } from "./support/budgets";
+import { waitFor } from "./support/fixtures";
 import type { RustTaskDetail } from "../client/web/rust-board";
 
 import {

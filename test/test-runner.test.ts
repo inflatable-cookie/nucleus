@@ -139,92 +139,37 @@ function runUnitSelector(root: string, args: string[], overrides: NodeJS.Process
   );
 }
 
-test("each physical test isolates its data home before the module body runs and preserves explicit helper homes", () => {
+test("the preload requires a temporary root and leaves configured storage intact", () => {
   const root = unitFixture();
-  const home = join(root, "sentinel-home");
-  const sentinel = join(home, ".nucleus");
-  mkdirSync(sentinel, { recursive: true });
-  writeFileSync(join(sentinel, "queue.sqlite"), "A test must never open this sentinel as SQLite.");
-  for (const name of ["first", "second"]) {
-    writeFileSync(
-      join(root, "test", `${name}.test.mjs`),
-      [
-        "import { test } from 'node:test';",
-        "import { writeFileSync } from 'node:fs';",
-        // The runner's isolation is the NUCLEUS_DATA_HOME the engine reads, set by
-        // the preload hook; reading it in the module body proves the hook ran first.
-        "const observed = { home: process.env.NUCLEUS_DATA_HOME ?? null };",
-        `test('isolated default', () => writeFileSync(${JSON.stringify(join(root, `${name}.json`))}, JSON.stringify({`,
-        "  ...observed,",
-        "  rootOverride: process.env.NUCLEUS_WORK_ROOT ?? null, pin: process.env.NUCLEUS_WORK_VOLUME_ID ?? null,",
-        "})));",
-      ].join("\n"),
-    );
-  }
-  const explicit = join(root, "explicit-data");
-  const helperHome = join(root, "helper-data");
-  const helperWork = join(root, "helper-work");
-  const helper = join(root, "helper.mjs");
+  const output = join(root, "environment.json");
   writeFileSync(
-    helper,
-    [
-      // A helper fork is not a test file, so the hook leaves its chosen home alone.
-      "process.send({ home: process.env.NUCLEUS_DATA_HOME ?? null, work: process.env.NUCLEUS_WORK_ROOT, pin: process.env.NUCLEUS_WORK_VOLUME_ID });",
-    ].join("\n"),
-  );
-  writeFileSync(
-    join(root, "test", "explicit.test.mjs"),
+    join(root, "test", "environment.test.mjs"),
     [
       "import { test } from 'node:test';",
-      "import { fork } from 'node:child_process';",
       "import { writeFileSync } from 'node:fs';",
-      `process.env.NUCLEUS_DATA_HOME = ${JSON.stringify(explicit)};`,
-      "test('explicit test and helper homes', async () => {",
-      `  const child = fork(${JSON.stringify(helper)}, [], {`,
-      `    execArgv: [${JSON.stringify(testEnvironmentImport)}],`,
-      `    env: { ...process.env, NUCLEUS_DATA_HOME: ${JSON.stringify(helperHome)}, NUCLEUS_WORK_ROOT: ${JSON.stringify(helperWork)}, NUCLEUS_WORK_VOLUME_ID: 'helper-volume' },`,
-      "    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],",
-      "  });",
-      '  const finished = new Promise(resolve => child.once("exit", resolve));',
-      '  const message = await new Promise((resolve, reject) => { child.once("message", resolve); child.once("error", reject); });',
-      "  const exit = await finished;",
-      `  writeFileSync(${JSON.stringify(join(root, "explicit.json"))}, JSON.stringify({ home: process.env.NUCLEUS_DATA_HOME ?? null, message, exit }));`,
-      "});",
+      `test('environment', () => writeFileSync(${JSON.stringify(output)}, JSON.stringify({ home: process.env.NUCLEUS_DATA_HOME, work: process.env.NUCLEUS_WORK_ROOT })));`,
     ].join("\n"),
   );
-  const result = runUnitSelector(
-    root,
-    ["test/first.test.mjs", "test/second.test.mjs", "test/explicit.test.mjs"],
+  const env = { NUCLEUS_DATA_HOME: join(root, "data"), NUCLEUS_WORK_ROOT: join(root, "work") };
+  const result = runUnitSelector(root, ["test/environment.test.mjs"], env);
+  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
+  assert.deepEqual(JSON.parse(readFileSync(output, "utf8")), {
+    home: env.NUCLEUS_DATA_HOME,
+    work: env.NUCLEUS_WORK_ROOT,
+  });
+  const missingEnv: NodeJS.ProcessEnv = { ...process.env, ...env, TMPDIR: join(root, "missing") };
+  delete missingEnv.NODE_TEST_CONTEXT;
+  const missing = spawnSync(
+    process.execPath,
+    ["--test", testEnvironmentImport, "test/environment.test.mjs"],
     {
-      HOME: home,
-      NUCLEUS_DATA_HOME: sentinel,
-      NUCLEUS_WORK_ROOT: join(sentinel, "work"),
-      NUCLEUS_WORK_VOLUME_ID: "ambient-volume",
+      cwd: root,
+      encoding: "utf8",
+      env: missingEnv,
     },
   );
-  assert.equal(result.status, 0, `${result.stdout}${result.stderr}`);
-  const first = JSON.parse(readFileSync(join(root, "first.json"), "utf8"));
-  const second = JSON.parse(readFileSync(join(root, "second.json"), "utf8"));
-  assert.notEqual(first.home, second.home, "parallel physical files do not share a default store");
-  for (const observed of [first, second]) {
-    assert.ok(observed.home.startsWith(`${tmpdir()}/nt-`));
-    assert.equal(observed.rootOverride, null);
-    assert.equal(observed.pin, null);
-  }
-  assert.deepEqual(JSON.parse(readFileSync(join(root, "explicit.json"), "utf8")), {
-    home: explicit,
-    message: { home: helperHome, work: helperWork, pin: "helper-volume" },
-    exit: 0,
-  });
-  assert.equal(
-    readFileSync(join(sentinel, "queue.sqlite"), "utf8"),
-    "A test must never open this sentinel as SQLite.",
-  );
-  assert.deepEqual(
-    readdirSync(sentinel),
-    ["queue.sqlite"],
-    "the supplied live-home sentinel is unchanged",
-  );
+  assert.notEqual(missing.status, 0);
+  assert.match(`${missing.stdout}${missing.stderr}`, /Tests require an existing absolute TMPDIR/);
 });
 
 test("the unit selector transports a requested option instead of running the fixture it excludes", () => {

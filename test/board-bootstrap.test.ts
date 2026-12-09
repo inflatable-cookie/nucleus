@@ -1,3 +1,4 @@
+import { createSettler } from "./support/fixtures";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -7,13 +8,11 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { JSDOM } from "jsdom";
 
-const waitFor = async (predicate: () => boolean) => {
-  for (let i = 0; i < 100; i++) {
-    if (predicate()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  throw new Error("Board bootstrap did not settle");
-};
+const waitFor = createSettler({
+  attempts: 100,
+  intervalMs: 10,
+  label: "Board bootstrap did not settle",
+});
 
 test("built board gates an existing session on a new link", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), "board-bootstrap-"));

@@ -1,4 +1,5 @@
 import { rustOrderRows } from "./support/rust-order-fixture";
+import { waitForLabel } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -107,11 +108,7 @@ async function mountBoard(
       }),
     }),
   );
-  const waitFor = async (label: string | RegExp) => {
-    for (let i = 0; i < 400 && !ui.query(label); i++)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    return ui.get(label);
-  };
+  const waitFor = (label: string | RegExp) => waitForLabel(ui, label);
   return {
     ui,
     waitFor,

@@ -1,3 +1,4 @@
+import { createSettler, boardDark } from "./support/fixtures";
 import type { BoardLead } from "../shared/schema/leads";
 import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
@@ -31,18 +32,7 @@ const load = async () => {
 
 const h = React.createElement;
 /** Dark-theme palette: every themed style resolves to one of these tokens. */
-const dark = {
-  accent: "#1f6feb",
-  accentForeground: "#ffffff",
-  surface0: "#0d1117",
-  surface1: "#161b22",
-  surface2: "#30363d",
-  border: "#30363d",
-  foreground: "#f0f6fc",
-  foregroundMuted: "#8b949e",
-  statusWarning: "#f0883e",
-  statusDanger: "#f85149",
-} as const;
+const dark = boardDark;
 const c = dark as never;
 const head = "a".repeat(40),
   at = "2026-10-27T00:00:00.000Z";
@@ -67,13 +57,7 @@ const workerProfile = {
   supportedThinking: [],
 };
 
-async function settle(probe: () => boolean) {
-  for (let attempt = 0; attempt < 300; attempt++) {
-    if (probe()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.fail("the surface did not settle");
-}
+const settle = createSettler({ attempts: 300, intervalMs: 5, label: "the surface did not settle" });
 const board = () => ({
   revision: 1,
   hostId: "host",

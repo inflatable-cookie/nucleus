@@ -1,3 +1,4 @@
+import { waitForLabel, boardDark } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -10,18 +11,7 @@ import { cardTitleColor } from "../client/design";
 useNativeStubs();
 const h = React.createElement;
 /** Dark-theme palette standing in for the operator's Paseo theme. */
-const dark = {
-  accent: "#1f6feb",
-  accentForeground: "#ffffff",
-  surface0: "#0d1117",
-  surface1: "#161b22",
-  surface2: "#30363d",
-  border: "#30363d",
-  foreground: "#f0f6fc",
-  foregroundMuted: "#8b949e",
-  statusWarning: "#f0883e",
-  statusDanger: "#f85149",
-} as const;
+const dark = boardDark;
 const c = dark as never;
 
 const escapeRegExp = (value: string) => value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
@@ -61,11 +51,7 @@ test("1546 the Planning menu entry counts the open lanes in scope", async () => 
     }),
   );
   const { roadmap, idle, dormant } = fixture.projectNames;
-  const waitFor = async (label: string | RegExp) => {
-    for (let i = 0; i < 400 && !ui.query(label); i++)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    return ui.get(label);
-  };
+  const waitFor = (label: string | RegExp) => waitForLabel(ui, label);
   // The board measures its panel on its root view; firing a width switches layouts.
   const setWidth = (width: number) => {
     const panel = ui
