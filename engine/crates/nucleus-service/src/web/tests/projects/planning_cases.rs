@@ -1,6 +1,17 @@
 use super::*;
 
 #[tokio::test]
+async fn planner_claim_publishes_the_project_change() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    let resync = registry.service.project_changes.subscribe();
+    let settings = registry.service.settings_changes.subscribe();
+    claim(&registry, "alpha-planner").await;
+    assert!(settings.has_changed().unwrap(), "the board settings resync");
+    assert!(resync.has_changed().unwrap(), "the board project resync");
+}
+
+#[tokio::test]
 async fn item_assess_allows_parked_and_refuses_dropped_or_promoted_items() {
     let registry = registry().await;
     registry.enroll("alpha-planner").await;

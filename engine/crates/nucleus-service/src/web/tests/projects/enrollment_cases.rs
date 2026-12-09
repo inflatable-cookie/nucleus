@@ -407,6 +407,24 @@ async fn assert_enrollment_save_failed(registry: &Registry, actor: &str) {
 }
 
 #[tokio::test]
+async fn bound_planner_identity_failure_is_unavailable_not_a_save_failure() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    // Reopen so the saved binding remains but the live proof is gone.
+    let registry = registry.reopen();
+    registry.notices.lock().unwrap().uncertain_planner = true;
+    let error = registry
+        .service
+        .ensure_enrolled("alpha-planner")
+        .await
+        .expect_err("identity read fails");
+    assert_eq!(
+        error.to_string(),
+        "T3 could not prove the exact calling thread. Retry shortly."
+    );
+}
+
+#[tokio::test]
 async fn unconfirmed_enrollment_publication_restores_the_prior_registry() {
     let registry = registry().await;
     registry.enroll("beta-planner").await;

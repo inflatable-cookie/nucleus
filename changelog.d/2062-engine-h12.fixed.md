@@ -1,0 +1,1 @@
+Fixed board wait tones so every wait reason has an explicit tone, project tell delivery failures are logged once per delivery state, planner claims publish the project change to board subscribers, and a bound planner identity read failure reports as unavailable instead of a binding save failure.

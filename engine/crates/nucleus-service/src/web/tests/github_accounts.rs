@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use longhorn_core::{CredentialError, CredentialSlot, CredentialStore, MemoryCredentialStore};
 use longhorn_git_workspace::{FixtureRoute, FixtureServer};
 use nucleus_store::{GitHubAccount, GitHubAccountSettings};
@@ -171,4 +173,61 @@ async fn github_account_settings_require_an_operator_and_explicit_selection() {
             .status(),
         StatusCode::OK
     );
+}
+
+#[tokio::test]
+async fn confirming_a_github_grant_publishes_the_settings_change() {
+    let github = FixtureServer::spawn(vec![
+        FixtureRoute::new(
+            "/login/device/code",
+            200,
+            r#"{"device_code":"fixture-internal-code","user_code":"VERIFY-ME","verification_uri":"https://other.invalid","expires_in":30,"interval":5}"#,
+        ),
+        FixtureRoute::new(
+            "/login/oauth/access_token",
+            200,
+            r#"{"access_token":"fixture-access","refresh_token":"fixture-refresh","expires_in":3600}"#,
+        ),
+        FixtureRoute::new("/user", 200, r#"{"id":1234,"login":"fixture-reviewer"}"#),
+    ])
+    .expect("loopback");
+    let (_home, mut service, _planner_host) =
+        enrolled_fixture(GitHub::new("forge-fixture").expect("client")).await;
+    service.github_accounts = Arc::new(GitHubAccounts::with_fixture(
+        service.settings.clone(),
+        &github.base_url(),
+    ));
+    let service = Arc::new(service);
+    let api = settings_api(&service);
+    let path = "/v1/settings/github-accounts";
+    let view = json_body(get_as(&api, path, &BOARD_KEY).await).await;
+    let revision = view["revision"].as_str().unwrap().to_owned();
+    let started = service.github_accounts.start_device().expect("start");
+    let id = serde_json::to_value(&started).expect("public flow")["id"]
+        .as_str()
+        .expect("flow id")
+        .to_owned();
+    tokio::time::timeout(Duration::from_secs(12), async {
+        loop {
+            let flow = serde_json::to_value(service.github_accounts.flow_view(&id).expect("flow"))
+                .expect("public flow");
+            if flow["status"] == "confirm" {
+                break;
+            }
+            assert_ne!(flow["status"], "failed", "{flow}");
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("device flow progress");
+    let settings = service.settings_changes.subscribe();
+    let response = post_as(
+        &api,
+        &format!("{path}/flows/{id}/confirm"),
+        &BOARD_KEY,
+        &json!({"revision": revision}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(settings.has_changed().unwrap(), "the board settings resync");
 }

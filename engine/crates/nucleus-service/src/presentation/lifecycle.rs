@@ -646,33 +646,59 @@ fn batch_transcript(
 }
 
 const fn current_tone(phase: Phase, wait: Option<WaitReason>) -> StepTone {
-    match (phase, wait) {
-        (Phase::Cancelled, _) => StepTone::Muted,
-        (Phase::Blocked | Phase::Error, _)
-        | (
-            _,
-            Some(
-                WaitReason::HostObservationBlocked
-                | WaitReason::ParentBindingBlocked
-                | WaitReason::AssignmentTooLarge
-                | WaitReason::EngineBlocked,
-            ),
-        ) => StepTone::Danger,
-        (
-            _,
-            Some(
-                WaitReason::Hold
-                | WaitReason::MergeHold
-                | WaitReason::Question
-                | WaitReason::OperatorDeclined
-                | WaitReason::Permission
-                | WaitReason::UsagePermission
-                | WaitReason::RequiredProfileUnavailable
-                | WaitReason::NoEligibleProfile
-                | WaitReason::Input,
-            ),
-        ) => StepTone::Warning,
-        _ => StepTone::Accent,
+    match phase {
+        Phase::Cancelled => StepTone::Muted,
+        Phase::Blocked | Phase::Error => StepTone::Danger,
+        Phase::Queued
+        | Phase::Working
+        | Phase::ReportReady
+        | Phase::Reviewing
+        | Phase::Merging
+        | Phase::Closing
+        | Phase::Done => match wait {
+            None => StepTone::Accent,
+            Some(reason) => wait_tone(reason),
+        },
+    }
+}
+
+/// Tone for every wait reason. Danger waits block progress until a person or
+/// the engine intervenes, warning waits need a person or a configuration
+/// decision, and accent waits are normal progress.
+const fn wait_tone(wait: WaitReason) -> StepTone {
+    match wait {
+        WaitReason::HostObservationBlocked
+        | WaitReason::ParentBindingBlocked
+        | WaitReason::AssignmentTooLarge
+        | WaitReason::EngineBlocked
+        | WaitReason::ExternalMergeBlocked
+        | WaitReason::ReviewPublicationBlocked
+        | WaitReason::WorkspaceBlocked => StepTone::Danger,
+        WaitReason::Hold
+        | WaitReason::MergeHold
+        | WaitReason::Question
+        | WaitReason::OperatorDeclined
+        | WaitReason::Permission
+        | WaitReason::UsagePermission
+        | WaitReason::RequiredProfileUnavailable
+        | WaitReason::NoEligibleProfile
+        | WaitReason::ProfilePaused
+        | WaitReason::Input
+        | WaitReason::DispatchPaused
+        | WaitReason::ProjectArchived
+        | WaitReason::PreparingStalled
+        | WaitReason::ForgeBaseChanged => StepTone::Warning,
+        WaitReason::HostUnknown
+        | WaitReason::Starting
+        | WaitReason::Running
+        | WaitReason::IdleWithoutTerminalRun
+        | WaitReason::Stopping
+        | WaitReason::ForgeUnknown
+        | WaitReason::WorkspaceUnknown
+        | WaitReason::ChecksPending
+        | WaitReason::Prerequisite
+        | WaitReason::Capacity
+        | WaitReason::WorkspaceCapacity => StepTone::Accent,
     }
 }
 
@@ -768,5 +794,67 @@ const fn step_key(phase: Phase, report_only: bool) -> StepKey {
         Phase::ReportReady => StepKey::ReportReady,
         Phase::Done if report_only => StepKey::Done,
         Phase::Closing | Phase::Done => StepKey::Close,
+    }
+}
+
+#[cfg(test)]
+mod tone_tests {
+    use super::{Phase, StepTone, WaitReason, current_tone, wait_tone};
+
+    #[test]
+    fn every_wait_reason_has_its_tone() {
+        use WaitReason as W;
+        for (wait, tone) in [
+            (W::HostObservationBlocked, StepTone::Danger),
+            (W::ParentBindingBlocked, StepTone::Danger),
+            (W::AssignmentTooLarge, StepTone::Danger),
+            (W::EngineBlocked, StepTone::Danger),
+            (W::ExternalMergeBlocked, StepTone::Danger),
+            (W::ReviewPublicationBlocked, StepTone::Danger),
+            (W::WorkspaceBlocked, StepTone::Danger),
+            (W::Hold, StepTone::Warning),
+            (W::MergeHold, StepTone::Warning),
+            (W::Question, StepTone::Warning),
+            (W::OperatorDeclined, StepTone::Warning),
+            (W::Permission, StepTone::Warning),
+            (W::UsagePermission, StepTone::Warning),
+            (W::RequiredProfileUnavailable, StepTone::Warning),
+            (W::NoEligibleProfile, StepTone::Warning),
+            (W::ProfilePaused, StepTone::Warning),
+            (W::Input, StepTone::Warning),
+            (W::DispatchPaused, StepTone::Warning),
+            (W::ProjectArchived, StepTone::Warning),
+            (W::PreparingStalled, StepTone::Warning),
+            (W::ForgeBaseChanged, StepTone::Warning),
+            (W::HostUnknown, StepTone::Accent),
+            (W::Starting, StepTone::Accent),
+            (W::Running, StepTone::Accent),
+            (W::IdleWithoutTerminalRun, StepTone::Accent),
+            (W::Stopping, StepTone::Accent),
+            (W::ForgeUnknown, StepTone::Accent),
+            (W::WorkspaceUnknown, StepTone::Accent),
+            (W::ChecksPending, StepTone::Accent),
+            (W::Prerequisite, StepTone::Accent),
+            (W::Capacity, StepTone::Accent),
+            (W::WorkspaceCapacity, StepTone::Accent),
+        ] {
+            assert_eq!(wait_tone(wait), tone, "{wait:?}");
+            assert_eq!(current_tone(Phase::Working, Some(wait)), tone, "{wait:?}");
+        }
+    }
+
+    #[test]
+    fn phase_still_overrides_the_wait_tone() {
+        assert_eq!(current_tone(Phase::Cancelled, None), StepTone::Muted);
+        assert_eq!(
+            current_tone(Phase::Cancelled, Some(WaitReason::EngineBlocked)),
+            StepTone::Muted
+        );
+        assert_eq!(current_tone(Phase::Blocked, None), StepTone::Danger);
+        assert_eq!(
+            current_tone(Phase::Error, Some(WaitReason::Running)),
+            StepTone::Danger
+        );
+        assert_eq!(current_tone(Phase::Working, None), StepTone::Accent);
     }
 }
