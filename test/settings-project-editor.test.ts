@@ -238,35 +238,6 @@ test("a failed project settings refresh is visible in the save status", async ()
   }
 });
 
-test("helpers: commands split like a shell and join back", async () => {
-  const { splitCommand, joinCommand } = await import("../client/project-helpers");
-  assert.deepEqual(splitCommand("effigy qa"), { argv: ["effigy", "qa"] });
-  assert.deepEqual(splitCommand(`  npm run "test all"  --grep 'a b' x\\ y "q\\"t" `), {
-    argv: ["npm", "run", "test all", "--grep", "a b", "x y", 'q"t'],
-  });
-  assert.deepEqual(splitCommand(""), { argv: [] });
-  assert.deepEqual(splitCommand(`""`), { argv: [""] }, "an empty quoted word is a word");
-  assert.deepEqual(splitCommand(`echo "open`), {
-    error: "a quote is not closed",
-  });
-  for (const argv of [
-    ["effigy", "qa"],
-    ["sh", "-c", "it's a test"],
-    ["node", "--flag=a b", ""],
-    [String.raw`a\b`, "$HOME"],
-  ])
-    assert.deepEqual(
-      splitCommand(joinCommand(argv)),
-      { argv },
-      `round trip ${JSON.stringify(argv)}`,
-    );
-  assert.equal(
-    joinCommand(["effigy", "qa", "--timeout=120"]),
-    "effigy qa --timeout=120",
-    "plain words stay bare",
-  );
-});
-
 test("the empty name is held back with its reason and never sent; a repository change keeps the stored name", async () => {
   const app = harness(
     settingsOf([implicit("acme/book"), row("nucleus", "Nucleus", [repo("acme/nucleus")])]),

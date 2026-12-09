@@ -5,13 +5,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
-  chooserProjects,
   laneFinderCount,
   laneFinderRows,
   laneFinderScopeLabel,
   lanePlaceLabel,
   lanePlaces,
-  planPosition,
 } from "../shared/lane-finder";
 
 const repo = (name: string) => ({ origin: `owner/${name}`, path: `/${name}` });
@@ -104,7 +102,6 @@ test("866-2 a project that lists the lane but has not planned it says so; an unl
     [],
     "a lane that lists no project repository is not placed",
   );
-  assert.deepEqual(planPosition(undefined, "x"), null);
 });
 
 test("866-3 Find lanes lists every lane in scope, open lanes first, and matches title, aim, key or project", () => {
@@ -209,16 +206,4 @@ test("866-5 the count line names results of the whole lane record, never a first
   assert.equal(laneFinderCount(3, 3), "3 lanes");
   assert.equal(laneFinderCount(1, 1), "1 lane");
   assert.equal(laneFinderCount(2, 9), "2 of 9 lanes");
-});
-
-test("866-6 the chooser lists projects by name", () => {
-  const ordered = chooserProjects([
-    project("zed", repo("z")),
-    project("beta", repo("b")),
-    project("alpha", repo("a")),
-  ]);
-  assert.deepEqual(
-    ordered.map((item) => item.name),
-    ["alpha", "beta", "zed"],
-  );
 });

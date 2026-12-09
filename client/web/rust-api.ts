@@ -20,10 +20,10 @@ import { createRustBoardTransport } from "./rust-board";
 
 export const providers = z.enum(CANONICAL_PROVIDERS);
 export const efforts = z.enum(THINKING_LEVELS);
-export const capabilities = z.enum(["mechanical", "worker", "heavyweight", "frontier"]);
-export const weights = z.enum(["fewest", "fewer", "default", "more", "most"]);
-export const usage = z.enum(["low", "normal", "high", "extra_high", "maximum"]);
-export const dispatchMode = z.enum(["running", "held", "paused", "stopped"]);
+const capabilities = z.enum(["mechanical", "worker", "heavyweight", "frontier"]);
+const weights = z.enum(["fewest", "fewer", "default", "more", "most"]);
+const usage = z.enum(["low", "normal", "high", "extra_high", "maximum"]);
+const dispatchMode = z.enum(["running", "held", "paused", "stopped"]);
 
 const integer = z.number().int().nonnegative();
 // Settings writes send the whole domain value back, so every object the board
@@ -133,7 +133,7 @@ export const profilesSnapshot = snapshot(profiles).extend({
   effectiveGroups: z.record(z.string(), z.string()),
 });
 export const dispatchSnapshot = snapshot(dispatch);
-export const projectArchive = z.object({
+const projectArchive = z.object({
   project: z.string().min(1),
   action: z.literal("archive"),
   actor: z.string().min(1),
@@ -186,7 +186,7 @@ export const storageView = z.object({
 // Storage is not part of the shared settings read. Its backup inventory scans
 // retained backups and can fail or be slow, and the board and Planning never
 // consume it. The Storage screen reads it on its own (`storage()`).
-export const allSettings = z.object({
+const allSettings = z.object({
   profiles: profilesSnapshot,
   dispatch: dispatchSnapshot,
   projects: projectsView,
@@ -321,27 +321,23 @@ export const decision = z.object({
     .optional(),
   withdrawn: z.boolean().optional(),
 });
-export const themeInputs = z.object({
+const themeInputs = z.object({
   theme: z.object({ settings: z.unknown(), theme: z.unknown() }).nullable(),
 });
 
-export type RustProfiles = z.infer<typeof profiles>;
 export type RustNamedProfile = z.infer<typeof namedProfile>;
 export type RustDispatch = z.infer<typeof dispatch>;
 export type RustDispatchMode = z.infer<typeof dispatchMode>;
 export type RustProjects = z.infer<typeof projects>;
 export type RustProject = z.infer<typeof project>;
-export type RustProjectArchive = z.infer<typeof projectArchive>;
-export type RustRepository = z.infer<typeof repository>;
 export type RustAllSettings = z.infer<typeof allSettings>;
-export type RustStorage = z.infer<typeof storage>;
 export type RustPlanView = z.infer<typeof planView>;
-export type RustPlan = z.infer<typeof plan>;
+type RustPlan = z.infer<typeof plan>;
 export type RustLane = z.infer<typeof lane>;
 export type RustItem = z.infer<typeof item>;
 export type RustDecision = z.infer<typeof decision>;
 
-export type SettingsDomain = "profiles" | "dispatch" | "projects" | "hosts" | "storage";
+type SettingsDomain = "profiles" | "dispatch" | "projects" | "hosts" | "storage";
 
 function shareRead<T>(read: () => Promise<T>) {
   let pending: Promise<T> | undefined;

@@ -20,9 +20,9 @@ export const projectDispatchLimitOverridesSchema = z.record(
 // Saved as `hostCallLimit`; the Paseo-era `paseoCallLimit` is a legacy alias read
 // only at the write boundary and as a mirror for older readers (see the
 // service-boundary contract, "Host-call limit").
-export const DEFAULT_HOST_CALL_LIMIT = 6;
+const DEFAULT_HOST_CALL_LIMIT = 6;
 
-export const MAX_HOST_CALL_LIMIT = 32;
+const MAX_HOST_CALL_LIMIT = 32;
 
 // Orchestration contract, "Archived thread retention": how long a finished task's
 // archived threads stay on the host before the service's retention pass removes
@@ -120,7 +120,7 @@ export type CapacityInput = z.infer<typeof capacitySchema>;
  * required and bounded exactly like `capacitySchema`, because an applied change
  * is recorded as a whole before-and-after state, never as a patch.
  */
-export const capacityAuthorityValuesSchema = legacyCapacitySchema.extend({
+const capacityAuthorityValuesSchema = legacyCapacitySchema.extend({
   hostCallLimit: capacityValue("hostCallLimit"),
   threadRetentionDays: capacityValue("threadRetentionDays"),
   threadRetentionIntervalHours: capacityValue("threadRetentionIntervalHours"),

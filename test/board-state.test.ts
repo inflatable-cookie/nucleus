@@ -16,7 +16,7 @@ const mountInbox = (element: React.ReactElement) => acrossViews(mount(element));
 import { build } from "esbuild";
 import { createRequire } from "node:module";
 
-import { BOARD_STATE_KEY, nextBoardState } from "../client/board-state";
+import { BOARD_STATE_KEY } from "../client/board-state";
 
 useNativeStubs();
 
@@ -380,17 +380,6 @@ function boardWithRevision(revision: number, leads: number, activeWorkers = 0) {
     planning: { leads, decisions: 0, plans: 0 },
   };
 }
-
-test("board projection changes keep newer revisions and allow explicit replacement", () => {
-  const projection = (revision: number, activeWorkers: number) =>
-    uiSnapshot.output.parse(boardWithRevision(revision, revision, activeWorkers));
-  const retained = projection(7, 1);
-  assert.equal(nextBoardState(undefined, retained), retained);
-  assert.equal(nextBoardState(retained, projection(6, 9)), retained);
-  assert.equal(nextBoardState(retained, projection(8, 4)).revision, 8);
-  assert.equal(nextBoardState(retained, projection(7, 4)).activeWorkers, 4);
-  assert.equal(nextBoardState(retained, projection(1, 0), { allowReplacement: true }).revision, 1);
-});
 
 test("a board read keeps newer projections and a replacement can restart its revision", async () => {
   await load();

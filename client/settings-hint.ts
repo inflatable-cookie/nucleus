@@ -17,7 +17,7 @@ export function hintSettingsSection(target: SettingsTarget): void {
 }
 
 /** The waiting hint, cleared as it is read. */
-export function takeSettingsSection(): SettingsTarget | null {
+function takeSettingsSection(): SettingsTarget | null {
   const target = pending;
   pending = null;
   return target;

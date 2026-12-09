@@ -43,7 +43,7 @@ import { generatedProjectBadge } from "../../shared/t3/project-badge";
 
 type Handler = (input: unknown) => Promise<unknown>;
 
-export class RustUnsupported extends Error {
+class RustUnsupported extends Error {
   constructor(method: string) {
     super(`${method} is not part of the Rust engine.`);
   }
@@ -55,7 +55,7 @@ const PROJECT_KEY = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/;
 
 // Reserve the prefix even for literal IDs that already look like encoded keys.
 const ENCODED_PROJECT = "rust-id-";
-export function projectKey(id: string) {
+function projectKey(id: string) {
   if (PROJECT_KEY.test(id) && !id.startsWith(ENCODED_PROJECT)) return id;
   return (
     ENCODED_PROJECT +
@@ -63,7 +63,7 @@ export function projectKey(id: string) {
   );
 }
 
-export function projectId(key: string) {
+function projectId(key: string) {
   if (!PROJECT_KEY.test(key)) throw new Error("Invalid project key.");
   if (!key.startsWith(ENCODED_PROJECT)) return key;
   const hex = key.slice(ENCODED_PROJECT.length);
@@ -742,5 +742,3 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     refreshSession,
   };
 }
-
-export type RustAdapter = ReturnType<typeof createRustAdapter>;

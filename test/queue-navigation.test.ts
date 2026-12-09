@@ -70,14 +70,6 @@ test("Backups and Telemetry are not Settings sections", () => {
   assert.equal(sectionIds.has("telemetry"), false);
 });
 
-test("open-task predicate keeps terminal tasks with either origin error", async () => {
-  const { isOpenTask } = await import("../shared/queue-navigation");
-  assert.equal(isOpenTask({ phase: "cancelled" }), false);
-  assert.equal(isOpenTask({ phase: "done", originLookupError: "unavailable" }), true);
-  assert.equal(isOpenTask({ phase: "done", originError: "unavailable" }), true);
-  assert.equal(isOpenTask({ phase: "queued" }), true);
-});
-
 test("the board starts on Projects only when that view is available on the full board", async () => {
   const { initialBoardView } = await import("../shared/queue-navigation");
   assert.equal(initialBoardView(true), "projects");

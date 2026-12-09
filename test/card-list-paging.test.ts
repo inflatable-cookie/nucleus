@@ -191,29 +191,98 @@ test("Inbox rows keep the grouped column's order and age", async (t) => {
   assert.match(queueText, /Orbit4h agoqueue-held/);
 });
 
-test("focus on the sentinel that loads a page moves to the page's first new card, so forward Tab reaches the new cards", async () => {
+test("focus on the sentinel that loads a page moves to the page's first new card, so forward Tab reaches the new cards", async (t) => {
+  const { resolve } = await import("node:path");
+  const { build } = await import("esbuild");
   const { JSDOM } = await import("jsdom");
-  const { focusAddedCard, keyboardOrder } = await import("../client/board/page-sentinel");
-  const dom = new JSDOM(
-    '<div id="list"><button id="card-1">1</button><button id="card-2">2</button><div id="sentinel" tabindex="0"></div></div>',
-  );
-  const doc = dom.window.document;
-  const root = doc.getElementById("list")!;
-  const sentinel = doc.getElementById("sentinel")!;
-  // Focus stands on the sentinel when its page loads.
-  sentinel.focus();
-  const at = keyboardOrder(root).indexOf(sentinel);
-  assert.equal(at, 2);
-  // The page inserts its cards ahead of the sentinel, which stays at the end.
-  for (const id of ["card-3", "card-4"]) {
-    const card = doc.createElement("button");
-    card.id = id;
-    root.insertBefore(card, sentinel);
+  const { waitFor } = await import("./support/budgets");
+  const rootDir = resolve(import.meta.dirname, "..");
+  const result = await build({
+    stdin: {
+      contents: `
+        import React, { useEffect, useState } from "react";
+        import { createRoot } from "react-dom/client";
+        import { PageSentinel } from "./client/board/page-sentinel";
+
+        const c = new Proxy({}, { get: () => "#000" });
+        function List() {
+          const [count, setCount] = useState(2);
+          const [page, setPage] = useState(1);
+          const [ready, setReady] = useState(false);
+          useEffect(() => {
+            setReady(true);
+          }, []);
+          return (
+            <div id="list" data-ready={ready ? "1" : "0"}>
+              {Array.from({ length: count }, (_, i) => (
+                <button key={i} id={"card-" + (i + 1)}>
+                  {i + 1}
+                </button>
+              ))}
+              <PageSentinel
+                c={c}
+                more={true}
+                page={page}
+                label="Show more"
+                onMore={() => {
+                  setCount(4);
+                  setPage(2);
+                }}
+              />
+            </div>
+          );
+        }
+        const root = createRoot(document.getElementById("root"));
+        root.render(<List />);
+        window.addEventListener("sentinel-test-unmount", () => root.unmount(), { once: true });
+      `,
+      resolveDir: rootDir,
+      loader: "tsx",
+    },
+    bundle: true,
+    platform: "browser",
+    format: "iife",
+    write: false,
+    jsx: "automatic",
+    logLevel: "silent",
+    alias: { "react-native": "react-native-web" },
+  });
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+  });
+  t.after(() => {
+    dom.window.dispatchEvent(new dom.window.Event("sentinel-test-unmount"));
+    dom.window.close();
+  });
+  class MockIntersectionObserver {
+    observe() {}
+    disconnect() {}
+    unobserve() {}
   }
-  assert.equal(focusAddedCard(root, at), true);
-  assert.equal(doc.activeElement?.id, "card-3", "focus moves to the first new card");
-  // Forward Tab order from there visits the new cards before the sentinel.
-  const order = keyboardOrder(root).map((element) => element.id);
-  assert.deepEqual(order, ["card-1", "card-2", "card-3", "card-4", "sentinel"]);
-  assert.equal(order[order.indexOf("card-3") + 1], "card-4");
+  Object.assign(dom.window, { IntersectionObserver: MockIntersectionObserver });
+  dom.window.eval(required(result.outputFiles[0], "the mounted sentinel bundle").text);
+  const doc = dom.window.document;
+  await waitFor(
+    () =>
+      doc.getElementById("list")?.dataset.ready === "1" &&
+      Boolean(doc.querySelector('[aria-label="Show more"]')),
+    undefined,
+    "sentinel mounted",
+  );
+  const sentinel = doc.querySelector<HTMLElement>('[aria-label="Show more"]')!;
+  sentinel.focus();
+  await waitFor(() => Boolean(doc.getElementById("card-3")), undefined, "page added cards");
+  await waitFor(
+    () => doc.activeElement?.id === "card-3",
+    undefined,
+    "focus moves to the first new card",
+  );
+  const order = Array.from(
+    doc
+      .getElementById("list")!
+      .querySelectorAll<HTMLElement>('[tabindex]:not([tabindex="-1"]), button'),
+  ).map((element) => element.id || element.getAttribute("aria-label"));
+  assert.deepEqual(order, ["card-1", "card-2", "card-3", "card-4", "Show more"]);
 });

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hostCatalogSchema, type HostCatalog, type HostProvider } from "../shared/host";
+import { storedHostCatalogSchema, type HostCatalog, type HostProvider } from "../shared/host";
 import { nucleusProfileSchema, profileAvailability, type NucleusProfile } from "../shared/profiles";
 
 const profile = (overrides: Partial<NucleusProfile> = {}): NucleusProfile =>
@@ -35,7 +35,7 @@ const provider = (overrides: Partial<HostProvider> = {}): HostProvider => ({
   ...overrides,
 });
 const catalog = (...providers: HostProvider[]): HostCatalog =>
-  hostCatalogSchema.parse({ providers });
+  storedHostCatalogSchema.parse({ providers, readAt: "2026-11-01T00:00:00.000Z" });
 
 test("Spec 052 availability: a table of launch values and catalogs", () => {
   const table: {

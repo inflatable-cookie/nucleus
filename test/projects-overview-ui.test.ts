@@ -1,6 +1,5 @@
 import { uiSnapshot as contract_uiSnapshot } from "../shared/board-contracts";
 import { leadBoard as contract_leadBoard } from "../shared/board-contracts";
-import type { BoardLead as contract_BoardLead } from "../shared/schema/leads";
 import { laneViewSchema as contract_laneViewSchema } from "../shared/schema/lanes";
 /**
  * nucleus#1666: the Projects overview, one column per project. The projects and
@@ -161,7 +160,7 @@ async function mountOverview(
 ) {
   const { ProjectsOverview, projectOverviewColumns } =
     await import("../client/board/projects-overview");
-  const { PopoverHost, POPOVER_LAYER_ID } = await import("../client/popover");
+  const { PopoverHost } = await import("../client/popover");
   const columns = projectOverviewColumns({ ...inputs, plans: [] });
   const selected: string[] = [];
   const openedItems: Array<[string, string, string]> = [];
@@ -199,7 +198,7 @@ async function mountOverview(
     selected,
     openedItems,
     render,
-    popoverLayerId: POPOVER_LAYER_ID,
+    popoverLayerId: "nucleus-popover-layer",
   };
 }
 
@@ -458,15 +457,10 @@ test("each tab shows its type's cards in its list's order and marks the selectio
     "Closing task",
   ]);
   // Leads: the Leads list's default order for this project.
-  const { pipelineBoard } = await import("../shared/pipeline-board");
-  const { leadsCards } = await import("../shared/inbox-board");
-  const leadOrder = leadsCards(
-    pipelineBoard({
-      projects: inputs.projects,
-      selection: ["orchard"],
-      leads: inputs.leads,
-    }),
-  ).map((card) => (card.value as contract_BoardLead).title);
+  const { projectTriageCards } = await import("../shared/inbox-board");
+  const leadOrder = projectTriageCards(inputs.projects, inputs.leads, "orchard").leads.map(
+    (lead) => lead.title,
+  );
   assert.equal(leadOrder.length, 2);
   ui.press("2 Leads in Orchard");
   assert.equal(ui.get("2 Leads in Orchard").props.accessibilityState.selected, true);

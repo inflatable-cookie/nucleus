@@ -295,7 +295,7 @@ export const controlText = (c: Colors, compact = false): TextStyle => {
   };
 };
 /** The caption above any field. */
-export const captionText = (c: Colors): TextStyle => ({
+const captionText = (c: Colors): TextStyle => ({
   color: roles(c).muted,
   fontSize: caption.fontSize,
   lineHeight: caption.lineHeight,

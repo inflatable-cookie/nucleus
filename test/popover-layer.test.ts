@@ -48,83 +48,212 @@ const contains = (node: HostNode, label: string): boolean =>
       (child.props.accessibilityLabel === label || contains(child, label)),
   );
 
-test("a popover goes below its anchor, aligned to its left edge, when there is room", async () => {
-  const { placePopover } = await import("../client/popover");
-  const layer = { x: 100, y: 50, width: 700, height: 800 };
-  const placed = placePopover({
-    anchor: { x: 200, y: 100, width: 40, height: 30 },
-    layer,
-    size: { width: 240, height: 120 },
-    viewport: { width: 1440, height: 900 },
+test("a popover places below its anchor, flips at edges, clamps inside the layer, hides when scrolled out and can match anchor width", async (t) => {
+  const rootDir = resolve(import.meta.dirname, "..");
+  const result = await build({
+    stdin: {
+      contents: `
+        import React, { useRef } from "react";
+        import { createRoot } from "react-dom/client";
+        import { Text, View } from "react-native";
+        import { Popover, PopoverHost } from "./client/popover";
+
+        function App({ align, matchAnchorWidth }) {
+          const anchor = useRef(null);
+          return (
+            <PopoverHost>
+              <View ref={anchor} accessibilityLabel="Popover anchor">
+                <Text>Anchor</Text>
+              </View>
+              <Popover anchor={anchor} align={align} matchAnchorWidth={matchAnchorWidth}>
+                <View testID="popover-overlay-content">
+                  <Text>Menu</Text>
+                </View>
+              </Popover>
+            </PopoverHost>
+          );
+        }
+
+        const root = createRoot(document.getElementById("root"));
+        const render = (props) => root.render(<App {...props} />);
+        window.addEventListener("popover-render", (e) => render(e.detail));
+        window.addEventListener("popover-test-unmount", () => root.unmount(), { once: true });
+        render({ align: "start", matchAnchorWidth: false });
+      `,
+      resolveDir: rootDir,
+      loader: "tsx",
+    },
+    bundle: true,
+    platform: "browser",
+    format: "iife",
+    write: false,
+    jsx: "automatic",
+    logLevel: "silent",
+    alias: { "react-native": "react-native-web" },
   });
-  assert.deepEqual(
-    placed,
-    { visible: true, side: "below", edge: "start", style: { left: 100, top: 84 } },
-    "layer coordinates: 200 − 100 across, 100 + 30 + 4 − 50 down",
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1/",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+  });
+  t.after(() => {
+    dom.window.dispatchEvent(new dom.window.Event("popover-test-unmount"));
+    dom.window.close();
+  });
+
+  let anchorRect = rect(200, 100, 40, 30);
+  let layerRect = rect(100, 50, 700, 800);
+  let size = { width: 240, height: 120 };
+  let viewport = { width: 1440, height: 900 };
+
+  const syncViewport = () => {
+    Object.assign(dom.window, { innerWidth: viewport.width, innerHeight: viewport.height });
+    Object.defineProperties(dom.window.document.documentElement, {
+      clientWidth: { value: viewport.width, configurable: true },
+      clientHeight: { value: viewport.height, configurable: true },
+    });
+    dom.window.dispatchEvent(new dom.window.Event("resize"));
+  };
+  syncViewport();
+  Object.defineProperties(dom.window.HTMLElement.prototype, {
+    offsetWidth: {
+      get(this: HTMLElement) {
+        return this.querySelector('[data-testid="popover-overlay-content"]') ? size.width : 0;
+      },
+      configurable: true,
+    },
+    offsetHeight: {
+      get(this: HTMLElement) {
+        return this.querySelector('[data-testid="popover-overlay-content"]') ? size.height : 0;
+      },
+      configurable: true,
+    },
+  });
+  const originalGetBoundingClientRect = dom.window.HTMLElement.prototype.getBoundingClientRect;
+  dom.window.HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+    const label = this.getAttribute("aria-label");
+    const testId = this.getAttribute("data-testid");
+    if (label === "Popover anchor") return anchorRect;
+    if (testId === "nucleus-popover-layer") return layerRect;
+    if (this.querySelector('[data-testid="popover-overlay-content"]'))
+      return rect(0, 0, size.width, size.height);
+    return originalGetBoundingClientRect.call(this);
+  };
+  const observed = new Set<{
+    target: Element;
+    callback: ResizeObserverCallback;
+    observer: ResizeObserver;
+  }>();
+  const notifyResize = (item: {
+    target: Element;
+    callback: ResizeObserverCallback;
+    observer: ResizeObserver;
+  }) => {
+    item.callback(
+      [
+        {
+          target: item.target,
+          contentRect: rect(0, 0, size.width, size.height),
+          borderBoxSize: [],
+          contentBoxSize: [],
+          devicePixelContentBoxSize: [],
+        },
+      ],
+      item.observer,
+    );
+  };
+  class MockResizeObserver {
+    constructor(private callback: ResizeObserverCallback) {}
+    observe(target: Element) {
+      if (target.querySelector('[data-testid="popover-overlay-content"]')) {
+        const item = { target, callback: this.callback, observer: this };
+        observed.add(item);
+        queueMicrotask(() => notifyResize(item));
+      }
+    }
+    unobserve() {}
+    disconnect() {
+      observed.clear();
+    }
+  }
+  Object.assign(dom.window, { ResizeObserver: MockResizeObserver });
+
+  dom.window.eval(required(result.outputFiles[0], "the mounted placement bundle").text);
+  const doc = dom.window.document;
+  const overlayBox = () => {
+    const node = doc.querySelector<HTMLElement>(
+      '[data-testid="nucleus-popover-layer"]',
+    )?.firstElementChild;
+    return isHTMLElement(node) ? node : null;
+  };
+  const remeasure = () => {
+    for (const item of observed) notifyResize(item);
+    dom.window.dispatchEvent(new dom.window.Event("scroll"));
+  };
+
+  await waitFor(
+    () => overlayBox()?.style.left === "100px" && overlayBox()?.style.top === "84px",
+    undefined,
+    "below start placement",
   );
-});
+  assert.equal(overlayBox()?.style.opacity, "1");
 
-test("near the right edge a popover aligns to its anchor's right edge, and near the bottom it opens above", async () => {
-  const { placePopover } = await import("../client/popover");
-  const layer = { x: 0, y: 0, width: 780, height: 600 };
-  // A narrow "+" trigger at the column's right edge with a 240-point menu.
-  const right = placePopover({
-    anchor: { x: 740, y: 100, width: 32, height: 24 },
-    layer,
-    size: { width: 240, height: 200 },
-    viewport: { width: 1440, height: 900 },
-  });
-  assert.equal(right.edge, "end");
-  assert.equal(right.style.right, 780 - 772, "the menu's right edge meets the trigger's");
-  assert.equal(right.style.left, undefined);
-  const low = placePopover({
-    anchor: { x: 40, y: 540, width: 32, height: 24 },
-    layer,
-    size: { width: 240, height: 200 },
-    viewport: { width: 1440, height: 900 },
-  });
-  assert.equal(low.side, "above");
-  assert.equal(low.style.bottom, 600 - 536, "the popover's bottom sits a gap above the anchor");
-  // The window can be shorter than the layer: the viewport bounds the flip too.
-  const clipped = placePopover({
-    anchor: { x: 40, y: 380, width: 32, height: 24 },
-    layer: { x: 0, y: 0, width: 780, height: 2000 },
-    size: { width: 240, height: 200 },
-    viewport: { width: 1440, height: 520 },
-  });
-  assert.equal(clipped.side, "above");
-});
+  // Near the right edge and bottom, it aligns to the anchor's right edge and flips above.
+  layerRect = rect(0, 0, 780, 600);
+  anchorRect = rect(740, 540, 32, 24);
+  size = { width: 240, height: 200 };
+  remeasure();
+  await waitFor(
+    () => overlayBox()?.style.right === "8px" && overlayBox()?.style.bottom === "64px",
+    undefined,
+    "right-edge and above placement",
+  );
+  assert.equal(overlayBox()?.style.left, "");
 
-test("a popover too wide for either edge stays inside the column, and hides while its anchor is scrolled away", async () => {
-  const { placePopover } = await import("../client/popover");
-  const layer = { x: 0, y: 0, width: 360, height: 600 };
-  const wide = placePopover({
-    anchor: { x: 150, y: 100, width: 40, height: 24 },
-    layer,
-    size: { width: 340, height: 100 },
-    viewport: { width: 360, height: 900 },
-  });
-  assert.equal(wide.edge, "start");
-  assert.equal(wide.style.left, 12, "shifted left until its right edge keeps the margin");
-  const gone = placePopover({
-    anchor: { x: 150, y: -80, width: 40, height: 24 },
-    layer,
-    size: { width: 200, height: 100 },
-    viewport: { width: 360, height: 900 },
-  });
-  assert.equal(gone.visible, false);
-  const matched = placePopover({
-    anchor: { x: 20, y: 100, width: 300, height: 24 },
-    layer,
-    size: { width: 120, height: 100 },
-    viewport: { width: 360, height: 900 },
-    matchAnchorWidth: true,
-  });
-  assert.equal(matched.style.width, 300);
+  // Shorter viewport flips a tall layer's popover above too.
+  layerRect = rect(0, 0, 780, 2000);
+  anchorRect = rect(40, 380, 32, 24);
+  viewport = { width: 1440, height: 520 };
+  syncViewport();
+  remeasure();
+  await waitFor(
+    () => overlayBox()?.style.bottom === String(2000 - 376) + "px",
+    undefined,
+    "viewport-clipped flip above",
+  );
+
+  // Too wide for either edge stays inside the column.
+  layerRect = rect(0, 0, 360, 600);
+  anchorRect = rect(150, 100, 40, 24);
+  size = { width: 340, height: 100 };
+  viewport = { width: 360, height: 900 };
+  syncViewport();
+  remeasure();
+  await waitFor(
+    () => overlayBox()?.style.left === "12px",
+    undefined,
+    "clamped inside narrow layer",
+  );
+
+  // Scrolled out of the layer hides the popover.
+  anchorRect = rect(150, -80, 40, 24);
+  remeasure();
+  await waitFor(() => overlayBox()?.style.opacity === "0", undefined, "hidden when scrolled away");
+
+  // matchAnchorWidth uses the anchor's width.
+  anchorRect = rect(20, 100, 300, 24);
+  size = { width: 120, height: 100 };
+  dom.window.dispatchEvent(
+    new dom.window.CustomEvent("popover-render", {
+      detail: { align: "start", matchAnchorWidth: true },
+    }),
+  );
+  remeasure();
+  await waitFor(() => overlayBox()?.style.width === "300px", undefined, "matched anchor width");
 });
 
 test("a popover whose anchor sits above later siblings renders in the overlay layer, not inside its card", async () => {
-  const { PopoverHost, POPOVER_LAYER_ID } = await import("../client/popover");
+  const { PopoverHost } = await import("../client/popover");
   const { Section, DropdownSelect, Button } = await import("../client/controls");
   function Screen() {
     const [value, setValue] = useState("");
@@ -166,7 +295,8 @@ test("a popover whose anchor sits above later siblings renders in the overlay la
     );
   }
   const ui = mount(h(Screen));
-  const layer = () => ui.ofType("View").find((node) => node.props.testID === POPOVER_LAYER_ID)!;
+  const layer = () =>
+    ui.ofType("View").find((node) => node.props.testID === "nucleus-popover-layer")!;
   const card = () => ui.get("Card");
   assert.ok(layer(), "the host mounts one layer");
   assert.equal(

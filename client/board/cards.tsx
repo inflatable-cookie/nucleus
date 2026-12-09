@@ -48,7 +48,7 @@ export const BoardCardVariantContext = React.createContext<BoardCardVariant>("ca
 /** What a card is. Each kind has one fixed tile icon and colour; phase never changes it. */
 export type CardKind = "task" | "decision" | "hold" | "lane" | "lead" | "papercut";
 /** A status or tile tone, read from the theme's colour roles. */
-export type CardTone = "accent" | "success" | "warning" | "danger" | "muted";
+type CardTone = "accent" | "success" | "warning" | "danger" | "muted";
 
 const KIND_TILES: Record<CardKind, { icon: string; tone: CardTone }> = {
   task: { icon: "ListChecks", tone: "accent" },
@@ -94,7 +94,7 @@ function setNativeTitle(node: unknown, title: string | null | undefined) {
  * The kind tile: one icon per kind on its tone at low alpha. Decorative; the row's label names the kind.
  * A dispatched lead or papercut (nucleus#2031) swaps the kind icon for the muted Play icon.
  */
-export function KindTile({
+function KindTile({
   kind,
   dispatched = false,
   c,

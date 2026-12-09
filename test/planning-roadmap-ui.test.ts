@@ -10,7 +10,8 @@ import { mount, useNativeStubs, type HostNode } from "./support/render";
 import { recentProjectActivity } from "./support/project-activity";
 
 import type { ProjectActivity } from "../shared/project-activity";
-import type { PlanEdit, PlanSection } from "../client/planning-panel";
+import type { PlanEdit, PlanningTab } from "../client/planning-panel";
+type PlanSection = Parameters<typeof PlanningTab>[0]["sections"][number];
 
 useNativeStubs();
 const h = React.createElement;

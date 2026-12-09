@@ -217,8 +217,7 @@ export const decisionStateFilterSchema = decisionStateSchema.optional();
 const DECISION_QUESTION_MAX = 4000;
 
 /** Marks a question the view clipped to the limit; the full text lives in the decision's details. */
-export const DECISION_QUESTION_CLIP_MARKER =
-  "\u2026[question clipped to 4000 characters; see details]";
+const DECISION_QUESTION_CLIP_MARKER = "\u2026[question clipped to 4000 characters; see details]";
 
 /**
  * Keep one question producer inside the view limit: short text passes through
@@ -226,10 +225,7 @@ export const DECISION_QUESTION_CLIP_MARKER =
  * points at the details. Every decision question producer uses this instead
  * of a bare slice, so no producer breaks a board read with a too_big refusal.
  */
-export function clipDecisionQuestion(
-  question: string,
-  max: number = DECISION_QUESTION_MAX,
-): string {
+function clipDecisionQuestion(question: string, max: number = DECISION_QUESTION_MAX): string {
   if (question.length <= max) return question;
   const room = Math.max(0, max - DECISION_QUESTION_CLIP_MARKER.length);
   const head = question.slice(0, room);

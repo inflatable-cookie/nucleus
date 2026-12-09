@@ -7,7 +7,10 @@ import React, { useState } from "react";
 import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { observeIntersections } from "./support/intersection";
 
-import type { LaneDocumentRead, LaneDraft, LaneListRead } from "../client/lane-screen";
+import type { LaneDraft, LaneScreen } from "../client/lane-screen";
+type LaneScreenProps = Parameters<typeof LaneScreen>[0];
+type LaneDocumentRead = LaneScreenProps["doc"];
+type LaneListRead<T> = { items?: T[]; error?: string };
 
 useNativeStubs();
 const h = React.createElement;

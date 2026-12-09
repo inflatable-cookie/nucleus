@@ -31,10 +31,10 @@ function blurFocusedDescendant(node: unknown) {
  * as popovers did before.
  */
 
-export type Rect = { x: number; y: number; width: number; height: number };
-export type Size = { width: number; height: number };
-export type PopoverAlign = "start" | "end";
-export type PopoverPlacement = {
+type Rect = { x: number; y: number; width: number; height: number };
+type Size = { width: number; height: number };
+type PopoverAlign = "start" | "end";
+type PopoverPlacement = {
   /** False while the anchor is scrolled out of the layer: the popover hides rather than float over unrelated content. */
   visible: boolean;
   side: "below" | "above";
@@ -51,7 +51,7 @@ const EDGE_MARGIN = 8;
  * popover aligned to its anchor's end is positioned by `right` and one above by
  * `bottom`, so neither depends on a measured size that the position itself could change.
  */
-export function placePopover({
+function placePopover({
   anchor,
   layer,
   size,
@@ -118,7 +118,7 @@ const PopoverContext = createContext<Layer | null>(null);
 let nextPopoverId = 1;
 
 /** The overlay layer's test id: tests assert a popover renders here, not inside its card. */
-export const POPOVER_LAYER_ID = "nucleus-popover-layer";
+const POPOVER_LAYER_ID = "nucleus-popover-layer";
 
 /**
  * The root of a shell's popovers: the Settings screen and the board each mount one.

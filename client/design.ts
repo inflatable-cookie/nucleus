@@ -45,7 +45,7 @@ export const control = {
 } as const;
 
 /** Cool-to-warm usage-strip endpoints; separate from action and warning roles. */
-export const usageStripColors = {
+const usageStripColors = {
   cool: { red: 82, green: 182, blue: 209 },
   warm: { red: 224, green: 126, blue: 151 },
 };
@@ -87,7 +87,7 @@ export const wash = {
 
 /** Tom, 2026-12-05: prefer borderless soft surfaces to hairlines or blue
  * underlines for Board controls wherever contrast defines them clearly. */
-export const pillWash = { rest: 0.045, hover: 0.08, selected: 0.145 } as const;
+const pillWash = { rest: 0.045, hover: 0.08, selected: 0.145 } as const;
 
 /**
  * The soft-pill fill for a Board control (nucleus#1864, #1909): the theme

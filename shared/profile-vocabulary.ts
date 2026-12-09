@@ -123,7 +123,7 @@ export const RUNTIME_MODE_LABELS: Record<RuntimeMode, { label: string; descripti
 const CANONICAL_OPTIONS = ["speed", "plan-mode", "cyber-access", "ultracode"] as const;
 export type CanonicalOption = (typeof CANONICAL_OPTIONS)[number];
 
-export interface CanonicalOptionDefinition {
+interface CanonicalOptionDefinition {
   label: string;
   description: string;
   /** The canonical values, in display order. */
@@ -186,7 +186,7 @@ export type NativeMode = { modeId: string } | { featureValues: Record<string, un
  * and each canonical value's spelling there (a select's choice id, or a toggle's
  * boolean). A value with no entry can't be expressed on this host.
  */
-export interface OptionTranslation {
+interface OptionTranslation {
   id: string;
   values: Partial<Record<string, string | boolean>>;
 }
@@ -232,7 +232,7 @@ export function thinkingCarriers(
 }
 
 /** The canonical fields a profile carries. */
-export interface CanonicalValues {
+interface CanonicalValues {
   provider: string;
   model: string;
   modeId?: string;
@@ -249,7 +249,7 @@ export interface LaunchValues {
   featureValues?: Record<string, unknown>;
 }
 
-export type Translation =
+type Translation =
   | { ok: true; launch: LaunchValues; translated: string[] }
   | { ok: false; reason: string; launch: LaunchValues };
 
@@ -531,83 +531,6 @@ function canonicalOptionFeature(
       ...(value === definition.defaultValue ? { isDefault: true } : {}),
     })),
   };
-}
-
-/** One canonical option control from several hosts: every value at least one host offers. */
-function mergeOptionFeature(known: HostFeature, other: HostFeature): HostFeature {
-  if (!isCanonicalOption(known.id) || known.type !== "select" || other.type !== "select")
-    return known;
-  const definition = CANONICAL_OPTION_DEFINITIONS[known.id];
-  const ids = new Set([
-    ...known.options.map((choice) => choice.id),
-    ...other.options.map((choice) => choice.id),
-  ]);
-  return {
-    ...known,
-    options: definition.values
-      .filter((value) => ids.has(value))
-      .map((value) => ({
-        id: value,
-        label: definition.valueLabels[value] ?? value,
-        ...(value === definition.defaultValue ? { isDefault: true } : {}),
-      })),
-  };
-}
-
-/**
- * Several hosts' canonical catalogs as one: a provider, model, level or mode at
- * least one host can run. A provider is available when any host has it ready.
- */
-export function mergeCanonicalCatalogs(catalogs: readonly HostCatalog[]): HostCatalog {
-  const providers: HostProvider[] = [];
-  for (const catalog of catalogs)
-    for (const provider of catalog.providers) {
-      const current = providers.find((candidate) => candidate.key === provider.key);
-      if (!current) {
-        providers.push({
-          ...provider,
-          models: provider.models.map((model) => ({ ...model })),
-        });
-        continue;
-      }
-      if (!current.available && provider.available) {
-        current.available = true;
-        current.problem = "";
-      }
-      for (const model of provider.models) {
-        const known = current.models.find((candidate) => candidate.id === model.id);
-        if (!known) {
-          current.models.push({ ...model });
-          continue;
-        }
-        known.thinkingOptions = THINKING_LEVELS.filter(
-          (level) =>
-            known.thinkingOptions.some((option) => option.id === level) ||
-            model.thinkingOptions.some((option) => option.id === level),
-        ).map((level) => ({ id: level, label: THINKING_LABELS[level] }));
-        known.defaultThinkingOptionId ??= model.defaultThinkingOptionId;
-        // A model is unsettled only while every host that reports it is: one
-        // host's settled report answers for this entry (nucleus#1375).
-        if (known.unsettled === true && model.unsettled !== true) delete known.unsettled;
-        known.modes = RUNTIME_MODES.filter(
-          (mode) =>
-            known.modes.some((item) => item.id === mode) ||
-            model.modes.some((item) => item.id === mode),
-        ).map((mode) => ({ id: mode, ...RUNTIME_MODE_LABELS[mode] }));
-        known.features = [
-          ...known.features.map((feature) => {
-            const other = model.features.find((item) => item.id === feature.id);
-            return other ? mergeOptionFeature(feature, other) : feature;
-          }),
-          ...model.features.filter(
-            (feature) => !known.features.some((item) => item.id === feature.id),
-          ),
-        ];
-        known.aliases = [...new Set([...known.aliases, ...model.aliases])];
-      }
-    }
-  const deferred = catalogs.some((catalog) => catalog.featuresDeferred);
-  return { providers, ...(deferred ? { featuresDeferred: true } : {}) };
 }
 
 /** Each canonical level spelled the same on the host. */

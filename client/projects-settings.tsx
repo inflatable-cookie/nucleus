@@ -35,10 +35,9 @@ import {
 
 /** The filter field appears only above this many rows. */
 const PROJECT_FILTER_MIN = 13;
-export { implicitRepositories, projectKeyFor, withoutHostPaths } from "./project-helpers";
 
 /** Names compare without case, then by key. */
-export function sortProjectRows(rows: readonly ProjectSettingsRow[]): ProjectSettingsRow[] {
+function sortProjectRows(rows: readonly ProjectSettingsRow[]): ProjectSettingsRow[] {
   return [...rows].sort(
     (a, b) =>
       a.project.name.localeCompare(b.project.name, undefined, {
@@ -48,7 +47,7 @@ export function sortProjectRows(rows: readonly ProjectSettingsRow[]): ProjectSet
 }
 
 /** Rows whose name, or a repository's `owner/name`, contains the filter text. */
-export function filterProjectRows(
+function filterProjectRows(
   rows: readonly ProjectSettingsRow[],
   filter: string,
 ): ProjectSettingsRow[] {

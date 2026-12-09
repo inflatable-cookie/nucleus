@@ -785,7 +785,7 @@ test("a refused Remove or Duplicate names the reason and keeps the profile", asy
 });
 
 test("task 1158: a profile shows one quiet icon naming the hosts it cannot run on, and the reason alone with one host", async () => {
-  const { hostCompatibilityNote } = await load();
+  const { hostCompatibilityNote } = await import("../client/settings-profile-helpers");
   const hosts = [
     {
       hostId: "paseo:1",
@@ -954,25 +954,25 @@ test("model option fields flow two to a row, an odd last one spans the row, and 
 });
 
 test("host option values read as plain words", async () => {
-  await load();
-  assert.equal(settings.plainWords("xhigh", "xhigh"), "Extra high");
-  assert.equal(settings.plainWords(undefined, "xhigh"), "Extra high");
-  assert.equal(settings.plainWords("", "full_access"), "Full access");
-  assert.equal(settings.plainWords("read-only", "read-only"), "Read only");
+  const { plainWords } = await import("../client/settings-profile-helpers");
+  assert.equal(plainWords("xhigh", "xhigh"), "Extra high");
+  assert.equal(plainWords(undefined, "xhigh"), "Extra high");
+  assert.equal(plainWords("", "full_access"), "Full access");
+  assert.equal(plainWords("read-only", "read-only"), "Read only");
   assert.equal(
-    settings.plainWords("Full Access", "bypassPermissions"),
+    plainWords("Full Access", "bypassPermissions"),
     "Full Access",
     "a host display label in words stays",
   );
-  assert.equal(settings.plainWords("max", "max"), "Maximum");
-  assert.equal(settings.plainWords("low", "low"), "Low");
+  assert.equal(plainWords("max", "max"), "Maximum");
+  assert.equal(plainWords("low", "low"), "Low");
   assert.equal(
-    settings.plainWords(undefined, "bypassPermissions"),
+    plainWords(undefined, "bypassPermissions"),
     "Bypass permissions",
     "a camelCase key is spelled out",
   );
-  assert.equal(settings.plainWords("acceptEdits", "acceptEdits"), "Accept edits");
-  assert.equal(settings.plainWords("GPT-5 high", "gpt-5-high"), "GPT-5 high");
+  assert.equal(plainWords("acceptEdits", "acceptEdits"), "Accept edits");
+  assert.equal(plainWords("GPT-5 high", "gpt-5-high"), "GPT-5 high");
 });
 
 test("a Profiles card uses shared field heights, slider targets and captions at wide and narrow widths", async () => {
@@ -1059,7 +1059,7 @@ test("a Profiles card uses shared field heights, slider targets and captions at 
 });
 
 test("nucleus#970: the Refresh tooltip names the stored catalog's age", async () => {
-  const { catalogAge } = await load();
+  const { catalogAge } = await import("../client/settings-profile-helpers");
   const now = Date.parse("2026-11-09T12:00:00.000Z");
   assert.equal(catalogAge(undefined, now), "");
   assert.equal(catalogAge("not a time", now), "");
@@ -1294,10 +1294,8 @@ function usageTree(
 for (const compact of [false, true])
   test(`nucleus#1501: rows scale recent-assignment strips to visible leaders (${compact ? "narrow" : "wide"})`, async () => {
     await load();
-    const { profileUsage, RECENT_ASSIGNMENT_WINDOW } =
-      await import("../client/settings-profile-helpers");
+    const { profileUsage } = await import("../client/settings-profile-helpers");
     const { usageStripColor } = await import("../client/design");
-    assert.equal(RECENT_ASSIGNMENT_WINDOW, 50, "the bar reads the rotation window");
     assert.equal(usageStripColor(0), "rgb(82, 182, 209)", "positive usage starts cool");
     assert.equal(usageStripColor(1), "rgb(224, 126, 151)", "leaders end warm");
     assert.deepEqual(

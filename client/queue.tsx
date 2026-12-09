@@ -57,9 +57,6 @@ import { DecisionDialog } from "./records/decision-dialog";
 import type { RecordNoticeValue } from "./task/parts";
 import { overlay, roles, space, type as typeScale } from "./design";
 
-export { DecisionCard } from "./board/cards";
-export { TriageLeadCard } from "./board/triage-lead-card";
-
 /** The header's Settings icon opens Queue's native Paseo settings screen; the
  * client entry registers the host's `openSettings` here before any surface renders.
  * A section (the project chooser's settings icon passes Projects) rides as a hint. */

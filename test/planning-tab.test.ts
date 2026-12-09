@@ -1,5 +1,5 @@
 import type { LaneView } from "../shared/schema/lanes";
-import type { Lead } from "../shared/schema/leads";
+import type { LeadListFacts } from "../shared/schema/leads";
 import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -103,7 +103,7 @@ test("041-1 roadmap view splits bands, counts tasks, leads and activity, and kee
       lastActivityAt: "2026-10-02T10:00:00Z",
     }) as unknown as LaneView;
   const lead = (id: string, laneKey: string, state = "open") =>
-    ({ id, state, lanes: [laneKey] }) as unknown as Lead;
+    ({ id, state, lanes: [laneKey] }) as unknown as LeadListFacts;
   const view = roadmapView({
     entries: [
       { ...entry("a"), doneWhen: "Ships" },

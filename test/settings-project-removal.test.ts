@@ -86,11 +86,25 @@ async function sheet(props: Record<string, unknown>) {
 }
 
 test("the section hint is taken once, by the next Settings screen or by one already showing", async () => {
-  const { hintSettingsSection, takeSettingsSection } = await import("../client/settings-hint");
-  assert.equal(takeSettingsSection(), null);
+  const { hintSettingsSection, useSettingsSection } = await import("../client/settings-hint");
+  function Screen() {
+    const [section] = useSettingsSection("capacity");
+    return h("Text", null, section);
+  }
+  const initial = mount(h(Screen));
+  assert.equal(initial.text(), "capacity");
   hintSettingsSection("projects");
-  assert.equal(takeSettingsSection(), "projects");
-  assert.equal(takeSettingsSection(), null, "used once: plain Settings opens at its first section");
+  assert.equal(initial.text(), "projects", "an already-showing screen moves immediately");
+  initial.update(h("View"));
+
+  hintSettingsSection("hosts");
+  const next = mount(h(Screen));
+  assert.equal(next.text(), "hosts", "the next screen takes a waiting hint");
+  next.update(h("View"));
+
+  const plain = mount(h(Screen));
+  assert.equal(plain.text(), "capacity", "used once: plain Settings opens at its first section");
+  plain.update(h("View"));
 });
 
 test("Remove only removes: no Move to, no Remove work; the preview and the removal never name a target", async () => {

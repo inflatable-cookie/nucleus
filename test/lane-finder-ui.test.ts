@@ -6,7 +6,8 @@ import assert from "node:assert/strict";
 import React, { useState } from "react";
 import { mount, useNativeStubs } from "./support/render";
 
-import type { PlanEdit, PlanSection } from "../client/planning-panel";
+import type { PlanEdit, PlanningTab } from "../client/planning-panel";
+type PlanSection = Parameters<typeof PlanningTab>[0]["sections"][number];
 
 useNativeStubs();
 const h = React.createElement;

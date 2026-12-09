@@ -13,7 +13,7 @@ import type * as api from "../shared/board-contracts";
  * card keeps the running endpoint beside the next-start distinction Spec 070
  * ruling 17 requires: a differing saved endpoint, or no saved override.
  */
-export type HostList = { hosts: api.HostView[] };
+type HostList = { hosts: api.HostView[] };
 type HostView = api.HostView;
 
 const small = (c: Colors) => ({
@@ -49,7 +49,7 @@ function Detail({ c, label, value }: { c: Colors; label: string; value: string }
 }
 
 /** The one host status card: its name, its state, and where it connects now and next start. */
-export function HostRow({ c, host }: { c: Colors; host: HostView }) {
+function HostRow({ c, host }: { c: Colors; host: HostView }) {
   const r = roles(c);
   const { savedEndpoint } = host;
   const stateColor =

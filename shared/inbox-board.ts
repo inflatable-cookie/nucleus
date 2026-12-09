@@ -22,7 +22,7 @@ export const inboxViews = [
 ] as const;
 export type InboxView = (typeof inboxViews)[number]["id"];
 
-export type InboxSection = { id: string; label: string; cards: PipelineCard[] };
+type InboxSection = { id: string; label: string; cards: PipelineCard[] };
 
 const triageStates = ["All", "Open", "Parked"] as const;
 /**
@@ -50,8 +50,8 @@ export function triageCards(
 }
 
 /** Menu counts use the same open-plus-parked set as each list's default view. */
-export const leadsCards = (board: PipelineBoard) => triageCards(board, "leads", "All");
-export const papercutCards = (board: PipelineBoard) => triageCards(board, "papercuts", "All");
+const leadsCards = (board: PipelineBoard) => triageCards(board, "leads", "All");
+const papercutCards = (board: PipelineBoard) => triageCards(board, "papercuts", "All");
 
 /**
  * One project's open Leads and Papercuts (nucleus#1666, nucleus#1667): the same
@@ -85,7 +85,7 @@ function needsActionAt(card: PipelineCard): number {
 }
 
 /** Needs you: decisions and attention cards in one list, newest needing action first. */
-export function needsCards(board: PipelineBoard): PipelineCard[] {
+function needsCards(board: PipelineBoard): PipelineCard[] {
   return [...board.cards.Decisions, ...board.cards.Attention].sort(
     (a, b) => needsActionAt(b) - needsActionAt(a),
   );
@@ -156,7 +156,7 @@ export function inboxCounts(board: PipelineBoard, hiddenQueued = 0) {
  * detail in a modal when medium; the menu as a drawer when narrow. A host that
  * reports a compact layout is never wide.
  */
-export type InboxLayout = "wide" | "medium" | "narrow";
+type InboxLayout = "wide" | "medium" | "narrow";
 const inboxWideMin = 1100;
 const inboxMediumMin = 720;
 export function inboxLayout(width: number, hostCompact = false): InboxLayout {

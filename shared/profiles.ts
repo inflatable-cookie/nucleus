@@ -113,7 +113,7 @@ export function hostModelFor(model: string, provider: HostProvider) {
 }
 
 /** Today's `Profile` availability fields, computed from a stored profile and one host's catalog. */
-export interface ProfileAvailability {
+interface ProfileAvailability {
   available: boolean;
   problem: string;
   supportedThinking: string[];
@@ -245,42 +245,10 @@ function availabilityOn(
   return { available: true, problem: "", supportedThinking };
 }
 
-/**
- * Routing profiles for one host: each stored canonical profile translated with
- * that host's table, carrying the values a launch there sends, and judged against
- * the host's catalog. A value the table can't express makes the profile
- * unavailable there with the reason; nothing is configured per profile.
- */
-export function routingProfiles(
-  profiles: NucleusProfile[],
-  catalog: HostCatalog,
-  vocabulary: HostVocabulary,
-): import("./schema/settings/pool").Profile[] {
-  return profiles.map((profile) => {
-    const answer = profileCompatibility(profile, catalog, vocabulary);
-    return {
-      id: profile.id,
-      name: profile.name,
-      provider: answer.launch.provider,
-      model: answer.launch.model,
-      ...(answer.launch.modeId ? { modeId: answer.launch.modeId } : {}),
-      ...(answer.launch.thinkingOptionId
-        ? { thinkingOptionId: answer.launch.thinkingOptionId }
-        : {}),
-      ...(answer.launch.featureValues ? { featureValues: answer.launch.featureValues } : {}),
-      notes: profile.notes,
-      available: answer.available,
-      problem: answer.problem,
-      supportedThinking: answer.supportedThinking,
-      ...(answer.translated.length ? { translated: answer.translated } : {}),
-    };
-  });
-}
-
 type CompatibilityStatus = "works" | "unavailable";
 
 /** One profile on one host: whether it can run there, why not, and what it launches with. */
-export interface ProfileCompatibility extends ProfileAvailability {
+interface ProfileCompatibility extends ProfileAvailability {
   status: CompatibilityStatus;
   /** The problem in the operator's words, naming the host; empty when it works. */
   reason: string;

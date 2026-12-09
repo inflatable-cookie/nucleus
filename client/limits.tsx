@@ -32,7 +32,7 @@ import { usageLevels, type UiQueueState, type UsageLevel } from "../shared/board
  */
 
 /** A project override write: its slot limit, or null to remove it. The in-flight cap is always twice the slots (Tom, 2026-11-08). */
-export type ProjectLimitPatch = { projectKey?: string; limit: number | null };
+type ProjectLimitPatch = { projectKey?: string; limit: number | null };
 
 /** In-flight removal phase for a project slot override, retained across Settings tab switches. */
 export type PendingOverrideRemovalPhase = "saving" | "refreshing";

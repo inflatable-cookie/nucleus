@@ -561,7 +561,6 @@ export const saveWorkStorage = defineRpc({
   output: workStorageStateSchema,
 });
 
-export type { HostKind } from "./host-kind";
 export { BACKUP_STALE_AFTER_MS } from "./schema/backup";
 export type { DecisionView } from "./schema/decisions";
 export { decisionViewSchema } from "./schema/decisions";

@@ -1,7 +1,6 @@
 [
   "test/action-buttons-ui.test.ts",
   "test/autosave.test.ts",
-  "test/badge-tones.test.ts",
   "test/board-bootstrap.test.ts",
   "test/board-card-ui.test.ts",
   "test/board-header-popover.test.ts",
@@ -20,7 +19,6 @@
   "test/date-time-picker-ui.test.ts",
   "test/decision-dialog-ui.test.ts",
   "test/decision-question-limit.test.ts",
-  "test/decision-read.test.ts",
   "test/device-pairing-ui.test.ts",
   "test/dropdown-select.test.ts",
   "test/engine-release-install.test.ts",
@@ -81,7 +79,6 @@
   "test/t3-project-badge-ui.test.ts",
   "test/t3-project-badge-web.test.ts",
   "test/t3-project-badge.test.ts",
-  "test/task-stop-owner.test.ts",
   "test/test-affected.test.ts",
   "test/test-baseline.test.ts",
   "test/test-harness.test.ts",

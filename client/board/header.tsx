@@ -45,7 +45,7 @@ import {
  * restart with nothing left to act on, so it never earns a pill. Stopped
  * threads still do.
  */
-export function headerStatePills(
+function headerStatePills(
   state: UiQueueState | undefined,
   activeWorkers = state?.activeWorkers ?? null,
 ): Array<{ label: string; tone: "warning" | "neutral" }> {

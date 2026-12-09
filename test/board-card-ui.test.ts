@@ -1,4 +1,4 @@
-import { LEAD_PREVIEW_MAX, type BoardLead } from "../shared/schema/leads";
+import type { BoardLead } from "../shared/schema/leads";
 import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -10,14 +10,22 @@ import { mount, required, useNativeStubs, type HostNode } from "./support/render
 import { observeIntersections } from "./support/intersection";
 import { acrossViews, openPlanning, openView, planningEntry } from "./support/inbox";
 
+const LEAD_PREVIEW_MAX = 400;
+
 // UI lane step 2 (Tom, 2026-11-07): a board task card says what is happening, what is
 // waiting and who or what moves it next; IDs, lanes, profiles and timestamps move to the
 // task view. Synthetic rows only; the rendered tree is read through the render helper.
 useNativeStubs();
 type QueueModule = typeof import("../client/queue");
+type CardsModule = typeof import("../client/board/cards");
+type LeadCardsModule = typeof import("../client/board/triage-lead-card");
 let queue: QueueModule;
+let cards: CardsModule;
+let leadCards: LeadCardsModule;
 const load = async () => {
   queue = await import("../client/queue");
+  cards = await import("../client/board/cards");
+  leadCards = await import("../client/board/triage-lead-card");
   return queue;
 };
 
@@ -237,7 +245,7 @@ test("a decision card keeps stored IDs and hashes out of visible and accessible 
   };
   const raw = new RegExp(`(?:${uuid}|\\b[0-9a-f]{40}\\b|\\b[0-9a-f]{64}\\b)`, "i");
   const decisionTree = mount(
-    h(queue.DecisionCard as never, {
+    h(cards.DecisionCard as never, {
       decision,
       selected: false,
       onPress: () => {},
@@ -301,7 +309,7 @@ const fullTriageLead = (patch: Partial<BoardLead>): BoardLead => ({
 });
 const renderTriageLead = (lead: BoardLead) =>
   mount(
-    h(queue.TriageLeadCard, {
+    h(leadCards.TriageLeadCard, {
       lead,
       c,
       selected: false,
@@ -721,7 +729,7 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
     assert.equal(nodeText(cut).match(/\bPapercut\b/g)?.length, undefined);
     // A list that mixes kinds keeps the kind word: the shared row defaults to showing it.
     const mixed = mount(
-      h(queue.TriageLeadCard as never, {
+      h(leadCards.TriageLeadCard as never, {
         lead: leads[0],
         c,
         selected: false,
@@ -735,7 +743,7 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
         "a mixed list keeps the kind word on line 1",
       );
       const bare = mount(
-        h(queue.TriageLeadCard as never, {
+        h(leadCards.TriageLeadCard as never, {
           lead: leads[0],
           c,
           selected: false,
@@ -899,20 +907,58 @@ void test("2031 a dispatched item stays in the Papercuts list while the task fac
 });
 
 test("a resumed-thread count never adds a header pill", async () => {
-  const { headerStatePills } = await import("../client/board/header");
-  const state = {
+  const { BoardHeader } = await import("../client/board/header");
+  const { PopoverHost } = await import("../client/popover");
+  const baseState = {
     connected: true,
     paused: false,
     quiet: true,
     dispatchHeld: false,
     stoppedThreads: 0,
+    unsettled: 0,
+    activeWorkers: 0,
   };
-  assert.deepEqual(headerStatePills(state as never), [], "an idle connected queue earns no pill");
-  assert.deepEqual(
-    headerStatePills({ ...state, stoppedThreads: 2 } as never).map((pill) => pill.label),
-    ["2 waiting to resume"],
-    "stopped threads keep their pill",
-  );
+  const renderHeader = (stoppedThreads: number) =>
+    mount(
+      h(PluginRpcProvider, {
+        invoke: async () => ({ ok: true }),
+        children: h(
+          PopoverHost,
+          null,
+          h(BoardHeader, {
+            c,
+            state: { ...baseState, stoppedThreads } as never,
+            refetchState: async () => {},
+            busy: false,
+            act: async () => {},
+            error: "",
+            onDismissError: () => {},
+            readError: null,
+            staleRead: null,
+            inset: 16,
+            settingsOpener: null,
+            filter: null,
+            children: h("View", null),
+          }),
+        ),
+      }),
+    );
+  const idle = renderHeader(0);
+  try {
+    assert.doesNotMatch(
+      idle.text(),
+      /waiting to resume|Draining|Dispatch held|stopped/,
+      "an idle connected queue earns no pill",
+    );
+  } finally {
+    idle.update(h("View", null));
+  }
+  const stopped = renderHeader(2);
+  try {
+    assert.match(stopped.text(), /2 waiting to resume/, "stopped threads keep their pill");
+  } finally {
+    stopped.update(h("View", null));
+  }
 });
 
 // nucleus#1515 (Tom, 2026-11-21): every card is the same three-line row — the kind tile,

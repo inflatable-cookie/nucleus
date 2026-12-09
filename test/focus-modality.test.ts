@@ -347,23 +347,40 @@ test("an icon button focused after a click shows no tooltip; Tab focus and hover
 });
 
 test("only the focused control subscribes to modality changes, so a key or pointer press re-renders it alone (client audit C23)", async () => {
-  const { Button } = await controls();
-  const { modalitySubscriberCount } = await import("../client/focus-modality");
-  const before = modalitySubscriberCount();
-  const ui = mount(
-    h(
-      "View",
-      null,
-      h(Button, { c, text: "Focused", onPress: noop }),
-      h(Button, { c, text: "Idle", onPress: noop }),
-    ),
-  );
-  assert.equal(modalitySubscriberCount(), before, "unfocused buttons do not subscribe");
+  const { useFocusVisible } = await import("../client/focus-modality");
+  const { Pressable } = await import("react-native");
+  const renders = { focused: 0, idle: 0 };
+  function Probe({ name, kind }: { name: string; kind: "focused" | "idle" }) {
+    renders[kind] += 1;
+    const focus = useFocusVisible();
+    return h(
+      Pressable,
+      {
+        accessibilityRole: "button",
+        accessibilityLabel: name,
+        onFocus: focus.onFocus,
+        onBlur: focus.onBlur,
+      },
+      focus.visible ? h("View", { pointerEvents: "none" }) : null,
+    );
+  }
+  const focusedUi = mount(h(Probe, { name: "Focused", kind: "focused" }));
+  const idleUi = mount(h(Probe, { name: "Idle", kind: "idle" }));
+  const baseline = { ...renders };
   click();
-  ui.get("Focused").props.onFocus();
-  assert.equal(modalitySubscriberCount(), before + 1, "the focused button subscribes");
+  assert.deepEqual(renders, baseline, "unfocused controls do not subscribe or re-render");
+  focusedUi.get("Focused").props.onFocus();
+  const afterFocus = { ...renders };
   tab();
-  assert.ok(focusRing(ui), "the focused button still follows the modality");
-  ui.get("Focused").props.onBlur();
-  assert.equal(modalitySubscriberCount(), before, "blur unsubscribes");
+  assert.ok(
+    renders.focused > afterFocus.focused,
+    "the focused control re-renders on modality change",
+  );
+  assert.equal(renders.idle, afterFocus.idle, "the idle control does not re-render");
+  focusedUi.get("Focused").props.onBlur();
+  const afterBlur = { ...renders };
+  click();
+  assert.deepEqual(renders, afterBlur, "blur unsubscribes");
+  focusedUi.update(h("View"));
+  idleUi.update(h("View"));
 });

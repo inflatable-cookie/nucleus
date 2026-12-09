@@ -6,14 +6,9 @@ import {
   nucleusProfileSchema,
   profileAvailability,
   profileCompatibility,
-  routingProfiles,
   type NucleusProfile,
 } from "../shared/profiles";
-import {
-  canonicalCatalog,
-  mergeCanonicalCatalogs,
-  translateProfile,
-} from "../shared/profile-vocabulary";
+import { canonicalCatalog, translateProfile } from "../shared/profile-vocabulary";
 import { withCanonicalOption } from "../client/settings-profile-helpers";
 import { liveConfigModels } from "./support/t3-nightly-config";
 
@@ -42,16 +37,14 @@ test("a speed T3 can't express excludes the profile from T3 selection with a per
   const profile = withSpeed(astra, "ultrafast");
   const answer = profileCompatibility(onT3Terra(profile), catalog, t3codeVocabulary);
   assert.equal(answer.status, "unavailable");
+  assert.equal(answer.available, false, "selection excludes it on T3");
   assert.equal(answer.reason, "T3Code can't express speed Ultrafast for codex");
-  const [t3] = routingProfiles([onT3Terra(profile)], catalog, t3codeVocabulary);
-  assert.ok(t3);
-  assert.equal(t3.available, false, "selection excludes it on T3");
-  assert.equal(t3.problem, "T3Code can't express speed Ultrafast for codex");
+  assert.equal(answer.problem, "T3Code can't express speed Ultrafast for codex");
 });
 
 test("the editor shows one Speed control from the T3 catalog and choosing it clears host spellings", () => {
   const catalog = t3Catalog(liveConfigModels);
-  const merged = mergeCanonicalCatalogs([canonicalCatalog(t3codeVocabulary, catalog)]);
+  const merged = canonicalCatalog(t3codeVocabulary, catalog);
   const codex = merged.providers.find((provider) => provider.key === "codex")!;
   // The canonical speed option is exposed once despite T3's native spelling.
   const terraModel = codex.models.find((model) => model.id === "gpt-6.1-terra")!;

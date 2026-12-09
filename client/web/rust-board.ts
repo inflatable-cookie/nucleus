@@ -592,7 +592,7 @@ export const postRustCommand = transport.command;
 export type RustInvalidation = (id?: string, detailOnly?: boolean) => void;
 
 /** Activity and readiness notices can share the stored task revision. */
-export function rustInvalidationFromFrame(frame: LiveFrame, invalidate: RustInvalidation) {
+function rustInvalidationFromFrame(frame: LiveFrame, invalidate: RustInvalidation) {
   if (frame.event === "refresh") {
     invalidate();
   } else if (frame.event === "invalidate" && frame.data !== null) {
@@ -753,7 +753,7 @@ export async function listenForRustChanges(
   }
 }
 
-export const RUST_LIST_ORDER_EVENT = "nucleus:rust-list-order";
+const RUST_LIST_ORDER_EVENT = "nucleus:rust-list-order";
 
 const rustListOrderDetail = z.object({
   view: z.string(),
@@ -770,13 +770,7 @@ const rustListOrderDetail = z.object({
   ),
 });
 
-export type RustListOrderDetail = z.infer<typeof rustListOrderDetail>;
-
-/** Parse an ordering signal dispatched across browser or test realms. */
-export function readRustListOrder(event: unknown): RustListOrderDetail | null {
-  const parsed = z.object({ detail: rustListOrderDetail }).safeParse(event);
-  return parsed.success ? parsed.data.detail : null;
-}
+type RustListOrderDetail = z.infer<typeof rustListOrderDetail>;
 
 /** Emit a browser signal once a Rust task list commits its ordered visible rows. */
 export function emitRustListOrder(detail: RustListOrderDetail): void {

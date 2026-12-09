@@ -1,14 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PipelineBoard, PipelineCard } from "../shared/pipeline-board";
-import {
-  inboxCounts,
-  inboxSections,
-  inboxViews,
-  leadsCards,
-  needsCards,
-  papercutCards,
-} from "../shared/inbox-board";
+import { inboxCounts, inboxSections, inboxViews } from "../shared/inbox-board";
 
 // Only the columns the inbox reads are filled; the rest stay empty.
 const board = (cards: Partial<Record<keyof PipelineBoard["cards"], PipelineCard[]>>) =>
@@ -86,13 +79,11 @@ test("Leads and Papercuts split the Triage column by tag, each with its own tota
   const triage = board({
     Triage: [lead("idea", ["idea"]), lead("cut", ["papercut"]), lead("plain")],
   });
+  const [leads] = inboxSections(triage, "leads");
+  assert.ok(leads);
   assert.deepEqual(
-    leadsCards(triage).map((card) => card.id),
+    leads.cards.map((card) => card.id),
     ["idea", "plain"],
-  );
-  assert.deepEqual(
-    papercutCards(triage).map((card) => card.id),
-    ["cut"],
   );
   const counts = inboxCounts(triage);
   assert.equal(counts.leads, 2);
@@ -114,13 +105,13 @@ test("Needs you is one list, newest needing action first, across decisions", () 
       decision("undated", ""),
     ],
   });
-  assert.deepEqual(
-    needsCards(cards).map((card) => card.id),
-    ["new-decision", "old-decision", "undated"],
-  );
   const [needs] = inboxSections(cards, "needs");
   assert.ok(needs);
   assert.equal(inboxSections(cards, "needs").length, 1, "one section, so no section headers");
   assert.equal(needs.label, "Needs you");
+  assert.deepEqual(
+    needs.cards.map((card) => card.id),
+    ["new-decision", "old-decision", "undated"],
+  );
   assert.equal(inboxCounts(cards).needs, 3);
 });
