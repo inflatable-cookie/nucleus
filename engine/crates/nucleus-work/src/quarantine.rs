@@ -1,5 +1,5 @@
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
     io::{self, Write},
     os::unix::fs::MetadataExt,
@@ -25,14 +25,28 @@ fn quarantine_stamp(name: &str, directory: &fs::Metadata) -> String {
     format!("nucleus checkout quarantine {name} {}\n", directory.ino())
 }
 
+/// A quarantine entry the sweep could not expire, with the reason.
+#[derive(Debug)]
+pub struct QuarantineFailure {
+    /// The entry's name, or the root's name when the listing itself failed.
+    pub entry: OsString,
+    /// Why the entry was skipped.
+    pub error: String,
+}
+
 /// Expire owned checkout quarantines after seven days on the configured scratch volume.
+/// One entry that cannot be expired is skipped and returned; the sweep goes on
+/// with the rest and a later sweep retries it.
 ///
 /// # Errors
-/// Returns an error if the root or a verified removal cannot be completed.
-pub fn prune_quarantines(scratch: &StorageDirectory, now_ms: u64) -> Result<(), WorkError> {
+/// Returns an error if the root itself cannot be verified or opened.
+pub fn prune_quarantines(
+    scratch: &StorageDirectory,
+    now_ms: u64,
+) -> Result<Vec<QuarantineFailure>, WorkError> {
     let root = scratch.path().join(QUARANTINE);
     if missing(&root)? {
-        return Ok(());
+        return Ok(Vec::new());
     }
     scratch.verify()?;
     let device = scratch.path().metadata()?.dev();
@@ -46,45 +60,83 @@ pub fn prune_quarantines(scratch: &StorageDirectory, now_ms: u64) -> Result<(), 
     if opened_root.dev() != device || opened_root.ino() != root_info.ino() {
         return Err(WorkError::WrongCheckout);
     }
+    let mut failures = Vec::new();
     for entry in fs::read_dir(&root)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let entry_path = entry.path();
-        if let Some(name_str) = name.to_str()
-            && let Some((_, at)) = name_str.rsplit_once('-')
-            && let Ok(at) = at.parse::<u64>()
-            && now_ms.saturating_sub(at) > QUARANTINE_RETENTION_MS
-            && let Ok(info) = entry_path.symlink_metadata()
-            && info.is_dir()
-            && info.dev() == device
-            && let Some(proof) = read_directory_stamp(
-                &entry_path.join(QUARANTINE_MARKER),
-                &format!("nucleus checkout quarantine {name_str} "),
-                &[Some(info.ino())],
-            )
-        {
-            let directory = match openat(&root_dir, &name, flags, Mode::empty()) {
-                Ok(fd) => fs::File::from(fd),
-                Err(
-                    rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR | rustix::io::Errno::LOOP,
-                ) => continue,
-                Err(error) => return Err(std::io::Error::from(error).into()),
-            };
-            let opened = directory.metadata()?;
-            if opened.dev() != info.dev() || opened.ino() != info.ino() {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                failures.push(QuarantineFailure {
+                    entry: OsString::from(QUARANTINE),
+                    error: error.to_string(),
+                });
                 continue;
             }
-            let mut reclaimed_bytes = 0;
-            remove_trash_tree(
-                &directory,
-                device,
-                Some(QUARANTINE_MARKER),
-                None,
-                &mut reclaimed_bytes,
-            )?;
-            finish_quarantine_prune(&root_dir, &name, &directory, &proof)?;
+        };
+        if let Err(error) = prune_entry(&root_dir, &root, &entry, device, now_ms) {
+            failures.push(QuarantineFailure {
+                entry: entry.file_name(),
+                error: error.to_string(),
+            });
         }
     }
+    Ok(failures)
+}
+
+fn prune_entry(
+    root_dir: &fs::File,
+    root: &Path,
+    entry: &fs::DirEntry,
+    device: u64,
+    now_ms: u64,
+) -> Result<(), WorkError> {
+    let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let name = entry.file_name();
+    let entry_path = root.join(&name);
+    let Some(name_str) = name.to_str() else {
+        return Ok(());
+    };
+    let Some((_, at)) = name_str.rsplit_once('-') else {
+        return Ok(());
+    };
+    let Ok(at) = at.parse::<u64>() else {
+        return Ok(());
+    };
+    if now_ms.saturating_sub(at) <= QUARANTINE_RETENTION_MS {
+        return Ok(());
+    }
+    let Ok(info) = entry_path.symlink_metadata() else {
+        return Ok(());
+    };
+    if !info.is_dir() || info.dev() != device {
+        return Ok(());
+    }
+    let Some(proof) = read_directory_stamp(
+        &entry_path.join(QUARANTINE_MARKER),
+        &format!("nucleus checkout quarantine {name_str} "),
+        &[Some(info.ino())],
+    ) else {
+        return Ok(());
+    };
+    let directory = match openat(root_dir, &name, flags, Mode::empty()) {
+        Ok(fd) => fs::File::from(fd),
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR | rustix::io::Errno::LOOP) => {
+            return Ok(());
+        }
+        Err(error) => return Err(std::io::Error::from(error).into()),
+    };
+    let opened = directory.metadata()?;
+    if opened.dev() != info.dev() || opened.ino() != info.ino() {
+        return Ok(());
+    }
+    let mut reclaimed_bytes = 0;
+    remove_trash_tree(
+        &directory,
+        device,
+        Some(QUARANTINE_MARKER),
+        None,
+        &mut reclaimed_bytes,
+    )?;
+    finish_quarantine_prune(root_dir, &name, &directory, &proof)?;
     Ok(())
 }
 

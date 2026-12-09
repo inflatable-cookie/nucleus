@@ -1361,18 +1361,30 @@ impl Service {
             nucleus_work::TrashPruneCursor::default(),
         ));
         let scratch_cursor = Arc::new(std::sync::Mutex::new(scratch::RunScratchCursor::default()));
+        let mut quarantine_failures = scratch::FailureLog::default();
         loop {
             let retry = self.trash_sweep(Arc::clone(&cursor)).await;
             #[cfg(test)]
             self.trash_swept.notify_one();
             if Instant::now() >= quarantine_due {
-                let _ = self
+                if let Some(failures) = self
                     .prune(
                         "checkout quarantine",
                         self.storage.scratch(),
                         nucleus_work::prune_quarantines,
                     )
-                    .await;
+                    .await
+                {
+                    let present: Vec<_> = failures.iter().map(|f| f.entry.clone()).collect();
+                    for failure in &failures {
+                        if let Some(line) =
+                            quarantine_failures.record(&failure.entry, &failure.error)
+                        {
+                            service_log!("checkout quarantine housekeeping: {line}");
+                        }
+                    }
+                    quarantine_failures.retain_keys(&present);
+                }
                 self.sweep_run_scratch(Arc::clone(&scratch_cursor)).await;
                 #[cfg(not(test))]
                 self.sweep_released_test_temp().await;
