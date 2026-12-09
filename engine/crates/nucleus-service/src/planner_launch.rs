@@ -86,7 +86,7 @@ impl Service {
             .host
             .launch_planner_thread(&attempt, &host_project, &root)
             .await;
-        let next = match outcome {
+        let transition = match outcome {
             Ok(NoticeOutcome::Accepted) => {
                 let provider = model_selection["instanceId"].as_str().map(str::to_owned);
                 if let Err(error) = self
@@ -106,7 +106,7 @@ impl Service {
                     return Err(error);
                 }
                 self.record_assess_outcome(row, None).await?;
-                TellState::Accepted(attempt)
+                TellDispatch::Advance(TellState::Accepted(attempt))
             }
             Ok(outcome) => {
                 let cause = if matches!(outcome, NoticeOutcome::Rejected) {
@@ -115,7 +115,7 @@ impl Service {
                     "the new thread couldn't be sent to T3"
                 };
                 self.record_launch_block(row, cause).await?;
-                TellState::Pending
+                TellDispatch::Retry
             }
             Err(error) => {
                 self.record_launch_block(row, "T3 hasn't confirmed the new thread")
@@ -123,8 +123,7 @@ impl Service {
                 return Err(error.into());
             }
         };
-        self.save_tell(tell_rows(row), TellDispatch::Advance(next))
-            .await
+        self.save_tell(tell_rows(row), transition).await
     }
 
     /// The T3 project and model for a new planner, from cached host state only.
@@ -320,17 +319,7 @@ impl Service {
                 if !repo.planner_threads.contains(&claimed) {
                     repo.planner_threads.push(claimed.clone());
                 }
-                if entry
-                    .planner_claim
-                    .as_ref()
-                    .is_none_or(|claim| claim.thread != claimed)
-                {
-                    entry.planner_claim = Some(nucleus_store::PlannerClaim {
-                        thread: claimed,
-                        occurrence,
-                        replaced: entry.planner_claim.take().map(|claim| claim.thread),
-                    });
-                }
+                entry.set_planner_claim(claimed, occurrence);
                 Ok(())
             })
         })

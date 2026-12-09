@@ -6,6 +6,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 use crate::{
     DeliverySnooze, HostError, SnoozeUpdate, T3, clock_ms, dispatch_rejected,
     launch::message_id,
+    launch_rejection,
     rpc::{CallError, Read, Reply, ThreadFence, ThreadObservation, ThreadReply},
     task_row::same_except_snooze,
     thread_snapshots::ThreadRead,
@@ -317,7 +318,9 @@ impl T3 {
             .await
         {
             Ok(Reply::Value(_)) => Ok(NoticeOutcome::Accepted),
-            Ok(Reply::Failure(cause)) if dispatch_rejected(&cause, &delivery.command) => {
+            Ok(Reply::Failure(cause))
+                if launch_rejection(&cause, &delivery.command, project_id).is_some() =>
+            {
                 Ok(NoticeOutcome::Rejected)
             }
             Ok(Reply::Failure(_)) => Err(HostError::Uncertain),

@@ -2724,6 +2724,97 @@ async fn a_settled_recipient_gets_only_the_exact_recorded_notice() {
 }
 
 #[tokio::test]
+async fn refused_planner_launch_is_classified_as_rejected_only_for_matching_launch() {
+    use crate::NoticeOutcome;
+
+    let directory = checkout_fixture();
+    let binding = binding(directory.path());
+    let delivery = T3::prepare_planner_launch(
+        "planner-fixture".into(),
+        &binding.project_id,
+        "Fixture planner",
+        &json!({"instanceId": "codex", "model": "gpt-5"}),
+        "assess-launch-1".into(),
+        "Please assess",
+    )
+    .expect("planner launch");
+    let launch_failure = |project_id: &str, op: &str, inner_cmd: &str, kind: &str| {
+        Response::Failure(json!([{"_tag":"Fail","error":{
+            "_tag":"OrchestrationV2ThreadLaunchError", "commandId": delivery.command,
+            "projectId": project_id, "message": "Failed to launch thread",
+            "cause": {
+                "name": "ThreadLaunchError", "operation": op,
+                "message": format!("Thread launch {} failed during {op}.", delivery.command),
+                "cause": {
+                    "name": "OrchestratorCommandPreviouslyRejectedError",
+                    "commandId": inner_cmd, "commandType": kind,
+                    "message": format!("Command {inner_cmd} was previously rejected: fixture"),
+                },
+            },
+        }}]))
+    };
+    let dispatch_shape = Response::Failure(json!([{"_tag":"Fail","error":{
+        "_tag":"OrchestrationV2DispatchCommandError",
+        "commandId": delivery.command, "commandType": "message.dispatch",
+        "cause": {
+            "name": "OrchestratorCommandPreviouslyRejectedError",
+            "message": format!("Command {} was previously rejected: fixture", delivery.command),
+        },
+    }}]));
+    let launch = "orchestration.launchThread";
+    let init_cmd = format!("{}:initial-message", delivery.command);
+    let (client, server) = server(vec![
+        (
+            launch,
+            launch_failure(
+                &binding.project_id,
+                "create-thread",
+                &delivery.command,
+                "thread.create",
+            ),
+        ),
+        (
+            launch,
+            launch_failure(
+                &binding.project_id,
+                "dispatch-message",
+                &init_cmd,
+                "message.dispatch",
+            ),
+        ),
+        (
+            launch,
+            launch_failure(
+                "other-project",
+                "create-thread",
+                &delivery.command,
+                "thread.create",
+            ),
+        ),
+        (launch, dispatch_shape),
+    ])
+    .await;
+    client.rpc.fixture_shell(&json!({
+        "kind": "snapshot",
+        "snapshot": {
+            "projects": [{"id": binding.project_id, "workspaceRoot": binding.worktree_path}],
+            "threads": [],
+        },
+    }));
+    for expected in [true, true, false, false] {
+        let result = client
+            .launch_planner_thread(&delivery, &binding.project_id, &binding.worktree_path)
+            .await;
+        if expected {
+            assert_eq!(result.expect("classified refusal"), NoticeOutcome::Rejected);
+        } else {
+            assert!(matches!(result, Err(HostError::Uncertain)));
+        }
+    }
+    server.await.expect("fixture trace");
+}
+
+#[tokio::test]
 async fn a_promoted_steer_needs_delivery_of_its_own_provider_item() {
     use crate::NoticeState;
 

@@ -116,8 +116,32 @@ impl NoticeFixture {
 
     pub(super) fn launch(&mut self, request: &Value) -> Value {
         let payload = request["payload"].clone();
-        self.launches.push(payload);
-        json!({"_tag": "Exit", "requestId": request["id"], "exit": {"_tag": "Success", "value": {"sequence": 17}}})
+        let reply = std::mem::take(&mut self.next_reply);
+        self.launches.push(payload.clone());
+        let exit = if reply == NoticeReply::Rejected {
+            let command = payload["commandId"].as_str().expect("command id");
+            let project = payload["projectId"].as_str().expect("project id");
+            json!({"_tag": "Failure", "cause": [{"_tag": "Fail", "error": {
+                "_tag": "OrchestrationV2ThreadLaunchError",
+                "commandId": command,
+                "projectId": project,
+                "message": "Failed to launch thread",
+                "cause": {
+                    "name": "ThreadLaunchError",
+                    "operation": "create-thread",
+                    "message": format!("Thread launch {command} failed during create-thread."),
+                    "cause": {
+                        "name": "OrchestratorCommandPreviouslyRejectedError",
+                        "commandId": command,
+                        "commandType": "thread.create",
+                        "message": format!("Command {command} was previously rejected: fixture"),
+                    },
+                },
+            }}]})
+        } else {
+            json!({"_tag": "Success", "value": {"sequence": 17}})
+        };
+        json!({"_tag": "Exit", "requestId": request["id"], "exit": exit})
     }
 
     fn projection(&self, id: &str) -> (Value, Value) {
@@ -1777,6 +1801,7 @@ impl UnboundProject {
         let state = self.registry.service.state.lock().await;
         let project = &state.settings.projects.as_ref().unwrap().projects[&self.project];
         assert_eq!(project.planner_claim.as_ref().unwrap().thread, thread);
+        assert!(project.claimed_planner_threads.contains(&thread));
         let repo = &project.repositories[0];
         assert_eq!(repo.host_project.as_deref(), Some(host_project));
         assert_eq!(repo.host_project_title.as_deref(), Some("Sample Gamma"));

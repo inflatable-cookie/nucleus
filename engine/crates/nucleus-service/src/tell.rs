@@ -372,40 +372,7 @@ impl Service {
                                     .any(|repo| repo.planner_threads.contains(&claimed))
                         })
                         .ok_or(nucleus_store::StorageError::SettingsConflict)?;
-                    if entry
-                        .planner_claim
-                        .as_ref()
-                        .is_none_or(|claim| claim.thread != claimed)
-                    {
-                        let previous = entry.planner_claim.take();
-                        if let Some(previous) = &previous {
-                            for thread in
-                                [Some(previous.thread.as_str()), previous.replaced.as_deref()]
-                                    .into_iter()
-                                    .flatten()
-                            {
-                                if !entry
-                                    .claimed_planner_threads
-                                    .iter()
-                                    .any(|known| known == thread)
-                                {
-                                    entry.claimed_planner_threads.push(thread.to_owned());
-                                }
-                            }
-                        }
-                        if !entry
-                            .claimed_planner_threads
-                            .iter()
-                            .any(|known| known == &claimed)
-                        {
-                            entry.claimed_planner_threads.push(claimed.clone());
-                        }
-                        entry.planner_claim = Some(nucleus_store::PlannerClaim {
-                            thread: claimed,
-                            occurrence,
-                            replaced: previous.map(|claim| claim.thread),
-                        });
-                    }
+                    entry.set_planner_claim(claimed, occurrence);
                     Ok(())
                 },
             )
@@ -657,14 +624,14 @@ impl Service {
             return Ok(());
         }
         saved?;
-        let next = match self.send_notice_preserving_snooze(None, dispatch).await? {
+        let transition = match self.send_notice_preserving_snooze(None, dispatch).await? {
             NoticeOutcome::Accepted => {
                 self.record_assess_outcome(row, None).await?;
-                TellState::Accepted(attempt)
+                TellDispatch::Advance(TellState::Accepted(attempt))
             }
-            NoticeOutcome::Rejected | NoticeOutcome::NotSent(_) => TellState::Pending,
+            NoticeOutcome::Rejected | NoticeOutcome::NotSent(_) => TellDispatch::Retry,
         };
-        self.save_tell(rows, TellDispatch::Advance(next)).await
+        self.save_tell(rows, transition).await
     }
 
     async fn render_tell<'a>(&self, row: &TellDelivery, text: &'a str) -> Cow<'a, str> {
@@ -833,7 +800,7 @@ impl Service {
                 at_ms: tell_clock(),
                 thread: attempt.thread.clone(),
             },
-            NoticeState::Undelivered => TellState::Pending,
+            NoticeState::Undelivered => return Ok(TellDispatch::Retry),
             NoticeState::Queued => {
                 if matches!(row.state, TellState::Accepted(_)) {
                     return Ok(TellDispatch::Defer);

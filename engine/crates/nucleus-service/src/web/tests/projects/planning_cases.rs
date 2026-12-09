@@ -1288,3 +1288,159 @@ async fn tell_pre_send_unavailable_returns_stored_row_to_pending() {
     assert!(matches!(after.state, nucleus_store::TellState::Pending));
     reject_server.await.unwrap();
 }
+
+#[tokio::test]
+async fn refused_planner_launch_settles_to_pending_and_grows_backoff() {
+    let unbound = UnboundProject::new().await;
+    let model = json!({"instanceId": "codex", "model": "gpt-5"});
+    unbound.shell(&[t3_project(
+        "gamma-native",
+        &unbound.root,
+        Some(BETA_KEY),
+        &model,
+    )]);
+    unbound.send_to_planner().await;
+
+    let mut delays = Vec::new();
+    for _ in 0..2 {
+        unbound.registry.notices.lock().unwrap().next_reply = NoticeReply::Rejected;
+        let before = i64::try_from(crate::now_ms()).unwrap();
+        unbound
+            .registry
+            .advance_tell()
+            .await
+            .expect("refused launch");
+        let after = unbound
+            .registry
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .next_tell()
+            .unwrap()
+            .expect("queued tell");
+        assert!(
+            matches!(after.state, nucleus_store::TellState::Pending),
+            "refused launch must settle out of InFlight, got {:?}",
+            after.state
+        );
+        delays.push(after.retry_at.expect("retry_at") - before);
+    }
+    assert!(
+        delays[0] >= 4_500 && delays[0] <= 6_500,
+        "first refusal delay should be ~5s, got {}ms",
+        delays[0]
+    );
+    assert!(
+        delays[1] >= 9_500 && delays[1] <= 11_500,
+        "second refusal delay should grow to ~10s, got {}ms",
+        delays[1]
+    );
+    assert_eq!(
+        unbound.progress().await[1..],
+        [(
+            "assess_blocked".into(),
+            Some("Can't start a planner: T3 rejected the new thread".into())
+        )]
+    );
+}
+
+#[tokio::test]
+async fn rejected_notice_returns_to_pending_and_grows_backoff() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    registry.enroll("beta-planner").await;
+    let alpha = registry
+        .service
+        .state
+        .lock()
+        .await
+        .live_planner_project("alpha-planner")
+        .expect("alpha")
+        .to_owned();
+    let sent = registry
+        .tell("beta-planner", json!(alpha), "Check backoff")
+        .await;
+    assert_eq!(sent.status(), StatusCode::OK);
+
+    let mut delays = Vec::new();
+    for _ in 0..2 {
+        registry.notices.lock().unwrap().next_reply = NoticeReply::Rejected;
+        let before = i64::try_from(crate::now_ms()).unwrap();
+        registry.advance_tell().await.expect("rejected notice");
+        let after = registry
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .next_tell()
+            .unwrap()
+            .expect("queued tell");
+        assert!(matches!(after.state, nucleus_store::TellState::Pending));
+        delays.push(after.retry_at.expect("retry_at") - before);
+    }
+    assert!(
+        delays[0] >= 4_500 && delays[0] <= 6_500,
+        "first rejection delay should be ~5s, got {}ms",
+        delays[0]
+    );
+    assert!(
+        delays[1] >= 9_500 && delays[1] <= 11_500,
+        "second rejection delay should grow to ~10s, got {}ms",
+        delays[1]
+    );
+}
+
+#[tokio::test]
+async fn launched_planner_claim_keeps_claim_history() {
+    let unbound = UnboundProject::new().await;
+    let file = unbound.registry.service.settings.clone();
+    let before = file.read::<nucleus_store::Projects>().unwrap();
+    let saved = file
+        .edit(&before.revision, |all: &mut nucleus_store::Projects| {
+            let project = all.projects.get_mut(&unbound.project).unwrap();
+            project.claimed_planner_threads = vec!["oldest-planner".into()];
+            project.planner_claim = Some(nucleus_store::PlannerClaim {
+                thread: "previous-planner".into(),
+                occurrence: "claim-prev".into(),
+                replaced: Some("earlier-planner".into()),
+            });
+            Ok(())
+        })
+        .unwrap();
+    unbound
+        .registry
+        .service
+        .state
+        .lock()
+        .await
+        .settings
+        .projects = Some(saved.0.value);
+
+    let model = json!({"instanceId": "codex", "model": "gpt-5"});
+    unbound.shell(&[t3_project(
+        "gamma-native",
+        &unbound.root,
+        Some(BETA_KEY),
+        &model,
+    )]);
+    unbound.send_to_planner().await;
+    unbound.registry.advance_tell().await.expect("launch");
+    unbound.assert_launched("gamma-native", &model).await;
+
+    let state = unbound.registry.service.state.lock().await;
+    let project = &state.settings.projects.as_ref().unwrap().projects[&unbound.project];
+    let claim = project.planner_claim.as_ref().expect("claim");
+    assert_eq!(claim.replaced.as_deref(), Some("previous-planner"));
+    assert_eq!(
+        project.claimed_planner_threads,
+        vec![
+            "oldest-planner",
+            "previous-planner",
+            "earlier-planner",
+            claim.thread.as_str(),
+        ]
+    );
+}

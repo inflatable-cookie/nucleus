@@ -116,6 +116,8 @@ pub enum TellDispatch {
     },
     /// Defer a read or retry using the existing deadline's backoff.
     Defer,
+    /// Return to pending after a rejected, unsent, or undelivered attempt while growing backoff.
+    Retry,
     /// A meaningful transition starts a new backoff.
     Advance(TellState),
 }
@@ -467,40 +469,39 @@ impl Store {
                 Some(TellState::InFlight(notice))
             }
             TellDispatch::Advance(state) => Some(state),
+            TellDispatch::Retry => Some(TellState::Pending),
             TellDispatch::Defer => None,
         };
         if let Some(state) = next_state {
-            let due = (!matches!(
-                state,
-                TellState::Delivered { .. } | TellState::Refused | TellState::Superseded
-            ))
-            .then_some(now.saturating_add(5_000));
             let encoded = serde_json::to_string(&state)?;
-            let command = state.attempt().map(|notice| &notice.command);
-            let mut update = tx.prepare(&format!(
-                "UPDATE project_tell_deliveries SET state = ?2, retry_at = ?3,
-                     delay_ms = 5000, command = ?4 WHERE {column} = ?1 AND state<>json_quote('Superseded')"
-            ))?;
-            for id in ids {
-                // A proven absent attempt can return to pending only while its attention is open.
-                if matches!(state, TellState::Pending)
-                    && tx.execute(
-                        &format!(
-                            "UPDATE project_tell_deliveries SET state=json_quote('Superseded'),
-                              retry_at=NULL, command=NULL WHERE {column}=?1 AND NOT EXISTS (
-                                  SELECT 1 FROM lane_wakeup_deliveries w
-                                  WHERE w.id=project_tell_deliveries.id AND w.settled_at IS NULL)
-                              AND id LIKE 'lane-wakeup-%'"
-                        ),
-                        [id],
-                    )? != 0
-                {
-                    continue;
+            if matches!(state, TellState::Pending) {
+                requeue_pending_tells(&tx, column, ids, &encoded, now)?;
+            } else {
+                let due = (!matches!(
+                    state,
+                    TellState::Delivered { .. } | TellState::Refused | TellState::Superseded
+                ))
+                .then_some(now.saturating_add(5_000));
+                let command = state.attempt().map(|notice| &notice.command);
+                // Recording an in-flight attempt is not yet confirmed progress, so keep the current backoff.
+                let sql = if matches!(state, TellState::InFlight(_)) {
+                    format!(
+                        "UPDATE project_tell_deliveries SET state = ?2, retry_at = ?3,
+                             command = ?4 WHERE {column} = ?1 AND state<>json_quote('Superseded')"
+                    )
+                } else {
+                    format!(
+                        "UPDATE project_tell_deliveries SET state = ?2, retry_at = ?3,
+                             delay_ms = 5000, command = ?4 WHERE {column} = ?1 AND state<>json_quote('Superseded')"
+                    )
+                };
+                let mut update = tx.prepare(&sql)?;
+                for id in ids {
+                    if matches!(state, TellState::Delivered { .. }) {
+                        settle_delivered_milestone_notice(&tx, column, id, now)?;
+                    }
+                    update.execute(params![id, encoded, due, command])?;
                 }
-                if matches!(state, TellState::Delivered { .. }) {
-                    settle_delivered_milestone_notice(&tx, column, id, now)?;
-                }
-                update.execute(params![id, encoded, due, command])?;
             }
         } else {
             let mut update = tx.prepare(&format!(
@@ -514,6 +515,38 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+fn requeue_pending_tells(
+    tx: &Transaction<'_>,
+    column: &str,
+    ids: &[&str],
+    encoded: &str,
+    now: i64,
+) -> Result<(), StoreError> {
+    let mut update = tx.prepare(&format!(
+        "UPDATE project_tell_deliveries SET state = ?2, retry_at = ?3 + delay_ms,
+             delay_ms = min(delay_ms * 2, 300000), command = NULL
+         WHERE {column} = ?1 AND state<>json_quote('Superseded')"
+    ))?;
+    for id in ids {
+        // A proven absent attempt can return to pending only while its attention is open.
+        if tx.execute(
+            &format!(
+                "UPDATE project_tell_deliveries SET state=json_quote('Superseded'),
+                  retry_at=NULL, command=NULL WHERE {column}=?1 AND NOT EXISTS (
+                      SELECT 1 FROM lane_wakeup_deliveries w
+                      WHERE w.id=project_tell_deliveries.id AND w.settled_at IS NULL)
+                  AND id LIKE 'lane-wakeup-%'"
+            ),
+            [id],
+        )? != 0
+        {
+            continue;
+        }
+        update.execute(params![id, encoded, now])?;
+    }
+    Ok(())
 }
 
 // Terminal notices report the result and have no further action to settle them.
