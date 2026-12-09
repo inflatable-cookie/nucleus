@@ -21,7 +21,7 @@ export function LaneRunwayProgress({
 }: {
   runway: import("../shared/schema/lanes").LaneRunway;
   c: Colors;
-  onOpenTask?: (reference: string) => void;
+  onOpenTask?: (id: string) => void;
   detail?: boolean;
   onResume?: (gateId: string) => Promise<unknown>;
   onRefresh?: (gateId: string) => Promise<boolean>;
@@ -69,12 +69,7 @@ export function LaneRunwayProgress({
   };
   const taskLink = (task: (typeof runway.tasks)[number]) =>
     onOpenTask ? (
-      <TextLink
-        key={task.id}
-        c={c}
-        text={task.reference}
-        onPress={() => onOpenTask(task.reference)}
-      />
+      <TextLink key={task.id} c={c} text={task.reference} onPress={() => onOpenTask(task.id)} />
     ) : (
       <Text key={task.id} style={muted(c)}>
         {task.reference}

@@ -30,19 +30,17 @@ async fn assert_board_runway_projection(api: &Router, service: &Service, phase_i
         .unwrap();
     assert_eq!(&linked["phaseId"], phase_id);
     assert_eq!(linked["phase"], "queued");
-    let reference = service
+    let row = service
         .state
         .lock()
         .await
         .store
         .row("runway-task")
         .unwrap()
-        .unwrap()
-        .task
-        .identity()
-        .reference
-        .clone();
-    assert_eq!(linked["reference"], reference);
+        .unwrap();
+    assert!(row.number.is_some(), "the admitted task must have a number");
+    assert_ne!(row.reference(), row.task.identity().reference);
+    assert_eq!(linked["reference"], row.reference().as_ref());
 }
 
 #[tokio::test]

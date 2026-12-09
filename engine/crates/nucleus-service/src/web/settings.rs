@@ -321,8 +321,7 @@ pub(super) async fn get(
                 });
                 (scheduled, engine.storage.backups())
             })
-            .await
-            .map_err(|_| ServiceError::Input)?;
+            .await?;
             let mut view = storage_view(&service, &settings);
             view["active"]["backupRoot"] = scheduled.as_ref().map_or_else(
                 |_| json!("Scheduled archives unavailable"),

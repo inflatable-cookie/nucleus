@@ -614,11 +614,11 @@ void test("plan cards summarize runways and open lane detail", async () => {
     h(LaneRunwayProgress, {
       runway,
       c: colors,
-      onOpenTask: (reference) => openedTasks.push(reference),
+      onOpenTask: (id) => openedTasks.push(id),
     }),
   );
   runwayUi.press("example#2");
-  assert.deepEqual(openedTasks, ["example#2"]);
+  assert.deepEqual(openedTasks, ["b"]);
   const lane = contract_laneViewSchema.parse({
     id: "delivery",
     key: "delivery",

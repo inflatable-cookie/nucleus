@@ -385,7 +385,7 @@ fn board_runways(
                 .push(BoardRunwayTask {
                     id,
                     phase_id: link.phase_id,
-                    reference: row.task.identity().reference.clone(),
+                    reference: row.reference().into_owned(),
                     phase: row.task.phase(),
                 });
         }
