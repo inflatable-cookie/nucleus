@@ -13,6 +13,7 @@ import {
   triagePage,
   triagePageSize,
   triageStatus,
+  isDispatchedLead,
   withDispatchedTask,
   type LiveTaskFacts,
 } from "../shared/pipeline-board";
@@ -746,6 +747,24 @@ void test("2031 a dispatched item names its live task, sorts last in each list, 
     null,
     "a finished task leaves the list",
   );
-  assert.equal(withDispatchedTask(promoted, new Map()), null, "an unloaded task list drops it too");
+  assert.equal(
+    withDispatchedTask(promoted, new Map()),
+    null,
+    "a loaded list without the task drops it as finished",
+  );
   assert.equal(withDispatchedTask(openLead, liveFacts(false)), openLead, "open leads pass through");
+  // Unknown facts (task list loading or failed) retain the card as dispatched,
+  // without naming a task: no evidence of completion, so it stays in the list.
+  assert.equal(withDispatchedTask(promoted, null), promoted, "unknown facts retain the lead");
+  assert.equal(isDispatchedLead(promoted), true);
+  assert.equal(isDispatchedLead(openLead), false);
+  assert.equal(isDispatchedLead(finished), false, "a legacy promoted lead is not dispatched");
+  const unknownStatus = triageStatus(promoted);
+  assert.equal(unknownStatus.tone, "muted");
+  assert.equal(unknownStatus.state, "Promoted");
+  assert.deepEqual(
+    board({ leads: [promoted, openLead] }).cards.Triage.map((item) => item.id),
+    ["open-lead", "joined"],
+    "an unknown-facts dispatched card stays, after open items",
+  );
 });

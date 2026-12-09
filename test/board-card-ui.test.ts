@@ -829,6 +829,29 @@ void test("2031 a dispatched lead and papercut read muted, swap to the Play tile
     } finally {
       dispatchedCut.update(h("View", null));
     }
+    // Unknown task facts (list loading or failed): the card is retained as
+    // dispatched, reading Promoted in the muted tone without naming a task.
+    const unknownLead = renderTriageLead(
+      fullTriageLead({
+        id: "unknown-lead",
+        title: "Unknown lead",
+        state: "promoted",
+        promotedTaskId: "task-live",
+      }),
+    );
+    try {
+      assert.ok(
+        unknownLead.ofType("Icon").some((node) => node.props.name === "Play"),
+        "an unknown-facts dispatched card keeps the Play tile",
+      );
+      assert.equal(titleTextColor(unknownLead, "Unknown lead"), dark.foregroundMuted);
+      assert.ok(
+        unknownLead.query(/^Lead: Unknown lead, Status: Promoted$/),
+        "its status stays Promoted while the task facts are unknown",
+      );
+    } finally {
+      unknownLead.update(h("View", null));
+    }
     const openLead = renderTriageLead(
       fullTriageLead({ id: "open-lead", title: "Open lead", tags: ["idea"] }),
     );
@@ -848,6 +871,36 @@ void test("2031 a dispatched lead and papercut read muted, swap to the Play tile
     }
   } finally {
     // Each render above unmounts itself.
+  }
+});
+
+void test("2031 a dispatched item stays in the Papercuts list while the task facts are unknown", async () => {
+  await load();
+  let mounted: ReturnType<typeof mountBoard> | undefined;
+  try {
+    const leads = [
+      triageLead("unknown-cut", "Unknown cut", {
+        tags: ["papercut"],
+        state: "promoted",
+        promotedTaskId: "task-live",
+      }),
+      triageLead("open-cut", "Open cut", { tags: ["papercut"] }),
+    ];
+    mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
+    const tree = mounted;
+    await settle(() => Boolean(tree.query(/^Papercut: Open cut, Status: /)));
+    openView(tree, "Papercuts");
+    assert.ok(
+      tree.raw.query(/^Papercut: Unknown cut, Status: Promoted$/),
+      "the dispatched row is retained while the task list is unavailable",
+    );
+    assert.deepEqual(
+      tree.raw.all(/^Papercut: /).map((node) => String(node.props.accessibilityLabel)),
+      ["Papercut: Open cut, Status: Open", "Papercut: Unknown cut, Status: Promoted"],
+      "the retained dispatched row sorts after the open one",
+    );
+  } finally {
+    mounted?.update(h("View", null));
   }
 });
 

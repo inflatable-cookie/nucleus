@@ -200,6 +200,9 @@ export type InboxListProps = {
   };
   /** Nucleus#2031: every loaded task, so Closed can leave live dispatched items to the default lists. */
   rustTasks?: readonly RustTask[];
+  /** Nucleus#2031: a failed task-list read, retried from the Leads and Papercuts lists. */
+  rustTasksError?: unknown;
+  onRetryRustTasks?: () => void;
   leadsLoading: boolean;
   decisions: DecisionView[] | undefined;
   decisionsError?: unknown;
@@ -255,6 +258,8 @@ export function InboxList({
   view,
   rust,
   rustTasks,
+  rustTasksError,
+  onRetryRustTasks,
   leadsLoading,
   decisions,
   decisionsError,
@@ -293,7 +298,9 @@ export function InboxList({
       if (scope.length !== 0 && !scope.includes(item.projectKey)) return false;
       // Nucleus#2031: a promoted item with a live task reads as a dispatched card
       // in the default lists, so Closed keeps it only once the task has finished.
+      // Unknown facts (null) are not evidence of completion: keep it out here too.
       if (item.state !== "promoted" || !item.taskId) return true;
+      if (!facts) return false;
       const task = facts.get(item.taskId);
       return !task || task.finished;
     });
@@ -536,6 +543,16 @@ export function InboxList({
               ) : null}
             </View>
           )}
+          {isTriageList && rustTasksError ? (
+            <BoardCard
+              c={c}
+              selected={false}
+              title="Could not load engine tasks"
+              label="Retry loading engine tasks"
+              onPress={() => onRetryRustTasks?.()}
+              status={{ state: "Retry", tone: "warning" }}
+            />
+          ) : null}
           {sections.map((section) => {
             const visible =
               isTriageList && section.cards.length > shown

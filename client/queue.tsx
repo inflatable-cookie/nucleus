@@ -902,6 +902,8 @@ export function MainSurface({
                         : undefined
                     }
                     rustTasks={rustTasks.data}
+                    rustTasksError={rustTasks.error}
+                    onRetryRustTasks={() => void rustTasks.refetch()}
                     leadsLoading={leadsQuery.isLoading}
                     decisions={decisionsQuery.data}
                     decisionsError={decisionsQuery.error}

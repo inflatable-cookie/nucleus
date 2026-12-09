@@ -4093,6 +4093,11 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  // The promoted papercuts' task is loaded and finished, so they read in Closed only.
+  client.setQueryData(
+    ["rust-board", "list"],
+    [rustTaskCard("finished", "done", "finished", "example/lantern")],
+  );
   const h = React.createElement;
   const ui = mount(
     h(QueryClientProvider, {
@@ -4103,6 +4108,7 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
           children: h(MainSurface, {
             theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
             layout: { compact: false },
+            rustBoard: createRustInvalidator(client),
           }),
         }),
       }),
@@ -4239,6 +4245,25 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
       ["cut-live", "promoted", "task-live"],
       ["cut-done", "promoted", "task-done"],
     ],
+  );
+  // Failed or still-loading task read: the transport rejects, the board's task
+  // data stays undefined, and dispatched items are retained without a task name.
+  const failedTransport = createRustBoardTransport(
+    async () => new Response("unavailable", { status: 500 }),
+  );
+  await assert.rejects(failedTransport.list(new AbortController().signal));
+  assert.equal(rustTaskFactsById(undefined), null);
+  assert.deepEqual(
+    (await lanternCards()).flatMap((card) => {
+      const lead = withDispatchedTask(card, null);
+      return lead ? [[lead.id, lead.dispatchedTask]] : [];
+    }),
+    [
+      ["open-1", null],
+      ["cut-live", null],
+      ["cut-done", null],
+    ],
+    "unknown facts retain every promoted item, unstamped",
   );
   const transport = createRustBoardTransport(fetcher);
   const joined = async () => {
