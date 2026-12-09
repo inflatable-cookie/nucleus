@@ -475,7 +475,7 @@ impl Service {
             return Ok(Action::Nothing);
         };
         let text = format!(
-            "Nucleus report ready for {}\n{}\nArtifact: {} v{} ({})\nUse complete with the exact artifact and an acceptance reason, or move to work with an instruction.",
+            "Nucleus report ready for {}\n{}\nArtifact: {} v{} ({})\nUse done with the exact artifact and an acceptance reason, or move to work with an instruction.",
             row.reference(),
             delivery.headline.as_deref().unwrap_or(&delivery.summary),
             artifact.key,

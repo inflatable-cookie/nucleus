@@ -311,6 +311,65 @@ async fn change_retirement_route(service: &Service) {
 }
 
 #[tokio::test]
+async fn a_timed_out_retirement_scratch_lookup_only_delays_its_own_task() {
+    let mut fixture = RemovalFixture::at(RetirementOperation::Move).await;
+    let service = Arc::get_mut(&mut fixture.service).unwrap();
+    service.volume.unreturned = 1;
+    let other = cancelled_cleanup_task(service).await;
+    let other_path = nucleus_work::checkout_path(
+        service.storage.work().path(),
+        REPOSITORY,
+        &other.task.identity().id,
+    );
+    fs::create_dir_all(&other_path).unwrap();
+    fs::set_permissions(&other_path, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let route = service.project_for(other.task.identity()).await.unwrap();
+    let branch = format!("ns-{}", other.task.identity().id);
+    let binding = route.thread_binding(&other_path, &branch).unwrap();
+    let mut archived = archived_checkout_rows(&fixture.binding, &fixture.row.task);
+    archived.extend(archived_checkout_rows(&binding, &other.task));
+    let (host, server) =
+        native_fixture(move |request| archive_snapshot_reply(request, 1, &archived)).await;
+    fixture.servers.push(server);
+    service.host = host.with_quiet_fixture_processes();
+    service
+        .host
+        .fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
+            "snapshotSequence":1,"projects":[],"threads":[]
+        }}));
+
+    let id = &fixture.row.task.identity().id;
+    let step = "finding run scratch";
+    let (entered, release) = service.volume.gates.install(id, step);
+    let (start_deadline, started) = tokio::sync::oneshot::channel();
+    service
+        .volume
+        .gates
+        .tighten(id, step, Duration::ZERO, started);
+    let (outcome, ()) = tokio::join!(service.archive_done(&fixture.row), async {
+        tokio::time::timeout(Duration::from_secs(10), entered)
+            .await
+            .unwrap()
+            .unwrap();
+        start_deadline.send(()).unwrap();
+    });
+    assert!(outcome.is_err(), "{outcome:?}");
+    assert!(service.volume.refusal(id).is_some());
+    assert_eq!(service.archive_done(&other).await.unwrap(), Action::Nothing);
+    assert!(!other_path.exists());
+    assert!(fixture.path.is_dir());
+    drop(release);
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while service.volume.refusal(id).is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn retirement_claim_refuses_abandoned_calls_for_both_operations() {
     for operation in [
         RetirementOperation::Move,

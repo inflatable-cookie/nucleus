@@ -1,0 +1,1 @@
+Project settings can change while GitHub checks ordinary Done or processes an automatic merge. A timed-out retirement scratch lookup delays only its own task, and report-ready notices name the `done` command.

@@ -215,6 +215,9 @@ call which never returns needs a restart; other tasks, the pass, API reads and
 run reports carry on (planner ruling, 2026-11-27). A quarantine stopped after
 its move stays pending for the owner to check.
 
+Retirement's run-scratch lookup uses the retiring task's volume custody. Its
+unreturned calls count only against that task.
+
 Of the four scheduler passes, at most two can wait on volume changes, and
 only one of those can wait on retirement. Checks have a separate permit,
 leaving a pass available for work that needs no volume. When a permit is
@@ -423,7 +426,12 @@ For the final target check, after its preflight the merge write waits for the
 GitHub account and write pacing. It then keeps that account turn while it reads
 the PR again, makes the opted-in comparison (a cached proof is reused),
 revalidates the gating checks at that head and base (including paged rollups),
-reads Dispatch, records the attempt and sends the PUT. A changed head, base tip,
+and takes the project lock to check the task, project policy, prerequisites
+and Dispatch and record the attempt. It releases that lock before the PUT.
+The reads and readback also run with the project lock released. Nucleus records
+the outcome against the durable attempt even when project policy changes during
+the request. It checks the current route before applying readback to the task.
+A head-mismatch refusal still retires the refused approval. A changed head, base tip,
 base branch or non-ready or unknown gating check state seen by those reads sends
 nothing and records no attempt.
 
