@@ -2668,7 +2668,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => Boolean(selector("Needs you, 0")),
     "a decision change updates the menu outside Needs you",
   );
-  assert.deepEqual(planningReads().slice(4), [initialPlanningReads[0]]);
+  assert.deepEqual(planningReads().slice(5), [initialPlanningReads[0]]);
   const beforeSourceEdit = taskReads();
   emit("planning");
   await eventually(
@@ -2676,10 +2676,10 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "a source item edit refreshes task lane membership",
   );
   await eventually(
-    () => planningReads().length >= 8,
+    () => planningReads().length >= 10,
     "a planning change refreshes plans and items",
   );
-  assert.deepEqual(planningReads().slice(5).sort(), initialPlanningReads.slice(1));
+  assert.deepEqual(planningReads().slice(6).sort(), initialPlanningReads.slice(1));
   await eventually(() => text().includes("Standalone task"), "task title renders");
   const header = (card: HTMLElement, state: string, age: string) => {
     const ageText = [...card.querySelectorAll("div")].find(
