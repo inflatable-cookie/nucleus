@@ -1991,8 +1991,9 @@ fn scheduled_backup_restores_the_live_rows_and_rotates_verified_utc_tiers() {
     assert_eq!(storage.scheduled_list().unwrap().verified.len(), 2);
     assert_eq!(fs::read(foreign).unwrap(), b"keep");
 
-    // A future-dated newest backup (even when an older recent backup exists)
-    // is treated as not recent and never suppresses new captures.
+    // A future-dated newest backup does not suppress captures once six hours
+    // have elapsed since the latest valid backup, and does not bypass the
+    // six-hour throttle before then.
     let future_file = root.join(format!(
         "2099-01-01T00-00-00-000Z-rust-{}.hourly.sqlite.gz",
         uuid::Uuid::new_v4()
@@ -2000,6 +2001,12 @@ fn scheduled_backup_restores_the_live_rows_and_rotates_verified_utc_tiers() {
     fs::write(&future_file, b"future fixture").unwrap();
     assert!(
         Store::scheduled_backup(storage.database(), &archives, at + 6 * 3_600_000 + 1_000)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(storage.scheduled_list().unwrap().verified.len(), 3);
+    assert!(
+        Store::scheduled_backup(storage.database(), &archives, at + 12 * 3_600_000)
             .unwrap()
             .is_some()
     );

@@ -142,56 +142,58 @@ impl Store {
         root.ensure()?;
         let previous = listing(root)?;
         let newest = previous.iter().find(|c| c.rust && c.tier == "hourly");
-        let hourly = if let Some(last) =
-            newest.filter(|c| c.at <= now && now - c.at < time::Duration::hours(6))
-        {
-            last.path.clone()
-        } else {
-            if let Some(future) = newest.filter(|c| c.at > now) {
-                log_future_backup_once(root.path(), &previous, future, now, &mut warn);
-            }
-            let path = database.path().join("engine.sqlite");
-            let verified = Self::verified_copy(
-                &path,
-                root,
-                SCHEMA_VERSION,
-                ".engine-checkpoint-",
-                "integrity_check",
-            )?;
-            {
-                let snapshot = rusqlite::Connection::open_with_flags(
-                    verified.path(),
-                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        if let Some(future) = newest.filter(|c| c.at > now) {
+            log_future_backup_once(root.path(), &previous, future, now, &mut warn);
+        }
+        let latest_valid = previous
+            .iter()
+            .find(|c| c.rust && c.tier == "hourly" && c.at <= now);
+        let hourly =
+            if let Some(last) = latest_valid.filter(|c| now - c.at < time::Duration::hours(6)) {
+                last.path.clone()
+            } else {
+                let path = database.path().join("engine.sqlite");
+                let verified = Self::verified_copy(
+                    &path,
+                    root,
+                    SCHEMA_VERSION,
+                    ".engine-checkpoint-",
+                    "integrity_check",
                 )?;
-                captured_sequence = Some(snapshot.query_row(
-                    "SELECT coalesce(max(sequence),0) FROM planning_history",
-                    [],
-                    |r| r.get(0),
-                )?);
-            }
-            let capture = || -> io::Result<tempfile::NamedTempFile> {
-                let mut packed = tempfile::NamedTempFile::new_in(root.path())?;
-                let mut original = verified.reopen()?;
-                let mut encoder = GzEncoder::new(packed.as_file_mut(), Compression::fast());
-                io::copy(&mut original, &mut encoder)?;
-                nucleus_core::durability::sync_all(encoder.finish()?)?;
-                original.rewind()?;
-                if digest(original)? != digest(MultiGzDecoder::new(packed.reopen()?))? {
-                    return Err(io::Error::other("compressed database digest mismatch"));
+                {
+                    let snapshot = rusqlite::Connection::open_with_flags(
+                        verified.path(),
+                        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                    )?;
+                    captured_sequence = Some(snapshot.query_row(
+                        "SELECT coalesce(max(sequence),0) FROM planning_history",
+                        [],
+                        |r| r.get(0),
+                    )?);
                 }
-                Ok(packed)
+                let capture = || -> io::Result<tempfile::NamedTempFile> {
+                    let mut packed = tempfile::NamedTempFile::new_in(root.path())?;
+                    let mut original = verified.reopen()?;
+                    let mut encoder = GzEncoder::new(packed.as_file_mut(), Compression::fast());
+                    io::copy(&mut original, &mut encoder)?;
+                    nucleus_core::durability::sync_all(encoder.finish()?)?;
+                    original.rewind()?;
+                    if digest(original)? != digest(MultiGzDecoder::new(packed.reopen()?))? {
+                        return Err(io::Error::other("compressed database digest mismatch"));
+                    }
+                    Ok(packed)
+                };
+                let packed = capture().map_err(StorageError::from)?;
+                let stamp = now.format(STAMP).map_err(|_| StorageError::Layout)?;
+                let target = root
+                    .path()
+                    .join(format!("{stamp}-rust-{}.hourly.sqlite.gz", Uuid::new_v4()));
+                root.verify()?;
+                packed
+                    .persist_noclobber(&target)
+                    .map_err(|e| StorageError::from(e.error))?;
+                target
             };
-            let packed = capture().map_err(StorageError::from)?;
-            let stamp = now.format(STAMP).map_err(|_| StorageError::Layout)?;
-            let target = root
-                .path()
-                .join(format!("{stamp}-rust-{}.hourly.sqlite.gz", Uuid::new_v4()));
-            root.verify()?;
-            packed
-                .persist_noclobber(&target)
-                .map_err(|e| StorageError::from(e.error))?;
-            target
-        };
         // Reconstruct an interrupted rotation from its published hourly file.
         let all = listing(root)?;
         let at = all
@@ -285,7 +287,7 @@ fn log_future_backup_once(
             .and_then(|value| value.to_str())
             .unwrap_or("<unknown>");
         warn(&format!(
-            "scheduled backup {name} has future timestamp {} (current time {}); capturing new backup",
+            "scheduled backup {name} has future timestamp {} (current time {})",
             future.at, now
         ));
     }
@@ -339,12 +341,67 @@ mod tests {
         })
         .unwrap();
         assert!(
-            second.is_some(),
-            "repeated run still captures while future backup is newest"
+            second.is_none(),
+            "recent non-future backup must still enforce the six-hour throttle"
+        );
+        assert_eq!(warnings.len(), 1, "clock skew warning must be logged once");
+
+        let third =
+            Store::scheduled_backup_with(database, &archives, at_ms + 6 * 3_600_000, |msg| {
+                warnings.push(msg.to_owned());
+            })
+            .unwrap();
+        assert!(
+            third.is_some(),
+            "capture resumes after six hours even while future backup stays newest"
         );
         assert_eq!(warnings.len(), 1, "clock skew warning must be logged once");
 
         let resolved = EngineStorage::scheduled_directory(&engine_home, &archives).unwrap();
         assert_eq!(resolved.path(), archives.path());
+    }
+
+    #[test]
+    fn future_dated_newest_backup_logs_once_when_recent_backup_suppresses_capture() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path().canonicalize().unwrap();
+        let storage = test_storage(&root.join("engine"));
+        let _store = Store::open(&storage).unwrap();
+        let database = storage.database();
+        let archives = StorageDirectory::native(root.join("archives")).unwrap();
+        archives.ensure().unwrap();
+
+        let at_ms = 1_795_612_000_000;
+        assert!(
+            Store::scheduled_backup_with(database, &archives, at_ms, |_| {})
+                .unwrap()
+                .is_some()
+        );
+
+        let future_name = format!(
+            "2099-01-01T00-00-00-000Z-rust-{}.hourly.sqlite.gz",
+            Uuid::new_v4()
+        );
+        fs::write(archives.path().join(&future_name), b"future-fixture").unwrap();
+
+        let mut warnings = Vec::new();
+        assert!(
+            Store::scheduled_backup_with(database, &archives, at_ms + 1_000, |msg| {
+                warnings.push(msg.to_owned());
+            })
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(warnings.len(), 1);
+        assert!(warnings[0].contains(&future_name));
+
+        assert!(
+            Store::scheduled_backup_with(database, &archives, at_ms + 2_000, |msg| {
+                warnings.push(msg.to_owned());
+            })
+            .unwrap()
+            .is_none()
+        );
+        assert_eq!(warnings.len(), 1);
     }
 }
