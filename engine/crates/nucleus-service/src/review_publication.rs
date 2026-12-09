@@ -6,11 +6,15 @@ use nucleus_core::{
 };
 use nucleus_forge::{ForgeError, GitHub, PullTarget, ReviewBinding, ReviewError, ReviewWrite};
 use nucleus_store::{
-    DispatchMode, GITHUB_HOST, ReviewIntent, ReviewPublication, ReviewPublicationOutcome, TaskRow,
+    DispatchMode, GITHUB_HOST, ReviewIntent, ReviewPublication, ReviewPublicationOutcome,
+    StoreError, TaskRow,
 };
 use sha2::{Digest, Sha256};
 
-use crate::{Service, ServiceError, WaitDetail, event, github_accounts::ReviewerCredential};
+use crate::{
+    Service, ServiceError, State, WaitDetail, event, github_accounts::ReviewerCredential,
+    project::ProjectRoute,
+};
 
 // Give GitHub time to expose a review whose POST reply was lost.
 const REVIEW_GRACE_MS: i64 = 30_000;
@@ -128,6 +132,30 @@ struct ReviewBody {
     digest: String,
 }
 
+/// Local authority for the forge evidence gathered during this pass.
+pub(super) struct ReviewGate<'a> {
+    pub(super) row: &'a TaskRow,
+    pub(super) route: &'a ProjectRoute,
+    pub(super) planner_epoch: u64,
+}
+
+impl ReviewGate<'_> {
+    fn task_id(&self) -> &str {
+        &self.row.task.identity().id
+    }
+
+    fn check(&self, service: &Service, state: &State) -> Result<(), ServiceError> {
+        let route = service.resolve_project(state, self.row.task.identity());
+        if state.planner_authority_epoch != self.planner_epoch
+            || !route.is_ok_and(|route| route == *self.route)
+            || state.store.row(self.task_id())?.as_ref() != Some(self.row)
+        {
+            return Err(StoreError::StaleTask.into());
+        }
+        Ok(())
+    }
+}
+
 struct ReviewInput<'a> {
     instance: &'a str,
     pull: &'a PullRequest,
@@ -160,12 +188,12 @@ impl ReviewInput<'_> {
 impl Service {
     pub(super) async fn apply_reviewer_transition(
         &self,
-        row: &TaskRow,
+        gate: &ReviewGate<'_>,
         target: &PullTarget,
         observation: &Observation,
         action: Action,
     ) -> Result<Action, ServiceError> {
-        self.apply_reviewer_transition_inner(row, target, observation, action)
+        self.apply_reviewer_transition_inner(gate, target, observation, action)
             .await
             .map_err(|error| match error {
                 ServiceError::Forge(ForgeError::Deferred { until }) => {
@@ -177,11 +205,12 @@ impl Service {
 
     async fn apply_reviewer_transition_inner(
         &self,
-        row: &TaskRow,
+        gate: &ReviewGate<'_>,
         target: &PullTarget,
         observation: &Observation,
         action: Action,
     ) -> Result<Action, ServiceError> {
+        let row = gate.row;
         let task = &row.task;
         let Some(run) = task.run() else {
             return self.apply(row, observation, action).await;
@@ -204,7 +233,6 @@ impl Service {
             return self.apply(row, observation, action).await;
         }
         let _fence = self.effect(row).await?;
-        let _projects = self.project_writes.read().await;
         let id = &task.identity().id;
         let request = ReviewInput {
             instance: &run.launch().instance,
@@ -233,7 +261,9 @@ impl Service {
                     .reconcile_review(id, target, &record, &request.body)
                     .await
                 {
-                    Ok(true) => return self.apply(row, observation, action).await,
+                    Ok(true) => {
+                        return self.apply_published_review(gate, observation, action).await;
+                    }
                     Ok(false) | Err(ServiceError::ReviewPublication(_)) => {}
                     Err(error) => return Err(error),
                 }
@@ -250,28 +280,47 @@ impl Service {
             if audit.detail.is_empty() {
                 audit.detail = serde_json::json!({"reason": "The pending review has no verified GitHub publication."}).to_string();
             }
-            self.save(row, updated, &audit).await?;
+            let _projects = self.project_writes.read().await;
+            self.save_with(row, updated, &audit, |state| {
+                gate.check(self, state).map(|()| None)
+            })
+            .await?;
             return Ok(action);
         }
 
         if self
-            .publish_review(id, target, &request, publication.as_ref())
+            .publish_review(gate, target, &request, publication.as_ref())
             .await?
         {
-            self.apply(row, observation, action).await
+            self.apply_published_review(gate, observation, action).await
         } else {
             Ok(Action::Wait(WaitReason::Stopping))
         }
     }
 
+    async fn apply_published_review(
+        &self,
+        gate: &ReviewGate<'_>,
+        observation: &Observation,
+        action: Action,
+    ) -> Result<Action, ServiceError> {
+        let _projects = self.project_writes.read().await;
+        self.apply_with_limit(gate.row, observation, action, None, |state| {
+            gate.check(self, state)
+        })
+        .await
+    }
+
     pub(super) async fn batch_pr_review(
         &self,
-        row: &TaskRow,
+        gate: &ReviewGate<'_>,
         shard: &nucleus_store::batch::Execution,
         target: &PullTarget,
         pull: &PullRequest,
         workspace: &Observed<Workspace>,
     ) -> Result<Option<Action>, ServiceError> {
+        let row = gate.row;
+        let _fence = self.effect(row).await?;
         let (exceptions, approvals) = {
             let state = self.state.lock().await;
             let exceptions = state.store.shard_failed_count(shard)? > 0;
@@ -282,7 +331,6 @@ impl Service {
                 .transpose()?;
             (exceptions, approvals)
         };
-        let _fence = self.effect(row).await?;
         if let Some(action) = self
             .surface_batch_exceptions(row, shard, &pull.head, exceptions)
             .await?
@@ -298,7 +346,6 @@ impl Service {
         if self.dispatch_mode().await == DispatchMode::Stopped {
             return Ok(Some(Action::Wait(WaitReason::Stopping)));
         }
-        let _projects = self.project_writes.read().await;
         if !self.forge.open_reviewable(target, &pull.head).await? {
             return Err(PublicationError::StaleHead.into());
         }
@@ -337,7 +384,7 @@ impl Service {
             return Err(PublicationError::Unverified.into());
         }
         let verified = self
-            .publish_review(id, target, &request, publication.as_ref())
+            .publish_review(gate, target, &request, publication.as_ref())
             .await
             .map_err(|error| match error {
                 ServiceError::Forge(ForgeError::Deferred { until }) => {
@@ -352,18 +399,25 @@ impl Service {
         if !updated.apply_batch_approval(pull, instance, summary) {
             return Err(nucleus_store::StoreError::StaleTask.into());
         }
-        self.save(row, updated, &event("batch_pr_approval_verified"))
-            .await?;
+        let _projects = self.project_writes.read().await;
+        self.save_with(
+            row,
+            updated,
+            &event("batch_pr_approval_verified"),
+            |state| gate.check(self, state).map(|()| None),
+        )
+        .await?;
         Ok(Some(Action::Advance(Phase::Merging)))
     }
 
     async fn publish_review(
         &self,
-        id: &str,
+        gate: &ReviewGate<'_>,
         target: &PullTarget,
         request: &ReviewInput<'_>,
         publication: Option<&ReviewPublication>,
     ) -> Result<bool, ServiceError> {
+        let id = gate.task_id();
         if let Some(record) = publication
             && self
                 .reconcile_before_retry(id, target, record, &request.body)
@@ -371,7 +425,10 @@ impl Service {
         {
             return Ok(true);
         }
-        let Some(publication) = self.start_review(id, target, request, publication).await? else {
+        let Some(publication) = self
+            .start_review(gate, target, request, publication)
+            .await?
+        else {
             return Ok(false);
         };
         if !self
@@ -416,11 +473,12 @@ impl Service {
 
     async fn start_review(
         &self,
-        task: &str,
+        gate: &ReviewGate<'_>,
         target: &PullTarget,
         request: &ReviewInput<'_>,
         previous: Option<&ReviewPublication>,
     ) -> Result<Option<ReviewPublication>, ServiceError> {
+        let task = gate.task_id();
         let (author, selected, reviewer_client) = self.authenticated_reviewer().await?;
         if previous.is_some_and(|record| record.intent.author != author) {
             return Err(PublicationError::AccountUnavailable.into());
@@ -433,37 +491,51 @@ impl Service {
         if previous.is_some_and(|record| record.intent != intent) {
             return Err(PublicationError::Unverified.into());
         }
-        let Some(publication) = self
-            .claim_publication(task, target, intent, &request.body, previous)
+        let binding = binding(&intent);
+        if let Some(review) = self
+            .forge
+            .find_review(target, &binding, &request.body.marker, &request.body.text)
             .await?
-        else {
-            return Ok(None);
-        };
-        if matches!(publication.outcome, ReviewPublicationOutcome::Verified(_)) {
-            return Ok(Some(publication));
+        {
+            return self.adopt_review(gate, intent, previous, review.id).await;
         }
-        let intent = &publication.intent;
-        let claim = publication.outcome;
+        let mut claim = Ok(None);
         let mut write = reviewer_client
             .as_ref()
             .unwrap_or(&self.forge)
-            .submit_review(
-                target,
-                &binding(intent),
-                &request.body.text,
-                self.admits_forge_write(),
-            )
+            .submit_review(target, &binding, &request.body.text, async {
+                claim = self
+                    .admit_review_write(gate, |state| {
+                        self.claim_publication(state, task, &intent, previous)
+                    })
+                    .await;
+                matches!(&claim, Ok(Some(_)))
+            })
             .await;
+        let Some(publication) = claim? else {
+            return match write {
+                ReviewWrite::Deferred { until } => Err(ForgeError::Deferred { until }.into()),
+                ReviewWrite::Withheld => Ok(None),
+                _ => Err(PublicationError::UnknownDelivery.into()),
+            };
+        };
+        let intent = &publication.intent;
+        let claim = publication.outcome;
         if matches!(write, ReviewWrite::Http { status: 401, .. })
             && let Some(credential) = selected.as_ref()
         {
             match self
-                .retry_unauthenticated_review(target, intent, credential, &request.body.text)
+                .retry_unauthenticated_review(gate, target, intent, credential, &request.body.text)
                 .await
             {
                 Ok(Some(retried)) => write = retried,
                 Ok(None) => {
                     return self.defer_refused_review(task, intent, claim).await;
+                }
+                Err(error @ ServiceError::Store(StoreError::StaleTask)) => {
+                    self.record_review(task, intent, deferred(claim, SystemTime::now()))
+                        .await?;
+                    return Err(error);
                 }
                 Err(_) if self.dispatch_mode().await == DispatchMode::Stopped => {
                     return self.defer_refused_review(task, intent, claim).await;
@@ -535,55 +607,71 @@ impl Service {
         }))
     }
 
-    async fn claim_publication(
+    async fn admit_review_write<T>(
         &self,
-        task: &str,
-        target: &PullTarget,
-        intent: ReviewIntent,
-        body: &ReviewBody,
-        previous: Option<&ReviewPublication>,
-    ) -> Result<Option<ReviewPublication>, ServiceError> {
-        let existing = self
-            .forge
-            .find_review(target, &binding(&intent), &body.marker, &body.text)
-            .await?;
-        if let (Some(record), Some(review)) = (previous, &existing) {
-            let outcome = ReviewPublicationOutcome::Verified(review.id);
-            self.record_review(task, &intent, outcome).await?;
-            return Ok(Some(ReviewPublication {
-                outcome,
-                ..record.clone()
-            }));
+        gate: &ReviewGate<'_>,
+        admit: impl FnOnce(&mut State) -> Result<T, ServiceError>,
+    ) -> Result<Option<T>, ServiceError> {
+        // This callback owns the account turn. A project reader may be waiting for
+        // that turn, so back off if a writer has queued.
+        let _projects = self
+            .project_writes
+            .try_read()
+            .map_err(|_| StoreError::StaleTask)?;
+        let mut state = self.state.lock().await;
+        gate.check(self, &state)?;
+        if state.dispatch_mode() == DispatchMode::Stopped {
+            return Ok(None);
         }
+        admit(&mut state).map(Some)
+    }
+
+    fn claim_publication(
+        &self,
+        state: &mut State,
+        task: &str,
+        intent: &ReviewIntent,
+        previous: Option<&ReviewPublication>,
+    ) -> Result<ReviewPublication, ServiceError> {
         let at = event("review_publication").at;
-        let claim = {
-            let mut state = self.state.lock().await;
-            if state
-                .settings
-                .dispatch
-                .as_ref()
-                .is_some_and(|settings| settings.mode == DispatchMode::Stopped)
-            {
-                return Ok(None);
-            }
-            self.storage.database().verify()?;
-            state
-                .store
-                .claim_review_publication(task, &intent, previous, at)?
-                .ok_or(PublicationError::UnknownDelivery)?
-        };
-        let outcome = if let Some(review) = existing {
-            let verified = ReviewPublicationOutcome::Verified(review.id);
-            self.record_review(task, &intent, verified).await?;
-            verified
-        } else {
-            claim
-        };
-        Ok(Some(ReviewPublication {
-            intent,
+        self.storage.database().verify()?;
+        let outcome = state
+            .store
+            .claim_review_publication(task, intent, previous, at)?
+            .ok_or(PublicationError::UnknownDelivery)?;
+        Ok(ReviewPublication {
+            intent: intent.clone(),
             outcome,
             response: None,
             recorded_at: at,
+        })
+    }
+
+    async fn adopt_review(
+        &self,
+        gate: &ReviewGate<'_>,
+        intent: ReviewIntent,
+        previous: Option<&ReviewPublication>,
+        review: NonZeroU64,
+    ) -> Result<Option<ReviewPublication>, ServiceError> {
+        let _projects = self.project_writes.read().await;
+        let mut state = self.state.lock().await;
+        gate.check(self, &state)?;
+        let task = gate.task_id();
+        let publication = match previous {
+            Some(record) => record.clone(),
+            None if state.dispatch_mode() == DispatchMode::Stopped => return Ok(None),
+            None => self.claim_publication(&mut state, task, &intent, None)?,
+        };
+        self.storage.database().verify()?;
+        let outcome = ReviewPublicationOutcome::Verified(review);
+        let at = event("review_publication").at;
+        state
+            .store
+            .record_review_publication(task, &intent, outcome, None, at)?;
+        Ok(Some(ReviewPublication {
+            outcome,
+            ..publication
         }))
     }
 
@@ -643,6 +731,7 @@ impl Service {
     // The prior 401 definitively refused the write. Unknown delivery never enters here.
     async fn retry_unauthenticated_review(
         &self,
+        gate: &ReviewGate<'_>,
         target: &PullTarget,
         intent: &ReviewIntent,
         credential: &ReviewerCredential,
@@ -669,9 +758,14 @@ impl Service {
         {
             return Err(PublicationError::Unverified.into());
         }
+        let mut admitted = Ok(None);
         let write = client
-            .submit_review(target, &binding, body, self.admits_forge_write())
+            .submit_review(target, &binding, body, async {
+                admitted = self.admit_review_write(gate, |_| Ok(())).await;
+                matches!(&admitted, Ok(Some(())))
+            })
             .await;
+        admitted?;
         Ok((!matches!(write, ReviewWrite::Withheld)).then_some(write))
     }
 
@@ -826,6 +920,9 @@ impl Service {
         outcome: ReviewPublicationOutcome,
         response: Option<&str>,
     ) -> Result<(), ServiceError> {
+        // Receipts settle the durable intent even if the gate for applying the
+        // verdict went stale while GitHub was responding.
+        let _projects = self.project_writes.read().await;
         self.storage.database().verify()?;
         self.state.lock().await.store.record_review_publication(
             task,

@@ -46,6 +46,7 @@ use crate::{
         Assignment, LaneContext, LaunchTarget, Prompt, PromptSize, ScratchBindings,
         batch_assignment, report_reminder,
     },
+    review_publication::ReviewGate,
     schedule::{self, Priority},
     scratch, ticket,
     volume::{Limit, Step},
@@ -708,12 +709,17 @@ impl Service {
         }
         let shard = self.batch_execution(&identity.id).await?;
         let route = self.ensure_project_route(identity).await?;
-        let forge_requested = self
-            .state
-            .lock()
-            .await
-            .forge_requested
-            .contains(&task.identity().id);
+        let (forge_requested, review_gate) = {
+            let state = self.state.lock().await;
+            (
+                state.forge_requested.contains(&identity.id),
+                ReviewGate {
+                    row,
+                    route: &route,
+                    planner_epoch: state.planner_authority_epoch,
+                },
+            )
+        };
         if !active(task) && !forge_requested {
             return Ok(Action::Nothing);
         }
@@ -874,7 +880,7 @@ impl Service {
                     (&target, &observation.forge)
                 && task.pull_request() == Some(pr)
                 && let Some(action) = self
-                    .batch_pr_review(row, shard, target, pr, &observation.workspace)
+                    .batch_pr_review(&review_gate, shard, target, pr, &observation.workspace)
                     .await?
             {
                 return Ok(action);
@@ -1061,7 +1067,7 @@ impl Service {
                 if let Some(target) = target.as_ref()
                     && publish_review =>
             {
-                self.apply_reviewer_transition(row, target, &observation, action)
+                self.apply_reviewer_transition(&review_gate, target, &observation, action)
                     .await
             }
             Action::Merge { head } if let Some(target) = target.as_ref() => {
@@ -1078,7 +1084,7 @@ impl Service {
             Action::Wait(WaitReason::ForgeUnknown) if let Some(error) = forge_error => Err(error),
             Action::Wait(_) if forge_requested && let Some(error) = forge_error => Err(error),
             action => {
-                self.apply_with_limit(row, &observation, action, limit.as_ref())
+                self.apply_with_limit(row, &observation, action, limit.as_ref(), |_| Ok(()))
                     .await
             }
         }
@@ -1473,15 +1479,17 @@ impl Service {
         observation: &Observation,
         action: Action,
     ) -> Result<Action, ServiceError> {
-        self.apply_with_limit(row, observation, action, None).await
+        self.apply_with_limit(row, observation, action, None, |_| Ok(()))
+            .await
     }
 
-    async fn apply_with_limit(
+    pub(super) async fn apply_with_limit(
         &self,
         row: &TaskRow,
         observation: &Observation,
         action: Action,
         limit: Option<&serde_json::Value>,
+        check: impl FnOnce(&crate::State) -> Result<(), ServiceError>,
     ) -> Result<Action, ServiceError> {
         let reconciliation = row.task.plan_reconciliation(observation);
         let merge_recovery = reconciliation.returns_to_work_after_merge_check();
@@ -1566,7 +1574,8 @@ impl Service {
         if row.task.phase() != updated.phase() && updated.phase() == Phase::Closing {
             crate::presentation::note_merge(&mut audit, &observation.forge);
         }
-        self.save(row, updated, &audit).await?;
+        self.save_with(row, updated, &audit, |state| check(state).map(|()| None))
+            .await?;
         Ok(action)
     }
 

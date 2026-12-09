@@ -1108,13 +1108,6 @@ impl Service {
         self.state.lock().await.dispatch_mode()
     }
 
-    /// Admit a merge or review write as it leaves (ruling 60). A settings write
-    /// publishes the mode under this lock, so an acknowledged Stop is seen here.
-    /// The lock is released before the request is sent.
-    async fn admits_forge_write(&self) -> bool {
-        self.dispatch_mode().await != DispatchMode::Stopped
-    }
-
     async fn wait_due_task(
         &self,
         selection_failure: &mut Option<ServiceError>,

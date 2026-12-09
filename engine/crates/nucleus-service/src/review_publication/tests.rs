@@ -429,6 +429,7 @@ async fn formal_review_reconciles_once_under_the_original_account_and_fences_mer
     let (_home, service, server) = create_service(&remote).await;
     select_reviewer(&service, 42, "selected-reviewer");
     let instance = record_report(&service, Review::Approve).await;
+    let mut inventories = 0;
     for _ in 0..2 {
         assert!(matches!(
             advance(&service).await,
@@ -436,6 +437,12 @@ async fn formal_review_reconciles_once_under_the_original_account_and_fences_mer
                 PublicationError::UnknownDelivery
             ))
         ));
+        let reads = remote.reads.load(Ordering::Relaxed);
+        assert!(
+            reads > inventories,
+            "each pass reads GitHub's review inventory"
+        );
+        inventories = reads;
     }
     assert!(remote.reads.load(Ordering::Relaxed) <= 4);
     assert_eq!(remote.posts.lock().unwrap().len(), 1);
@@ -480,6 +487,102 @@ async fn formal_review_reconciles_once_under_the_original_account_and_fences_mer
     ));
     assert!(remote.merges.lock().unwrap().is_empty());
     server.abort();
+}
+
+#[tokio::test]
+async fn planner_change_during_review_inventory_refuses_the_send() {
+    let remote = ForgeFixture::new(10, Delivery::Saved);
+    let (_home, service, server) = create_service(&remote).await;
+    let instance = record_report(&service, Review::Approve).await;
+    remote.hold_nth("inventory", 1);
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(advance(&service), async {
+            remote.held.notified().await;
+            let _projects = service.project_writes.write().await;
+            let mut state = service.state.lock().await;
+            let before = service.settings.read::<nucleus_store::Projects>().unwrap();
+            service
+                .publish_projects(
+                    &mut state,
+                    &before.revision,
+                    "fixture",
+                    "Changed planner",
+                    |registry| {
+                        registry
+                            .projects
+                            .values_mut()
+                            .next()
+                            .unwrap()
+                            .set_planner_claim("fixture-planner".into(), "fixture-claim".into());
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            remote.release.notify_one();
+        })
+    })
+    .await
+    .expect("project settings can change while GitHub lists reviews");
+    assert!(matches!(
+        result,
+        Err(ServiceError::Store(StoreError::StaleTask))
+    ));
+    assert!(remote.posts.lock().unwrap().is_empty());
+    assert!(
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .review_publication(TASK, &instance)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Advance(Phase::Merging)
+    );
+    server.abort();
+    let _ = server.await;
+}
+
+#[tokio::test]
+async fn a_queued_project_writer_withholds_review_without_a_claim() {
+    let remote = ForgeFixture::new(10, Delivery::Saved);
+    let (_home, service, server) = create_service(&remote).await;
+    let instance = record_report(&service, Review::Approve).await;
+    let reader = service.project_writes.read().await;
+    let mut writer = Box::pin(service.project_writes.write());
+    remote.hold_nth("inventory", 1);
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(advance(&service), async {
+            remote.held.notified().await;
+            let queued = poll_fn(|cx| Poll::Ready(writer.as_mut().poll(cx))).await;
+            assert!(queued.is_pending());
+            remote.release.notify_one();
+        })
+    })
+    .await
+    .expect("review admission yields to the queued writer");
+    assert!(matches!(
+        result,
+        Err(ServiceError::Store(StoreError::StaleTask))
+    ));
+    assert!(remote.posts.lock().unwrap().is_empty());
+    assert!(
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .review_publication(TASK, &instance)
+            .unwrap()
+            .is_none()
+    );
+    drop(reader);
+    drop(writer.await);
+    server.abort();
+    let _ = server.await;
 }
 
 #[tokio::test]
@@ -820,7 +923,6 @@ async fn stop_before_egress(
     service: &Service,
     remote: &ForgeFixture,
     api: &Router,
-    instance: &str,
     write: &str,
     queued: bool,
 ) {
@@ -860,19 +962,6 @@ async fn stop_before_egress(
         remote.release.notify_one();
         let (user, ()) = tokio::join!(ahead, async {
             remote.held.notified().await;
-            // A review claims its publication before its write queues.
-            while write == "review"
-                && service
-                    .state
-                    .lock()
-                    .await
-                    .store
-                    .review_publication(TASK, instance)
-                    .unwrap()
-                    .is_none()
-            {
-                tokio::task::yield_now().await;
-            }
             set_dispatch(api, "stopped").await;
             remote.release.notify_one();
         });
@@ -920,15 +1009,12 @@ async fn acknowledged_stop_withholds_review_and_merge_until_dispatch_permits_the
             },
         };
         let api = crate::router(service.clone(), [operator]);
-        let instance = record_report(&service, Review::Approve).await;
+        record_report(&service, Review::Approve).await;
         for write in ["review", "merge"] {
             if queued && write == "merge" {
                 set_dispatch(&api, "running").await;
             }
-            Box::pin(stop_before_egress(
-                &service, &remote, &api, &instance, write, queued,
-            ))
-            .await;
+            Box::pin(stop_before_egress(&service, &remote, &api, write, queued)).await;
         }
         server.abort();
     }
