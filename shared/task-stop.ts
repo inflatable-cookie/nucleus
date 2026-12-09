@@ -1,8 +1,7 @@
 import { z } from "zod";
-import { isSshAuthExhausted } from "./ssh-auth";
 
 /** Spec 050 stop reasons: why a task cannot take its next ordinary step. */
-export const taskStopReasons = [
+const taskStopReasons = [
   "awaiting_proof",
   "operator_needed",
   "run_stalled",
@@ -39,14 +38,6 @@ export const taskStopReasons = [
 ] as const;
 const taskStopReasonSchema = z.enum(taskStopReasons);
 
-/**
- * The words a task with no stop or wait reads with. It is prose, not a fault: no
- * writer may turn it into a stop (nucleus#1437). A settled wait leaves it behind.
- */
-const TASK_PROGRESSING_REASON = "No stop or wait; the task is progressing.";
-/** Whether a reason is the settled-wait prose, which can never be a stop's cause. */
-export const isSettledWaitProse = (text: string | null | undefined): boolean =>
-  (text ?? "").trim() === TASK_PROGRESSING_REASON;
 export type TaskStopReason = z.infer<typeof taskStopReasonSchema>;
 
 /**
@@ -270,7 +261,6 @@ const decisionPatterns: ReadonlyArray<[TaskDecisionFact["code"], RegExp]> = [
 
 /** Decode old text at the persistence boundary and typed upstream diagnostics at their write. */
 function taskDecisionFact(text: string): TaskDecisionFact | null {
-  if (isSshAuthExhausted(text)) return { code: "ssh_auth" };
   for (const [code, pattern] of decisionPatterns) {
     const match = pattern.exec(text);
     if (match)
@@ -492,8 +482,3 @@ export function taskStopRecord(
     ...(holderAgentId ? { holderAgentId } : {}),
   });
 }
-
-/** Spec 050: the stop or wait category `task.next` reports; the board badge reuses the same derivation. */
-const taskStopKindSchema = z.enum(["hold", "incident", "recovery", "attention", "wait", "run"]);
-
-export type TaskStopKind = z.infer<typeof taskStopKindSchema>;

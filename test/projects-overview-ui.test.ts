@@ -465,7 +465,6 @@ test("each tab shows its type's cards in its list's order and marks the selectio
       projects: inputs.projects,
       selection: ["orchard"],
       leads: inputs.leads,
-      tasks: [],
     }),
   ).map((card) => (card.value as contract_BoardLead).title);
   assert.equal(leadOrder.length, 2);
