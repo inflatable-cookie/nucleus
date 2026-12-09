@@ -2006,3 +2006,6 @@ async fn redeem_code(api: &Router, code: &str) -> Response {
     )
     .await
 }
+
+#[path = "tests/wire_fixtures.rs"]
+mod wire_fixtures;

@@ -1,0 +1,20 @@
+{
+  "configured": false,
+  "revision": "default",
+  "value": {
+    "heavySlots": 5,
+    "mode": "running",
+    "plannerModel": {
+      "effort": "high",
+      "model": "claude-opus-5-5",
+      "provider": "claude"
+    },
+    "projectDefaultSlots": 5,
+    "projectSlotOverrides": {},
+    "threadRetentionDays": 3,
+    "threadRetentionIntervalHours": 12,
+    "totalSlots": 32,
+    "usage": "normal",
+    "usageUntilMs": null
+  }
+}

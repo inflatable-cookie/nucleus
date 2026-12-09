@@ -1,3 +1,4 @@
+import { rustOrderRows } from "./support/rust-order-fixture";
 import assert from "node:assert/strict";
 import { randomBytes, webcrypto } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -143,9 +144,7 @@ test("task-card progress shows batch totals and failures while leaving ordinary 
 });
 
 async function capturedTaskOrderRows(): Promise<RustTask[]> {
-  const raw: unknown = JSON.parse(
-    await readFile(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
-  );
+  const raw: unknown = rustOrderRows();
   const transport = createRustBoardTransport(async () => Response.json(raw));
   return transport.list(new AbortController().signal);
 }
@@ -182,9 +181,8 @@ function stepEntered(row: RustTask, key: string, at: number): RustTask {
   };
 }
 
-test("Rust task columns sort captured /v1/tasks rows by stable lifecycle times", async () => {
-  // Each base row is captured from /v1/tasks in the service test harness, scrubbed and
-  // parsed through the same transport schema used by the board.
+test("Rust task columns sort /v1/tasks scenarios by stable lifecycle times", async () => {
+  // The scenarios extend an engine-generated row and use the board transport parser.
   const rows = await capturedTaskOrderRows();
   const needsBase = capturedTask(rows, "needs");
   const admittedAtMs = needsBase.lifecycle.admittedAtMs!;

@@ -1,15 +1,14 @@
+import { rustOrderRows } from "./support/rust-order-fixture";
 import { uiSnapshot as contract_uiSnapshot } from "../shared/board-contracts";
 import { leadBoard as contract_leadBoard } from "../shared/board-contracts";
 import { laneViewSchema as contract_laneViewSchema } from "../shared/schema/lanes";
 /**
  * nucleus#1666: the Projects overview, one column per project. The projects and
  * lead board come from the board's real Rust adapter over the planning engine
- * stand-in, and the tasks are captured `/v1/tasks` rows parsed by the board
- * transport, so every count and card is read from the shapes the engine serves.
+ * stand-in, and the tasks are synthetic `/v1/tasks` scenarios parsed by the board
+ * transport, so counts and cards use the board contract.
  */
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -63,9 +62,7 @@ const item = (over: Partial<StoredItem> & Pick<StoredItem, "id" | "title" | "kin
   }) as StoredItem;
 
 async function capturedRows(): Promise<RustTask[]> {
-  const raw: unknown = JSON.parse(
-    await readFile(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
-  );
+  const raw: unknown = rustOrderRows();
   return createRustBoardTransport(async () => Response.json(raw)).list(
     new AbortController().signal,
   );
@@ -720,9 +717,7 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const rows: unknown = JSON.parse(
-    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
-  );
+  const rows: unknown = rustOrderRows();
   const base = required(
     (
       await createRustBoardTransport(async () => Response.json(rows)).list(
