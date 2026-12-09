@@ -1,16 +1,14 @@
+import { rustOrderRows } from "./support/rust-order-fixture";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { readFileSync } from "node:fs";
 import { createRustBoardTransport } from "../client/web/rust-board";
 import { mount, useNativeStubs } from "./support/render";
 
 useNativeStubs();
 
 test("a Rust held task shows its state and opens the selected task", async () => {
-  const raw: unknown = JSON.parse(
-    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
-  );
+  const raw: unknown = rustOrderRows();
   const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
     new AbortController().signal,
   );

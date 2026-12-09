@@ -1,9 +1,9 @@
+import { rustOrderRows } from "./support/rust-order-fixture";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import { leadActionHints } from "./support/lead-actions";
 import assert from "node:assert/strict";
 import React from "react";
-import { readFileSync } from "node:fs";
 import { createRustBoardTransport, type RustTask } from "../client/web/rust-board";
 import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/project-badge";
 import { createRequire } from "node:module";
@@ -1030,11 +1030,9 @@ test("the narrow drawer lists Working, In review and Closing top-level with grou
   }
 });
 
-/** Rows captured from the Rust /v1/tasks endpoint, with synthetic project names. */
+/** Ordering scenarios based on the Rust /v1/tasks fixture. */
 async function rustRows(): Promise<RustTask[]> {
-  const raw: unknown = JSON.parse(
-    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
-  );
+  const raw: unknown = rustOrderRows();
   const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
     new AbortController().signal,
   );

@@ -1,3 +1,4 @@
+import { rustOrderRows } from "./support/rust-order-fixture";
 import type { LaneView } from "../shared/schema/lanes";
 import type { LeadListFacts } from "../shared/schema/leads";
 import type { Project } from "../shared/schema/projects";
@@ -908,13 +909,10 @@ test("milestones group active members and show barrier and planner waits", async
   assert.doesNotMatch(waiting.ui.text(), /Approve release/);
 });
 
-void test("2005 mounted Rust-wire regression: PlanningTab reads PlanningStatusTask and PlanningActivityTask from Rust wire", async () => {
-  const { readFileSync } = await import("node:fs");
+void test("2005 mounted Rust-wire regression: PlanningTab reads PlanningStatusTask and PlanningActivityTask from Rust-derived scenarios", async () => {
   const { createRustBoardTransport, rustProjectActivity } =
     await import("../client/web/rust-board");
-  const raw: unknown = JSON.parse(
-    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
-  );
+  const raw: unknown = rustOrderRows();
   const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
     new AbortController().signal,
   );

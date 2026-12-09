@@ -1,0 +1,33 @@
+{
+  "activeLanes": [
+    {
+      "doneWhen": "Shipped",
+      "horizon": "now",
+      "key": "delivery",
+      "statusNote": "Ready"
+    }
+  ],
+  "documents": [
+    {
+      "aim": "Ship",
+      "document": "Steps",
+      "key": "delivery",
+      "status": "open",
+      "title": "Delivery",
+      "version": 1
+    }
+  ],
+  "finishedLanes": [],
+  "idle": false,
+  "lanes": [
+    {
+      "doneWhen": "Shipped",
+      "horizon": "now",
+      "key": "delivery",
+      "statusNote": "Ready"
+    }
+  ],
+  "runways": {},
+  "stalledRunways": 0,
+  "version": 1
+}

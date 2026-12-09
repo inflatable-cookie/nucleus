@@ -1,3 +1,4 @@
+import { rustOrderRows } from "./support/rust-order-fixture";
 import type { LeadListFacts } from "../shared/schema/leads";
 import type { Project } from "../shared/schema/projects";
 import type { PlanningTask } from "../shared/planning-tab";
@@ -837,13 +838,10 @@ test("1909 the project filter is a borderless soft pill at rest, on hover and wh
 });
 
 void test("2005 mounted Rust-wire regression: ProjectSelector exercises projectPlanningCounts and Rust counts", async () => {
-  const { readFileSync } = await import("node:fs");
   const { createRustBoardTransport, rustProjectActivity, rustSelectorCounts } =
     await import("../client/web/rust-board");
   const { ProjectSelector } = await load();
-  const raw: unknown = JSON.parse(
-    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
-  );
+  const raw: unknown = rustOrderRows();
   const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
     new AbortController().signal,
   );
@@ -862,7 +860,7 @@ void test("2005 mounted Rust-wire regression: ProjectSelector exercises projectP
     repository: task.identity.repository,
   }));
   const activity = rustProjectActivity(rustProjects, rows, []);
-  // Mode 1: exercise projectPlanningCounts with migrated PlanningTask rows projected from Rust wire.
+  // Mode 1: exercise projectPlanningCounts with migrated PlanningTask rows projected from Rust-derived scenarios.
   const counted = mount(
     h(ProjectSelector, {
       projects: rustProjects,

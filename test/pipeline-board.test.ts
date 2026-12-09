@@ -1,3 +1,4 @@
+import { rustOrderRows } from "./support/rust-order-fixture";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -452,13 +453,10 @@ test("026-15a inbox rows open their detail, and only a queued task offers the pr
   assert.deepEqual(commands, ["task-001"], "the queued task sends its priority command");
 });
 
-void test("2005 mounted Rust-wire regression: RustListRows renders BoardCard and ProgressStrip from captured Rust wire", async (t) => {
+void test("2005 mounted Rust-wire regression: RustListRows renders BoardCard and ProgressStrip from Rust-derived scenarios", async (t) => {
   await load();
-  const { readFileSync } = await import("node:fs");
   const { createRustBoardTransport } = await import("../client/web/rust-board");
-  const raw: unknown = JSON.parse(
-    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
-  );
+  const raw: unknown = rustOrderRows();
   const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
     new AbortController().signal,
   );

@@ -1,7 +1,7 @@
+import { rustOrderRows } from "./support/rust-order-fixture";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { readFileSync } from "node:fs";
 import { createRustBoardTransport } from "../client/web/rust-board";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
@@ -34,9 +34,7 @@ async function mountBoard(
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const rows: unknown = JSON.parse(
-    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
-  );
+  const rows: unknown = rustOrderRows();
   const base = required(
     (
       await createRustBoardTransport(async () => Response.json(rows)).list(

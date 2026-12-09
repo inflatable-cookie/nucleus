@@ -1,0 +1,186 @@
+{
+  "allowance": {
+    "exhausted": false,
+    "limitMs": 3600000,
+    "usedMs": 0
+  },
+  "attention": "waiting",
+  "brief": {
+    "digest": [
+      57,
+      197,
+      11,
+      40,
+      20,
+      30,
+      140,
+      120,
+      124,
+      93,
+      91,
+      226,
+      55,
+      12,
+      195,
+      92,
+      240,
+      77,
+      57,
+      172,
+      129,
+      217,
+      127,
+      93,
+      133,
+      184,
+      134,
+      191,
+      79,
+      123,
+      156,
+      131
+    ],
+    "text": "---\nqueue:\n  complexity: low\n---\n# Wire fixture",
+    "version": 1
+  },
+  "createdAtMs": 1700000000000,
+  "dependencyEdits": {
+    "setDependencies": true,
+    "setPrerequisiteWait": false
+  },
+  "dependencyStatus": {
+    "blocking": false,
+    "dependencies": [],
+    "prerequisiteWait": null
+  },
+  "hold": null,
+  "identity": {
+    "base": "main",
+    "entry": "brief",
+    "id": "wire-task",
+    "origin_thread": null,
+    "reference": "fixture#1",
+    "repository": "inflatable-cookie/nucleus-fixture"
+  },
+  "latestEventAtMs": 1700000000000,
+  "lifecycle": {
+    "admittedAtMs": 1700000000000,
+    "finishedAtMs": null,
+    "reviewRound": null,
+    "reviewer": null,
+    "steps": [
+      {
+        "activeSinceMs": null,
+        "elapsedMs": null,
+        "enteredAtMs": 1700000000000,
+        "key": "queued",
+        "label": "Queued",
+        "leftAtMs": null,
+        "note": null,
+        "roundLabel": null,
+        "state": "current",
+        "tone": "accent",
+        "visits": [
+          {
+            "enteredAtMs": 1700000000000,
+            "leftAtMs": null
+          }
+        ]
+      },
+      {
+        "activeSinceMs": null,
+        "elapsedMs": null,
+        "enteredAtMs": null,
+        "key": "working",
+        "label": "Working",
+        "leftAtMs": null,
+        "note": null,
+        "roundLabel": null,
+        "state": "todo",
+        "tone": "muted",
+        "visits": []
+      },
+      {
+        "activeSinceMs": null,
+        "elapsedMs": null,
+        "enteredAtMs": null,
+        "key": "review",
+        "label": "Review",
+        "leftAtMs": null,
+        "note": null,
+        "roundLabel": null,
+        "state": "todo",
+        "tone": "muted",
+        "visits": []
+      },
+      {
+        "activeSinceMs": null,
+        "elapsedMs": null,
+        "enteredAtMs": null,
+        "key": "merge",
+        "label": "Merge",
+        "leftAtMs": null,
+        "note": null,
+        "roundLabel": null,
+        "state": "todo",
+        "tone": "muted",
+        "visits": []
+      },
+      {
+        "activeSinceMs": null,
+        "elapsedMs": null,
+        "enteredAtMs": null,
+        "key": "close",
+        "label": "Close",
+        "leftAtMs": null,
+        "note": null,
+        "roundLabel": null,
+        "state": "todo",
+        "tone": "muted",
+        "visits": []
+      }
+    ],
+    "transcript": {
+      "cards": [
+        {
+          "activity": null,
+          "elapsedMs": null,
+          "ended": false,
+          "endedAtMs": null,
+          "instance": "run-1",
+          "model": null,
+          "outcome": null,
+          "provider": null,
+          "purpose": "Implement",
+          "role": "worker",
+          "round": 1,
+          "startedAtMs": 1700000000000,
+          "threadUrl": null
+        }
+      ],
+      "completedReviews": 0,
+      "externalAcceptances": [],
+      "merged": false,
+      "question": null,
+      "questionOwner": null,
+      "questionUrl": null
+    },
+    "worker": null
+  },
+  "nextCheckAt": null,
+  "number": 1,
+  "operatorInbox": false,
+  "phase": "queued",
+  "pullRequest": null,
+  "question": null,
+  "queuePriority": "normal",
+  "reference": "nucleus-fixture#1",
+  "run": null,
+  "stateLabel": "Queued",
+  "stateSinceMs": null,
+  "title": "Wire fixture",
+  "verdict": null,
+  "version": 1,
+  "wait": null,
+  "waitDetail": null
+}
