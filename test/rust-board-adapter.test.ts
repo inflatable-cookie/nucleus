@@ -3969,7 +3969,7 @@ test("current lane metadata follows the matching stored revision on read and sav
   assert.ok(!paths.some((path) => /\/settings\/(storage|dispatch|profiles|hosts)/.test(path)));
 });
 
-test("a lane's last activity is its newest engine history entry", async () => {
+void test("a lane's last activity is its newest engine history entry", async () => {
   const lane: RustLane = {
     key: "delivery",
     version: 1,

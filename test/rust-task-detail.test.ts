@@ -1697,7 +1697,7 @@ test("an open prerequisite draft survives a refresh that empties the list, and t
   assert.equal(ui.query("Prerequisites"), undefined, "closing the draft leaves no empty editor");
 });
 
-test("batch shard review rounds stay separate by the label the engine sends", async () => {
+void test("batch shard review rounds stay separate by the label the engine sends", async () => {
   const { ui } = await open("batch-rounds", {
     phase: "reviewing",
     stateLabel: "Reviewing",
@@ -1730,7 +1730,7 @@ test("batch shard review rounds stay separate by the label the engine sends", as
   );
 });
 
-test("the answerer comes from the entry kind, not from the state label", async () => {
+void test("the answerer comes from the entry kind, not from the state label", async () => {
   for (const [id, entry, expected] of [
     ["accept-brief", "brief", ["Planner question"]],
     ["accept-review", "review_entry", ["Your decision"]],
@@ -1757,7 +1757,7 @@ test("the answerer comes from the entry kind, not from the state label", async (
   }
 });
 
-test("batch exceptions answer as work or as an accept, by the typed form", async () => {
+void test("batch exceptions answer as work or as an accept, by the typed form", async () => {
   const base: Fixture = {
     phase: "working",
     stateLabel: "Working",
@@ -1806,7 +1806,7 @@ test("batch exceptions answer as work or as an accept, by the typed form", async
   );
 });
 
-test("the task list drops one unreadable row and keeps the rest", async () => {
+void test("the task list drops one unreadable row and keeps the rest", async () => {
   const { createRustBoardTransport } = await import("../client/web/rust-board");
   const fixture: Fixture = {
     phase: "working",
