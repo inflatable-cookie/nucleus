@@ -427,7 +427,6 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
     liveByPhase: {},
     terminalCount: 0,
     recentOutcomes: [],
-    lastActivityAt: null,
     repositories: [],
   }));
   const saves: Array<[string, string[]]> = [];

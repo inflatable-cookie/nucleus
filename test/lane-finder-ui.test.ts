@@ -64,7 +64,6 @@ const lane = (
     liveByPhase: { working: 1 },
     terminalCount: 0,
     recentOutcomes: [],
-    lastActivityAt: "2026-11-06T09:00:00Z",
   }) as unknown as LaneView;
 const lanes = [
   lane("s1", "Plan view", "Read direction", repo("a")),

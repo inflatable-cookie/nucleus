@@ -63,7 +63,6 @@ const drainedLane = (escalated: boolean) =>
     liveByPhase: {},
     liveByRepository: {},
     terminalCount: 3,
-    lastActivityAt: "2026-10-02T08:00:00.000Z",
     recentOutcomes: [
       {
         taskId: "t1",
@@ -89,7 +88,6 @@ const plainLane = laneViewSchema.parse({
   liveByPhase: { working: 1 },
   liveByRepository: { "/app": 1 },
   terminalCount: 0,
-  lastActivityAt: "2026-10-03T00:00:00.000Z",
 });
 const project = (drain: LaneView["drain"]): Project =>
   projectSchema.parse({

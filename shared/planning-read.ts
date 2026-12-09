@@ -46,9 +46,8 @@ export function projectGroup(activity: ProjectActivity | undefined, nowMs: numbe
  * task, outcome or lead in the project's own repositories, in a lane or not, with no
  * window), its recent items, its live tasks' own times, the plan's last save, and the
  * record times of the lanes listing its repositories (created, edited, closed or kept). The
- * newest wins; null when the project has none. A lane's aggregate `lastActivityAt` is never
- * read: a lane two projects share counts the other project's tasks and outcomes in it
- * (reviews 6010316003 and 6010408992). Its own record belongs to every project it lists.
+ * newest wins; null when the project has none. A shared lane's own record times
+ * belong to every project it lists; its tasks and outcomes in another project do not.
  */
 export function projectLastActivity(input: {
   project: Project;

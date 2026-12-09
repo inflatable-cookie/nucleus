@@ -29,7 +29,6 @@ const lane = (key: string, over: Partial<LaneView> = {}) =>
     aim: `Aim ${key}`,
     status: "active",
     repositories: [repo(key)],
-    lastActivityAt: "2026-11-06T09:00:00.000Z",
     ...over,
   }) as unknown as LaneView;
 const entry = (name: string, horizon: "now" | "next" | "later") => ({

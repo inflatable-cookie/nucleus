@@ -548,7 +548,6 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
         },
       ]);
     if (/^\/planning\/[^/]+\/history\/item\/[^/]+$/.test(path)) return json([]);
-    if (/^\/planning\/[^/]+\/history\/lane\/[^/]+$/.test(path)) return json([]);
     return new Response(JSON.stringify({ error: { message: "no route" } }), {
       status: 404,
     });
@@ -2969,7 +2968,6 @@ test("Rust board loads scoped collections on entry and shares them across views"
   );
   const scopedReads = [
     "GET /planning/Orbit_Main/decisions?pending=true",
-    "GET /planning/Orbit_Main/history/lane/delivery",
     "GET /planning/Orbit_Main/items",
     "GET /planning/Orbit_Main/milestones",
     "GET /planning/Orbit_Main/plan",
@@ -2988,21 +2986,21 @@ test("Rust board loads scoped collections on entry and shares them across views"
   const push = createPushInvalidator(client);
   push({ queryKey: ["nucleus", "decisions"] });
   await waitFor(
-    () => fake.planningReads().length === 6,
+    () => fake.planningReads().length === 5,
     HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
     "decisions refresh outside Needs you",
   );
-  assert.deepEqual(fake.planningReads().slice(5), [
+  assert.deepEqual(fake.planningReads().slice(4), [
     "GET /planning/Orbit_Main/decisions?pending=true",
   ]);
   assert.equal(await adapter.refreshSession(), false);
   push({ queryKey: ["nucleus"] });
   await waitFor(
-    () => fake.planningReads().length === 11,
+    () => fake.planningReads().length === 9,
     HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
     "reconnect refresh",
   );
-  assert.deepEqual(fake.planningReads().slice(6).sort(), scopedReads);
+  assert.deepEqual(fake.planningReads().slice(5).sort(), scopedReads);
 });
 
 test("a stored Rust plan note survives the aggregate board read in full", async () => {
@@ -3967,35 +3965,6 @@ test("current lane metadata follows the matching stored revision on read and sav
   assert.equal(withoutHistory?.author, undefined);
   assert.equal(withoutHistory?.createdAt, undefined);
   assert.ok(!paths.some((path) => /\/settings\/(storage|dispatch|profiles|hosts)/.test(path)));
-});
-
-void test("a lane's last activity is its newest engine history entry", async () => {
-  const lane: RustLane = {
-    key: "delivery",
-    version: 1,
-    title: "Delivery",
-    aim: "Ship",
-    document: "Before",
-    status: "open",
-  };
-  const fake = engine({ lantern: lane });
-  const fetcher: typeof fetch = async (url, init) => {
-    const path = String(url);
-    if (path.endsWith("/planning/lantern/history/lane/delivery")) {
-      return Response.json([
-        { sequence: 1, actor: "planner", atMs: 1000, action: "put", snapshot: lane },
-        { sequence: 2, actor: "editor", atMs: 5000, action: "put", snapshot: lane },
-        { sequence: 3, actor: "planner", atMs: 3000, action: "status", snapshot: lane },
-      ]);
-    }
-    return fake.fetcher(url, init);
-  };
-  const adapter = createRustAdapter(createRustApi(fetcher));
-  const plans = await adapter.rpc(contract_plans, {});
-  const laneView = plans
-    .find((plan) => plan.project === "lantern")
-    ?.laneViews?.find((view) => view.key === "delivery");
-  assert.equal(laneView?.lastActivityAt, new Date(5000).toISOString());
 });
 
 test("unreadable planning records leave healthy siblings readable in lists and detail", async () => {

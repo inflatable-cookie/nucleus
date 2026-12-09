@@ -41,7 +41,6 @@ const lane = (key: string) =>
     repositories: [repo("alpha")],
     liveByPhase: { working: 1 },
     terminalCount: 3,
-    lastActivityAt: "2026-10-02T10:00:00Z",
   }) as unknown as LaneView;
 const latest: ProjectPlan = {
   project: "alpha",

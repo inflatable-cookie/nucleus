@@ -295,9 +295,7 @@ function PlanEditor({
               )}
               {doneWhen(item)}
               {Boolean(item.note) && <Text style={muted(c)}>{item.note}</Text>}
-              <Text style={{ ...muted(c), fontSize: type.metadata.fontSize }}>
-                {counts(item)} · {day(item.lastActivityAt)}
-              </Text>
+              <Text style={{ ...muted(c), fontSize: type.metadata.fontSize }}>{counts(item)}</Text>
               {drained(item)}
               {editing && controls(item, index, group)}
             </View>

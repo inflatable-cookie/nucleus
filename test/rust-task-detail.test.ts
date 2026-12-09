@@ -1730,7 +1730,54 @@ void test("batch shard review rounds stay separate by the label the engine sends
   );
 });
 
-void test("the answerer comes from the entry kind, not from the state label", async () => {
+void void test("parallel shard rounds run live from their own cards while the parent does not", async () => {
+  const { ui } = await open("batch-rounds-live", {
+    phase: "reviewing",
+    stateLabel: "Reviewing",
+    attention: "active",
+    steps: steps(
+      done("queued", now - 3 * HOUR, now - 2 * HOUR),
+      { key: "working", state: "done", elapsedMs: HOUR },
+      // No parent active run: the shard cards carry their own liveness.
+      { key: "review", state: "current" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
+    ),
+    cards: [
+      card("reviewer", 1, {
+        batchLabel: "Shard 0 · Wave 1",
+        startedAtMs: now - 10 * MINUTE,
+        ended: false,
+        outcome: null,
+      }),
+      card("reviewer", 1, {
+        batchLabel: "Shard 1 · Wave 1",
+        startedAtMs: now - HOUR,
+        endedAtMs: now - 50 * MINUTE,
+        elapsedMs: 10 * MINUTE,
+        outcome: review("approve", "Shard one is clean."),
+      }),
+    ],
+    commands: baseCommands,
+  });
+  assert.deepEqual(
+    segments(ui).filter((label) => label.startsWith("Review round 1")),
+    [
+      "Review round 1 · Shard 0 · Wave 1 · in progress",
+      "Review round 1 · Shard 1 · Wave 1 · approved",
+    ],
+  );
+  assert.doesNotMatch(ui.text(), /not reported/);
+  const reviewSegments = segments(ui)
+    .map((label, index) => ({ label, look: looks(ui)[index] }))
+    .filter(({ label }) => label.startsWith("Review round 1"));
+  assert.deepEqual(
+    reviewSegments.map(({ look }) => look),
+    ["solid accent", "solid success"],
+  );
+});
+
+test("the answerer comes from the entry kind, not from the state label", async () => {
   for (const [id, entry, expected] of [
     ["accept-brief", "brief", ["Planner question"]],
     ["accept-review", "review_entry", ["Your decision"]],

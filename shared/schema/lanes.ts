@@ -116,7 +116,6 @@ export const laneViewSchema = laneSchema
     attentionCount: z.number().int().nonnegative().optional(),
     liveByRepository: z.record(z.string(), z.number()),
     terminalCount: z.number().int().nonnegative(),
-    lastActivityAt: z.string().nullable(),
     recentOutcomes: z.array(laneOutcomeSummarySchema).default([]),
   })
   .strict();
