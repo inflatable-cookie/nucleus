@@ -4266,6 +4266,24 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
     "unknown facts retain every promoted item, unstamped",
   );
   const transport = createRustBoardTransport(fetcher);
+  // A loaded list that does not carry the task yet (queries refresh independently)
+  // also retains it unstamped; the observed-finished task still leaves.
+  const withoutLive = rustTaskFactsById(
+    (await transport.list(new AbortController().signal)).filter(
+      (task) => task.identity.id !== "task-live",
+    ),
+  );
+  assert.deepEqual(
+    (await lanternCards()).flatMap((card) => {
+      const lead = withDispatchedTask(card, withoutLive);
+      return lead ? [[lead.id, lead.dispatchedTask]] : [];
+    }),
+    [
+      ["open-1", null],
+      ["cut-live", null],
+    ],
+    "missing from a loaded list retains the dispatched item unstamped",
+  );
   const joined = async () => {
     const facts = rustTaskFactsById(await transport.list(new AbortController().signal));
     return (await lanternCards()).flatMap((card) => {
@@ -4297,6 +4315,87 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
       ["cut-live", "task-live"],
     ],
     "Closed carries each promoted item's task id for the board's live-task check",
+  );
+});
+
+void test("2031 a failed task read keeps dispatched items listed, offers retry, and stamps them on recovery", async (t) => {
+  const fake = engine();
+  let recovered = false;
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url) === "/api/engine/tasks") {
+      if (!recovered)
+        return new Response(JSON.stringify({ error: { message: "unavailable" } }), {
+          status: 500,
+        });
+      return Response.json([
+        { ...rustTaskCard("finished", "working", "finished", "example/lantern"), number: 2019 },
+      ]);
+    }
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  useNativeStubs();
+  const { MainSurface } = await import("../client/queue");
+  const { bindBoardShell } = await import("../client/shell");
+  const web = await import("../client/web/shell");
+  bindBoardShell({ ...web, Icon: () => null });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const h = React.createElement;
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h(web.WebContext.Provider, {
+        value: { transport: adapter, settings: false },
+        children: h((props) => props.children, {
+          children: h(MainSurface, {
+            theme: { colors: testColors },
+            layout: { compact: false },
+            rustBoard: createRustInvalidator(client),
+            boardTransport: createRustBoardTransport(fetcher),
+          }),
+        }),
+      }),
+    }),
+  );
+  t.after(() => {
+    ui.update(h(React.Fragment));
+    client.clear();
+    useNativeStubs();
+  });
+  const press = async (label: string | RegExp) => {
+    await waitFor(() => Boolean(ui.query(label)), 4000, String(label)).catch(() => {
+      throw new Error(`timed out for ${String(label)}; board text: ${ui.text()}`);
+    });
+    ui.press(label);
+  };
+  await press(/^Papercuts, /);
+  await waitFor(
+    () => Boolean(ui.query(/^Papercut: Fixed, Status: Promoted$/)),
+    4000,
+    "the dispatched row is retained while the task read fails",
+  );
+  await press(/^Filter papercuts by state, /);
+  await press("Filter papercuts by state: Closed");
+  await waitFor(
+    () => ui.text().includes("Nothing here."),
+    4000,
+    "Closed stays empty while unknown",
+  );
+  assert.equal(
+    ui.query(/^Papercut: Fixed,/),
+    undefined,
+    "an unknown task is not presented as closed",
+  );
+  recovered = true;
+  await press("Retry loading engine tasks");
+  await press(/^Filter papercuts by state, /);
+  await press("Filter papercuts by state: All");
+  await waitFor(
+    () => Boolean(ui.query(/^Papercut: Fixed, Status: #2019 · Working$/)),
+    4000,
+    "the recovered task list stamps the dispatched row",
   );
 });
 

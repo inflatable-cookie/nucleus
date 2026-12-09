@@ -125,11 +125,11 @@ export type LiveTaskFacts = {
 };
 
 /**
- * Nucleus#2031: join a promoted lead's live task onto its card facts. `tasksById`
- * is null while the task facts are unknown (list loading or failed): the lead is
- * retained unchanged, reading as dispatched without a task name. With a loaded
- * list, a confirmed finished task drops the lead from the default lists (null);
- * every other lead passes through unchanged.
+ * Nucleus#2031: join a promoted lead's live task onto its card facts. The lead is
+ * retained unchanged, reading as dispatched without a task name, whenever its
+ * task is not observed live: the facts are null (list loading or failed), or the
+ * loaded list does not carry the task yet (the queries refresh independently).
+ * Only an observed terminal phase drops the lead from the default lists (null).
  */
 export function withDispatchedTask(
   lead: BoardLead,
@@ -137,7 +137,8 @@ export function withDispatchedTask(
 ): BoardLead | null {
   if (!lead.promotedTaskId || !tasksById) return lead;
   const task = tasksById.get(lead.promotedTaskId);
-  if (!task || task.finished) return null;
+  if (!task) return lead;
+  if (task.finished) return null;
   return { ...lead, dispatchedTask: { reference: task.reference, phaseLabel: task.phaseLabel } };
 }
 

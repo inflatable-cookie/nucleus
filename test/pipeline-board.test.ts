@@ -751,8 +751,8 @@ void test("2031 a dispatched item names its live task, sorts last in each list, 
   );
   assert.equal(
     withDispatchedTask(promoted, new Map()),
-    null,
-    "a loaded list without the task drops it as finished",
+    promoted,
+    "a loaded list that does not carry the task yet retains it as unknown",
   );
   assert.equal(withDispatchedTask(openLead, liveFacts(false)), openLead, "open leads pass through");
   // Unknown facts (task list loading or failed) retain the card as dispatched,

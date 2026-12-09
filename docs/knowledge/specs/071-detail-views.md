@@ -269,8 +269,9 @@ happened") and the kind icon differ.
   a Play tile icon, and a status line naming the task (`#2019 · Working`).
   Dispatched cards sort after open and parked items. When the task finishes,
   the card leaves the default lists and the item reads in Closed, as promoted
-  items did before. While the task list is loading or failed, the facts are
-  unknown rather than finished: the card stays in the default lists reading
+  items did before. Until a terminal phase is observed — while the task list
+  is loading or failed, or has not yet refreshed to carry the task — the facts
+  are unknown rather than finished: the card stays in the default lists reading
   Promoted, and stays out of Closed, until the list loads or is retried.
 - **Look back (dropped).** Completed or deprecated, the note, who and when.
 

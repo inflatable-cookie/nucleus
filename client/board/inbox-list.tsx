@@ -296,13 +296,14 @@ export function InboxList({
     const facts = rustTaskFactsById(rustTasks);
     return closedQuery.data?.filter((item) => {
       if (scope.length !== 0 && !scope.includes(item.projectKey)) return false;
-      // Nucleus#2031: a promoted item with a live task reads as a dispatched card
-      // in the default lists, so Closed keeps it only once the task has finished.
-      // Unknown facts (null) are not evidence of completion: keep it out here too.
+      // Nucleus#2031: a promoted item reads as a dispatched card in the default
+      // lists until a terminal phase is observed, so Closed keeps it only then.
+      // Unknown facts (null, or a loaded list that does not carry the task yet)
+      // are not evidence of completion: keep it out here too.
       if (item.state !== "promoted" || !item.taskId) return true;
       if (!facts) return false;
       const task = facts.get(item.taskId);
-      return !task || task.finished;
+      return Boolean(task?.finished);
     });
   }, [closedQuery.data, scope, rustTasks]);
   const sections = legacyView
