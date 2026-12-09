@@ -4046,13 +4046,6 @@ async fn legacy_run_absence_requires_matching_and_complete_thread_evidence() {
     for (parent_read, role_read, expected_error) in [
         (Foreign, Missing, Some(HostError::binding())),
         (Missing, Foreign, Some(HostError::binding())),
-        (
-            Present,
-            Missing,
-            Some(HostError::ProcessCoverage(
-                nucleus_hosts::ProcessEvidenceFailure::Scope,
-            )),
-        ),
         (Missing, Present, None),
         (Missing, Unknown, Some(HostError::Uncertain)),
     ] {
@@ -4063,6 +4056,39 @@ async fn legacy_run_absence_requires_matching_and_complete_thread_evidence() {
         ))
         .await;
     }
+
+    // With a live parent and an absent role past LATE_REPLY_MS, the legacy
+    // shortcut stays off and ordinary stop custody settles the absent checkout.
+    let (_home, mut service, ids) = fixture(1, 1, 1, false).await;
+    let id = &ids[0];
+    let (parent, role) =
+        cancel_shard_with_legacy_run(&service, id, now_ms() - nucleus_hosts::LATE_REPLY_MS).await;
+    let (native, server) = legacy_closeout_host(&service, &[], move |request| {
+        if request["payload"]["threadId"] == parent["id"] {
+            legacy_thread_projection(request, &parent, &[])
+        } else {
+            assert_eq!(request["payload"]["threadId"], role["id"]);
+            missing_thread_reply(request)
+        }
+    })
+    .await;
+    service.host = native;
+    let row = service.task(id).await.unwrap();
+    assert!(
+        !service
+            .host
+            .terminal_shard_run_gone(row.task.run().unwrap(), now_ms())
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        Box::pin(service.advance_due_task(&row, &service.host.fixture_pass()))
+            .await
+            .unwrap(),
+        Action::Advance(Phase::Cancelled)
+    );
+    assert!(service.task(id).await.unwrap().task.run().is_none());
+    server.abort();
 }
 
 async fn assert_legacy_run_waits_for_evidence(

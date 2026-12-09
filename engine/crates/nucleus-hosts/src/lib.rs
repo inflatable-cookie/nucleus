@@ -1120,7 +1120,7 @@ impl T3Pass<'_> {
         }
         let [scratch, test_temp] = self.run_roots.each_ref().map(Option::as_deref);
         let roots = [Some(checkout), scratch, test_temp];
-        process::verify_roots(&roots)
+        process::verify_custody_roots(&roots)
             .await
             .map_err(process::coverage_error)?;
         Ok(inventory.writer(&roots, &runtime)?.is_none())

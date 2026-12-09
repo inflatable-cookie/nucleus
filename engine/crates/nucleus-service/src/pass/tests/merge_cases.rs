@@ -616,170 +616,386 @@ async fn external_merge_at_the_refused_head_requires_verified_source_acceptance(
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum MissingCheckoutVariant {
+    Cancelled,
+    ExternallyMergedReviewing,
+}
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "exercise a real continued worker, both host observations and forge acceptance"
+    reason = "table-driven real stored task/run custody check across cancelled and externally merged phases"
 )]
-async fn an_external_merge_with_a_removed_checkout_and_threads_reaches_acceptance() {
-    let (_home, mut service) = registry_fixture(GitHub::new("unused-fixture").unwrap());
-    let id = "reviewer";
-    let head = service.fixture().start.clone();
-    let (mut task, credential, mut observation) = reservation(id, Entry::Brief, &head);
-    let run = task.run().unwrap().launch().clone();
-    let pr = PullRequest {
-        url: format!("https://github.com/{REPOSITORY}/pull/1"),
-        head: head.clone(),
-    };
-    task.record_report(
-        &run.instance,
-        credential.as_bytes(),
-        Report::Work(pr.clone().into()),
-    )
-    .unwrap();
-    observation.host = Observed::Known(current(&task, RunState::Ended).unwrap());
-    observation.forge = Observed::Known(Forge::Open {
-        pr,
-        checks: CheckState::Ready,
-    });
-    assert_eq!(
-        task.reconcile(&observation),
-        Action::Advance(Phase::Reviewing)
-    );
-    let operator = Authority::Operator {
-        actor: "fixture".into(),
-    };
-    task.command(Command::Move(Phase::Working), &operator, &observation)
-        .unwrap();
-    observation.host = Observed::Known(Host::Retained {
-        thread: run.thread.clone(),
-        state: nucleus_core::RetainedThread::Queueable,
-    });
+async fn absent_checkout_and_scratch_settle_when_quiet_and_wait_while_a_deleted_cwd_process_lives()
+{
+    for variant in [
+        MissingCheckoutVariant::Cancelled,
+        MissingCheckoutVariant::ExternallyMergedReviewing,
+    ] {
+        let (_home, mut service) = registry_fixture(GitHub::new("unused-fixture").unwrap());
+        let id = match variant {
+            MissingCheckoutVariant::Cancelled => "cancelled-absent",
+            MissingCheckoutVariant::ExternallyMergedReviewing => "merged-absent",
+        };
+        let head = service.fixture().start.clone();
+        let (mut task, credential, mut observation) = reservation(id, Entry::Brief, &head);
+        let run = task.run().unwrap().launch().clone();
+        let operator = Authority::Operator {
+            actor: "fixture".into(),
+        };
 
-    let binding = {
-        let worktrees = service.worktrees();
-        let checkout = worktrees
-            .checkout(&service.fixture().checkout, REPOSITORY, id)
-            .unwrap();
-        checkout.allocate(&head).unwrap();
-        let binding = service.binding(&checkout).unwrap();
+        let binding = {
+            let worktrees = service.worktrees();
+            let checkout = worktrees
+                .checkout(&service.fixture().checkout, REPOSITORY, id)
+                .unwrap();
+            checkout.allocate(&head).unwrap();
+            service.binding(&checkout).unwrap()
+        };
+        let worktree_path = PathBuf::from(&binding.worktree_path);
+        let parent = nucleus_hosts::parent_thread(&worktree_path);
+
+        match variant {
+            MissingCheckoutVariant::Cancelled => {
+                // Real cancelled task with a sent, revoked run and no report.
+                let mut cancelled = Task::new(
+                    task.identity().clone(),
+                    task.brief().text.clone(),
+                    task.pull_request().cloned(),
+                );
+                assert_eq!(
+                    cancelled.reconcile(&observation),
+                    Action::Advance(Phase::Working)
+                );
+                let instance = cancelled.next_launch_instance().unwrap();
+                let scratch = service
+                    .storage
+                    .scratch()
+                    .path()
+                    .join("r")
+                    .join(format!("absent-{id}"));
+                let launch = RunRequest {
+                    binding: binding.clone(),
+                    dispatch: Dispatch::Create {
+                        title: "Absent checkout".into(),
+                        profile: nucleus_hosts::RoleProfile {
+                            instance_id: "fixture-provider".into(),
+                            model: "fixture-model".into(),
+                            options: vec![],
+                            runtime_mode: "full-access".into(),
+                        },
+                    },
+                    parent: None,
+                    text: "Implement the brief".into(),
+                }
+                .inputs(&instance, run.thread.clone(), 2)
+                .unwrap();
+                let launch = nucleus_core::LaunchInputs {
+                    scratch: Some(scratch.clone()),
+                    ..launch
+                };
+                cancelled
+                    .reserve_grouped_launch(
+                        &observation,
+                        launch,
+                        &[5; 32],
+                        None,
+                        "fixture-group".into(),
+                    )
+                    .unwrap();
+                cancelled.record_send(&instance, 3).unwrap();
+                cancelled
+                    .command(Command::Cancel, &operator, &observation)
+                    .unwrap();
+                assert_eq!(cancelled.phase(), Phase::Cancelled);
+                assert!(
+                    cancelled
+                        .run()
+                        .is_some_and(|r| r.revoked() && r.report().is_none())
+                );
+                assert!(!scratch.exists());
+                task = cancelled;
+            }
+            MissingCheckoutVariant::ExternallyMergedReviewing => {
+                let pr = PullRequest {
+                    url: format!("https://github.com/{REPOSITORY}/pull/1"),
+                    head: head.clone(),
+                };
+                task.record_report(
+                    &run.instance,
+                    credential.as_bytes(),
+                    Report::Work(pr.clone().into()),
+                )
+                .unwrap();
+                observation.host = Observed::Known(current(&task, RunState::Ended).unwrap());
+                observation.forge = Observed::Known(Forge::Open {
+                    pr,
+                    checks: CheckState::Ready,
+                });
+                assert_eq!(
+                    task.reconcile(&observation),
+                    Action::Advance(Phase::Reviewing)
+                );
+                task.command(Command::Move(Phase::Working), &operator, &observation)
+                    .unwrap();
+                observation.host = Observed::Known(Host::Retained {
+                    thread: run.thread.clone(),
+                    state: nucleus_core::RetainedThread::Queueable,
+                });
+                let instance = task.next_launch_instance().unwrap();
+                let scratch = service
+                    .storage
+                    .scratch()
+                    .path()
+                    .join("r")
+                    .join(format!("absent-{id}"));
+                let launch = RunRequest {
+                    binding: binding.clone(),
+                    dispatch: Dispatch::Continue {
+                        profile: nucleus_hosts::RoleProfile {
+                            instance_id: "fixture-provider".into(),
+                            model: "fixture-model".into(),
+                            options: vec![],
+                            runtime_mode: "full-access".into(),
+                        },
+                    },
+                    parent: Some(parent.clone()),
+                    text: "Revise the PR".into(),
+                }
+                .inputs(&instance, run.thread, 2)
+                .unwrap();
+                let launch = nucleus_core::LaunchInputs {
+                    scratch: Some(scratch.clone()),
+                    ..launch
+                };
+                task.reserve_grouped_launch(
+                    &observation,
+                    launch,
+                    &[5; 32],
+                    None,
+                    "fixture-group".into(),
+                )
+                .unwrap();
+                task.record_send(&instance, 3).unwrap();
+                task.command(Command::Move(Phase::Reviewing), &operator, &observation)
+                    .unwrap();
+                assert_eq!(task.phase(), Phase::Reviewing);
+                assert!(task.run().is_some_and(nucleus_core::Run::revoked));
+                assert!(!scratch.exists());
+            }
+        }
+
+        // Spawn a live process inside the worktree, then remove the worktree
+        // so its cwd points at the deleted checkout path.
+        let mut child = tokio::process::Command::new("/bin/sleep")
+            .arg("60")
+            .current_dir(&worktree_path)
+            .kill_on_drop(true)
+            .spawn()
+            .expect("spawn live process in checkout");
         crate::tests::git(
             &service.fixture().checkout,
-            &["worktree", "remove", &binding.worktree_path],
+            &["worktree", "remove", "--force", &binding.worktree_path],
         );
-        binding
-    };
-    let parent = nucleus_hosts::parent_thread(Path::new(&binding.worktree_path));
-    let instance = task.next_launch_instance().unwrap();
-    let launch = RunRequest {
-        binding: binding.clone(),
-        dispatch: Dispatch::Continue {
-            profile: nucleus_hosts::RoleProfile {
-                instance_id: "fixture-provider".into(),
-                model: "fixture-model".into(),
-                options: vec![],
-                runtime_mode: "full-access".into(),
-            },
-        },
-        parent: Some(parent.clone()),
-        text: "Revise the PR".into(),
-    }
-    .inputs(&instance, run.thread, 2)
-    .unwrap();
-    task.reserve_grouped_launch(&observation, launch, &[5; 32], None, "fixture-group".into())
-        .unwrap();
-    task.record_send(&instance, 3).unwrap();
-    task.command(Command::Move(Phase::Reviewing), &operator, &observation)
-        .unwrap();
-    service
-        .state
-        .lock()
-        .await
-        .store
-        .create_with_facts(
-            &task,
-            &event("fixture"),
-            nucleus_store::TaskAdmissionFacts::default(),
-        )
-        .unwrap();
+        assert!(!worktree_path.exists());
 
-    let mut pull = forge_pull(&head);
-    pull["merged"] = json!(true);
-    pull["state"] = json!("closed");
-    pull["merge_commit_sha"] = json!(head);
-    let (forge, forge_server) = serve_forge(
-        Router::new()
-            .route(
-                &format!("/repos/{REPOSITORY}/pulls/1"),
-                get(move || async move { Json(pull) }),
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .create_with_facts(
+                &task,
+                &event("fixture"),
+                nucleus_store::TaskAdmissionFacts::default(),
             )
-            .route(
-                &format!("/repos/{REPOSITORY}/branches/main"),
-                get({
-                    let head = head.clone();
-                    move || async move { Json(json!({"name":"main", "commit":{"sha":head}})) }
-                }),
-            ),
-    )
-    .await;
-    service.forge = forge;
+            .unwrap();
 
-    let parent_gone = Arc::new(AtomicBool::new(false));
-    let parent_deleted = Arc::clone(&parent_gone);
-    let (host, native_server) = native_fixture(move |request| {
-        if request["tag"] == "orchestration.getArchivedShellSnapshot" {
-            return crate::tests::archive_snapshot_reply(request, 1, &[]);
+        let mut pull = forge_pull(&head);
+        pull["head"]["ref"] = json!(format!("ns-{id}"));
+        pull["merged"] = json!(true);
+        pull["state"] = json!("closed");
+        pull["merge_commit_sha"] = json!(head);
+        let (forge, forge_server) = serve_forge(
+            Router::new()
+                .route(
+                    &format!("/repos/{REPOSITORY}/pulls/1"),
+                    get(move || async move { Json(pull) }),
+                )
+                .route(
+                    &format!("/repos/{REPOSITORY}/branches/main"),
+                    get({
+                        let head = head.clone();
+                        move || async move { Json(json!({"name":"main", "commit":{"sha":head}})) }
+                    }),
+                ),
+        )
+        .await;
+        service.forge = forge;
+
+        let (host, native_server) = native_fixture(move |request| {
+            if request["tag"] == "orchestration.getArchivedShellSnapshot" {
+                return crate::tests::archive_snapshot_reply(request, 1, &[]);
+            }
+            assert_eq!(request["tag"], "orchestration.subscribeThread");
+            let thread = &request["payload"]["threadId"];
+            json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Failure","cause":[
+                {"_tag":"Fail","error":{"_tag":"OrchestrationV2GetThreadProjectionError",
+                    "threadId":thread,"cause":{
+                        "name":"ProjectionStoreThreadNotFoundError",
+                        "threadId":thread
+                    }}}
+            ]}})
+        })
+        .await;
+        host.fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
+            "snapshotSequence":1,
+            "projects":[{"id":binding.project_id,"workspaceRoot":service.fixture().checkout}],
+            "threads":[]
+        }}));
+        service.host = host.with_native_fixture_processes();
+
+        // While the live process holds the deleted path, the real census keeps waiting.
+        service.state.lock().await.schedule.wake(
+            id,
+            tokio::time::Instant::now(),
+            crate::schedule::Priority::Closeout,
+        );
+        let busy = service.pass().await.unwrap();
+        assert!(
+            busy.iter()
+                .any(|o| o.task == id && matches!(o.result, Ok(Action::Wait(WaitReason::Stopping)))),
+            "{variant:?}: expected stopping wait while live process holds deleted cwd, got {:?}",
+            busy.iter()
+                .map(|o| (o.task.as_str(), &o.result))
+                .collect::<Vec<_>>()
+        );
+        assert!(service.task(id).await.unwrap().task.run().is_some());
+
+        // Once the process exits, the absent checkout and scratch settle custody.
+        child.kill().await.expect("stop fixture child");
+        let _ = child.wait().await;
+        service.state.lock().await.schedule.wake(
+            id,
+            tokio::time::Instant::now(),
+            crate::schedule::Priority::Closeout,
+        );
+        let settled_pass = service.pass().await.unwrap();
+        let settled = service.task(id).await.unwrap();
+        assert!(
+            settled.task.run().is_none(),
+            "{variant:?}: expected revoked run to be released, pass={:?}",
+            settled_pass
+                .iter()
+                .map(|o| (o.task.as_str(), &o.result))
+                .collect::<Vec<_>>()
+        );
+
+        match variant {
+            MissingCheckoutVariant::Cancelled => {
+                // Follow-up archive pass clears any remaining terminal wait and settles.
+                service.state.lock().await.schedule.wake(
+                    id,
+                    tokio::time::Instant::now(),
+                    crate::schedule::Priority::Closeout,
+                );
+                let archived = service.pass().await.unwrap();
+                assert!(
+                    archived
+                        .iter()
+                        .any(|o| o.task == id && matches!(o.result, Ok(Action::Nothing))),
+                    "{variant:?}: expected clean settlement, got {:?}",
+                    archived
+                        .iter()
+                        .map(|o| (o.task.as_str(), &o.result))
+                        .collect::<Vec<_>>()
+                );
+                let state = service.state.lock().await;
+                let final_row = service.lookup(&state, id).unwrap();
+                assert!(!state.waits.contains_key(id));
+                assert!(!state.store.terminal_archive_pending(&final_row).unwrap());
+            }
+            MissingCheckoutVariant::ExternallyMergedReviewing => {
+                assert!(
+                    settled_pass.iter().any(|o| o.task == id
+                        && matches!(o.result, Ok(Action::Advance(Phase::Reviewing)))),
+                    "{variant:?}: expected reviewing advance, got {:?}",
+                    settled_pass
+                        .iter()
+                        .map(|o| (o.task.as_str(), &o.result))
+                        .collect::<Vec<_>>()
+                );
+                service.state.lock().await.schedule.wake(
+                    id,
+                    tokio::time::Instant::now(),
+                    crate::schedule::Priority::Decision,
+                );
+                let asked = service.pass().await.unwrap();
+                assert!(
+                    asked.iter().any(|o| o.task == id
+                        && matches!(o.result, Ok(Action::Ask(Question::Accept { .. })))),
+                    "{variant:?}: expected acceptance question, got {:?}",
+                    asked
+                        .iter()
+                        .map(|o| (o.task.as_str(), &o.result))
+                        .collect::<Vec<_>>()
+                );
+                assert!(matches!(
+                    service.task(id).await.unwrap().task.question(),
+                    Some(Question::Accept { .. })
+                ));
+            }
         }
-        assert_eq!(request["tag"], "orchestration.subscribeThread");
-        let thread = &request["payload"]["threadId"];
-        let absent = *thread != parent || parent_deleted.load(Ordering::Relaxed);
-        let cause = absent.then(|| {
-            json!({
-                "name":"ProjectionStoreThreadNotFoundError",
-                "threadId":thread
-            })
-        });
-        json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Failure","cause":[
-            {"_tag":"Fail","error":{"_tag":"OrchestrationV2GetThreadProjectionError",
-                "threadId":thread,"cause":cause}}
-        ]}})
-    })
-    .await;
-    host.fixture_held_shell(&json!({"kind":"snapshot","snapshot":{
-        "snapshotSequence":1,
-        "projects":[{"id":binding.project_id,"workspaceRoot":service.fixture().checkout}],
-        "threads":[]
-    }}));
-    service.host = host;
-    let pass = service.host.fixture_pass();
-    let stopping = service.task(id).await.unwrap();
-    let result = Box::pin(service.advance(&stopping, &pass)).await;
-    assert!(
-        matches!(
-            result,
-            Err(ServiceError::Host(HostError::ProcessCoverage(_)))
-        ),
-        "{result:?}"
-    );
-    assert_eq!(service.task(id).await.unwrap(), stopping);
 
-    parent_gone.store(true, Ordering::Relaxed);
-    assert_eq!(
-        Box::pin(service.advance(&stopping, &pass)).await.unwrap(),
-        Action::Advance(Phase::Reviewing)
-    );
-    let settled = service.task(id).await.unwrap();
-    assert!(settled.task.run().is_none());
-    assert_eq!(
-        Box::pin(service.advance(&settled, &pass)).await.unwrap(),
-        Action::Ask(Question::Accept { head })
-    );
-    assert!(matches!(
-        service.task(id).await.unwrap().task.question(),
-        Some(Question::Accept { .. })
-    ));
-    native_server.abort();
-    forge_server.abort();
+        native_server.abort();
+        forge_server.abort();
+    }
+}
+
+#[test]
+fn repeated_unchanged_census_outcome_produces_one_log_line() {
+    use nucleus_hosts::ProcessEvidenceFailure;
+
+    let mut log = crate::PassErrorLog::default();
+    let scope_pass = || {
+        Ok(vec![crate::PassOutcome {
+            task: "t-census".into(),
+            result: Err(ServiceError::Host(HostError::ProcessCoverage(
+                ProcessEvidenceFailure::Scope,
+            ))),
+        }])
+    };
+    let cwd_pass = Ok(vec![crate::PassOutcome {
+        task: "t-census".into(),
+        result: Err(ServiceError::Host(HostError::ProcessCoverage(
+            ProcessEvidenceFailure::Cwd { pid: 42 },
+        ))),
+    }]);
+    let ok_pass = Ok(vec![crate::PassOutcome {
+        task: "t-census".into(),
+        result: Ok(Action::Wait(WaitReason::Stopping)),
+    }]);
+
+    let first = log.record(&scope_pass());
+    assert_eq!(first.len(), 1);
+    assert!(first[0].contains("t-census:"));
+    assert!(first[0].contains("could not confirm workspace custody"));
+
+    // Repeating the unchanged census failure emits no additional lines.
+    assert!(log.record(&scope_pass()).is_empty());
+    assert!(log.record(&scope_pass()).is_empty());
+
+    // A state change (different census failure) logs once, then suppresses repeats.
+    let changed = log.record(&cwd_pass);
+    assert_eq!(changed.len(), 1);
+    assert!(changed[0].contains("PID 42"));
+    assert!(log.record(&cwd_pass).is_empty());
+
+    // Clearing via a non-error outcome resets the task so a later recurrence logs once.
+    assert!(log.record(&ok_pass).is_empty());
+    assert_eq!(log.record(&scope_pass()).len(), 1);
+    assert!(log.record(&scope_pass()).is_empty());
 }
 
 #[tokio::test]

@@ -2967,19 +2967,6 @@ impl Service {
         let stopping = Action::Wait(WaitReason::Stopping);
         let binding = self.project_for(task.identity()).await?.binding(checkout)?;
         let binding = Box::pin(self.accept_unprepared_child(task, binding)).await?;
-        if matches!(observation.forge, Observed::Known(Forge::Merged { .. }))
-            && observation.workspace == Observed::Known(Workspace::Absent)
-            && !run.rejected_awaiting_archive()
-            && let Ok(absent) = self.host.prepare_absent_run(&binding, task).await
-            && self.retained_checkout_entry(checkout).await? == CheckoutEntry::Absent
-            && absent.with_quiet_shell(|| ()).is_ok()
-        {
-            // With the checkout and its T3 participants gone, settle the role
-            // through the ordinary stop transition so the merge can be considered.
-            return self
-                .apply_stopped_run(row, checkout, observation, current(task, RunState::Gone)?)
-                .await;
-        }
         let progress = host.stop(run, &binding, now_ms(), mode).await?;
         match progress {
             StopProgress::Waiting => Ok(stopping),

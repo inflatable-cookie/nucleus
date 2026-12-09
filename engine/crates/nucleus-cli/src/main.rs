@@ -738,18 +738,15 @@ async fn serve_http(
 }
 
 async fn schedule(service: Arc<Service>) {
+    let errors = Arc::new(std::sync::Mutex::new(
+        nucleus_service::PassErrorLog::default(),
+    ));
     service
-        .run_scheduler(|pass| match pass {
-            Ok(outcomes) => {
-                for outcome in outcomes {
-                    if let Err(error) = outcome.result
-                        && !error.is_held_call()
-                    {
-                        serve_log::line(format_args!("{}: {error}", outcome.task));
-                    }
-                }
+        .run_scheduler(move |pass| {
+            let lines = errors.lock().expect("pass error log").record(&pass);
+            for line in lines {
+                serve_log::line(format_args!("{line}"));
             }
-            Err(error) => serve_log::line(format_args!("{error}")),
         })
         .await;
 }
