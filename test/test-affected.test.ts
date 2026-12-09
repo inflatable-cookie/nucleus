@@ -1,12 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   committedRunProblem,
+  GRAPH_ROOTS,
   isGraphNode,
   isTestFile,
   resolveLocal,
@@ -26,29 +27,40 @@ function selected(result: ReturnType<typeof selectAffected>) {
 }
 
 const base = {
-  "core/x.ts": "export const x = 1;",
-  "core/y.ts": "import { x } from './x';\nexport const y = x;",
-  "core/unrelated.ts": "export const unrelated = 2;",
-  "test/a.test.ts": "import { x } from '../core/x';\n",
-  "test/b.test.ts": "import { y } from '../core/y';\n",
-  "test/unrelated.test.ts": "import { unrelated } from '../core/unrelated';\n",
+  "shared/x.ts": "export const x = 1;",
+  "shared/y.ts": "import { x } from './x';\nexport const y = x;",
+  "shared/unrelated.ts": "export const unrelated = 2;",
+  "test/a.test.ts": "import { x } from '../shared/x';\n",
+  "test/b.test.ts": "import { y } from '../shared/y';\n",
+  "test/unrelated.test.ts": "import { unrelated } from '../shared/unrelated';\n",
 };
+
+void test("every graph root exists as a repository directory", () => {
+  const repositoryRoot = dirname(import.meta.dirname);
+  for (const root of GRAPH_ROOTS) {
+    const path = join(repositoryRoot, root);
+    assert.ok(
+      existsSync(path) && statSync(path).isDirectory(),
+      `${root} is not a repository directory`,
+    );
+  }
+});
 
 void test("a direct importer of a changed file is selected, and an unrelated test is not", () => {
   const { files, sources } = tree(base);
-  const result = selectAffected({ changed: ["core/x.ts"], files, sources });
+  const result = selectAffected({ changed: ["shared/x.ts"], files, sources });
   assert.ok(selected(result).includes("test/a.test.ts"));
   assert.ok(!selected(result).includes("test/unrelated.test.ts"));
   // The import specifier also names the path, so the chain comes first and the literal second.
   assert.equal(
     result.tests.find((entry) => entry.file === "test/a.test.ts")?.reasons[0],
-    "test/a.test.ts → core/x.ts",
+    "test/a.test.ts → shared/x.ts",
   );
 });
 
 void test("a test reaching the change only through a production module is not selected: that sweep is milestone QA", () => {
   const { files, sources } = tree(base);
-  const result = selectAffected({ changed: ["core/x.ts"], files, sources });
+  const result = selectAffected({ changed: ["shared/x.ts"], files, sources });
   assert.ok(
     !selected(result).includes("test/b.test.ts"),
     "test/b imports y, which imports x: a hub-style chain",
@@ -57,28 +69,28 @@ void test("a test reaching the change only through a production module is not se
 });
 
 void test("a hub module selects only its direct importers, not every test that reaches it", () => {
-  const hub: Record<string, string> = { "core/hub.ts": "export const hub = 1;" };
+  const hub: Record<string, string> = { "shared/hub.ts": "export const hub = 1;" };
   for (let i = 0; i < 30; i++) {
-    hub[`core/m${i}.ts`] = "import { hub } from './hub';\nexport const m = hub;";
-    hub[`test/m${i}.test.ts`] = `import { m } from '../core/m${i}';\n`;
+    hub[`shared/m${i}.ts`] = "import { hub } from './hub';\nexport const m = hub;";
+    hub[`test/m${i}.test.ts`] = `import { m } from '../shared/m${i}';\n`;
   }
-  hub["test/hub.test.ts"] = "import { hub } from '../core/hub';\n";
+  hub["test/hub.test.ts"] = "import { hub } from '../shared/hub';\n";
   const { files, sources } = tree(hub);
-  assert.deepEqual(selected(selectAffected({ changed: ["core/hub.ts"], files, sources })), [
+  assert.deepEqual(selected(selectAffected({ changed: ["shared/hub.ts"], files, sources })), [
     "test/hub.test.ts",
   ]);
 });
 
 void test("past the cap the nearest files run and the rest are deferred to milestone QA", () => {
   const many: Record<string, string> = {
-    "core/x.ts": "export const x = 1;",
+    "shared/x.ts": "export const x = 1;",
     "test/changed.test.ts": "export {};",
   };
-  for (let i = 0; i < 5; i++) many[`test/i${i}.test.ts`] = "import { x } from '../core/x';\n";
-  for (let i = 0; i < 5; i++) many[`test/n${i}.test.ts`] = "const fixture = 'core/x.ts';\n";
+  for (let i = 0; i < 5; i++) many[`test/i${i}.test.ts`] = "import { x } from '../shared/x';\n";
+  for (let i = 0; i < 5; i++) many[`test/n${i}.test.ts`] = "const fixture = 'shared/x.ts';\n";
   const { files, sources } = tree(many);
   const result = selectAffected({
-    changed: ["core/x.ts", "test/changed.test.ts"],
+    changed: ["shared/x.ts", "test/changed.test.ts"],
     files,
     sources,
     max: 4,
@@ -119,7 +131,7 @@ void test("a test that walks a directory is selected by the directory literal", 
   const { files, sources } = tree({
     "test/walk.test.ts": "const dirs = [join(root, 'client')];\n",
     "client/screen.tsx": "export const screen = 1;",
-    "test/unrelated.test.ts": "const dirs = [join(root, 'core')];\n",
+    "test/unrelated.test.ts": "const dirs = [join(root, 'shared')];\n",
   });
   const result = selectAffected({ changed: ["client/screen.tsx"], files, sources });
   assert.deepEqual(selected(result), ["test/walk.test.ts"]);
@@ -139,8 +151,8 @@ void test("a changed test support module selects its importers and not other tes
   const { files, sources } = tree({
     "test/support/helper.ts": "export const helper = 1;",
     "test/uses-helper.test.ts": "import { helper } from './support/helper';\n",
-    "test/no-helper.test.ts": "import { x } from '../core/x';\n",
-    "core/x.ts": "export const x = 1;",
+    "test/no-helper.test.ts": "import { x } from '../shared/x';\n",
+    "shared/x.ts": "export const x = 1;",
   });
   assert.deepEqual(
     selected(selectAffected({ changed: ["test/support/helper.ts"], files, sources })),
@@ -169,10 +181,10 @@ void test("retired entries stay out of the affected set even when they share a c
 void test("a shard case file is reached through its entry", () => {
   const { files, sources } = tree({
     "test/shard-1.test.ts": "require('./shard.cases');\n",
-    "test/shard.cases.ts": "import { x } from '../core/x';\n",
-    "core/x.ts": "export const x = 1;",
+    "test/shard.cases.ts": "import { x } from '../shared/x';\n",
+    "shared/x.ts": "export const x = 1;",
   });
-  assert.deepEqual(selected(selectAffected({ changed: ["core/x.ts"], files, sources })), [
+  assert.deepEqual(selected(selectAffected({ changed: ["shared/x.ts"], files, sources })), [
     "test/shard-1.test.ts",
   ]);
 });
@@ -190,9 +202,9 @@ void test("a declaration edit selects the importers of its implementation", () =
 
 void test("a deleted changed file still selects the tests that imported it", () => {
   const { files, sources } = tree({
-    "test/gone.test.ts": "import { gone } from '../core/gone';\n",
+    "test/gone.test.ts": "import { gone } from '../shared/gone';\n",
   });
-  assert.deepEqual(selected(selectAffected({ changed: ["core/gone.ts"], files, sources })), [
+  assert.deepEqual(selected(selectAffected({ changed: ["shared/gone.ts"], files, sources })), [
     "test/gone.test.ts",
   ]);
 });
@@ -217,18 +229,18 @@ void test("a documentation-only change selects no test unless a test names it", 
 });
 
 void test("specifiers resolve through emitted extensions and index files", () => {
-  const known = new Set(["core/a.ts", "core/b/index.tsx", "scripts/c.mts", "test/d.cases.ts"]);
-  assert.equal(resolveLocal(known, "test/t.ts", "../core/a.js"), "core/a.ts");
-  assert.equal(resolveLocal(known, "test/t.ts", "../core/b"), "core/b/index.tsx");
+  const known = new Set(["shared/a.ts", "shared/b/index.tsx", "scripts/c.mts", "test/d.cases.ts"]);
+  assert.equal(resolveLocal(known, "test/t.ts", "../shared/a.js"), "shared/a.ts");
+  assert.equal(resolveLocal(known, "test/t.ts", "../shared/b"), "shared/b/index.tsx");
   assert.equal(resolveLocal(known, "test/t.ts", "../scripts/c.mjs"), "scripts/c.mts");
   assert.equal(resolveLocal(known, "test/t.ts", "./d.cases"), "test/d.cases.ts");
   assert.equal(resolveLocal(known, "test/t.ts", "node:test"), null);
 });
 
 void test("the graph covers the source trees and the test tree only", () => {
-  assert.equal(isGraphNode("core/example.ts"), true);
+  assert.equal(isGraphNode("shared/example.ts"), true);
   assert.equal(isGraphNode("docs/knowledge/vision.md"), false);
-  assert.equal(isGraphNode("core/data.json"), false);
+  assert.equal(isGraphNode("shared/data.json"), false);
   assert.equal(isTestFile("test/a.test.ts"), true);
   assert.equal(isTestFile("test/fixture.cases.ts"), false);
   assert.equal(isTestFile("test/support/a.test.ts"), true);
@@ -250,12 +262,12 @@ void test("a test that recurses an ancestor directory is selected for a nested c
 
 void test("within the cap a direct importer outranks a chain through test helpers", () => {
   const { files, sources } = tree({
-    "core/x.ts": "export const x = 1;",
-    "test/support/uses-x.ts": "import { x } from '../../core/x';\nexport const h = x;",
+    "shared/x.ts": "export const x = 1;",
+    "test/support/uses-x.ts": "import { x } from '../../shared/x';\nexport const h = x;",
     "test/a-via-helper.test.ts": "import { h } from './support/uses-x';\n",
-    "test/z-direct.test.ts": "import { x } from '../core/x';\n",
+    "test/z-direct.test.ts": "import { x } from '../shared/x';\n",
   });
-  const result = selectAffected({ changed: ["core/x.ts"], files, sources, max: 1 });
+  const result = selectAffected({ changed: ["shared/x.ts"], files, sources, max: 1 });
   assert.deepEqual(selected(result), ["test/z-direct.test.ts"]);
   assert.deepEqual(
     result.deferred.map((entry) => entry.file),
@@ -400,7 +412,7 @@ function commit(dir: string, message: string, files: Record<string, string>): st
 
 /**
  * Three revisions of one repository. `test/a.test.ts` has the same path at every
- * revision but different contents: it imports `core/x` at `base` and `old`, and not
+ * revision but different contents: it imports `shared/x` at `base` and `old`, and not
  * at `head`, which the checkout is at. Each revision lists it as an active test.
  */
 function withHistory(
@@ -410,12 +422,12 @@ function withHistory(
   try {
     git(dir, "init", "-q", "-b", "main");
     const base = commit(dir, "base", {
-      "core/x.ts": "export const x = 1;\n",
-      "test/a.test.ts": "import { x } from '../core/x';\n",
+      "shared/x.ts": "export const x = 1;\n",
+      "test/a.test.ts": "import { x } from '../shared/x';\n",
       "docs/notes.md": "# Notes\n",
       "scripts/active-tests.json": '["test/a.test.ts"]\n',
     });
-    const old = commit(dir, "old", { "core/x.ts": "export const x = 2;\n" });
+    const old = commit(dir, "old", { "shared/x.ts": "export const x = 2;\n" });
     const head = commit(dir, "head", { "test/a.test.ts": "export {};\n" });
     check({ dir, base, old, head });
   } finally {
@@ -448,9 +460,9 @@ void test("committedRunProblem accepts every ref that names the checkout HEAD", 
 
 void test("committedRunProblem refuses staged and unstaged tracked edits, and ignores untracked files", () => {
   withHistory(({ dir }) => {
-    writeFileSync(join(dir, "core/x.ts"), "export const x = 3;\n");
+    writeFileSync(join(dir, "shared/x.ts"), "export const x = 3;\n");
     assert.match(committedRunProblem("HEAD", { cwd: dir }) ?? "", /tracked files differ/);
-    git(dir, "add", "core/x.ts");
+    git(dir, "add", "shared/x.ts");
     assert.match(committedRunProblem("HEAD", { cwd: dir }) ?? "", /tracked files differ/);
     git(dir, "reset", "-q", "--hard");
     writeFileSync(join(dir, "scratch.txt"), "untracked\n");
@@ -460,9 +472,9 @@ void test("committedRunProblem refuses staged and unstaged tracked edits, and ig
 
 void test("committedRunProblem refuses edits that git status hides behind assume-unchanged or skip-worktree", () => {
   withHistory(({ dir }) => {
-    git(dir, "update-index", "--assume-unchanged", "core/x.ts");
+    git(dir, "update-index", "--assume-unchanged", "shared/x.ts");
     git(dir, "update-index", "--skip-worktree", "test/a.test.ts");
-    writeFileSync(join(dir, "core/x.ts"), "export const x = 3;\n");
+    writeFileSync(join(dir, "shared/x.ts"), "export const x = 3;\n");
     writeFileSync(join(dir, "test/a.test.ts"), "export const hidden = 1;\n");
     // Both edits are invisible to `git status`, which is why the flags themselves are refused.
     assert.equal(git(dir, "status", "--porcelain", "--untracked-files=no"), "");
@@ -487,17 +499,17 @@ void test("the read-only selection reads an arbitrary ref and still warns about 
     writeFileSync(join(dir, "docs/notes.md"), "# Notes, edited\n");
     const result = runSelector(dir, [base, `--head=${old}`]);
     assert.equal(result.status, 0, result.err);
-    assert.match(result.out, /test\/a\.test\.ts  ← test\/a\.test\.ts → core\/x\.ts/);
+    assert.match(result.out, /test\/a\.test\.ts  ← test\/a\.test\.ts → shared\/x\.ts/);
     assert.match(result.out, /uncommitted changes are not selected/);
   });
 });
 
 void test("the selection reads the graph at --head, so the same test path selects differently per revision", () => {
   withHistory(({ dir, base, old }) => {
-    const atOld = runSelector(dir, [base, "--paths=core/x.ts", `--head=${old}`]);
+    const atOld = runSelector(dir, [base, "--paths=shared/x.ts", `--head=${old}`]);
     assert.equal(atOld.status, 0, atOld.err);
-    assert.match(atOld.out, /test\/a\.test\.ts  ← test\/a\.test\.ts → core\/x\.ts/);
-    const atCheckout = runSelector(dir, [base, "--paths=core/x.ts"]);
+    assert.match(atOld.out, /test\/a\.test\.ts  ← test\/a\.test\.ts → shared\/x\.ts/);
+    const atCheckout = runSelector(dir, [base, "--paths=shared/x.ts"]);
     assert.equal(atCheckout.status, 0, atCheckout.err);
     assert.match(atCheckout.out, /0 test file\(s\) affected/);
   });
@@ -548,13 +560,13 @@ void test("a scripts test is a test: a changed scripts module selects the script
 void test("a board flow is named when a change reaches the bundled board, and only then", () => {
   const files = new Set([
     "client/x.tsx",
-    "core/y.ts",
+    "shared/y.ts",
     "test/support/mounted-rust-task.mjs",
     "test/support/mounted-lane-outcomes.mjs",
   ]);
   const sources = new Map([
     ["client/x.tsx", "export const x = 1;"],
-    ["core/y.ts", "export const y = 1;"],
+    ["shared/y.ts", "export const y = 1;"],
     ["test/support/mounted-rust-task.mjs", ""],
     ["test/support/mounted-lane-outcomes.mjs", ""],
   ]);
@@ -565,7 +577,7 @@ void test("a board flow is named when a change reaches the bundled board, and on
   );
   assert.deepEqual(bundle.flows[0]?.reasons, ["board bundle client/x.tsx"]);
 
-  const unrelated = selectAffected({ changed: ["core/y.ts"], files, sources });
+  const unrelated = selectAffected({ changed: ["shared/y.ts"], files, sources });
   assert.deepEqual(unrelated.flows, []);
 
   const flow = selectAffected({

@@ -24,7 +24,7 @@ import { importEdges } from "./check-folder-imports.mjs";
 import activeTests from "./active-tests.json" with { type: "json" };
 
 /** Trees whose code is parsed for import edges. Root entry files are listed separately. */
-const GRAPH_ROOTS = ["core", "service", "hosts", "shared", "client", "bin", "scripts", "test"];
+export const GRAPH_ROOTS = ["hosts", "shared", "client", "scripts", "test"];
 const CODE = /\.(?:ts|tsx|mts|cts|mjs|cjs|js|jsx)$/;
 const ACTIVE_TESTS_PATH = "scripts/active-tests.json";
 const TEST = /^test\/(?:[^/]+\/)*[^/]+\.test\.ts$/;

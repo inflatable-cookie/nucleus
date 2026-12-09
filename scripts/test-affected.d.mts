@@ -1,4 +1,5 @@
 export const MAX_AFFECTED: number;
+export const GRAPH_ROOTS: readonly string[];
 export function isGraphNode(path: string): boolean;
 export function isTestFile(path: string): boolean;
 export function resolveLocal(known: Set<string>, from: string, specifier: string): string | null;
