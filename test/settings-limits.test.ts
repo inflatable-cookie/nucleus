@@ -1,4 +1,4 @@
-import { boardDarkFull } from "./support/fixtures";
+import { createSettler, boardDarkFull, waitFor } from "./support/fixtures";
 import type {
   CapacityAuthorityState,
   CapacityAuthorityValues,
@@ -10,7 +10,6 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, required, useNativeStubs } from "./support/render";
-import { waitFor } from "./support/budgets";
 import { formatLocalDateTime } from "../shared/date-time";
 
 useNativeStubs();
@@ -583,13 +582,11 @@ test("the task slots sit on one wrapping row of steppers at narrow and wide size
 });
 
 /** Wait for a re-render to show what the probe reads, one turn at a time. */
-async function settle(probe: () => boolean) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (probe()) return;
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  }
-  assert.fail("the dispatch limits did not settle");
-}
+const settle = createSettler({
+  attempts: 100,
+  intervalMs: 0,
+  label: "the dispatch limits did not settle",
+});
 
 type Node = {
   type: string;

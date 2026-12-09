@@ -1,4 +1,4 @@
-import { tick } from "./support/fixtures";
+import { boardDark, createSettler, tick } from "./support/fixtures";
 import { capacitySchema } from "../shared/schema/settings/capacity";
 import { poolSchema } from "../shared/schema/settings/pool";
 import type { PoolEntry, Profile } from "../shared/schema/settings/pool";
@@ -45,14 +45,10 @@ const loadBundle = async () => {
 
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
-/** Real time for debounced autosaves: poll every 20 ms for up to 3 s. */
-async function waitFor(probe: () => boolean, label = "condition") {
-  for (const deadline = Date.now() + 3_000; Date.now() < deadline;) {
-    if (probe()) return;
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-  assert.fail(`timed out waiting for ${label}`);
-}
+const waitFor = createSettler(
+  { timeoutMs: 3_000, intervalMs: 20, label: "timed out waiting for condition" },
+  (label) => `timed out waiting for ${label}`,
+);
 const profile = (id: string, name = id): Profile => ({
   id,
   name,
@@ -127,13 +123,11 @@ function pressRemove(ui: { press(label: string | RegExp): void }, name: string) 
   ui.press(`Remove ${name} dispatch limit override`);
 }
 
-async function settle(probe: () => boolean) {
-  for (let attempt = 0; attempt < 100; attempt++) {
-    if (probe()) return;
-    await tick();
-  }
-  assert.fail("the settings screen did not settle");
-}
+const settle = createSettler({
+  attempts: 100,
+  intervalMs: "immediate",
+  label: "the settings screen did not settle",
+});
 
 function unmount(ui: ReturnType<typeof mount>) {
   ui.update(h("View", null));
@@ -348,18 +342,7 @@ test("the bundled dark Settings screen adds a project override from the picker a
     }
     return {};
   };
-  const dark = {
-    accent: "#1f6feb",
-    accentForeground: "#ffffff",
-    surface0: "#0d1117",
-    surface1: "#161b22",
-    surface2: "#30363d",
-    border: "#30363d",
-    foreground: "#f0f6fc",
-    foregroundMuted: "#8b949e",
-    statusWarning: "#f0883e",
-    statusDanger: "#f85149",
-  };
+  const dark = boardDark;
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -615,18 +598,7 @@ async function mountRevisionedLimits() {
     }
     return {};
   };
-  const dark = {
-    accent: "#1f6feb",
-    accentForeground: "#fff",
-    surface0: "#0d1117",
-    surface1: "#161b22",
-    surface2: "#30363d",
-    border: "#30363d",
-    foreground: "#f0f6fc",
-    foregroundMuted: "#8b949e",
-    statusWarning: "#f0883e",
-    statusDanger: "#f85149",
-  };
+  const dark = { ...boardDark, accentForeground: "#fff" };
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -1012,18 +984,7 @@ test("Spec 052: a profile row shows a status only for a problem; a frontier prof
     expired: false,
   };
   const writes: string[] = [];
-  const dark = {
-    accent: "#1f6feb",
-    accentForeground: "#ffffff",
-    surface0: "#0d1117",
-    surface1: "#161b22",
-    surface2: "#30363d",
-    border: "#30363d",
-    foreground: "#f0f6fc",
-    foregroundMuted: "#8b949e",
-    statusWarning: "#f0883e",
-    statusDanger: "#f85149",
-  };
+  const dark = boardDark;
   const invoke = async (method: string) => {
     if (method === "rust.profile-usage") return usageOf(state);
     if (method === "queue.ui-snapshot") return state;
@@ -1163,18 +1124,7 @@ test("Subscriptions: a group row names only its state; its counts and pause sit 
 
 test("a problem shows an unboxed warning glyph; needing a request shows no glyph now By request is retired", async () => {
   await load();
-  const dark = {
-    accent: "#1f6feb",
-    accentForeground: "#ffffff",
-    surface0: "#0d1117",
-    surface1: "#161b22",
-    surface2: "#30363d",
-    border: "#30363d",
-    foreground: "#f0f6fc",
-    foregroundMuted: "#8b949e",
-    statusWarning: "#f0883e",
-    statusDanger: "#f85149",
-  };
+  const dark = boardDark;
   const state = board({
     recentAssignmentSample: 0,
     recentAssignmentRoles: {

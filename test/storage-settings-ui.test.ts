@@ -1,5 +1,4 @@
-import { tick } from "./support/fixtures";
-import { boardDarkFull } from "./support/fixtures";
+import { tick, boardDarkFull } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";

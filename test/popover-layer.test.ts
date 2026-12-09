@@ -1,3 +1,4 @@
+import { boardDarkFull, waitFor } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useRef, useState } from "react";
@@ -6,7 +7,6 @@ import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { isHTMLElement } from "../client/dom-element";
 import { mount, required, useNativeStubs, type HostNode } from "./support/render";
-import { waitFor } from "./support/budgets";
 
 function rect(x: number, y: number, width: number, height: number): DOMRect {
   return {
@@ -24,19 +24,7 @@ function rect(x: number, y: number, width: number, height: number): DOMRect {
 
 useNativeStubs();
 const h = React.createElement;
-const c = {
-  accent: "#1f6feb",
-  accentForeground: "#ffffff",
-  surface0: "#0d1117",
-  surface1: "#161b22",
-  surface2: "#30363d",
-  border: "#30363d",
-  foreground: "#f0f6fc",
-  foregroundMuted: "#8b949e",
-  statusWarning: "#f0883e",
-  statusDanger: "#f85149",
-  statusSuccess: "#3fb950",
-} as never;
+const c = boardDarkFull as never;
 const noop = () => undefined;
 const textOf = (node: HostNode | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");

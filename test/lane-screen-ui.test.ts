@@ -1,3 +1,4 @@
+import { tick } from "./support/fixtures";
 import type { BoardLead } from "../shared/schema/leads";
 import type { LaneDocumentVersion, LaneView } from "../shared/schema/lanes";
 import type { Project } from "../shared/schema/projects";
@@ -17,7 +18,6 @@ const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
 const textOf = (node: HostNode | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join(" ");
-const settle = () => new Promise((resolve) => setImmediate(resolve));
 
 const lane = {
   key: "alpha-lane",
@@ -189,7 +189,7 @@ test("unknown revision times do not produce an invalid displayed age", async () 
   assert.doesNotMatch(ui.text(), /edited|NaN/);
   ui.press("Read full document for Alpha lane");
   ui.press("Show the earlier version of Alpha lane");
-  await settle();
+  await tick();
   assert.match(ui.text(), /Version 2 · operator \(board\) · not the latest/);
   assert.doesNotMatch(ui.text(), /NaN|Invalid Date/);
 });
@@ -209,7 +209,7 @@ test("reading the full document shows every line, and older versions are read on
   );
 
   ui.press("Show the earlier version of Alpha lane");
-  await settle();
+  await tick();
   assert.deepEqual(log.reads, [2]);
   assert.match(ui.text(), /Version 2 · operator \(board\) · .* · not the latest/);
   assert.match(ui.text(), /An earlier wording\./);
@@ -230,7 +230,7 @@ test("saving sends the version the text was written against and clears the draft
   ui.type("Lane document text", "# Alpha\n\nRevised.");
   assert.equal(ui.get("Save the Alpha lane document").props.disabled, false);
   ui.press("Save the Alpha lane document");
-  await settle();
+  await tick();
   assert.deepEqual(log.saves, [{ version: 3, text: "# Alpha\n\nRevised." }]);
   assert.equal(
     ui.query("Lane document editor"),
@@ -252,7 +252,7 @@ test("a refused save reports no completion, so its draft is not cleared", async 
   ui.press("Edit the Alpha lane document");
   ui.type("Lane document text", "Mine.");
   ui.press("Save the Alpha lane document");
-  await settle();
+  await tick();
   assert.equal(log.saved.length, 0);
   assert.equal(ui.get("Lane document text").props.value, "Mine.");
 });
@@ -284,7 +284,7 @@ test("a save with no change is refused, and a refused save keeps the operator's 
 
   refused.ui.type("Lane document text", "Mine.");
   refused.ui.press("Save the Alpha lane document");
-  await settle();
+  await tick();
   assert.match(
     refused.ui.text(),
     /Not saved: Lane document alpha-lane changed to version 4; reload before saving\. Your text is kept\./,
@@ -313,7 +313,7 @@ test("a document that changed under a draft blocks saving until the operator pic
   ui.press("Use version 4 of Alpha lane as the base for my text");
   assert.equal(ui.get("Save the Alpha lane document").props.disabled, false);
   ui.press("Save the Alpha lane document");
-  await settle();
+  await tick();
   assert.deepEqual(log.saves, [{ version: 4, text: "Mine." }]);
 });
 
@@ -335,7 +335,7 @@ test("the first version is written from version zero, with no latest text to com
   assert.match(ui.text(), /Write the first version of Alpha lane/);
   ui.type("Lane document text", "First.");
   ui.press("Save the Alpha lane document");
-  await settle();
+  await tick();
   assert.deepEqual(log.saves, [{ version: 0, text: "First." }]);
 });
 

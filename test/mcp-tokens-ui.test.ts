@@ -3,15 +3,19 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mount, useNativeStubs } from "./support/render";
-import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, waitFor } from "./support/budgets";
+import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
+import { createSettler } from "./support/fixtures";
 import { formatLocalDateTime } from "../shared/date-time";
 import type { McpToken } from "../shared/schema/mcp-tokens";
 
 useNativeStubs();
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#123" }) as never;
-const settle = (probe: () => boolean) =>
-  waitFor(probe, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, "MCP tokens UI to settle");
+const settle = createSettler({
+  timeoutMs: HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+  intervalMs: 25,
+  label: "Timed out waiting for MCP tokens UI to settle",
+});
 
 test("McpTokensSettings lists active and revoked tokens, copies endpoint, creates once, and revokes", async (t) => {
   const { McpTokensSettings } = await import("../client/web/mcp-tokens");

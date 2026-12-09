@@ -1,4 +1,5 @@
 import { rustOrderRows } from "./support/rust-order-fixture";
+import { waitForLabel } from "./support/fixtures";
 import { uiSnapshot as contract_uiSnapshot } from "../shared/board-contracts";
 import { leadBoard as contract_leadBoard } from "../shared/board-contracts";
 import { laneViewSchema as contract_laneViewSchema } from "../shared/schema/lanes";
@@ -764,11 +765,7 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
     ui.update(h("View"));
     client.clear();
   });
-  const waitFor = async (label: string | RegExp) => {
-    for (let i = 0; i < 400 && !ui.query(label); i++)
-      await new Promise((resolve) => setTimeout(resolve, 5));
-    return ui.get(label);
-  };
+  const waitFor = (label: string | RegExp) => waitForLabel(ui, label);
   await waitFor("Projects");
   assert.equal(
     ui.get("Projects").props.accessibilityState.selected,

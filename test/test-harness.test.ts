@@ -5,6 +5,7 @@ import { mount } from "./support/render";
 
 const h = React.createElement;
 
+// A store subscription is keyed by subscribe, not the changing snapshot reader.
 test("an external store subscribes once while its snapshot reader identity changes, and still follows the store", () => {
   let snapshot = { count: 0 };
   const listeners = new Set<() => void>();

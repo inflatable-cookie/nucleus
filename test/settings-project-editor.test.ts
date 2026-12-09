@@ -1,5 +1,4 @@
-import { settle } from "./support/fixtures";
-import { settingsDark } from "./support/fixtures";
+import { createSettler, settingsDark } from "./support/fixtures";
 import type { Project } from "../shared/schema/projects";
 import type { ProjectSettings, ProjectSettingsRow } from "../shared/schema/project-settings";
 import { test } from "node:test";
@@ -23,6 +22,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 
+const settle = createSettler({}, (label) => `${label} did not settle`);
 useNativeStubs();
 const h = React.createElement;
 const syntheticHome = ["", "Users", "example"].join("/");

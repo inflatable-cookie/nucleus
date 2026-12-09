@@ -1,6 +1,4 @@
-import { settle } from "./support/fixtures";
-import { tick } from "./support/fixtures";
-import { settingsDark } from "./support/fixtures";
+import { createSettler, tick, settingsDark } from "./support/fixtures";
 import { test } from "node:test";
 
 const iconOf = (node: {
@@ -23,6 +21,7 @@ import { PluginRpcProvider } from "./support/board-shell";
 import { mount, required, useNativeStubs, type HostNode } from "./support/render";
 import { type ProjectSettings, type ProjectSettingsRow } from "../shared/schema/project-settings";
 
+const settle = createSettler({}, (label) => `${label} did not settle`);
 useNativeStubs();
 const h = React.createElement;
 const syntheticHome = ["", "Users", "example"].join("/");

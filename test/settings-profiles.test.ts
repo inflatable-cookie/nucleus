@@ -1,4 +1,4 @@
-import { tick } from "./support/fixtures";
+import { createSettler } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -29,13 +29,11 @@ const load = async () => {
 
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
-async function settle(probe: () => boolean) {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    if (probe()) return;
-    await tick();
-  }
-  assert.fail("the profiles panel did not settle");
-}
+const settle = createSettler({
+  attempts: 200,
+  intervalMs: "immediate",
+  label: "the profiles panel did not settle",
+});
 
 /** The form's vocabulary as `profile.vocabulary` answers it: two available providers with models, modes, thinking and features. */
 const catalog: StoredHostCatalog = {

@@ -2,13 +2,17 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { mount, required, useNativeStubs } from "./support/render";
-import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, waitFor } from "./support/budgets";
+import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
+import { createSettler } from "./support/fixtures";
 
 useNativeStubs();
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#123" }) as never;
-const settle = (probe: () => boolean) =>
-  waitFor(probe, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, "pairing UI to settle");
+const settle = createSettler({
+  timeoutMs: HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+  intervalMs: 25,
+  label: "Timed out waiting for pairing UI to settle",
+});
 
 test("DevicesSettings shows the short code and countdown after pressing Pair a device", async (t) => {
   const { DevicesSettings } = await import("../client/web/device-pairing");

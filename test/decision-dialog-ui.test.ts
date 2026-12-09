@@ -1,4 +1,4 @@
-import { basicTheme } from "./support/fixtures";
+import { basicTheme, waitFor } from "./support/fixtures";
 import type { DecisionView } from "../shared/schema/decisions";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -7,7 +7,6 @@ import { JSDOM } from "jsdom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, required, useNativeStubs } from "./support/render";
-import { waitFor } from "./support/fixtures";
 
 useNativeStubs();
 const h = React.createElement;

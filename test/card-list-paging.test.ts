@@ -195,7 +195,7 @@ test("focus on the sentinel that loads a page moves to the page's first new card
   const { resolve } = await import("node:path");
   const { build } = await import("esbuild");
   const { JSDOM } = await import("jsdom");
-  const { waitFor } = await import("./support/budgets");
+  const { waitFor } = await import("./support/fixtures");
   const rootDir = resolve(import.meta.dirname, "..");
   const result = await build({
     stdin: {

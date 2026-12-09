@@ -1,4 +1,4 @@
-import { boardDarkFull } from "./support/fixtures";
+import { createSettler, boardDarkFull } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -10,15 +10,10 @@ const h = React.createElement;
 
 const dark = boardDarkFull;
 
-const tick = () => new Promise<void>((resolve) => setTimeout(resolve, 10));
-
-async function waitFor(probe: () => boolean, what: string) {
-  for (let i = 0; i < 150; i++) {
-    if (probe()) return;
-    await tick();
-  }
-  assert.fail(`timed out waiting for ${what}`);
-}
+const waitFor = createSettler(
+  { attempts: 150, intervalMs: 10 },
+  (label) => `timed out waiting for ${label}`,
+);
 
 function selectSettingsTab(ui: ReturnType<typeof mount>, label: string) {
   const tab = ui

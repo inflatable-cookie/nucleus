@@ -1,4 +1,4 @@
-import { boardDark } from "./support/fixtures";
+import { boardDark, boardLight, themedMenu } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -24,18 +24,7 @@ const h = React.createElement;
 /** Dark-theme palette: every themed style resolves to one of these tokens. */
 const dark = boardDark as never;
 /** A light palette: the same roles, so hover and selection read in both themes. */
-const light = {
-  accent: "#0969da",
-  accentForeground: "#ffffff",
-  surface0: "#ffffff",
-  surface1: "#f6f8fa",
-  surface2: "#e8eaee",
-  border: "#d0d7de",
-  foreground: "#1f2328",
-  foregroundMuted: "#59636e",
-  statusWarning: "#9a6700",
-  statusDanger: "#d1242f",
-} as never;
+const light = boardLight as never;
 
 const rowProps = (c: never, selected: boolean) => ({
   label: "Task: an inbox row",
@@ -384,20 +373,7 @@ test("menu entries hover and focus dimmed; the selected entry keeps its surface"
 
 test("the themed menu keeps a selected surface without a foreground bar", async () => {
   await load();
-  const c = {
-    accent: "#346bf1",
-    accentForeground: "#ffffff",
-    surface0: "#000000",
-    surface1: "#111111",
-    surface2: "#111111",
-    surfaceNavigation: "#0f0f0f",
-    border: "#191919",
-    foreground: "#f5f5f5",
-    foregroundMuted: "#818181",
-    statusSuccess: "#2aa56d",
-    statusWarning: "#fe9a00",
-    statusDanger: "#fb414a",
-  };
+  const c = themedMenu;
   const ui = mountMenu(c);
   try {
     const selectionMark = (label: string) =>
@@ -421,20 +397,7 @@ test("the themed menu keeps a selected surface without a foreground bar", async 
 
 test("themed zero-count entries quiet only their resting text", async () => {
   await load();
-  const c = {
-    accent: "#346bf1",
-    accentForeground: "#ffffff",
-    surface0: "#000000",
-    surface1: "#111111",
-    surface2: "#111111",
-    surfaceNavigation: "#0f0f0f",
-    border: "#191919",
-    foreground: "#f5f5f5",
-    foregroundMuted: "#818181",
-    statusSuccess: "#2aa56d",
-    statusWarning: "#fe9a00",
-    statusDanger: "#fb414a",
-  };
+  const c = themedMenu;
   const ui = mountMenu(c);
   try {
     const entry = ui.get("Leads, 0");

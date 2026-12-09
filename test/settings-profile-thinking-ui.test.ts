@@ -9,7 +9,8 @@ import { t3codeVocabulary } from "../hosts/t3code/vocabulary";
 import { canonicalCatalog } from "../shared/profile-vocabulary";
 import type { HostCatalog } from "../shared/host";
 import { nightlyProviders } from "./support/pool-shapes";
-import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, waitFor } from "./support/budgets";
+import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
+import { waitFor } from "./support/fixtures";
 
 /**
  * nucleus#1365: the profile editor shows one Thinking and one Mode control in

@@ -4,14 +4,18 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, useNativeStubs } from "./support/render";
-import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, waitFor } from "./support/budgets";
+import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
+import { createSettler } from "./support/fixtures";
 
 useNativeStubs();
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#123" }) as never;
 // Query notifications use timers; a turn count can expire before their timer runs.
-const settle = (probe: () => boolean) =>
-  waitFor(probe, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, "screen to settle");
+const settle = createSettler({
+  timeoutMs: HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+  intervalMs: 25,
+  label: "Timed out waiting for screen to settle",
+});
 const board = {
   revision: 1,
   hostId: "host",

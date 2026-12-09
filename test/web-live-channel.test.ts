@@ -7,7 +7,7 @@ import {
   createRustInvalidator,
   listenForRustChanges,
 } from "../client/web/rust-board";
-import { waitFor } from "./support/budgets";
+import { waitFor } from "./support/fixtures";
 
 test("the reader splits native frames and keeps a partial one for the next read", () => {
   const split = readLiveFrames(

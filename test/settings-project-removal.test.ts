@@ -1,6 +1,4 @@
-import { settle } from "./support/fixtures";
-import { tick } from "./support/fixtures";
-import { settingsDark } from "./support/fixtures";
+import { createSettler, tick, settingsDark } from "./support/fixtures";
 import type { Project } from "../shared/schema/projects";
 import type { ProjectManagementPreview } from "../shared/schema/project-management";
 import type { ProjectSettings, ProjectSettingsRow } from "../shared/schema/project-settings";
@@ -15,6 +13,7 @@ import { mount, required, useNativeStubs, type HostNode } from "./support/render
  * task 4): the scoped removal dialog behind the opened project's trash icon, and
  * the section hint that opens Settings at Projects.
  */
+const settle = createSettler({}, (label) => `${label} did not settle`);
 useNativeStubs();
 const h = React.createElement;
 const syntheticHome = ["", "Users", "example"].join("/");

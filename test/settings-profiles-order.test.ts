@@ -1,4 +1,4 @@
-import { tick } from "./support/fixtures";
+import { createSettler } from "./support/fixtures";
 import { poolSchema } from "../shared/schema/settings/pool";
 import type { PoolEntry } from "../shared/schema/settings/pool";
 import { profileCapabilityLevels } from "../shared/schema/settings/capability";
@@ -24,13 +24,11 @@ useNativeStubs();
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#000" }) as never;
 
-async function settle(probe: () => boolean) {
-  for (let attempt = 0; attempt < 200; attempt++) {
-    if (probe()) return;
-    await tick();
-  }
-  assert.fail("the profiles panel did not settle");
-}
+const settle = createSettler({
+  attempts: 200,
+  intervalMs: "immediate",
+  label: "the profiles panel did not settle",
+});
 
 function storedProfile(
   id: string,

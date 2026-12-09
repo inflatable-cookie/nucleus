@@ -1,4 +1,4 @@
-import { boardDarkFull } from "./support/fixtures";
+import { boardDarkFull, boardLight } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -12,13 +12,11 @@ const h = React.createElement;
 
 const dark = boardDarkFull;
 const light = {
-  ...dark,
-  surface0: "#ffffff",
-  surface1: "#f6f8fa",
-  surface2: "#e8eaee",
-  border: "#d0d7de",
-  foreground: "#1f2328",
-  foregroundMuted: "#59636e",
+  ...boardDarkFull,
+  ...boardLight,
+  accent: boardDarkFull.accent,
+  statusWarning: boardDarkFull.statusWarning,
+  statusDanger: boardDarkFull.statusDanger,
 } as const;
 const c = dark as never;
 const design = () => import("../client/design");

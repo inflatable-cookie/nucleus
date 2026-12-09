@@ -1,4 +1,4 @@
-import { boardDark } from "./support/fixtures";
+import { createSettler, boardDark } from "./support/fixtures";
 import type { BoardLead } from "../shared/schema/leads";
 import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
@@ -57,13 +57,7 @@ const workerProfile = {
   supportedThinking: [],
 };
 
-async function settle(probe: () => boolean) {
-  for (let attempt = 0; attempt < 300; attempt++) {
-    if (probe()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.fail("the surface did not settle");
-}
+const settle = createSettler({ attempts: 300, intervalMs: 5, label: "the surface did not settle" });
 const board = () => ({
   revision: 1,
   hostId: "host",

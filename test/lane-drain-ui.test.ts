@@ -108,14 +108,6 @@ const plan: ProjectPlan = {
   entries: [{ lane: "alpha", note: "", horizon: "now", doneWhen: "Alpha shipped" }],
 };
 
-async function settle(probe: () => boolean, what = "the surface did not settle") {
-  for (let attempt = 0; attempt < 300; attempt++) {
-    if (probe()) return;
-    await new Promise((resolve) => setTimeout(resolve, 5));
-  }
-  assert.fail(what);
-}
-
 test("041 rendered: a drained plan lane shows the Drained flag with its age in the Now band", async () => {
   const { PlanningTab } = await import("../client/planning-panel");
   function Harness() {
