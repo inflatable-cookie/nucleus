@@ -955,6 +955,11 @@ impl Service {
             return self.advance_batch_parent(row).await;
         }
         if task.phase().is_terminal() {
+            self.state
+                .lock()
+                .await
+                .parent_holds
+                .remove(&task.identity().id);
             return Box::pin(self.advance_terminal_task(row, host)).await;
         }
         let parent = self.reconcile_live_parent(row).await;

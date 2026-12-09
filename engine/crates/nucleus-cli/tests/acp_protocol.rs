@@ -442,6 +442,7 @@ async fn view(
                 10 => Some("Starting reviewer round 1".to_owned()),
                 _ => None,
             },
+            "activeChild": state == 1,
             // Older candidates may still send this presentation hint.
             "transcriptPending":state == 9,
         })),

@@ -6,9 +6,9 @@ use sha2::{Digest, Sha256};
 
 use super::observation::{ParentRun, ParentTurn, parent_row_matches, parent_thread};
 use crate::{
-    Binding, HostError, T3,
+    Binding, HostError, Projection, RowChildren, T3,
     launch::Method,
-    message_id,
+    message_id, row_activity,
     rpc::{Read, Reply, ThreadFence, closed_row},
     task_row::{DeliverySnooze, SnoozeUpdate},
     thread_snapshots::{ThreadRead, ThreadSnapshots},
@@ -83,14 +83,47 @@ impl FrozenParentWrite {
         }
     }
 
-    /// Advance a first message to fresh IDs once the prior one is known absent.
-    pub fn replace_command(&mut self) -> Option<String> {
-        let previous = self.command_id()?;
-        let base = previous.split_once('~').map_or(previous, |(base, _)| base);
-        let command = successor_command(base, previous);
+    /// Whether this write creates the task's thread, rather than writing to it.
+    #[must_use]
+    pub fn creates_thread(&self) -> bool {
+        self.method == Method::Create
+    }
+
+    /// Advance a first message to fresh IDs. `thread_created` says T3 made the
+    /// thread without the message, which then goes to it as its own command.
+    pub fn replace_command(&mut self, thread_created: bool) -> Option<String> {
+        let previous = self.command_id()?.to_owned();
+        if thread_created && self.creates_thread() {
+            let thread = self.payload["threadId"].as_str()?;
+            let base = format!("{thread}-hold-acp-0:{}", self.provider);
+            let command = successor_command(&base, &previous);
+            let payload = dispatch_payload(thread, &self.provider, &command, self.prompt()?);
+            self.payload = payload;
+            self.method = Method::Continue;
+            return Some(command);
+        }
+        let base = previous
+            .split_once('~')
+            .map_or(previous.as_str(), |(base, _)| base);
+        let command = successor_command(base, &previous);
         self.payload["commandId"] = json!(command);
-        self.payload.get_mut("initialMessage")?["messageId"] = json!(message_id(&command));
+        let message = if self.creates_thread() {
+            self.payload.get_mut("initialMessage")?
+        } else {
+            &mut self.payload
+        };
+        message["messageId"] = json!(message_id(&command));
         Some(command)
+    }
+
+    /// Send a recorded message to its existing thread again, under the same ID.
+    #[must_use]
+    pub fn resend(&self, turn: ParentTurn) -> ParentWrite {
+        ParentWrite {
+            wire: self.clone(),
+            fence: None,
+            turn: Some(turn),
+        }
     }
 }
 
@@ -131,13 +164,24 @@ impl ParentWrite {
     /// Whether this write creates the task's visible T3 thread.
     #[must_use]
     pub fn creates_thread(&self) -> bool {
-        self.wire.method == Method::Create
+        self.wire.creates_thread()
     }
 
     #[must_use]
     pub fn starts_turn(&self) -> bool {
         self.creates_thread() || self.wire.payload["type"] == "message.dispatch"
     }
+}
+
+/// A message to the existing task thread.
+fn dispatch_payload(thread: &str, provider: &str, command: &str, prompt: &str) -> Value {
+    json!({
+        "type":"message.dispatch", "commandId":command, "threadId":thread,
+        "messageId":message_id(command), "text":prompt, "attachments":[],
+        "createdBy":"user", "creationSource":"server",
+        "modelSelection":{"instanceId":provider,"model":"nucleus"},
+        "dispatchMode":{"type":"queue_after_active"},
+    })
 }
 
 fn successor_command(base: &str, previous: &str) -> String {
@@ -215,13 +259,7 @@ impl T3 {
             binding,
             provider,
             Method::Continue,
-            json!({
-                "type":"message.dispatch", "commandId":command, "threadId":thread,
-                "messageId":message_id(&command), "text":prompt, "attachments":[],
-                "createdBy":"user", "creationSource":"server",
-                "modelSelection":{"instanceId":provider,"model":"nucleus"},
-                "dispatchMode":{"type":"queue_after_active"},
-            }),
+            dispatch_payload(&thread, provider, &command, prompt),
         );
         write.turn = Some(turn);
         write
@@ -277,23 +315,38 @@ impl T3 {
                 "the held shell has no thread row to verify the new project",
             ));
         }
-        // Creating the thread is the effect. A missing first message on it is a lost hold.
-        if let Some(projection) = projection {
-            projection.require_parent_provider(provider).map_err(|_| {
-                HostError::ParentBinding("the thread snapshot has a different parent or provider")
-            })?;
-            return Ok(Delivered(ParentRun::observe(&projection, thread)));
-        }
-        if frozen.method != Method::Create || rebinding {
-            return Err(HostError::ParentObservation(
-                "T3 did not find the existing task thread",
-            ));
+        match projection {
+            Some(projection) => {
+                projection.require_parent_provider(provider).map_err(|_| {
+                    HostError::ParentBinding(
+                        "the thread snapshot has a different parent or provider",
+                    )
+                })?;
+                // Creating the thread delivers a launch. A message sent to an
+                // existing thread has to show there.
+                let message = &frozen.payload["messageId"];
+                if frozen.creates_thread()
+                    || message
+                        .as_str()
+                        .is_some_and(|message| projection.has_delivery(message))
+                {
+                    return Ok(Delivered(ParentRun::observe(&projection, thread)));
+                }
+                require_parent_absence(&projection, &fence)?;
+            }
+            None if frozen.creates_thread() && !rebinding => {}
+            None => {
+                return Err(HostError::ParentObservation(
+                    "T3 did not find the existing task thread",
+                ));
+            }
         }
         if !replace {
             return Ok(Absent);
         }
         let mut wire = frozen.clone();
-        wire.replace_command().ok_or(HostError::Protocol)?;
+        wire.binding.project_id.clone_from(&binding.project_id);
+        wire.replace_command(false).ok_or(HostError::Protocol)?;
         Ok(Replace(Box::new(ParentWrite {
             wire,
             fence: Some(fence),
@@ -428,6 +481,29 @@ impl T3 {
         }
         result
     }
+}
+
+fn require_parent_absence(projection: &Projection, fence: &ThreadFence) -> Result<(), HostError> {
+    let row = fence.row.as_deref().ok_or(HostError::ParentObservation(
+        "the held shell has no row for the task thread",
+    ))?;
+    if closed_row(row) {
+        return Err(HostError::ParentObservation(
+            "the task thread is archived or deleted",
+        ));
+    }
+    if row_activity(row) != RowChildren::Quiet {
+        return Err(HostError::ParentThreadBusy);
+    }
+    if !fence.at_or_after(projection.sequence()) && !projection.matches_update(row) {
+        return Err(HostError::ParentShellBehind);
+    }
+    if !projection.covers_parent_absence() {
+        return Err(HostError::ParentObservation(
+            "the thread snapshot does not cover the full message history",
+        ));
+    }
+    Ok(())
 }
 
 fn parent_send_result(

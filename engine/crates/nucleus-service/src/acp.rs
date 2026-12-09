@@ -11,8 +11,8 @@ use nucleus_core::{
     acp::{Binding, InboxBinding, session_id},
 };
 use nucleus_hosts::{
-    FrozenParentWrite, HostError, ParentDeliveryEvidence, ParentRun, ParentSendError, ParentWrite,
-    T3_RETRY_DELAY,
+    FrozenParentWrite, HostError, ParentDeliveryEvidence, ParentRun, ParentSendError, ParentTurn,
+    ParentWrite, T3_RETRY_DELAY,
 };
 use nucleus_store::{AcpSession, DispatchMode, ParentDelivery, ParentResult, StoreError, TaskRow};
 use rustix::fs::{Mode, OFlags, open};
@@ -114,6 +114,16 @@ impl StoredParent {
         Ok(serde_json::from_str(&record.wire)?)
     }
 
+    /// Whether the first message still has to create the task's thread.
+    pub(super) fn creates_thread(&self) -> bool {
+        self.write.creates_thread()
+    }
+
+    /// Send the recorded message to its thread again.
+    pub(super) fn resend(self, turn: ParentTurn) -> ParentWrite {
+        self.write.resend(turn)
+    }
+
     pub(super) fn unresolved(&self) -> bool {
         self.stage != ParentStage::Ready
     }
@@ -208,6 +218,17 @@ impl Service {
             .any(|thread| self.host.parent_role_active(thread, checkout))
     }
 
+    /// Whether the held shell shows a role of this task at work.
+    pub(super) fn shows_active_role(&self, task: &Task) -> bool {
+        let identity = task.identity();
+        let checkout = nucleus_work::checkout_path(
+            self.storage.work().path(),
+            &identity.repository,
+            &identity.id,
+        );
+        self.active_parent_role(task, &checkout)
+    }
+
     /// The prompt the task's ACP turn stays open on, if it wants one.
     pub(super) fn acp_turn_view(
         &self,
@@ -295,13 +316,15 @@ impl Service {
         };
         let cause = match evidence {
             Ok(ParentDeliveryEvidence::Delivered(parent)) => {
-                let command = record.command.clone();
-                self.accept_parent_delivery(row, record, stored, command, PARENT_START_TIMEOUT_MS)
-                    .await?;
+                self.accept_parent_delivery(row, record, stored).await?;
                 return Ok(ParentRecovery::Settled(parent));
             }
             Ok(ParentDeliveryEvidence::Replace(write)) => {
                 return Ok(ParentRecovery::Replace(write));
+            }
+            Err(error @ (HostError::ParentThreadBusy | HostError::ParentShellBehind)) => {
+                let retry_at = if expired { retry_ms() } else { deadline };
+                return Err(parent_delivery_retry(error, retry_at));
             }
             Err(error) if !expired && !matches!(error, HostError::ParentBinding(_)) => {
                 return Err(parent_delivery_retry(error, deadline));
@@ -366,22 +389,11 @@ impl Service {
             .await?;
         match self.write_parent(row, write, preparing).await {
             Ok(()) => {
-                let command = record.command.clone();
-                self.accept_parent_delivery(row, &record, stored, command, PARENT_START_TIMEOUT_MS)
-                    .await?;
+                self.accept_parent_delivery(row, &record, stored).await?;
                 Ok(true)
             }
             Err(ParentSendError::Unknown(error)) => {
                 Err(parent_delivery_retry(error, record.due_ms))
-            }
-            // The thread exists, so a later pass holds it like any other.
-            Err(ParentSendError::InitialMessageRejected) => {
-                let command = record.command.clone();
-                let delay = u64::try_from(T3_RETRY_DELAY.as_millis()).unwrap_or(u64::MAX);
-                let due = self
-                    .accept_parent_delivery(row, &record, stored, command, delay)
-                    .await?;
-                Err(parent_delivery_retry(HostError::ParentHoldRejected, due))
             }
             Err(ParentSendError::NotSent(error)) if replaced => {
                 // The ordered guard refused the replacement before sending. Keep
@@ -400,8 +412,13 @@ impl Service {
             Err(ParentSendError::NotSent(error @ HostError::ParentNotAuthorized)) => Err(self
                 .block_parent_delivery(row, &record, &record, stored, error)
                 .await?),
-            Err(ParentSendError::Rejected) if !replaced => {
-                let command = stored.write.replace_command().ok_or(ServiceError::Input)?;
+            Err(error @ (ParentSendError::Rejected | ParentSendError::InitialMessageRejected))
+                if !replaced =>
+            {
+                let command = stored
+                    .write
+                    .replace_command(matches!(error, ParentSendError::InitialMessageRejected))
+                    .ok_or(ServiceError::Input)?;
                 self.retry_parent_delivery(
                     row,
                     &record,
@@ -415,7 +432,7 @@ impl Service {
                 self.retry_parent_delivery(row, &record, stored, record.command.clone(), error)
                     .await
             }
-            Err(ParentSendError::Rejected) => Err(self
+            Err(ParentSendError::Rejected | ParentSendError::InitialMessageRejected) => Err(self
                 .block_parent_delivery(row, &record, &record, stored, HostError::ParentHoldRejected)
                 .await?),
         }
@@ -569,17 +586,15 @@ impl Service {
         Ok((record, stored))
     }
 
-    /// Settle the first message and give its turn `wait_ms` to show.
+    /// Settle the first message and give its turn time to show.
     async fn accept_parent_delivery(
         &self,
         row: &TaskRow,
         record: &ParentDelivery,
         stored: StoredParent,
-        command: String,
-        wait_ms: u64,
-    ) -> Result<i64, ServiceError> {
-        let due = ms(crate::now_ms().saturating_add(wait_ms));
-        let mut accepted = stored.delivery(row.version, command, due)?;
+    ) -> Result<(), ServiceError> {
+        let due = ms(crate::now_ms().saturating_add(PARENT_START_TIMEOUT_MS));
+        let mut accepted = stored.delivery(row.version, record.command.clone(), due)?;
         accepted.result = ParentResult::Accepted;
         self.state.lock().await.store.update_parent_delivery(
             &row.task.identity().id,
@@ -588,7 +603,7 @@ impl Service {
             &accepted,
             None,
         )?;
-        Ok(due)
+        Ok(())
     }
 
     pub(super) fn parent_not_sent(&self, reason: impl std::fmt::Display) -> ServiceError {

@@ -1,9 +1,9 @@
 use super::*;
 
 #[tokio::test]
-async fn the_task_detail_reports_the_hold_the_task_wants() {
+async fn only_a_shell_active_role_gets_the_legacy_hint() {
     let (_home, service) = registry_fixture(GitHub::new("fixture").expect("client"));
-    let (task, _, _) = crate::tests::reservation_at(
+    let (mut task, _, _) = crate::tests::reservation_at(
         "worker",
         Entry::Brief,
         &service.fixture().start,
@@ -27,7 +27,32 @@ async fn the_task_detail_reports_the_hold_the_task_wants() {
         let row = service.lookup(&state, "worker").unwrap();
         crate::presentation::role_start_line(&row.task, &state.store)
     };
-    assert_eq!(json_body(detail().await).await["parentHold"], line);
+    let unsent = json_body(detail().await).await;
+    assert_eq!(unsent["parentHold"], line);
+    assert!(unsent.get("activeChild").is_none());
+
+    let launch = task.run().unwrap().launch().clone();
+    task.record_send(&launch.instance, 1).unwrap();
+    {
+        let mut state = service.state.lock().await;
+        let row = service.lookup(&state, "worker").unwrap();
+        crate::tests::save_row(&mut state.store, &row, &task, &event("sent")).unwrap();
+    }
+    let checkout = nucleus_work::checkout_path(
+        service.storage.work().path(),
+        &task.identity().repository,
+        &task.identity().id,
+    );
+    service.host.fixture_project_shell(
+        &json!({"projects":[],"threads":[{
+            "id":launch.thread, "worktreePath":checkout,
+            "status":"running","activeRunId":"native-worker", "pendingBackgroundTasks":[]
+        }]}),
+        "fixture-acp",
+    );
+    let active = json_body(detail().await).await;
+    assert!(active.get("parentHold").is_some());
+    assert_eq!(active["activeChild"], true);
 
     service.state.lock().await.settings.dispatch = Some(nucleus_store::DispatchSettings {
         mode: nucleus_store::DispatchMode::Stopped,
@@ -35,6 +60,7 @@ async fn the_task_detail_reports_the_hold_the_task_wants() {
     });
     let stopped = json_body(detail().await).await;
     assert!(stopped.get("parentHold").is_none());
+    assert!(stopped.get("activeChild").is_none());
 }
 
 #[tokio::test]

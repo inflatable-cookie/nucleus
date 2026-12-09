@@ -29,26 +29,17 @@ pub struct ParentDelivery {
 pub(super) fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("ALTER TABLE parent_deliveries RENAME TO parent_deliveries_v15;")?;
     tx.execute_batch(include_str!("parent_delivery.sql"))?;
-    for refresh in [false, true] {
-        let table = if refresh {
-            // No longer read or written. Dropping it needs a schema step.
-            "parent_refresh_deliveries"
-        } else {
-            "parent_deliveries"
-        };
-        tx.execute(
-            &format!(
-                "INSERT INTO {table} (task_id, version, command, wire, due_ms, result)
-                 SELECT task_id, version, command, wire, due_ms,
-                        CASE result WHEN 'accepted' THEN 'accepted' ELSE 'pending' END
-                 FROM parent_deliveries_v15 WHERE ordinal IN (
-                     SELECT max(ordinal) FROM parent_deliveries_v15
-                     WHERE refresh=?1 AND command<>'' GROUP BY task_id
-                 )"
-            ),
-            [refresh],
-        )?;
-    }
+    // Refresh rows (`refresh=1`) were never read, so they are left behind.
+    tx.execute(
+        "INSERT INTO parent_deliveries (task_id, version, command, wire, due_ms, result)
+         SELECT task_id, version, command, wire, due_ms,
+                CASE result WHEN 'accepted' THEN 'accepted' ELSE 'pending' END
+         FROM parent_deliveries_v15 WHERE ordinal IN (
+             SELECT max(ordinal) FROM parent_deliveries_v15
+             WHERE refresh=0 AND command<>'' GROUP BY task_id
+         )",
+        [],
+    )?;
     tx.execute_batch("DROP TABLE parent_deliveries_v15;")
 }
 

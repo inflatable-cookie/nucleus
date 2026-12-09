@@ -378,8 +378,8 @@ async fn a_first_message_for_another_project_is_not_replaced() {
     assert_eq!(fixture.commands(), ["thread.launch"]);
 }
 
-#[tokio::test]
-async fn a_rejected_first_message_leaves_the_thread_to_a_later_hold() {
+/// T3 made the thread and refused its first message.
+async fn rejected_first_message_fixture() -> (Fixture, TaskRow, nucleus_store::ParentDelivery) {
     let (fixture, row) = first_launch_fixture().await;
     fixture.native.lock().unwrap().next_reply = NextReply::Rejected;
     assert!(matches!(
@@ -390,27 +390,135 @@ async fn a_rejected_first_message_leaves_the_thread_to_a_later_hold() {
         })
     ));
     let record = fixture.parent_record(&row).await;
-    assert_eq!(record.result, nucleus_store::ParentResult::Accepted);
+    assert_eq!(record.result, nucleus_store::ParentResult::Pending);
     fixture.publish_shell();
+    (fixture, row, record)
+}
+
+fn make_due(fixture: &Fixture, row: &TaskRow) {
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    due_frozen_delivery(&store, row);
+}
+
+fn run_parent_turn(fixture: &Fixture) {
+    let mut native = fixture.native.lock().unwrap();
+    native.live_holds = true;
+    native.parent_runs.push(json!({
+        "id":"operator-run", "status":"running", "userMessageId":"operator-message",
+        "rootNodeId":"root-operator", "startedAt":native_timestamp(now_ms()),
+    }));
+}
+
+#[tokio::test]
+async fn a_rejected_first_message_goes_to_the_new_thread_under_custody() {
+    let (fixture, row, record) = rejected_first_message_fixture().await;
+    let (result, calls) =
+        nucleus_hosts::T3::count_pass_calls(Box::pin(prepare(&fixture, &row))).await;
+    assert!(matches!(result, Err(ServiceError::ParentRetry { .. })));
+    assert!(calls.is_empty(), "{calls:?}");
+
+    make_due(&fixture, &row);
+    run_parent_turn(&fixture);
+    fixture.publish_shell();
+    prepare(&fixture, &row).await.unwrap();
+    assert_eq!(fixture.commands(), ["thread.launch"], "the thread is busy");
+
+    fixture.native.lock().unwrap().finish_live_hold();
+    fixture.publish_shell();
+    prepare(&fixture, &row).await.unwrap();
+    assert_eq!(fixture.commands(), ["thread.launch", "message.dispatch"]);
+    {
+        let commands = &fixture.native.lock().unwrap().commands;
+        assert_eq!(commands[1]["commandId"], record.command);
+        assert_eq!(commands[1]["text"], commands[0]["initialMessage"]["text"]);
+    }
+    assert_eq!(
+        fixture.parent_record(&row).await.result,
+        nucleus_store::ParentResult::Accepted
+    );
+}
+
+#[tokio::test]
+async fn a_resent_first_message_with_a_lost_reply_is_found_on_the_thread() {
+    let (mut fixture, row, record) = rejected_first_message_fixture().await;
+    make_due(&fixture, &row);
+    fixture.native.lock().unwrap().next_reply = NextReply::Lost;
     assert!(matches!(
         prepare(&fixture, &row).await,
         Err(ServiceError::ParentRetry { .. })
     ));
-    {
-        let state = fixture.service.state.lock().await;
-        state
-            .store
-            .finish_parent_delivery(
-                ID,
-                row.version,
-                &record,
-                nucleus_store::ParentResult::Accepted,
-                0,
-            )
-            .unwrap();
-    }
+
+    fixture.restart();
+    fixture.publish_shell();
+    make_due(&fixture, &row);
     prepare(&fixture, &row).await.unwrap();
+    let accepted = fixture.parent_record(&row).await;
+    assert_eq!(accepted.command, record.command);
+    assert_eq!(accepted.result, nucleus_store::ParentResult::Accepted);
     assert_eq!(fixture.commands(), ["thread.launch", "message.dispatch"]);
+}
+
+#[tokio::test]
+async fn a_resent_first_message_that_stays_absent_is_replaced_once() {
+    let (fixture, row, record) = rejected_first_message_fixture().await;
+    make_due(&fixture, &row);
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+
+    // A busy thread cannot show that the message is absent.
+    make_due(&fixture, &row);
+    run_parent_turn(&fixture);
+    fixture.publish_shell();
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentRetry {
+            source: nucleus_hosts::HostError::ParentThreadBusy,
+            ..
+        })
+    ));
+    assert_waiting_on_t3(&fixture).await;
+
+    // Its window already ran out, so the first quiet pass replaces it.
+    fixture.native.lock().unwrap().finish_live_hold();
+    fixture.publish_shell();
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    assert_ne!(fixture.parent_record(&row).await.command, record.command);
+
+    fixture.publish_shell();
+    make_due(&fixture, &row);
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentDeliveryBlocked(_))
+    ));
+    assert_eq!(
+        fixture.commands(),
+        ["thread.launch", "message.dispatch", "message.dispatch"]
+    );
+}
+
+#[tokio::test]
+async fn a_rejected_replacement_of_the_first_message_needs_attention() {
+    let (fixture, row) = first_launch_fixture().await;
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    make_due(&fixture, &row);
+    fixture.native.lock().unwrap().next_reply = NextReply::Rejected;
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentDeliveryBlocked(_))
+    ));
+    assert_eq!(next(&fixture).await["wait"], "host_observation_blocked");
+    assert_eq!(fixture.commands(), ["thread.launch"; 2]);
 }
 
 #[tokio::test]
@@ -434,6 +542,8 @@ async fn a_hold_ends_with_closeout_and_is_not_sent_again() {
     fixture.publish_shell();
     prepare(&fixture, &row).await.unwrap();
     assert_eq!(fixture.commands(), ["message.dispatch"]);
+    service.reconcile_live_parent(&row).await.unwrap();
     let state = service.state.lock().await;
     assert_eq!(service.acp_turn_view(&state, &row).unwrap(), None);
+    assert!(state.parent_holds.is_empty(), "an ended hold is forgotten");
 }

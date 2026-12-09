@@ -1948,15 +1948,20 @@ impl Service {
             &identity.repository,
             &identity.id,
         );
-        if !self.host.projects_synchronized()
-            || !crate::acp::wants_parent_hold(
-                row,
-                self.dispatch_mode().await,
-                false,
-                self.active_parent_role(task, &path),
-                now_ms(),
-            )
-        {
+        if !self.host.projects_synchronized() {
+            return Ok(());
+        }
+        if !crate::acp::wants_parent_hold(
+            row,
+            self.dispatch_mode().await,
+            false,
+            self.active_parent_role(task, &path),
+            now_ms(),
+        ) {
+            // A launch being prepared wants a hold before it has a role.
+            if task.run().is_some() || !matches!(task.phase(), Phase::Working | Phase::Reviewing) {
+                self.state.lock().await.parent_holds.remove(&identity.id);
+            }
             return Ok(());
         }
 
@@ -2078,6 +2083,26 @@ impl Service {
                 self.unarchive_parent(row, checkout, binding).await?;
             }
             ParentShell::Listed(turn) => {
+                // A first message T3 refused or never got is still owed to the thread.
+                if let Some(record) = &first
+                    && record.result == ParentResult::Pending
+                {
+                    let stored = StoredParent::read(record)?;
+                    if !stored.creates_thread() {
+                        crate::acp::parent_due(record)?;
+                        if !turn.busy {
+                            self.send_run_parent(
+                                row,
+                                checkout,
+                                stored.resend(turn),
+                                Some(record),
+                                false,
+                            )
+                            .await?;
+                        }
+                        return Ok(None);
+                    }
+                }
                 if let Some(record) = early
                     && !turn.busy
                     && turn.latest_run.is_none()
@@ -2128,8 +2153,13 @@ impl Service {
         if existed && self.unarchive_parent(row, checkout, binding).await? {
             return Ok(());
         }
-        // A hold reached this thread, so there is nothing to create.
-        if first.is_none() && held {
+        // A hold reached this thread, or a message is owed to it, so there is
+        // nothing to create.
+        let owed = match first {
+            Some(record) => !StoredParent::read(record)?.creates_thread(),
+            None => held,
+        };
+        if owed {
             return Ok(());
         }
         let write = T3::prepare_parent_launch(
