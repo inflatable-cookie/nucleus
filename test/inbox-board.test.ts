@@ -10,11 +10,6 @@ const board = (cards: Partial<Record<keyof PipelineBoard["cards"], PipelineCard[
     cards: {
       Triage: [],
       Decisions: [],
-      Attention: [],
-      Queued: [],
-      Working: [],
-      Review: [],
-      Closing: [],
       ...cards,
     },
   }) as unknown as PipelineBoard;
@@ -44,35 +39,6 @@ void test("the menu lists Planning, Needs you, Leads, Papercuts, Queue, Working,
     ["Planning", "Needs you", "Leads", "Papercuts", "Queue", "Working", "In review", "Closing"],
   );
   for (const view of inboxViews) assert.ok(view.icon, `${view.id} carries its own icon`);
-});
-
-void test("Working, In review and Closing each list their own column, with their own counts", () => {
-  const cards = board({
-    Working: [decision("working", "2026-11-01T00:00:00.000Z")],
-    Review: [decision("review", "2026-11-01T00:00:00.000Z")],
-    Closing: [decision("closing", "2026-11-01T00:00:00.000Z")],
-  });
-  assert.deepEqual(
-    inboxSections(cards, "working").map((section) => section.id),
-    ["working"],
-  );
-  const [reviewSection] = inboxSections(cards, "review");
-  assert.ok(reviewSection);
-  assert.deepEqual(
-    reviewSection.cards.map((card) => card.id),
-    ["review"],
-  );
-  const [closingSection] = inboxSections(cards, "closing");
-  assert.ok(closingSection);
-  assert.deepEqual(
-    closingSection.cards.map((card) => card.id),
-    ["closing"],
-  );
-  const counts = inboxCounts(cards);
-  assert.equal(counts.working, 1);
-  assert.equal(counts.review, 1);
-  assert.equal(counts.closing, 1);
-  assert.ok(!("active" in counts), "no Active aggregate remains");
 });
 
 void test("Leads and Papercuts split the Triage column by tag, each with its own total", () => {

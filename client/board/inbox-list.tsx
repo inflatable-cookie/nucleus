@@ -5,7 +5,6 @@ import * as api from "../../shared/board-contracts";
 import {
   type DecisionView,
   type BoardLead,
-  type BoardLeadLink,
   type LaneView,
   type UiQueueState,
 } from "../../shared/board-contracts";
@@ -76,7 +75,6 @@ export type InboxBoardInput = {
   selection: string[];
   lanes?: LaneView[];
   boardLeads: readonly BoardLead[];
-  leadLinks: readonly BoardLeadLink[];
   decisions: DecisionView[] | undefined;
   triageTag: string | null;
   /** Nucleus#2031: the loaded task list dispatched cards join their live task from. */
@@ -94,7 +92,6 @@ export function useInboxBoard({
   selection,
   lanes = [],
   boardLeads,
-  leadLinks,
   decisions,
   triageTag,
   rustTasks,
@@ -115,12 +112,11 @@ export function useInboxBoard({
         projects: projects ?? [],
         selection,
         leads: dispatchedLeads,
-        linkedLeads: leadLinks,
         // Rust tasks are grouped separately; this projection owns planning cards.
         decisions: decisions ?? [],
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [projects, lanes, selectionKey, dispatchedLeads, leadLinks, decisions],
+    [projects, lanes, selectionKey, dispatchedLeads, decisions],
   );
   // The tag filter narrows Leads only: papercuts are their own list with no filter (Tom, 2026-11-21).
   const board = {
@@ -171,8 +167,8 @@ export function useInboxBoard({
   );
   // The menu counts ignore the tag filter: it narrows the list, not the inbox. The list's
   // own header counts what it shows.
-  const counts = useMemo(() => ({ ...inboxCounts(columns, 0), planning }), [columns, planning]);
-  const listCounts = triageTag ? { ...inboxCounts(board, 0), planning } : counts;
+  const counts = useMemo(() => ({ ...inboxCounts(columns), planning }), [columns, planning]);
+  const listCounts = triageTag ? { ...inboxCounts(board), planning } : counts;
   return { board, counts, listCounts, triageTagOptions };
 }
 type InboxBoard = ReturnType<typeof useInboxBoard>;
@@ -378,9 +374,12 @@ export function InboxList({
         return null;
     }
   };
-  const viewCount = isTriageList
-    ? totalInList
-    : (legacyView ? counts[legacyView] : 0) + (rust?.tasks?.length ?? 0);
+  // Queue, Working, In review and Closing count Rust tasks only; the projection has no cards for them.
+  const projectedCount =
+    legacyView === "needs" || legacyView === "leads" || legacyView === "papercuts"
+      ? counts[legacyView]
+      : 0;
+  const viewCount = isTriageList ? totalInList : projectedCount + (rust?.tasks?.length ?? 0);
   const title = viewTitles[view];
   const total = sections.reduce((sum, section) => sum + section.cards.length, 0);
   const readState =

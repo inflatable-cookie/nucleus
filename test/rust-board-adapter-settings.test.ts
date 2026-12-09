@@ -44,7 +44,6 @@ import {
 } from "../shared/board-contracts";
 import {
   MAX_GLOBAL_SLOTS as contract_MAX_GLOBAL_SLOTS,
-  capacityBounds as contract_capacityBounds,
   capacitySchema as contract_capacitySchema,
 } from "../shared/schema/settings/capacity";
 import { hostList as contract_hostList } from "../shared/board-contracts";
@@ -546,7 +545,6 @@ void test("Rust Settings opens and renames an adapter project on the Rust wire w
       contract_profileWeightSchema,
       contract_usageLevels,
       contract_MAX_GLOBAL_SLOTS,
-      contract_capacityBounds,
       contract_capacitySchema,
       contract_poolSchema,
       contract_profileSchema,

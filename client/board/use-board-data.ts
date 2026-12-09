@@ -81,7 +81,6 @@ export function useRecordQueries() {
     planQuery,
     staleRead,
     boardLeads: leadsQuery.data?.cards ?? [],
-    leadLinks: leadsQuery.data?.links ?? [],
   };
 }
 export type RecordQueries = ReturnType<typeof useRecordQueries>;
@@ -287,19 +286,6 @@ export function useBoardAct({
         queryKey: ["nucleus", "state"],
         exact: true,
       });
-      void queryClient.invalidateQueries({
-        queryKey: ["nucleus", "telemetry"],
-      });
-      if (selectedLeadId)
-        void queryClient.invalidateQueries({
-          queryKey: ["nucleus", "lead", selectedLeadId, recordProject],
-          exact: true,
-        });
-      if (openPapercutId)
-        void queryClient.invalidateQueries({
-          queryKey: ["nucleus", "papercut", openPapercutId, recordProject],
-          exact: true,
-        });
       if (openDecisionId)
         void queryClient.invalidateQueries({
           queryKey: ["nucleus", "decision", openDecisionId, recordProject],
@@ -338,11 +324,6 @@ export function useBoardAct({
       await queryClient.invalidateQueries({
         queryKey: ["nucleus", "decisions"],
       });
-      if (selectedLeadId)
-        await queryClient.invalidateQueries({
-          queryKey: ["nucleus", "lead", selectedLeadId, recordProject],
-          exact: true,
-        });
       return value;
     } finally {
       setBusy(false);

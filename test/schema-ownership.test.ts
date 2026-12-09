@@ -1,9 +1,5 @@
 import { availabilityMarkSchema } from "../shared/schema/state";
-import {
-  capacityAuthorityStateSchema,
-  capacityBounds,
-  capacitySchema,
-} from "../shared/schema/settings/capacity";
+import { capacityAuthorityStateSchema, capacitySchema } from "../shared/schema/settings/capacity";
 import { profileWeightSchema } from "../shared/schema/settings/capability";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -30,34 +26,19 @@ void test("the capacity catalogue is the only place a limit is bounded and defau
   assert.throws(() => capacitySchema.parse({ revision: "v1" }));
   assert.throws(() => capacitySchema.parse({ revision: "v1", heavySlots: 2 ** 32 }));
   assert.throws(() => capacitySchema.parse({ revision: "v1", globalLimit: 2 }));
-  // The bounds catalogue is the single owner for limits and fallbacks.
-  assert.deepEqual(capacityBounds.hostCallLimit, { min: 1, max: 32, fallback: 6 });
-  assert.throws(() =>
-    capacitySchema.parse({
-      globalLimit: 1,
-      projectLimit: 1,
-      hostCallLimit: capacityBounds.hostCallLimit.max + 1,
-    }),
-  );
+  assert.throws(() => capacitySchema.parse({ revision: "v1", projectLimit: 33 }));
   // A settings write is the whole state: every bounded limit is required, not patched.
   assert.throws(() =>
     capacityAuthorityStateSchema.parse({
       revision: "v1",
-      effective: { globalLimit: 1, projectLimit: 1, heavySlots: 1, totalSlots: 1 },
+      effective: { globalLimit: 1, heavySlots: 1, totalSlots: 1 },
     }),
   );
   const parsed = capacityAuthorityStateSchema.parse({
     revision: "v1",
-    effective: Object.fromEntries([
-      ["globalLimit", 1],
-      ["projectLimit", 1],
-      ["heavySlots", 1],
-      ["totalSlots", 1],
-      ...Object.entries(capacityBounds).map(([field, bound]) => [field, bound.fallback]),
-      ["operatorDefaultHostKind", "paseo"],
-    ]),
+    effective: { globalLimit: 1, projectLimit: 1, heavySlots: 1, totalSlots: 1 },
   });
-  assert.equal(parsed.effective.hostCallLimit, capacityBounds.hostCallLimit.fallback);
+  assert.equal(parsed.effective.projectLimit, 1);
 });
 
 void test("availability keeps its set-payload tolerance", () => {

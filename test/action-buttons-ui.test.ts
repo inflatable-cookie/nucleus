@@ -149,11 +149,11 @@ void test("a long label stays a one-line tooltip and the button keeps its square
   assert.equal(ui.get(label).props.style.minWidth, control.height);
 });
 
-void test("the board header gains nothing: Settings, Refresh and Pause stay its only controls", async () => {
+void test("the board header gains nothing: Settings and Pause stay its only controls", async () => {
   const { headerControls } = await import("../shared/queue-navigation");
   assert.deepEqual(
     headerControls(false, true, false).map((control) => control.id),
-    ["settings", "refresh", "pause"],
+    ["settings", "pause"],
   );
 });
 

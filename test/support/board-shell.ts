@@ -1,14 +1,8 @@
-import React, { createContext, useCallback, useContext, useSyncExternalStore } from "react";
-import type { BoardIconProps, BoardRpc, BoardWorkspace } from "../../client/shell/types";
+import React, { createContext, useCallback, useContext } from "react";
+import type { BoardIconProps, BoardRpc } from "../../client/shell/types";
 
 type Invoke = (method: string, input: any) => Promise<any>;
 const RpcContext = createContext<Invoke | null>(null);
-type WorkspaceSource = {
-  subscribe: (listener: () => void) => () => void;
-  getWorkspace: (id: string) => BoardWorkspace | null;
-};
-const WorkspaceContext = createContext<WorkspaceSource | null>(null);
-
 export function PluginRpcProvider({
   invoke,
   children,
@@ -17,16 +11,6 @@ export function PluginRpcProvider({
   children?: React.ReactNode;
 }) {
   return React.createElement(RpcContext.Provider, { value: invoke }, children);
-}
-
-export function PluginClientStateProvider({
-  source,
-  children,
-}: {
-  source: WorkspaceSource;
-  children?: React.ReactNode;
-}) {
-  return React.createElement(WorkspaceContext.Provider, { value: source }, children);
 }
 
 export const useRpc: BoardRpc = (contract) => {
@@ -40,16 +24,6 @@ export const useRpc: BoardRpc = (contract) => {
     [invoke, contract],
   );
 };
-
-export function useWorkspace<Selection>(
-  id: string,
-  selector: (workspace: BoardWorkspace) => Selection,
-): Selection | null {
-  const source = useContext(WorkspaceContext);
-  if (!source) throw new Error("useWorkspace requires a test workspace provider");
-  const workspace = useSyncExternalStore(source.subscribe, () => source.getWorkspace(id));
-  return workspace ? selector(workspace) : null;
-}
 
 export function Icon(props: BoardIconProps) {
   return React.createElement("Icon", props);

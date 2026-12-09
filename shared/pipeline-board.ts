@@ -1,21 +1,12 @@
-import type { BoardLead, BoardLeadLink } from "./schema/leads";
+import type { BoardLead } from "./schema/leads";
 import type { DecisionView } from "./schema/decisions";
 import type { Project } from "./schema/projects";
 import { effectiveSelection } from "./project-scope";
 
-/** Spec 026 Board columns as of 87555f7: Attention sits before Queued so it is
- * visible without scrolling when the view opens. Spec 032 adds the Decisions
- * column ahead of Attention for agent decisions and Queue-raised prompts. */
-const pipelineColumns = [
-  "Triage",
-  "Decisions",
-  "Attention",
-  "Queued",
-  "Working",
-  "Review",
-  "Closing",
-] as const;
-export type PipelineColumn = (typeof pipelineColumns)[number];
+/** The projection's columns. Triage holds leads and papercuts; Decisions holds agent
+ * decisions. Task columns come from the Rust task list, never from this projection. */
+const pipelineColumns = ["Triage", "Decisions"] as const;
+type PipelineColumn = (typeof pipelineColumns)[number];
 export type PipelineCard =
   | { kind: "lead"; id: string; lanes: string[]; value: BoardLead }
   | { kind: "decision"; id: string; lanes: string[]; value: DecisionView };
@@ -155,8 +146,6 @@ type PipelineScope = {
   leads: readonly BoardLead[];
   /** Spec 032: open decisions; the caller filters by status. */
   decisions?: readonly DecisionView[];
-  /** Promoted leads outside the card set, carried so an open decision they link keeps its lanes and scoping. */
-  linkedLeads?: readonly BoardLeadLink[];
 };
 
 function collectPipelineCards(input: PipelineScope): PipelineCard[] {
@@ -191,9 +180,7 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
   // project. A General decision follows every project filter even when its
   // linked work belongs elsewhere.
   if (input.decisions?.length) {
-    const leadById = new Map(
-      [...input.leads, ...(input.linkedLeads ?? [])].map((lead) => [lead.id, lead]),
-    );
+    const leadById = new Map(input.leads.map((lead) => [lead.id, lead]));
     for (const decision of input.decisions) {
       if (decision.status !== "open") continue;
       const lanes = new Set<string>();
@@ -230,25 +217,12 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
  * card in scope, each card once, whatever its lane count. Lane membership stays on the card.
  */
 export function pipelineBoard(input: PipelineScope): PipelineBoard {
-  const buckets: Record<PipelineColumn, PipelineCard[]> = {
-    Triage: [],
-    Decisions: [],
-    Attention: [],
-    Queued: [],
-    Working: [],
-    Review: [],
-    Closing: [],
-  };
+  const buckets: Record<PipelineColumn, PipelineCard[]> = { Triage: [], Decisions: [] };
   for (const card of collectPipelineCards(input)) buckets[pipelineColumn(card)].push(card);
   buckets.Triage.sort(byTriageRank);
   const counts: Record<PipelineColumn, number> = {
     Triage: buckets.Triage.length,
     Decisions: buckets.Decisions.length,
-    Attention: buckets.Attention.length,
-    Queued: buckets.Queued.length,
-    Working: buckets.Working.length,
-    Review: buckets.Review.length,
-    Closing: buckets.Closing.length,
   };
   return { counts, cards: buckets };
 }

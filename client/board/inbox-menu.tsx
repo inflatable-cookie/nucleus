@@ -17,7 +17,8 @@ import {
   wash,
 } from "../design";
 
-export type InboxMenuCounts = Record<InboxView, number>;
+/** The projection's counts; Queue, Working, In review and Closing add the Rust task totals. */
+export type InboxMenuCounts = Partial<Record<InboxView, number>>;
 /** Projects (nucleus#1666) is a Rust-board view with no count. */
 export type BoardView = InboxView | RustExtraView | "projects";
 
@@ -169,7 +170,7 @@ export function InboxMenu({
       rustTotal === undefined
     )
       return null;
-    return counts[id] + (rustTotal ?? 0);
+    return (counts[id] ?? 0) + (rustTotal ?? 0);
   };
   const item = (
     key: string,

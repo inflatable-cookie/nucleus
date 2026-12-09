@@ -879,7 +879,6 @@ export function createRustPlanning(
       return {
         cards: items.flatMap(({ card }) => (card ? [card] : [])),
         activity: items.map(({ activity }) => activity),
-        links: [],
       };
     }),
     "decision.list": route(api.decisionList.input, (input: { status?: string; project?: string }) =>

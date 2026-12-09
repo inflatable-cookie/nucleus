@@ -183,7 +183,7 @@ function invokeWith(
         runs: [],
         accounting: { readAt: at, entries: [], complete: true },
       };
-    if (method === "lead.board") return { cards: leads, links: [] };
+    if (method === "lead.board") return { cards: leads };
     if (method === "decision.list") return decisions;
     if (method === "queue.plans" || method === "papercut.list" || method === "draft.list")
       return [];
@@ -889,7 +889,7 @@ void test("lead-only and papercut-only repositories render T3 project badges on 
     const rpcFor =
       (snapshot: ReturnType<typeof board>) => async (method: string, input: unknown) => {
         if (method === "queue.ui-snapshot") return snapshot;
-        if (method === "lead.board") return { cards: leads, links: [] };
+        if (method === "lead.board") return { cards: leads };
         if (method === "decision.list") return [];
         if (method === "plans") return [];
         if (method === "queue.service-state") return serviceState;
@@ -1031,7 +1031,7 @@ void test("Planning lists its projects as inbox rows, grouped, with the selected
           accounting: { readAt: at, entries: [], complete: true },
         };
       if (method === "lead.board")
-        return { cards: [], links: [], activity: [...activity("app"), ...activity("second")] };
+        return { cards: [], activity: [...activity("app"), ...activity("second")] };
       return [];
     });
     const tree = mounted;
