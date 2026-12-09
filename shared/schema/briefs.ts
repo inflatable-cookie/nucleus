@@ -2,15 +2,6 @@ import { z } from "zod";
 
 export const briefDigestSchema = z.string().regex(/^sha256:[a-f0-9]{64}$/);
 
-const draftCheckSchema = z
-  .object({
-    ok: z.boolean(),
-    message: z.string(),
-    checkedAt: z.string(),
-    planningCommit: z.string().nullable(),
-  })
-  .strict();
-
 /** Lead branch input is a portable ASCII subset of git refs; planning rechecks with git itself. */
 export const gitBranchNameSchema = z
   .string()
@@ -30,10 +21,6 @@ export const gitBranchNameSchema = z
         ),
     "Invalid Git branch name",
   );
-
-export const leadCheckSchema = draftCheckSchema.extend({
-  baseBranch: gitBranchNameSchema.optional(),
-});
 
 export const draftApprovalSchema = z
   .object({

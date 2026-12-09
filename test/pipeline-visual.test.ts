@@ -192,7 +192,6 @@ const boardRow = (row: {
   papercut: { area: string | null } | null;
   state: string;
   version: number;
-  check: { ok: boolean } | null;
   approval: unknown;
   targets: Array<{ kind: string; repository: string | null }>;
 }) => ({
@@ -205,7 +204,6 @@ const boardRow = (row: {
   papercutArea: row.papercut?.area ?? null,
   state: row.state,
   version: row.version,
-  check: row.check ? { ok: row.check.ok } : null,
   approved: Boolean(row.approval),
   targets: row.targets
     .filter((target) => target.kind === "draft" || target.kind === "task")
@@ -247,12 +245,6 @@ const lead = {
   state: "open" as "open" | "promoted" | "dropped",
   version: 1,
   digest: undefined as string | undefined,
-  check: null as {
-    ok: boolean;
-    message: string;
-    checkedAt: string;
-    planningCommit: string | null;
-  } | null,
   approval: null as {
     version: number;
     digest: string;
@@ -334,7 +326,6 @@ const invoke = async (method: string, input: unknown): Promise<unknown> => {
           body: lead.body,
           author: lead.author,
           createdAt: lead.createdAt,
-          check: lead.check,
         },
       ],
     };

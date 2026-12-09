@@ -156,9 +156,9 @@ papercuts by name. Migrate every existing papercut without losing data.
   also records the task.
 - **Board.** The Papercuts column goes. Triage shows every open lead as a card: its
   title, a kind chip (`Papercut` or `Lead`), the project and one state line
-  (`Checks passed · unapproved`, or a papercut's area). The body, tags, lanes and
-  decision links stay in the record. Triage orders checked leads awaiting approval
-  first, then other leads awaiting approval, then approved leads awaiting promotion,
+  (`Open`, or a papercut's area). The body, tags, lanes and
+  decision links stay in the record. Triage orders leads awaiting approval
+  first, then approved leads awaiting promotion,
   then papercuts, newest first within each (2026-11-07). The list starts with
   twenty-five cards and loads another page automatically when scrolling within
   one viewport of the end. If the pane has room, it keeps loading until the list can scroll or all
@@ -654,9 +654,8 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
     show it inline. The state word reads at normal weight in its dot's tone (muted
     for a neutral tone); the detail stays muted. The cause is the existing wait,
     stop or report wording, shortened, never a raw ID. A declared wait names its state and next action, its owner in the
-    accessible name (Spec 043). A lead's state follows its current check first:
-    unchecked, then checks failed (even with an earlier approval kept), then approved
-    or awaiting approval.
+    accessible name (Spec 043). An open lead reads plainly as Open (nucleus#2033);
+    an approved lead reads Approved, awaiting promotion.
   - **Flags**, below, only for exceptions: a dispatch or merge hold, a parked task (no slot held),
     interactive, budget reached and the PR as a small flag. A hold flag is dropped only
     when the status line was chosen from that fence (a dispatch hold, a held stop, a
@@ -1078,7 +1077,7 @@ consumer retry, merge, candidate-proof or release authority is added.
 The board's planning lists (Pipeline Triage cards, Planning and the
 project selector) read the internal `lead.board` projection in one revisioned
 response. Its cards carry list metadata, a body preview bounded to the first
-400 characters, and the target, check, approval, tag, repository and lane facts
+400 characters, and the target, approval, tag, repository and lane facts
 the cards show; bodies, approval notes, versions, reopens and promoted history
 stay out. Cards are the open leads plus the promoted leads that still have a
 draft or task target and a repository without one — exactly the records the

@@ -58,9 +58,8 @@ export function triageKind(lead: Pick<BoardLead, "tags">): "papercut" | "lead" {
 
 /**
  * A lead's or papercut's row status (nucleus#1515): a tone, the state in words and one
- * detail. A lead's next step comes from its current check first: approval needs a
- * passing check, and a failed recheck can keep an earlier approval, so a failed or
- * missing check is the state whatever the approval says. A papercut names its area.
+ * detail. An open lead reads plainly as Open (nucleus#2033); approval and a live
+ * dispatched task are the states the card still names. A papercut names its area.
  */
 export type TriageStatus = {
   tone: "accent" | "success" | "warning" | "muted";
@@ -105,16 +104,9 @@ export function triageStatus(lead: BoardLead): TriageStatus {
     };
   if (triageKind(lead) === "papercut")
     return { tone: "muted", state: "Open", detail: lead.papercutArea };
-  if (!lead.check) return { tone: "muted", state: "Unchecked", detail: "awaiting a check" };
-  if (!lead.check.ok)
-    return {
-      tone: "warning",
-      state: "Checks failed",
-      detail: "brief needs revising",
-    };
   return lead.approved
     ? { tone: "accent", state: "Approved", detail: "awaiting promotion" }
-    : { tone: "accent", state: "Checked", detail: "awaiting approval" };
+    : { tone: "muted", state: "Open", detail: null };
 }
 
 /** A task's card facts, joined by id from the board's task list (nucleus#2031). */
@@ -143,16 +135,16 @@ export function withDispatchedTask(
 }
 
 /**
- * Operator order for Triage (Tom, 2026-11-07): checked leads awaiting approval first, then
- * other leads awaiting approval, then approved leads waiting on promotion, then papercuts.
- * The sort is stable, so the board's newest-first order holds within a rank.
+ * Operator order for Triage (Tom, 2026-11-07): leads awaiting approval first, then
+ * approved leads waiting on promotion, then papercuts. The sort is stable, so the
+ * board's newest-first order holds within a rank.
  */
 function triageRank(lead: BoardLead): number {
   // Nucleus#2031: dispatched items follow open and parked ones in each list.
-  if (isDispatchedLead(lead)) return 4;
-  if (triageKind(lead) === "papercut") return 3;
-  if (lead.approved) return 2;
-  return lead.check?.ok ? 0 : 1;
+  if (isDispatchedLead(lead)) return 3;
+  if (triageKind(lead) === "papercut") return 2;
+  if (lead.approved) return 1;
+  return 0;
 }
 const byTriageRank = (a: PipelineCard, b: PipelineCard) =>
   (a.kind === "lead" ? triageRank(a.value) : 0) - (b.kind === "lead" ? triageRank(b.value) : 0);

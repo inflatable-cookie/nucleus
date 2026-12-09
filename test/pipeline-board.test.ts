@@ -67,7 +67,6 @@ const lead = (id: string, lanes: string[]): Input["leads"][number] => ({
   tags: [],
   papercutArea: null,
   targets: [],
-  check: null,
   approved: false,
   parked: null,
   recheck: null,
@@ -583,26 +582,22 @@ test("Triage cards: one state line per lead or papercut, operator order, and pag
     papercutArea: null,
     tags: [],
     version: 1,
-    check: null,
     approved: false,
     targets: [],
     ...patch,
   });
   const cut = card("old-cut", { tags: ["papercut"], papercutArea: "board" });
   const idle = card("idle-lead", { tags: ["idea"] });
-  const approvable = card("checked-lead", {
+  const approvable = card("waiting-lead", {
     tags: ["idea"],
-    check: { ok: true },
   });
   const approved = card("approved-lead", {
     tags: ["idea"],
-    check: { ok: true },
     approved: true,
   });
   const promoted = card("promoted-lead", {
     tags: ["idea"],
     state: "promoted",
-    check: { ok: false },
     approved: true,
     targets: [{ kind: "task", repository: repo.origin }],
   });
@@ -610,33 +605,18 @@ test("Triage cards: one state line per lead or papercut, operator order, and pag
   const triage = board({ leads: shuffled as unknown as Input["leads"] }).cards.Triage;
   assert.deepEqual(
     triage.map((item) => item.id),
-    ["checked-lead", "idle-lead", "approved-lead", "old-cut"],
-    "checked leads first, approved leads next, papercuts last; ties keep the board order",
+    ["idle-lead", "waiting-lead", "approved-lead", "old-cut"],
+    "leads awaiting approval first (board order within the rank), approved leads next, papercuts last",
   );
   // The row's status line (nucleus#1515): the state in words, then one detail.
   const line = (lead: unknown) => {
     const status = triageStatus(lead as never);
     return [status.state, status.detail].filter(Boolean).join(" · ");
   };
-  assert.equal(line(approvable), "Checked · awaiting approval");
-  assert.equal(line(idle), "Unchecked · awaiting a check");
+  assert.equal(line(approvable), "Open");
+  assert.equal(line(idle), "Open");
   assert.equal(line(approved), "Approved · awaiting promotion");
   assert.equal(line(promoted), "Promoted");
-  assert.equal(
-    line(card("failed", { tags: ["idea"], check: { ok: false } })),
-    "Checks failed · brief needs revising",
-  );
-  // A failed recheck can keep an earlier approval; the failed check still wins.
-  assert.equal(
-    line(
-      card("rechecked", {
-        tags: ["idea"],
-        check: { ok: false },
-        approved: true,
-      }),
-    ),
-    "Checks failed · brief needs revising",
-  );
   assert.equal(line(cut), "Open · board");
   assert.equal(line(card("no-area", { tags: ["papercut"] })), "Open");
   assert.equal(triageKind(cut as never), "papercut");
@@ -666,7 +646,6 @@ const fullLead = (patch: Partial<BoardLeadFixture>): BoardLeadFixture => ({
   papercutArea: null,
   state: "open",
   version: 1,
-  check: null,
   approved: false,
   targets: [],
   parked: null,

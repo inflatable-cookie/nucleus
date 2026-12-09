@@ -1,12 +1,7 @@
 import { z } from "zod";
 import { laneKeyListSchema } from "./lane-keys";
 import { papercutRepositorySchema } from "./repository-identity";
-import {
-  briefDigestSchema,
-  draftApprovalSchema,
-  gitBranchNameSchema,
-  leadCheckSchema,
-} from "./briefs";
+import { briefDigestSchema, draftApprovalSchema, gitBranchNameSchema } from "./briefs";
 import { leadParkSchema, leadRecheckSchema } from "./parking";
 
 /** Spec 026: a triage lead body is long-form Markdown, up to 1 MB. */
@@ -88,13 +83,6 @@ const leadSchema = z
     state: leadStateSchema,
     version: z.number().int().positive(),
     digest: briefDigestSchema.optional(),
-    check: leadCheckSchema.nullable().default(null),
-    /** Durable brief check accepted for this current version; cleared with its result. */
-    checkOperationId: z
-      .string()
-      .regex(/^[a-f0-9]{64}$/)
-      .nullable()
-      .default(null),
     approval: draftApprovalSchema.nullable().default(null),
     originAgentId: z.string().min(1).optional(),
     baseBranch: gitBranchNameSchema.default("main"),
@@ -121,7 +109,6 @@ const leadVersionSchema = z
     author: z.string(),
     createdAt: z.string(),
     digest: briefDigestSchema.optional(),
-    check: leadCheckSchema.nullable().default(null),
     approval: draftApprovalSchema.nullable().default(null),
   })
   .strict();
@@ -162,7 +149,7 @@ export type LeadListFacts = Pick<Lead, "id" | "title" | "state" | "lanes" | "rep
 
 /**
  * Spec 026 board read: one narrow card per planning-list row — list metadata, a bounded body
- * preview, and the target/check/approval/tag facts the Triage card shows. Opening a record still
+ * preview, and the target/approval/tag facts the Triage card shows. Opening a record still
  * reads the complete body, approval and history through lead.get; this projection never carries
  * bodies, approval notes, versions, reopens or history, so its size does not grow with them.
  */
@@ -181,7 +168,6 @@ export const boardLeadSchema = z
     papercutArea: z.string().nullable(),
     state: z.enum(["open", "promoted"]),
     version: z.number().int().positive(),
-    check: z.object({ ok: z.boolean() }).strict().nullable(),
     /** Approval presence for the card chip; the full approval comes from lead.get. */
     approved: z.boolean(),
     /** Only the draft/task targets the board projection reads; question and knowledge targets stay in lead.get. */
