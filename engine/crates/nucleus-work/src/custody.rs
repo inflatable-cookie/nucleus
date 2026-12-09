@@ -533,6 +533,9 @@ impl Checkout<'_> {
             .into());
         }
 
+        // The copy writes into the checkout, so it waits on the same custody
+        // check as every other workspace mutation.
+        let _step = self.admit()?;
         let mut source = fs::File::open(source)?;
         let mut staged = tempfile::NamedTempFile::new_in(&self.path)?;
         std::io::copy(&mut source, &mut staged)?;

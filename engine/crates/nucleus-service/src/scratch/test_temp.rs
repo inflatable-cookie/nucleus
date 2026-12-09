@@ -1,6 +1,7 @@
 //! The test directory receipt lives beside the run's durable scratch claim.
 
 use std::{
+    ffi::OsString,
     fs,
     io::ErrorKind,
     os::unix::fs::{PermissionsExt, symlink},
@@ -956,6 +957,35 @@ pub(crate) fn collect_released_test_temp(
     Ok(())
 }
 
+fn report_failure(
+    failure_log: &mut FailureLog,
+    key: &OsString,
+    error: &str,
+    failures: &mut Vec<String>,
+) {
+    if let Some(line) = failure_log.record(key, error) {
+        failures.push(line);
+    }
+}
+
+fn read_lease_or_report(
+    path: &Path,
+    key: &OsString,
+    failure_log: &mut FailureLog,
+    failures: &mut Vec<String>,
+) -> Option<Lease> {
+    let read = fs::read(path)
+        .map_err(|error| error.to_string())
+        .and_then(|bytes| serde_json::from_slice(&bytes).map_err(|error| error.to_string()));
+    match read {
+        Ok(lease) => Some(lease),
+        Err(error) => {
+            report_failure(failure_log, key, &error, failures);
+            None
+        }
+    }
+}
+
 pub(crate) fn collect_released_test_temp_with_failures(
     root: &StorageDirectory,
     custody: &nucleus_work::Custody,
@@ -985,32 +1015,32 @@ pub(crate) fn collect_released_test_temp_with_failures(
     let mut seen_keys = Vec::new();
     let mut failures = Vec::new();
     for entry in entries {
-        let entry = entry?;
-        let key = entry.file_name();
-        if !entry.file_type()?.is_file()
-            || key.len() != 12
-            || !key.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit)
-        {
-            continue;
-        }
-        seen_keys.push(key.clone());
-        let bytes = match fs::read(entry.path()) {
-            Ok(bytes) => bytes,
+        // One bad entry is reported and skipped; the rest of the sweep goes on.
+        let entry = match entry {
+            Ok(entry) => entry,
             Err(error) => {
-                if let Some(line) = failure_log.record(&key, &error.to_string()) {
-                    failures.push(line);
-                }
+                let key = OsString::from("leases");
+                report_failure(failure_log, &key, &error.to_string(), &mut failures);
+                seen_keys.push(key);
                 continue;
             }
         };
-        let lease: Lease = match serde_json::from_slice(&bytes) {
-            Ok(lease) => lease,
+        let key = entry.file_name();
+        if key.len() != 12 || !key.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit) {
+            continue;
+        }
+        seen_keys.push(key.clone());
+        match entry.file_type() {
+            Ok(kind) if !kind.is_file() => continue,
+            Ok(_) => {}
             Err(error) => {
-                if let Some(line) = failure_log.record(&key, &error.to_string()) {
-                    failures.push(line);
-                }
+                report_failure(failure_log, &key, &error.to_string(), &mut failures);
                 continue;
             }
+        }
+        let Some(lease) = read_lease_or_report(&entry.path(), &key, failure_log, &mut failures)
+        else {
+            continue;
         };
         let relative = relative_path(&lease.instance);
         if relative.file_name() != Some(entry.file_name().as_os_str()) || !inactive(&lease.instance)
@@ -1022,9 +1052,7 @@ pub(crate) fn collect_released_test_temp_with_failures(
             Ok(true) if !clear(&scratch.root.path) => continue,
             Ok(_) => {}
             Err(error) => {
-                if let Some(line) = failure_log.record(&key, &error.to_string()) {
-                    failures.push(line);
-                }
+                report_failure(failure_log, &key, &error.to_string(), &mut failures);
                 continue;
             }
         }
@@ -1047,15 +1075,18 @@ pub(crate) fn collect_released_test_temp_with_failures(
         }
         match attempt {
             ReleaseAttempt::Released => {
-                fs::remove_file(entry.path())?;
-                nucleus_core::durability::sync_all(&fs::File::open(&leases)?)?;
-                failure_log.clear(&key);
+                let removed = fs::remove_file(entry.path())
+                    .and_then(|()| nucleus_core::durability::sync_all(&fs::File::open(&leases)?));
+                match removed {
+                    Ok(()) => failure_log.clear(&key),
+                    Err(error) => {
+                        report_failure(failure_log, &key, &error.to_string(), &mut failures);
+                    }
+                }
             }
             ReleaseAttempt::Pending => {}
             ReleaseAttempt::Failed(reason) => {
-                if let Some(line) = failure_log.record(&key, &reason) {
-                    failures.push(line);
-                }
+                report_failure(failure_log, &key, &reason, &mut failures);
             }
         }
     }
@@ -2877,5 +2908,81 @@ mod tests {
             .await;
         assert!(!restored_path.exists());
         assert!(!lease_path.exists());
+    }
+
+    fn stale_lease(instance: &str, path: &Path) -> Lease {
+        Lease {
+            instance: instance.to_owned(),
+            allocation: Allocation {
+                scratch: BargeScratch {
+                    area_key: "scratch-00000000000000000000000000000000/nucleus".into(),
+                    volume_name: RAM.into(),
+                    root: BargeRoot {
+                        id: "445566778899aabb".into(),
+                        path: path.to_owned(),
+                    },
+                    restored: None,
+                },
+                local_only: false,
+                fallback_reason: None,
+                discarded: Vec::new(),
+            },
+        }
+    }
+
+    #[tokio::test]
+    async fn one_lease_that_cannot_be_removed_does_not_stop_the_sweep() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        root.ensure_child(Path::new(LEASES)).unwrap();
+        let leases = root.path().join(LEASES);
+        let mut keys = Vec::new();
+        for instance in ["task-t-first-run-1", "task-t-second-run-1"] {
+            let key = relative_path(instance).file_name().unwrap().to_owned();
+            record(
+                &leases.join(&key),
+                &stale_lease(instance, &root.path().join("gone").join(&key)),
+            )
+            .unwrap();
+            keys.push(key);
+        }
+        // Releasing succeeds but the lease file cannot be removed.
+        fs::set_permissions(&leases, fs::Permissions::from_mode(0o500)).unwrap();
+        let custody = nucleus_work::Custody::default();
+        let mut failure_log = FailureLog::default();
+        let mut released = 0;
+        let failures = collect_released_test_temp_with_failures(
+            root,
+            &custody,
+            &mut failure_log,
+            |_| true,
+            |_| true,
+            |_| {
+                released += 1;
+                ReleaseAttempt::Released
+            },
+        );
+        fs::set_permissions(&leases, fs::Permissions::from_mode(0o700)).unwrap();
+        let failures = failures.unwrap();
+        assert_eq!(released, 2, "the sweep reached both leases");
+        assert_eq!(failures.len(), 2, "{failures:?}");
+        for key in &keys {
+            assert!(leases.join(key).is_file());
+        }
+
+        // The same failure is not reported again; the next sweep finishes both.
+        let again = collect_released_test_temp_with_failures(
+            root,
+            &custody,
+            &mut failure_log,
+            |_| true,
+            |_| true,
+            |_| ReleaseAttempt::Released,
+        )
+        .unwrap();
+        assert!(again.is_empty(), "{again:?}");
+        for key in &keys {
+            assert!(!leases.join(key).exists());
+        }
     }
 }

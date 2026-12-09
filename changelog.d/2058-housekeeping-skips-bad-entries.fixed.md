@@ -1,0 +1,1 @@
+A bad entry no longer stops the checkout quarantine prune or the released test-temp sweep, and unusable run-scratch leases are reported once. Copying the local agent environment into a task worktree now waits on the same custody check as other worktree changes.

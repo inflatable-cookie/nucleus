@@ -733,13 +733,25 @@ fn sweep_barge_leases(
         }
         *after = Some(key.clone());
         let entry_path = leases.join(key);
-        let Ok(bytes) = fs::read(&entry_path) else {
-            continue;
+        // A lease the sweep cannot use is reported once per state, not skipped silently.
+        let bytes = match fs::read(&entry_path) {
+            Ok(bytes) => bytes,
+            // Removed since the listing; nothing to report.
+            Err(error) if error.kind() == ErrorKind::NotFound => continue,
+            Err(error) => {
+                record_failure(failures, key, &error.to_string(), report);
+                continue;
+            }
         };
-        let Ok(mut lease) = serde_json::from_slice::<RunLease>(&bytes) else {
-            continue;
+        let mut lease = match serde_json::from_slice::<RunLease>(&bytes) {
+            Ok(lease) => lease,
+            Err(error) => {
+                record_failure(failures, key, &format!("unreadable lease: {error}"), report);
+                continue;
+            }
         };
         if relative_path(&lease.instance).file_name() != Some(key.as_os_str()) {
+            record_failure(failures, key, "lease names a different run", report);
             continue;
         }
         if !lease_clear_for_eviction(
@@ -2076,5 +2088,57 @@ mod tests {
         assert_eq!(recovered.removed_directories, 1);
         assert!(recovered.failures.is_empty());
         assert!(!dir.exists());
+    }
+
+    #[tokio::test]
+    async fn unusable_run_root_leases_are_reported_once_per_state() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch().clone();
+        root.ensure_child(Path::new(LEASES)).unwrap();
+        let leases = root.path().join(LEASES);
+        let unreadable = "aaaaaaaaaaaa";
+        let misnamed = "bbbbbbbbbbbb";
+        fs::write(leases.join(unreadable), b"{ not a lease").unwrap();
+        // A lease whose recorded run belongs under another key.
+        let other = "task-t-misnamed-run-1".to_owned();
+        assert_ne!(
+            relative_path(&other).file_name(),
+            Some(std::ffi::OsStr::new(misnamed))
+        );
+        record_lease(
+            &leases.join(misnamed),
+            &RunLease {
+                instance: other,
+                root: BargeRunRoot {
+                    area_key: "scratch-00000000000000000000000000000000/nucleus".into(),
+                    id: "445566778899aabb".into(),
+                    path: root.path().join("elsewhere"),
+                },
+                evicting: false,
+            },
+        )
+        .unwrap();
+
+        let cursor = Arc::new(std::sync::Mutex::new(RunScratchCursor::default()));
+        let sweep = || {
+            service.sweep_run_scratch_with(RETENTION_MS, Arc::clone(&cursor), None, real_census())
+        };
+        let first = sweep().await.unwrap();
+        assert_eq!(first.failures.len(), 2, "{first:?}");
+        assert!(first.failures[0].starts_with(unreadable), "{first:?}");
+        assert!(first.failures[1].starts_with(misnamed), "{first:?}");
+        // The unchanged state is not reported again, and both leases stay.
+        let second = sweep().await.unwrap();
+        assert!(second.failures.is_empty(), "{second:?}");
+        assert!(leases.join(unreadable).is_file());
+        assert!(leases.join(misnamed).is_file());
+
+        // Once the bad lease is gone and a new one appears, it reports again.
+        fs::remove_file(leases.join(unreadable)).unwrap();
+        let third = sweep().await.unwrap();
+        assert!(third.failures.is_empty(), "{third:?}");
+        fs::write(leases.join(unreadable), b"{ broken again").unwrap();
+        let fourth = sweep().await.unwrap();
+        assert_eq!(fourth.failures.len(), 1, "{fourth:?}");
     }
 }

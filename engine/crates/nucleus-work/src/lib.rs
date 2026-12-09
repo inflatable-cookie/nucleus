@@ -17,7 +17,7 @@ pub use custody::{
     checkout_path,
 };
 pub use git::{CommitGraph, GitOperation, Landing};
-pub use quarantine::prune_quarantines;
+pub use quarantine::{QuarantineFailure, prune_quarantines};
 pub use retire::{CheckoutEntry, Retirement, TerminalWorkspace};
 pub use trash::{
     TrashPrune, TrashPruneCursor, prune_trash, prune_trash_batch, trash_cleanup_obligation,

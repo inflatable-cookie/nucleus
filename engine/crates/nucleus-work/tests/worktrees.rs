@@ -757,13 +757,81 @@ fn a_partial_quarantine_prune_keeps_the_marker_for_retry() {
     let result = nucleus_work::prune_quarantines(storage.scratch(), u64::MAX);
     fs::set_permissions(&root, permissions).unwrap();
 
-    assert!(
-        matches!(result, Err(WorkError::Filesystem(error)) if error.kind() == std::io::ErrorKind::PermissionDenied)
-    );
+    let failures = result.expect("one stuck entry does not fail the sweep");
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].entry, "partial-prune-1");
     assert!(!entry.join("README.md").exists());
     assert_eq!(fs::read(marker).unwrap(), proof);
-    nucleus_work::prune_quarantines(storage.scratch(), u64::MAX).unwrap();
+    assert!(
+        nucleus_work::prune_quarantines(storage.scratch(), u64::MAX)
+            .unwrap()
+            .is_empty()
+    );
     assert!(!entry.exists());
+}
+
+#[test]
+fn local_agent_env_copy_waits_on_custody_like_every_other_mutation() {
+    let root = tempfile::tempdir().expect("scratch");
+    let repo = root.path().join("repository");
+    let head = repository(&repo);
+    let worktrees = worktrees(root.path());
+    let checkout = worktrees
+        .checkout(&repo, "example/fixture", "env-custody")
+        .expect("checkout");
+    checkout.allocate(&head).expect("allocate without env");
+    fs::write(repo.join(".agents.local.env"), "local input path").expect("write registered env");
+
+    // The caller stopped waiting, so adopting the checkout must not copy.
+    let published = head.clone();
+    let job = checkout.job(
+        LocalGit,
+        Redactor::new([], RedactionRules::common()),
+        move |checkout| checkout.allocate(&published),
+    );
+    let custody = Arc::new(Custody::default());
+    custody.abandon();
+    assert!(matches!(job(custody), Err(WorkError::Storage(_))));
+    assert!(!checkout.path().join(".agents.local.env").exists());
+
+    checkout.allocate(&head).expect("adopt with custody");
+    assert_eq!(
+        fs::read_to_string(checkout.path().join(".agents.local.env")).expect("copied env"),
+        "local input path"
+    );
+}
+
+#[test]
+fn one_stuck_quarantine_entry_does_not_stop_the_prune() {
+    let home = tempfile::tempdir().unwrap();
+    let repo = home.path().join("repository");
+    let head = repository(&repo);
+    let worktrees = worktrees(home.path());
+    let storage = SettingsFile::open(home.path()).unwrap().storage().unwrap();
+    for task in ["aaa-stuck", "zzz-clear"] {
+        let checkout = worktrees.checkout(&repo, "example/fixture", task).unwrap();
+        checkout.allocate(&head).unwrap();
+        let admin = git(checkout.path(), &["rev-parse", "--absolute-git-dir"]);
+        let admin = Path::new(admin.trim_end());
+        fs::remove_file(admin.join("index")).unwrap();
+        fs::write(admin.join("locked"), "initializing").unwrap();
+        checkout.quarantine_initialization(1).unwrap();
+    }
+    let root = storage.scratch().path().join("quarantine");
+    // A read-only directory keeps its file from being deleted.
+    let locked = root.join("aaa-stuck-1/locked");
+    fs::create_dir(&locked).unwrap();
+    fs::write(locked.join("item"), "kept").unwrap();
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o500)).unwrap();
+
+    let result = nucleus_work::prune_quarantines(storage.scratch(), u64::MAX);
+    fs::set_permissions(&locked, fs::Permissions::from_mode(0o700)).unwrap();
+
+    let failures = result.expect("a stuck entry is reported, not fatal");
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0].entry, "aaa-stuck-1");
+    assert!(root.join("aaa-stuck-1").is_dir());
+    assert!(!root.join("zzz-clear-1").exists());
 }
 
 #[test]
