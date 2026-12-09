@@ -346,7 +346,10 @@ impl Projection {
             })
     }
 
-    pub(crate) fn live_parent_run(&self, message_id: &str) -> Option<(&str, &str)> {
+    pub(crate) fn live_parent_run(
+        &self,
+        started_by: impl Fn(&str) -> bool,
+    ) -> Option<(&str, &str)> {
         if self.archived() || self.thread.deleted_at.is_some() {
             return None;
         }
@@ -355,7 +358,7 @@ impl Projection {
             .iter()
             .filter(|run| matches!(run.status, Status::Running | Status::Waiting));
         let run = live.next()?;
-        if live.next().is_some() || run.user_message_id.as_deref() != Some(message_id) {
+        if live.next().is_some() || !run.user_message_id.as_deref().is_some_and(started_by) {
             return None;
         }
         Some((
@@ -490,22 +493,6 @@ impl Projection {
         self.delivery(message_id)
             .1
             .is_some_and(|run| run.status == Status::Preparing)
-    }
-
-    pub(crate) fn has_delivery(&self, message: &str) -> bool {
-        let (message, run) = self.delivery(message);
-        message.is_some() || run.is_some()
-    }
-
-    pub(crate) const fn covers_parent_absence(&self) -> bool {
-        !self.windowed && !self.archived() && !self.deleted()
-    }
-
-    pub(crate) fn matches_update(&self, row: &Value) -> bool {
-        self.thread
-            .updated_at
-            .as_deref()
-            .is_some_and(|at| row["updatedAt"] == at)
     }
 
     pub(crate) const fn archived(&self) -> bool {

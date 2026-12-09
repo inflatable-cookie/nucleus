@@ -1513,7 +1513,7 @@ async fn closeout_releases_the_parent_hold_and_rechecks_reported_background_work
             )
             .unwrap();
         let row = service.lookup(&state, id).unwrap();
-        seed_old_accepted_hold(&state.store, &row, &binding);
+        seed_old_accepted_message(&state.store, &row, &binding);
         state.schedule.recover_workspace(
             id,
             tokio::time::Instant::now() - nucleus_hosts::T3_RETRY_DELAY,
@@ -1535,7 +1535,7 @@ async fn closeout_releases_the_parent_hold_and_rechecks_reported_background_work
     publish_shell(1, busy);
     assert!(service.active_parent_role(&row.task, checkout.path()));
     let state = service.state.lock().await;
-    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), (None, false));
+    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), None);
     drop(state);
     let (result, calls) = T3::count_pass_calls(Box::pin(service.reconcile_live_parent(&row))).await;
     result.unwrap();
@@ -1598,24 +1598,10 @@ async fn merged_closeout_forge(head: &Head) -> (GitHub, tokio::task::JoinHandle<
     .await
 }
 
-fn seed_old_accepted_hold(store: &nucleus_store::Store, row: &TaskRow, binding: &Binding) {
+fn seed_old_accepted_message(store: &nucleus_store::Store, row: &TaskRow, binding: &Binding) {
     use nucleus_store::{ParentDelivery, ParentResult};
 
-    let write = T3::prepare_parent_hold(
-        binding,
-        "fixture",
-        "Fixture",
-        "Starting work",
-        ParentShell::Listed(ParentTurn::default()),
-        None,
-        HoldCheckpoint {
-            after_run: None,
-            recorded_at_ms: now_ms().saturating_sub(2 * 60 * 60_000),
-            short_turns: 1,
-            preparing_launch: false,
-        },
-    )
-    .unwrap();
+    let write = T3::prepare_parent_launch(binding, "fixture", "Fixture", "Starting work", None);
     let mut wire = serde_json::to_value(write.freeze()).unwrap();
     wire["stage"] = json!("observing");
     let delivery = ParentDelivery {

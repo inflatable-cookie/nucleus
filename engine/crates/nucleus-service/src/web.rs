@@ -914,10 +914,10 @@ async fn detail(
         transcript,
     )?;
     let run = RunView::read(&row, activity, summary.card.lifecycle.review_round);
-    let (parent_hold, active_child) = if credential.is_some() {
+    let parent_hold = if credential.is_some() {
         api.service.acp_turn_view(&state, &row)?
     } else {
-        (None, false)
+        None
     };
     // The native host supports a plan that is updated across role turns.
     let plan_scope_id = credential.is_some().then_some("task-lifecycle");
@@ -928,7 +928,6 @@ async fn detail(
         operator_inbox: api.service.uses_operator_inbox(),
         plan_scope_id,
         parent_hold,
-        active_child,
         source: state.store.task_source(&id)?,
         verdict: task.verdict().cloned(),
         report: task.report_task().map(ReportView::from),
@@ -965,7 +964,6 @@ pub(crate) async fn task_detail_for(
         operator_inbox: service.uses_operator_inbox(),
         plan_scope_id: None,
         parent_hold: None,
-        active_child: false,
         source: state.store.task_source(id)?,
         verdict: task.verdict().cloned(),
         report: task.report_task().map(ReportView::from),
@@ -1907,8 +1905,6 @@ pub(crate) struct Detail {
     plan_scope_id: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parent_hold: Option<String>,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    active_child: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<nucleus_store::planning::ItemSource>,
     verdict: Option<Verdict>,

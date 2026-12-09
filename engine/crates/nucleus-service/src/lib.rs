@@ -32,6 +32,7 @@ pub mod mcp;
 mod milestone;
 mod native_inbox;
 mod numbers;
+mod parent_hold;
 mod pass;
 mod planner_action;
 mod planner_launch;
@@ -442,6 +443,8 @@ struct State {
     slot_reservations: BTreeMap<String, SlotReservation>,
     group_waits: BTreeMap<String, profiles::GroupPause>,
     observed_forge: BTreeMap<String, (i64, Forge)>,
+    /// The last parent hold sent for each task.
+    parent_holds: BTreeMap<String, parent_hold::ParentHold>,
     forge_requested: BTreeSet<String>,
     activity: BTreeMap<String, presentation::ActivityAt>,
     planner_authority_epoch: u64,
@@ -666,6 +669,7 @@ impl Service {
                 slot_reservations: BTreeMap::new(),
                 group_waits: BTreeMap::new(),
                 observed_forge: BTreeMap::new(),
+                parent_holds: BTreeMap::new(),
                 forge_requested: BTreeSet::new(),
                 activity: BTreeMap::new(),
                 planner_authority_epoch: 0,

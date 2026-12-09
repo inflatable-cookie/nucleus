@@ -1115,7 +1115,6 @@ async fn proven_unsent_preflights_replan_without_fencing_the_task_version() {
             state.wait_detail("unsent"),
             Some(crate::WaitDetail::BeforeSend(_))
         ));
-        assert_eq!(service.acp_turn_view(&state, &row).unwrap(), (None, false));
         assert_eq!(
             state.task_attention(&row).unwrap(),
             crate::attention::TaskAttention::Waiting

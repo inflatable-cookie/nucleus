@@ -1591,11 +1591,6 @@ fn current_schema_version() -> i32 {
     stored_version(&db)
 }
 
-fn prompt(delivery: &nucleus_store::ParentDelivery) -> String {
-    let wire: serde_json::Value = serde_json::from_str(&delivery.wire).unwrap();
-    wire["payload"]["text"].as_str().unwrap().into()
-}
-
 #[test]
 fn a_database_older_than_schema_fourteen_is_refused_by_name_and_left_untouched() {
     for version in [1, 13] {
@@ -1626,16 +1621,6 @@ fn a_database_older_than_schema_fourteen_is_refused_by_name_and_left_untouched()
     }
 }
 
-/// The row a manual refresh left behind. It stays stored and is never read.
-fn stored_refresh(db: &Connection) -> (String, i64, String) {
-    db.query_row(
-        "SELECT command, due_ms, result FROM parent_refresh_deliveries WHERE task_id='live'",
-        [],
-        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
-    )
-    .unwrap()
-}
-
 /// The ACP session bound before the upgrade, which no thread had claimed.
 fn assert_stored_session(store: &Store) {
     let session = store.acp_session("live").unwrap().unwrap();
@@ -1652,7 +1637,16 @@ fn a_schema_fourteen_database_upgrades_with_its_rows() {
 
     let home = tempfile::tempdir().unwrap();
     let storage = fixture_storage(home.path());
-    drop(schema_fourteen(&storage));
+    // A first message still in flight, beside the fixture's holds.
+    let first = r#"{"method":"create","payload":{"initialMessage":{"text":"Starting worker"}}}"#;
+    schema_fourteen(&storage)
+        .execute(
+            "INSERT INTO parent_deliveries
+                 (task_id, version, command, refresh, wire, due_ms, result)
+             VALUES ('done', 1, 'first-message', 0, ?1, 200, 'pending')",
+            [first],
+        )
+        .unwrap();
 
     let mut store = Store::open(&storage).expect("upgrade");
 
@@ -1682,13 +1676,23 @@ fn a_schema_fourteen_database_upgrades_with_its_rows() {
         1
     );
 
-    let hold = store.current_parent_hold("live").unwrap().unwrap();
-    assert_eq!(hold.command, "current-hold");
-    assert_eq!((hold.due_ms, hold.result), (200, Pending));
-    assert_eq!(prompt(&hold), "Starting reviewer");
-    assert!(store.pending_parent_preparation("live", 1).unwrap());
-    let refresh = ("current-refresh".to_owned(), 300, "accepted".to_owned());
-    assert_eq!(stored_refresh(&db), refresh);
+    // Holds and refreshes are no longer recorded.
+    assert!(store.current_parent_delivery("live").unwrap().is_none());
+    assert!(store.current_parent_delivery("unframed").unwrap().is_none());
+    assert!(!store.pending_parent_preparation("live", 1).unwrap());
+    assert!(
+        !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name='parent_refresh_deliveries')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )
+        .unwrap()
+    );
+    let delivery = store.current_parent_delivery("done").unwrap().unwrap();
+    assert_eq!(delivery.command, "first-message");
+    assert_eq!((delivery.due_ms, delivery.result), (200, Pending));
+    assert_eq!(delivery.wire, first);
+    assert!(store.pending_parent_preparation("done", 1).unwrap());
 
     let backup = std::fs::read_dir(storage.backup().path())
         .unwrap()
@@ -1704,22 +1708,21 @@ fn a_schema_fourteen_database_upgrades_with_its_rows() {
         Connection::open_with_flags(backup, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
     assert_eq!(stored_version(&copy), 14);
 
-    // Later hold writes leave the stored refresh alone.
+    let done = store.row("done").unwrap().unwrap().version;
     let replacement = nucleus_store::ParentDelivery {
-        version: 1,
+        version: done,
         command: "replacement".into(),
-        wire: hold.wire.clone(),
+        wire: delivery.wire.clone(),
         due_ms: 789,
         result: Pending,
     };
-    assert!(!store.freeze_parent_delivery("live", &hold).unwrap());
-    assert!(store.freeze_parent_delivery("live", &replacement).unwrap());
-    assert!(!store.freeze_parent_delivery("live", &replacement).unwrap());
+    assert!(!store.freeze_parent_delivery("done", &delivery).unwrap());
+    assert!(store.freeze_parent_delivery("done", &replacement).unwrap());
+    assert!(!store.freeze_parent_delivery("done", &replacement).unwrap());
     assert!(matches!(
-        store.finish_parent_delivery("live", 1, &hold, Accepted, 0),
+        store.finish_parent_delivery("done", done, &delivery, Accepted, 0),
         Err(StoreError::StaleTask)
     ));
-    assert_eq!(stored_refresh(&db), refresh);
     assert!(
         db.execute(
             "INSERT INTO parent_deliveries SELECT * FROM parent_deliveries",
@@ -1731,7 +1734,7 @@ fn a_schema_fourteen_database_upgrades_with_its_rows() {
     let reopened = Store::open(&storage).expect("reopen the upgraded store");
     assert_eq!(
         reopened
-            .current_parent_hold("live")
+            .current_parent_delivery("done")
             .unwrap()
             .unwrap()
             .command,
@@ -1925,10 +1928,6 @@ fn a_schema_fifteen_database_keeps_its_notices_per_recipient() {
     let store = Store::open(&storage).expect("restart after settling archive");
     assert!(!store.terminal_archive_pending(&done).unwrap());
     assert_eq!(store.archive_due_ids(None, 8).unwrap(), ["done"]);
-    assert_eq!(
-        store.current_parent_hold("live").unwrap().unwrap().command,
-        "current-hold"
-    );
     assert_stored_session(&store);
 }
 
@@ -1941,7 +1940,7 @@ fn a_stored_delivery_without_a_frozen_wire_is_never_read_and_gives_way() {
     drop(schema_fourteen(&storage));
     let store = Store::open(&storage).expect("upgrade");
     let command = "thread:nucleus-synthetic-hold-acp-0:nucleus";
-    assert!(store.current_parent_hold("unframed").unwrap().is_none());
+    assert!(store.current_parent_delivery("unframed").unwrap().is_none());
     assert!(!store.pending_parent_preparation("unframed", 1).unwrap());
 
     // The same row as an earlier schema 16 engine carried it forward.
@@ -1954,10 +1953,11 @@ fn a_stored_delivery_without_a_frozen_wire_is_never_read_and_gives_way() {
         [command],
     )
     .unwrap();
-    assert!(store.current_parent_hold("unframed").unwrap().is_none());
+    assert!(store.current_parent_delivery("unframed").unwrap().is_none());
     assert!(!store.pending_parent_preparation("unframed", 1).unwrap());
 
-    let wire = store.current_parent_hold("live").unwrap().unwrap().wire;
+    let wire =
+        r#"{"method":"create","payload":{"initialMessage":{"text":"Starting worker"}}}"#.to_owned();
     let next = ParentDelivery {
         version: 1,
         command: command.into(),
@@ -1966,7 +1966,7 @@ fn a_stored_delivery_without_a_frozen_wire_is_never_read_and_gives_way() {
         result: ParentResult::Pending,
     };
     assert!(store.freeze_parent_delivery("unframed", &next).unwrap());
-    let stored = store.current_parent_hold("unframed").unwrap().unwrap();
+    let stored = store.current_parent_delivery("unframed").unwrap().unwrap();
     assert_eq!((stored.wire, stored.due_ms), (next.wire, 500));
 }
 

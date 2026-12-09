@@ -804,7 +804,7 @@ pub(crate) async fn publish_parent_shell(service: &Service) {
         let mut threads = Vec::new();
         for task in state.store.active_ids(None, u32::MAX).unwrap() {
             let id = &task.id;
-            let Some(parent) = state.store.current_parent_hold(id).unwrap() else {
+            let Some(parent) = state.store.current_parent_delivery(id).unwrap() else {
                 continue;
             };
             let wire: Value = serde_json::from_str(&parent.wire).unwrap();

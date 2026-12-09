@@ -11,7 +11,7 @@ use crate::{
 };
 
 pub(crate) const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-pub(crate) const SCHEMA_VERSION: i32 = 34;
+pub(crate) const SCHEMA_VERSION: i32 = 35;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 pub(crate) const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -204,6 +204,9 @@ impl Store {
         }
         if version < 34 {
             tx.execute_batch(include_str!("dispatch_recency.sql"))?;
+        }
+        if version < 35 {
+            parent_delivery::drop_holds(tx)?;
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         Ok(())

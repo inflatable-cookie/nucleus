@@ -1,3 +1,5 @@
+#[path = "tests/hold_cases.rs"]
+mod hold_cases;
 #[path = "tests/shard_cases.rs"]
 mod shard_cases;
 #[path = "tests/snooze_cases.rs"]
@@ -19,7 +21,7 @@ use nucleus_core::{
     Report, Review, RunState, Task, WaitReason,
 };
 use nucleus_forge::GitHub;
-use nucleus_hosts::{Binding, ParentWrite};
+use nucleus_hosts::{Binding, ParentShell};
 use nucleus_store::TaskAdmissionFacts;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -69,6 +71,10 @@ enum NextReply {
 }
 
 #[derive(Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent fixture switches"
+)]
 struct NativeRow {
     title: Option<String>,
     until: Value,
@@ -85,6 +91,8 @@ struct NativeRow {
     parent_runs: Vec<Value>,
     delivered_messages: Vec<Value>,
     windowed: bool,
+    /// The task thread has not been created yet.
+    missing: bool,
     peer: Option<Value>,
 }
 
@@ -162,7 +170,7 @@ impl Fixture {
                             {"kind":"synchronized"}
                         ]});
                     }
-                    if row.live_holds && target != &expected {
+                    if row.live_holds && target != &expected || row.missing && target == &expected {
                         return json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Failure","cause":[
                             {"_tag":"Fail","error":{"_tag":"OrchestrationV2GetThreadProjectionError","threadId":target,
                                 "cause":{"name":"ProjectionStoreThreadNotFoundError",
@@ -184,6 +192,45 @@ impl Fixture {
                         }},
                         {"kind":"synchronized"}
                     ]})
+                }
+                "server.getConfig" => json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Success","value":{
+                    "environment":{"orchestrationProtocolVersion":2},
+                    "providers":[{"instanceId":PROVIDER,"driver":"acpRegistry","enabled":true,
+                        "status":"ready","models":[{"slug":"nucleus"}]}]
+                }}}),
+                "orchestration.launchThread" => {
+                    let payload = &request["payload"];
+                    assert_eq!(payload["threadId"], expected);
+                    let mut launch = payload.clone();
+                    launch["type"] = json!("thread.launch");
+                    row.commands.push(launch);
+                    let reply = std::mem::take(&mut row.next_reply);
+                    let failure = |cause: Value| json!({"_tag":"Exit","requestId":request["id"],
+                        "exit":{"_tag":"Failure","cause":cause}});
+                    if reply == NextReply::Dropped {
+                        return failure(json!([]));
+                    }
+                    row.missing = false;
+                    match reply {
+                        NextReply::Lost => failure(json!([])),
+                        // The thread is created, and its first message refused.
+                        NextReply::Rejected => {
+                            let id = payload["commandId"].as_str().unwrap();
+                            failure(json!([{"_tag":"Fail","error":{
+                                "_tag":"OrchestrationV2ThreadLaunchError", "commandId":id,
+                                "projectId":payload["projectId"], "message":"Failed to launch thread",
+                                "cause":{"name":"ThreadLaunchError",
+                                    "message":format!("Thread launch {id} failed during dispatch-message."),
+                                    "cause":{"name":"OrchestratorCommandPreviouslyRejectedError",
+                                        "message":format!("Command {id}:initial-message was previously rejected: fixture.")}}
+                            }}]))
+                        }
+                        _ => {
+                            row.delivered_messages.push(json!({"id":payload["initialMessage"]["messageId"]}));
+                            json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Success",
+                                "value":{"sequence":1 + row.commands.len()}}})
+                        }
+                    }
                 }
                 "orchestration.dispatchCommand" => {
                     let payload = &request["payload"];
@@ -342,7 +389,9 @@ impl Fixture {
                 "status":"idle","activeRunId":null,"pendingRuntimeRequest":null,"pendingBackgroundTasks":[]}]
         });
         shell["snapshotSequence"] = json!(revision.unwrap_or(1 + row.commands.len()));
-        if row.instant_holds || row.live_holds {
+        if row.missing {
+            shell["threads"] = json!([]);
+        } else if row.instant_holds || row.live_holds {
             shell["threads"][0]
                 .as_object_mut()
                 .unwrap()
@@ -540,25 +589,33 @@ impl Fixture {
             .collect()
     }
 
-    fn prepare_hold(&self, prompt: &str, prior: Option<&str>) -> ParentWrite {
-        nucleus_hosts::T3::prepare_parent_hold(
-            &self.binding,
-            PROVIDER,
-            "Fixture",
-            prompt,
-            self.service
-                .host
-                .parent_shell(&self.binding, PROVIDER)
-                .unwrap(),
-            prior.map(|command| (command, false)),
-            nucleus_hosts::HoldCheckpoint {
-                after_run: None,
-                recorded_at_ms: now_ms(),
-                short_turns: 0,
-                preparing_launch: true,
-            },
-        )
-        .expect("prepare a pinned parent hold")
+    /// Send one hold through the real send path, on the held shell as it stands.
+    async fn hold(&self, row: &TaskRow, label: &str) -> Result<(), ServiceError> {
+        let ParentShell::Listed(turn) = self
+            .service
+            .host
+            .parent_shell(&self.binding, PROVIDER)
+            .unwrap()
+        else {
+            panic!("expected a listed task thread");
+        };
+        let plan = crate::parent_hold::plan_hold(&turn, None, now_ms())?
+            .expect("the task thread takes a hold");
+        self.service
+            .send_parent_hold(row, &self.binding, turn, label, true, plan)
+            .await
+    }
+
+    /// Put the last hold `ms` in the past.
+    async fn age_hold(&self, ms: u64) {
+        self.service
+            .state
+            .lock()
+            .await
+            .parent_holds
+            .get_mut(ID)
+            .expect("a hold was sent")
+            .age(ms);
     }
 
     async fn parent_record(&self, row: &TaskRow) -> nucleus_store::ParentDelivery {
@@ -568,7 +625,7 @@ impl Fixture {
             .lock()
             .await
             .store
-            .current_parent_hold(ID)
+            .current_parent_delivery(ID)
             .unwrap()
             .unwrap();
         assert_eq!(record.version, row.version);
@@ -635,8 +692,10 @@ async fn send_snoozed_hold(fixture: &Fixture, task: &Task) -> TaskRow {
     };
     fixture.native.lock().unwrap().until = json!(OPERATOR_SNOOZE);
     fixture.publish_shell();
-    let write = fixture.prepare_hold("Preparing the task thread.", None);
-    assert!(service.deliver_parent(&row, write, None).await.unwrap());
+    fixture
+        .hold(&row, "Preparing the task thread.")
+        .await
+        .unwrap();
     assert_eq!(fixture.commands(), ["message.dispatch"]);
     row
 }
@@ -646,7 +705,7 @@ fn due_frozen_delivery(
     row: &TaskRow,
 ) -> nucleus_store::ParentDelivery {
     use nucleus_store::ParentResult::Pending;
-    let mut original = store.current_parent_hold(ID).unwrap().unwrap();
+    let mut original = store.current_parent_delivery(ID).unwrap().unwrap();
     assert_eq!(original.result, Pending);
     assert!(original.due_ms > 0);
     store

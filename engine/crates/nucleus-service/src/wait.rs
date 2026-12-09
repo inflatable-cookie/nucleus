@@ -75,10 +75,6 @@ pub(super) fn task_wait(
                 HostError::ParentHoldRejected => {
                     "T3 rejected the task turn. A new attempt is scheduled."
                 }
-                HostError::ParentThreadBusy => "Waiting for the T3 task thread to become idle.",
-                HostError::ParentShellBehind => {
-                    "Waiting for the T3 shell to catch up with the task thread."
-                }
                 _ => "Waiting for T3 task-turn confirmation.",
             })),
         ),

@@ -52,6 +52,16 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> rusqlite::Result<()> {
     tx.execute_batch("DROP TABLE parent_deliveries_v15;")
 }
 
+/// Schema 35 records only a task thread's first message. Holds are re-sent from
+/// the task's state (Spec 070 ruling 92), and the refresh rows were never read.
+pub(super) fn drop_holds(tx: &Transaction<'_>) -> rusqlite::Result<()> {
+    tx.execute_batch(
+        "DELETE FROM parent_deliveries
+         WHERE wire IS NULL OR json_extract(wire, '$.method') IS NOT 'create';
+         DROP TABLE IF EXISTS parent_refresh_deliveries;",
+    )
+}
+
 fn delivery(row: &Row<'_>) -> rusqlite::Result<ParentDelivery> {
     let result = match row.get_ref(4)?.as_str()? {
         "pending" => ParentResult::Pending,
@@ -68,11 +78,14 @@ fn delivery(row: &Row<'_>) -> rusqlite::Result<ParentDelivery> {
 }
 
 impl Store {
-    /// Read the task's one current hold across role and task version changes.
+    /// Read the task's first message across role and task version changes.
     ///
     /// # Errors
     /// Returns an error if the row cannot be read.
-    pub fn current_parent_hold(&self, task: &str) -> Result<Option<ParentDelivery>, StoreError> {
+    pub fn current_parent_delivery(
+        &self,
+        task: &str,
+    ) -> Result<Option<ParentDelivery>, StoreError> {
         Ok(self
             .connection
             .prepare_cached(
@@ -90,8 +103,7 @@ impl Store {
     pub fn pending_parent_preparation(&self, task: &str, version: i64) -> Result<bool, StoreError> {
         Ok(self.connection.query_row(
             "SELECT EXISTS(SELECT 1 FROM parent_deliveries
-             WHERE task_id=?1 AND version=?2 AND result='pending' AND wire IS NOT NULL
-               AND coalesce(json_extract(wire, '$.checkpoint.preparing_launch'), 1))",
+             WHERE task_id=?1 AND version=?2 AND result='pending' AND wire IS NOT NULL)",
             params![task, version],
             |row| row.get(0),
         )?)

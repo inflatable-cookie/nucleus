@@ -4,34 +4,22 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::observation::{ParentRun, ParentShell, ParentTurn, parent_row_matches, parent_thread};
+use super::observation::{ParentRun, ParentTurn, parent_row_matches, parent_thread};
 use crate::{
-    Binding, HostError, RowChildren, T3,
+    Binding, HostError, T3,
     launch::Method,
     message_id,
-    projection::Projection,
     rpc::{Read, Reply, ThreadFence, closed_row},
     task_row::{DeliverySnooze, SnoozeUpdate},
-    thread_snapshots::{ThreadRead, ThreadSnapshots, row_activity},
+    thread_snapshots::{ThreadRead, ThreadSnapshots},
 };
 
-/// Evidence about the exact message of an uncertain parent send.
+/// Evidence about an uncertain first message.
 pub enum ParentDeliveryEvidence {
-    Delivered {
-        parent: Option<ParentRun>,
-        predecessor: Option<usize>,
-    },
+    /// The task thread it creates exists.
+    Delivered(Option<ParentRun>),
     Replace(Box<ParentWrite>),
     Absent,
-}
-
-/// The shell baseline carried by a frozen parent hold.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct HoldCheckpoint {
-    pub after_run: Option<String>,
-    pub recorded_at_ms: u64,
-    pub short_turns: u8,
-    pub preparing_launch: bool,
 }
 
 /// Whether T3 could have delivered the write.
@@ -66,8 +54,6 @@ pub struct FrozenParentWrite {
     method: Method,
     payload: Value,
     provider: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    checkpoint: Option<HoldCheckpoint>,
 }
 
 impl FrozenParentWrite {
@@ -75,12 +61,6 @@ impl FrozenParentWrite {
     #[must_use]
     pub fn command_id(&self) -> Option<&str> {
         self.payload["commandId"].as_str()
-    }
-
-    fn message_id(&self) -> Option<&str> {
-        self.payload["messageId"]
-            .as_str()
-            .or_else(|| self.payload["initialMessage"]["messageId"].as_str())
     }
 
     #[must_use]
@@ -103,51 +83,14 @@ impl FrozenParentWrite {
         }
     }
 
-    /// The role label before the command-specific ACP prompt marker.
-    #[must_use]
-    pub fn hold_label(&self) -> Option<&str> {
-        let prompt = self.prompt()?;
-        let marker = hold_marker(self.command_id()?);
-        Some(prompt.strip_suffix(&marker).unwrap_or(prompt))
-    }
-
-    /// Advance to a fresh ID once the prior message is known absent.
-    pub fn replace_command(&mut self, parent_created: bool) -> Option<String> {
+    /// Advance a first message to fresh IDs once the prior one is known absent.
+    pub fn replace_command(&mut self) -> Option<String> {
         let previous = self.command_id()?;
         let base = previous.split_once('~').map_or(previous, |(base, _)| base);
         let command = successor_command(base, previous);
-        let prompt = self.prompt()?;
-        let old_marker = hold_marker(previous);
-        let prompt = prompt.strip_suffix(&old_marker).unwrap_or(prompt);
-        if parent_created {
-            let thread = self.payload["threadId"].as_str()?;
-            let base = format!("{thread}-hold-acp-0:{}", self.provider);
-            let command = successor_command(&base, previous);
-            let mut replacement =
-                parent_hold(&self.binding, thread, &self.provider, &command, prompt);
-            replacement.wire.checkpoint = self.checkpoint.take();
-            *self = replacement.wire;
-            return Some(command);
-        }
-        let prompt = if self.checkpoint.is_some() || previous.contains("-hold-") {
-            format!("{prompt}{}", hold_marker(&command))
-        } else {
-            prompt.to_owned()
-        };
         self.payload["commandId"] = json!(command);
-        let message = if self.method == Method::Create {
-            &mut self.payload["initialMessage"]
-        } else {
-            &mut self.payload
-        };
-        message["messageId"] = json!(message_id(&command));
-        message["text"] = json!(prompt);
+        self.payload.get_mut("initialMessage")?["messageId"] = json!(message_id(&command));
         Some(command)
-    }
-
-    #[must_use]
-    pub const fn checkpoint(&self) -> Option<&HoldCheckpoint> {
-        self.checkpoint.as_ref()
     }
 }
 
@@ -159,7 +102,6 @@ impl ParentWrite {
                 method,
                 payload,
                 provider: provider.into(),
-                checkpoint: None,
             },
             fence: None,
             turn: None,
@@ -169,19 +111,6 @@ impl ParentWrite {
     #[must_use]
     pub const fn binding(&self) -> &Binding {
         &self.wire.binding
-    }
-
-    /// Set the current role label on a newly planned hold.
-    pub fn set_hold_label(&mut self, label: &str) {
-        let Some(command) = self.wire.command_id() else {
-            return;
-        };
-        let text = json!(format!("{label}{}", hold_marker(command)));
-        if self.creates_thread() {
-            self.wire.payload["initialMessage"]["text"] = text;
-        } else {
-            self.wire.payload["text"] = text;
-        }
     }
 
     #[must_use]
@@ -199,23 +128,6 @@ impl ParentWrite {
         &self.wire
     }
 
-    /// Substitute the frozen wire while keeping the current preparation's guards.
-    ///
-    /// # Errors
-    /// Returns a binding error when the prepared write has another destination or method.
-    pub fn use_frozen(&mut self, frozen: FrozenParentWrite) -> Result<(), HostError> {
-        if !frozen.matches(&self.wire.binding, &self.wire.provider)
-            || self.wire.method != frozen.method
-            || self.wire.payload["threadId"] != frozen.payload["threadId"]
-            || self.wire.payload["type"] != frozen.payload["type"]
-            || self.wire.payload["modelSelection"] != frozen.payload["modelSelection"]
-        {
-            return Err(HostError::binding());
-        }
-        self.wire = frozen;
-        Ok(())
-    }
-
     /// Whether this write creates the task's visible T3 thread.
     #[must_use]
     pub fn creates_thread(&self) -> bool {
@@ -229,61 +141,11 @@ impl ParentWrite {
 }
 
 fn successor_command(base: &str, previous: &str) -> String {
-    let fingerprint = hex::encode(Sha256::digest(previous));
-    format!("{base}~{}", &fingerprint[..16])
+    format!("{base}~{}", fingerprint(previous))
 }
 
-fn hold_marker(command: &str) -> String {
-    let fingerprint = hex::encode(Sha256::digest(command));
-    format!(" [{}]", &fingerprint[..16])
-}
-
-fn parent_hold(
-    binding: &Binding,
-    thread: &str,
-    provider: &str,
-    command: &str,
-    prompt: &str,
-) -> ParentWrite {
-    // ACP receives only text, so give holds with the same role label distinct prompts.
-    let prompt = format!("{prompt}{}", hold_marker(command));
-    ParentWrite::new(
-        binding,
-        provider,
-        Method::Continue,
-        json!({
-            "type":"message.dispatch", "commandId":command, "threadId":thread,
-            "messageId":message_id(command), "text":prompt, "attachments":[],
-            "createdBy":"user", "creationSource":"server",
-            "modelSelection":{"instanceId":provider,"model":"nucleus"},
-            "dispatchMode":{"type":"queue_after_active"},
-        }),
-    )
-}
-
-fn parent_launch(
-    binding: &Binding,
-    provider: &str,
-    thread: &str,
-    command: &str,
-    title: &str,
-    start_line: &str,
-) -> ParentWrite {
-    let prompt = format!("{start_line}{}", hold_marker(command));
-    ParentWrite::new(
-        binding,
-        provider,
-        Method::Create,
-        json!({
-            "commandId":command, "threadId":thread, "projectId":binding.project_id,
-            "title":title, "modelSelection":{"instanceId":provider,"model":"nucleus"},
-            "runtimeMode":"full-access", "interactionMode":"default",
-            "workspaceStrategy":{
-                "type":"existing_worktree", "worktreePath":binding.worktree_path,"branch":binding.branch,
-            },
-            "initialMessage":{"messageId":message_id(command),"text":prompt,"attachments":[]}
-        }),
-    )
+fn fingerprint(value: &str) -> String {
+    hex::encode(Sha256::digest(value))[..16].into()
 }
 
 fn unarchive_parent(
@@ -300,78 +162,92 @@ fn unarchive_parent(
 }
 
 impl T3 {
-    /// Construct the immutable parent message. The caller decides whether an ID may advance.
+    /// The task's first message, which also creates its thread. `previous` is the
+    /// recorded command and whether it needs a successor.
     #[must_use]
-    pub fn prepare_parent_hold(
+    pub fn prepare_parent_launch(
         binding: &Binding,
         provider: &str,
         title: &str,
         prompt: &str,
-        shell: ParentShell,
         previous: Option<(&str, bool)>,
-        checkpoint: HoldCheckpoint,
-    ) -> Option<ParentWrite> {
+    ) -> ParentWrite {
         let thread = parent_thread(Path::new(&binding.worktree_path));
         let launch = format!("{thread}-launch");
-        let replay_launch = previous.is_some_and(|(prior, replace)| {
-            !replace && prior.split_once('~').map_or(prior, |(base, _)| base) == launch
-        });
-        let mut write = match shell {
-            ParentShell::Missing => {
-                let base = launch;
-                let command = hold_command(base, previous);
-                parent_launch(binding, provider, &thread, &command, title, prompt)
-            }
-            ParentShell::Listed(turn) if !turn.busy => {
-                let base = format!("{thread}-hold-acp-0:{provider}");
-                let command = hold_command(base, previous);
-                let mut write = if replay_launch {
-                    parent_launch(binding, provider, &thread, &command, title, prompt)
-                } else {
-                    parent_hold(binding, &thread, provider, &command, prompt)
-                };
-                write.turn = Some(turn);
-                write
-            }
-            _ => return None,
+        let command = match previous {
+            Some((prior, false)) => prior.into(),
+            Some((prior, true)) => successor_command(&launch, prior),
+            None => launch,
         };
-        write.wire.checkpoint = Some(checkpoint);
-        Some(write)
+        ParentWrite::new(
+            binding,
+            provider,
+            Method::Create,
+            json!({
+                "commandId":command, "threadId":thread, "projectId":binding.project_id,
+                "title":title, "modelSelection":{"instanceId":provider,"model":"nucleus"},
+                "runtimeMode":"full-access", "interactionMode":"default",
+                "workspaceStrategy":{
+                    "type":"existing_worktree", "worktreePath":binding.worktree_path,"branch":binding.branch,
+                },
+                "initialMessage":{"messageId":message_id(&command),"text":prompt,"attachments":[]}
+            }),
+        )
     }
 
-    /// Resolve a frozen parent message and require a fresh read before replacing it.
+    /// A re-sendable hold on a listed, idle thread. The same last run, prompt and
+    /// attempt name the same command, so T3 delivers a repeated send once.
+    #[must_use]
+    pub fn prepare_parent_hold(
+        binding: &Binding,
+        provider: &str,
+        prompt: &str,
+        turn: ParentTurn,
+        attempt: u32,
+    ) -> ParentWrite {
+        let thread = parent_thread(Path::new(&binding.worktree_path));
+        let state = format!(
+            "{}\0{prompt}\0{attempt}",
+            turn.latest_run.as_deref().unwrap_or_default()
+        );
+        let command = format!("{thread}-hold-acp-0:{provider}~{}", fingerprint(&state));
+        let mut write = ParentWrite::new(
+            binding,
+            provider,
+            Method::Continue,
+            json!({
+                "type":"message.dispatch", "commandId":command, "threadId":thread,
+                "messageId":message_id(&command), "text":prompt, "attachments":[],
+                "createdBy":"user", "creationSource":"server",
+                "modelSelection":{"instanceId":provider,"model":"nucleus"},
+                "dispatchMode":{"type":"queue_after_active"},
+            }),
+        );
+        write.turn = Some(turn);
+        write
+    }
+
+    /// Check a frozen first message against its thread and require a fresh read
+    /// before replacing it.
     ///
     /// # Errors
     /// Returns an error when the observation or the frozen binding cannot be verified.
     pub async fn observe_parent_delivery(
         &self,
         frozen: &FrozenParentWrite,
-        predecessors: &[FrozenParentWrite],
         binding: &Binding,
         provider: &str,
-        replace_at_ms: Option<u64>,
-        preparing_launch: bool,
+        replace: bool,
     ) -> Result<ParentDeliveryEvidence, HostError> {
         use ParentDeliveryEvidence::{Absent, Delivered, Replace};
         let thread = parent_thread(Path::new(&binding.worktree_path));
-        let writes = std::iter::once((None, frozen)).chain(
-            predecessors
-                .iter()
-                .enumerate()
-                .rev()
-                .map(|(index, write)| (Some(index), write)),
-        );
-        if writes.clone().any(|(_, write)| {
-            !write.matches_checkout(binding, provider) || write.payload["threadId"] != thread
-        }) {
+        if !frozen.matches_checkout(binding, provider) || frozen.payload["threadId"] != thread {
             return Err(HostError::ParentBinding(
                 "the recorded message names another thread, checkout, branch or provider",
             ));
         }
-        let rebinding = writes
-            .clone()
-            .any(|(_, write)| write.binding.project_id != binding.project_id);
-        let read = if replace_at_ms.is_some() {
+        let rebinding = frozen.binding.project_id != binding.project_id;
+        let read = if replace {
             ThreadRead::Exact
         } else {
             ThreadRead::Observation
@@ -401,48 +277,25 @@ impl T3 {
                 "the held shell has no thread row to verify the new project",
             ));
         }
-        let parent_created = match projection {
-            Some(projection) => {
-                projection.require_parent_provider(provider).map_err(|_| {
-                    HostError::ParentBinding(
-                        "the thread snapshot has a different parent or provider",
-                    )
-                })?;
-                for (predecessor, write) in writes {
-                    let message = write.message_id().ok_or(HostError::Protocol)?;
-                    if projection.has_delivery(message) {
-                        return Ok(Delivered {
-                            parent: ParentRun::observe(&projection, thread, message),
-                            predecessor,
-                        });
-                    }
-                }
-                require_parent_absence(&projection, &fence)?;
-                true
-            }
-            None if frozen.method == Method::Create && !rebinding => false,
-            None => {
-                return Err(HostError::ParentObservation(
-                    "T3 did not find the existing task thread",
-                ));
-            }
-        };
-        let Some(now) = replace_at_ms else {
+        // Creating the thread is the effect. A missing first message on it is a lost hold.
+        if let Some(projection) = projection {
+            projection.require_parent_provider(provider).map_err(|_| {
+                HostError::ParentBinding("the thread snapshot has a different parent or provider")
+            })?;
+            return Ok(Delivered(ParentRun::observe(&projection, thread)));
+        }
+        if frozen.method != Method::Create || rebinding {
+            return Err(HostError::ParentObservation(
+                "T3 did not find the existing task thread",
+            ));
+        }
+        if !replace {
             return Ok(Absent);
-        };
-        let mut frozen = frozen.clone();
-        frozen.binding.project_id.clone_from(&binding.project_id);
-        frozen.checkpoint = Some(HoldCheckpoint {
-            recorded_at_ms: now,
-            after_run: row.and_then(|row| row["latestRunId"].as_str().map(str::to_owned)),
-            short_turns: 0,
-            preparing_launch,
-        });
-        frozen
-            .replace_command(parent_created && frozen.method == Method::Create)
-            .ok_or(HostError::Protocol)?;
+        }
+        let mut wire = frozen.clone();
+        wire.replace_command().ok_or(HostError::Protocol)?;
         Ok(Replace(Box::new(ParentWrite {
-            wire: frozen,
+            wire,
             fence: Some(fence),
             turn: None,
         })))
@@ -497,7 +350,10 @@ impl T3 {
                 })
             })
             .flatten();
-        let delivered_message = write.wire.message_id().map(str::to_owned);
+        let delivered_message = write.wire.payload["messageId"]
+            .as_str()
+            .or_else(|| write.wire.payload["initialMessage"]["messageId"].as_str())
+            .map(str::to_owned);
         let reply = self
             .rpc
             .write_guarded(
@@ -571,37 +427,6 @@ impl T3 {
             );
         }
         result
-    }
-}
-
-fn require_parent_absence(projection: &Projection, fence: &ThreadFence) -> Result<(), HostError> {
-    let row = fence.row.as_deref().ok_or(HostError::ParentObservation(
-        "the held shell has no row for the task thread",
-    ))?;
-    if closed_row(row) {
-        return Err(HostError::ParentObservation(
-            "the task thread is archived or deleted",
-        ));
-    }
-    if row_activity(row) != RowChildren::Quiet {
-        return Err(HostError::ParentThreadBusy);
-    }
-    if !fence.at_or_after(projection.sequence()) && !projection.matches_update(row) {
-        return Err(HostError::ParentShellBehind);
-    }
-    if !projection.covers_parent_absence() {
-        return Err(HostError::ParentObservation(
-            "the thread snapshot does not cover the full message history",
-        ));
-    }
-    Ok(())
-}
-
-fn hold_command(base: String, previous: Option<(&str, bool)>) -> String {
-    match previous {
-        Some((prior, false)) => prior.into(),
-        Some((prior, true)) => successor_command(&base, prior),
-        None => base,
     }
 }
 

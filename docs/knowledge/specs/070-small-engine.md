@@ -88,8 +88,7 @@ Later decisions carry their own attribution.
    the finished card says it is unavailable. Older cards show participant
    details when an exact binding survives. Provider and model show as
    observed only with evidence from that exact run. Otherwise the card labels
-   any recorded assignment and leaves missing details unknown. Previously
-   journalled hold payloads replay with their original text.
+   any recorded assignment and leaves missing details unknown.
 8. **The settings carry over.** Tom, 2026-11-23: "we need to make sure the vast majority of the settings view comes over - all the profile management, limits, projects, etc need to transition over.. adapted to the new model". Profiles and model selection, dispatch limits (slots and usage levels; no machine-load gate, ruling 21), projects (repositories, planners and lanes), storage and host settings are part of the current engine settings, reshaped for this model; settings for retired machinery are dropped. Tom, 2026-11-23: "Feel free to tidy up / improve the project management system as that's transferred - it's currently OK, but a bit fiddly" (meaning the Projects section of Settings; planning can be improved too, see [Planning model](#planning-model)). The Projects section keeps:
    - each project's name;
    - its repositories (origin, path, base branch);
@@ -173,15 +172,10 @@ Later decisions carry their own attribution.
    demand. Checkout retirement keeps that evidence only while the shell epoch stays
    synchronized, task threads remain quiet and bound, and no task thread or child
    was removed after the archive snapshot. Unrelated shell events do not invalidate
-   it. Delivery follows
-   the matching native run or the command receipt. Parent holds can also use
-   the exact frozen message or prove its absence with coverage under ruling 57.
-   T3's `message.dispatch` deduplicates
-   the exact frozen command ID, so a parent hold pinned to the ACP provider and
-   model can queue while busy and reconcile an ambiguous send under that ID.
-   A retry reuses the original intent and prompt under the parent delivery
-   policy below. Re-entry uses one bounded read to identify the ended hold and
-   rechecks current child activity, parent availability and binding at send time.
+   it. A parent hold is
+   re-sent from the held shell under ruling 57, pinned to the ACP provider and
+   model. The task thread's first message follows the matching native run or the
+   command receipt, and replays its exact frozen command ID.
    Delegated launch absence
    still requires an exact terminal parent run and an authoritative child absence.
    New retained role continuations pin provider and model and can enter the
@@ -804,13 +798,12 @@ Later decisions carry their own attribution.
 
 56. **Any agent can watch a task for its completion.** Built. Tom, 2026-11-27, asked whether a planner can subscribe to another task's completion after it has started: "Yeah, the latter case is what i'm after, a general subscription model for any agent to receive notifications of a task completing". Any agent thread can run `nucleus watch <task>` to receive that task's completion notice, whichever project the task belongs to, and `nucleus unwatch <task>` to stop. Watching is read-only, so it needs no access to the task's project beyond reading its reference and title. When the task reaches Done or Cancelled, every watcher gets the ruling 55 notice once, through the same queued delivery. A watcher that is also the dispatching thread gets one notice, not two. If a watcher's thread is archived or gone, its notice is dropped and recorded in the task's history. Tom, 2026-11-27: "if a watcher's thread has gone then it _should_ be dropped.. the point of this opt-in subscription is to allow interested parties to see when a task finishes, not as a general workflow mechanism. The thread's project planner probably won't be interested". This is the one exception to ruling 41's never-dropped rule. The dispatching thread's own notice (ruling 55) still falls back. Watching a task that has already finished returns its outcome at once and sends nothing. The watch ends when the task does.
 
-57. **One re-sendable parent hold per task.** Tom approved Z1 on 2026-11-27 (nucleus#1638). A live task wants its read-only hold during admitted delegated launch preparation, while a role reservation is unsent or awaits its reply, or while a bound role thread has an active turn or background work in the held shell. Entering Closing ends the hold even if T3 still reports role activity. A task hold, operator decline or stopped Dispatch also ends it. The engine records one hold per task with its command ID, fingerprinted prompt and the latest parent run it follows. An ACP turn stays open while the task wants the hold and its prompt exactly matches the recorded prompt. An attached turn can keep its prompt across a restart until the first synchronized shell arrives. Older ACP clients receive the active-child hint only when the task wants a hold, the shell shows an active role and no hold is recorded.
-    - An unconfirmed send keeps its frozen identity while Nucleus checks the held thread observation for the exact message or its run. After three minutes, a bound and complete observation of a quiet parent can prove absence and authorize one replacement with fresh command and message IDs. If the held shell still shows the task thread busy or is behind the thread snapshot, recovery stays observing and retries automatically when the row goes quiet or catches up. Missing, archived, deleted or incomplete observations, or a replacement that remains unconfirmed after its own window, record a history event and park the task in Needs attention. Recheck observes the frozen message again and can authorize another replacement under the same evidence rule. A known pre-wire failure can retry the same ID while the task version is current and the hold still fits the role and launch preparation. A stale, known-unsent hold is superseded with fresh IDs and a history event. If the send guard denies authorization on the current task version, it records a blocked wait with Recheck. An exact rejection of an ordinary hold can use a fresh ID.
-    - A replacement uses the task's current reason for needing the hold, including the launch now being prepared. A snoozed parent can provide idle evidence. If the frozen T3 project ID differs from the registered route, the same thread, checkout, branch and provider must agree in both the current shell and thread snapshot before recovery can use the registered project. A conflicting binding gets a named wait. Recheck uses a fresh thread read and reports the missing evidence when it cannot proceed.
-    - An idle parent can receive a new command after the shell shows a run finished since the record or after 30 seconds without a visible start for the accepted command. The shell can present a queued run as `latestRunId` before it starts and can hide a held queue entry. A changed run ID alone therefore cannot prove completion.
+57. **One re-sendable parent hold per task.** (Recovery amended by ruling 92.) Tom approved Z1 on 2026-11-27 (nucleus#1638). A live task wants its read-only hold during admitted delegated launch preparation, while a role reservation is unsent or awaits its reply, or while a bound role thread has an active turn or background work in the held shell. Entering Closing ends the hold even if T3 still reports role activity. A task hold, operator decline or stopped Dispatch also ends it. The hold is desired state and the database stores nothing about it. On each pass, a task that wants a hold sends one if the held shell shows no open turn on the task thread. The command ID is derived from the thread's latest run, the prompt and the attempt, so T3 delivers a repeated command once. An ACP turn stays open while the task wants the hold and its prompt exactly matches the one Nucleus sent, or the task's role start line after a restart.
+    - A failed or unconfirmed hold is sent again by a later pass, with backoff from 15 seconds up to five minutes. A lost reply keeps the command ID. A rejection, or an accepted command with no visible run after 30 seconds, gets a new one. A hold never waits for Recheck or parks the task in Needs attention.
     - Turns shorter than one second delay the next hold by three seconds, doubling for repeated short turns up to five minutes. The task card shows the cause and the retry is automatic. A longer turn resets the delay.
+    - The task thread's first message carries real content and keeps full custody. An unconfirmed send keeps its frozen identity while Nucleus looks for the thread it creates. After three minutes, proof that the thread is absent authorizes one replacement with fresh command and message IDs. A replacement that is also unconfirmed after its own window parks the task in Needs attention with Recheck. A rejected message on a created thread is left to a later hold.
+    - If the frozen T3 project ID differs from the registered route, the same thread, checkout, branch and provider must agree in both the current shell and thread snapshot before recovery can use the registered project. A conflicting binding gets a named wait.
     - The native parent read for delegation still proves the exact live run and root node. Role launch custody is unchanged.
-
 
 58. **Closeout doesn't wait on a process census.** Tom, 2026-11-27, approved the assessment's Z2 model. A checkout retires when Dispatch allows it, every task thread is quiet in the held shell, and Git proves the published head. Retirement renames it into [same-volume recoverable trash](../contracts/orchestration.md#terminal-workspace-cleanup). One best-effort terminal sweep stops own-code orphans and finished provider helpers while roles are quiet. It records outcomes and never makes a task wait. The process census may postpone deleting a trash entry that still holds a process, never a task. Nucleus still never signals a shared service.
 
@@ -1147,22 +1140,18 @@ Write fences compare the task version and durable task state. The board's task
 list cache checks the linked papercut title separately so a rename can refresh
 the card at the same task version.
 
-Host request failures defer reads for 15 seconds, doubling up to four minutes. Scheduler retry deadlines and displayed waits stay in memory; durable task rows hold task state, while parent-delivery receipts and deadlines are persisted separately. A free slot allows a launch, and waiting for a slot does not spend an attempt.
+Host request failures defer reads for 15 seconds, doubling up to four minutes. Scheduler retry deadlines and displayed waits stay in memory; durable task rows hold task state, while first-message receipts and deadlines are persisted separately. A free slot allows a launch, and waiting for a slot does not spend an attempt.
 
 Profile selection has its own waits for an unavailable required profile and an empty eligible pool. Missing author models never wait ([Spec 017](017-external-pr-review-entry.md#independence-and-first-revision-worker)). Profile refusals describe the blocking profile or eligibility rules and notify the task's responsible planner. Dispatch pauses and workspace limits have separate waits.
 
 ### Parent delivery storage and upgrade
 
-The database stores the command, frozen wire payload, recovery state and due
-time for each parent send. The observation deadline and replacement allowance
-survive reconnects and restarts. Recording a replacement keeps the earlier
-unresolved wires until delivery is confirmed. One held observation checks all
-their message IDs, including after a restart before the send guard. The store
-commits an exhausted delivery and its history event together. Older pending rows
-enter observation
-using their last persisted due time as the start of the window. Old refused,
-failed and held rows with command IDs resume as pending. A row without a
-command ID or a frozen wire is never read and does not gate delivery.
+The database records only a task thread's first message: its command, frozen
+wire payload, recovery state and due time. The observation deadline and
+replacement allowance survive reconnects and restarts. The store commits an
+exhausted delivery and its history event together. Parent holds are not stored
+(ruling 92). Schema 35 deletes stored hold rows, including pending and blocked
+ones, and drops the unused refresh table.
 
 The delivery snooze journal records the destination, message and future
 operator horizon before a send. It includes pending parent-only records
