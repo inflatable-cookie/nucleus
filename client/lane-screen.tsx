@@ -253,7 +253,7 @@ export function LaneScreen({
   onOpenLead: (lead: BoardLead) => void;
   onRetryLeads?: () => void;
   onOpenTask?: (id: string) => void;
-  onRunwayResume?: (gateId: string) => Promise<unknown>;
+  onRunwayResume?: (gateId: string, reason: string) => Promise<unknown>;
   onRunwayRefresh?: (gateId: string) => Promise<boolean>;
   onSetStatus?: (status: "active" | "done" | "abandoned", note?: string) => void;
   c: Colors;

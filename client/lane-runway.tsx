@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { Text, View } from "react-native";
-import { Button, LabelHelp, TextLink, muted, type Colors } from "./controls";
+import { Button, Field, LabelHelp, TextLink, muted, type Colors } from "./controls";
 import { roles, space } from "./design";
 import { errorText } from "./error-text";
 const runwayStates: Record<import("../shared/schema/lanes").LaneRunway["state"], string> = {
@@ -23,9 +23,10 @@ export function LaneRunwayProgress({
   c: Colors;
   onOpenTask?: (id: string) => void;
   detail?: boolean;
-  onResume?: (gateId: string) => Promise<unknown>;
+  onResume?: (gateId: string, reason: string) => Promise<unknown>;
   onRefresh?: (gateId: string) => Promise<boolean>;
 }) {
+  const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [submitted, setSubmitted] = useState<string | null>(null);
@@ -59,7 +60,7 @@ export function LaneRunwayProgress({
     setSubmitted(current?.id ?? null);
     setError("");
     try {
-      await onResume(current.id);
+      await onResume(current.id, reason);
     } catch (error_) {
       setError(`${errorText(error_)} Checking the lane before another attempt.`);
       if (current) await refresh(current.id);
@@ -129,14 +130,23 @@ export function LaneRunwayProgress({
         runway.state === "waiting_at_gate" &&
         current?.type === "gate" &&
         current.kind && (
-          <Button
-            c={c}
-            text="Resume"
-            label="Resume lane at gate"
-            disabled={resumeDisabled}
-            armedTestID="resume-armed"
-            onPress={() => void resume()}
-          />
+          <View style={{ gap: space.xs }}>
+            <Field
+              c={c}
+              label="Reason for resuming"
+              value={reason}
+              onChange={setReason}
+              disabled={resumeDisabled}
+            />
+            <Button
+              c={c}
+              text="Resume"
+              label="Resume lane at gate"
+              disabled={resumeDisabled}
+              armedTestID="resume-armed"
+              onPress={() => void resume()}
+            />
+          </View>
         )}
       {submitted && !busy && current?.id === submitted && onRefresh && (
         <Button

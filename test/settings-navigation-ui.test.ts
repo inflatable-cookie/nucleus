@@ -18,6 +18,7 @@ const settle = createSettler({
 });
 const board = {
   revision: 1,
+  canEditSettings: true,
   hostId: "host",
   paused: false,
   error: "",
@@ -102,7 +103,16 @@ type Node = {
 };
 const tabsOf = (ui: Awaited<ReturnType<typeof screen>>) =>
   ui.get("Settings sections").children.filter((node): node is Node => typeof node !== "string");
-const SECTIONS = ["Dispatch limits", "Profiles", "Projects", "Hosts", "Storage", "Devices"];
+const SECTIONS = [
+  "Dispatch limits",
+  "Profiles",
+  "Projects",
+  "Hosts",
+  "Storage",
+  "GitHub",
+  "MCP Tokens",
+  "Devices",
+];
 
 void test("one row of five tabs at every width, the same at a narrow host, the Paseo settings column and a wide page", async (t) => {
   // nucleus#963: no dropdown and no rail; the host's compact flag changes nothing.
@@ -149,7 +159,16 @@ void test("the tabs show the short labels and keep the full names for a screen r
       return typeof node === "string" ? node : node.children.map(text).join("");
     })(tab),
   );
-  assert.deepEqual(shown, ["Limits", "Profiles", "Projects", "Hosts", "Storage", "Devices"]);
+  assert.deepEqual(shown, [
+    "Limits",
+    "Profiles",
+    "Projects",
+    "Hosts",
+    "Storage",
+    "GitHub",
+    "MCP",
+    "Devices",
+  ]);
   assert.equal(
     tabsOf(ui).some((tab) => tab.props.accessibilityLabel === "Subscriptions"),
     false,
@@ -199,6 +218,22 @@ void test("projects distinguish loading, failure and empty results", async () =>
   rejectProjects(new Error("offline"));
   await settle(() => ui.text().includes("Couldn't load projects"));
   assert.ok(ui.get("Retry projects"));
+  ui.update(h("View"));
+});
+
+void test("backup warning waits for the storage read and planner settings hide operator controls", async () => {
+  const pending = new Promise<unknown>(() => {});
+  const ui = await screen(1024, async (method) => {
+    if (method === "queue.ui-snapshot") return { ...board, canEditSettings: false };
+    if (method === "rust.profile-usage") return usageOf(board);
+    if (method === "queue.work-storage") return pending;
+    return missing();
+  });
+  await settle(() => tabsOf(ui).length === 2);
+  assert.doesNotMatch(ui.text(), /No verified backup yet|Backups are failing/);
+  assert.ok(ui.query("Profiles"));
+  assert.ok(ui.query("Hosts"));
+  assert.equal(ui.query("Dispatch limits"), undefined);
   ui.update(h("View"));
 });
 

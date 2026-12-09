@@ -364,6 +364,9 @@ export function DecisionDialog({
               {recordedAnswer.note ? ` · ${recordedAnswer.note}` : ""}
             </Text>
           )}
+          {recordedAnswer?.relayed && (
+            <Text style={muted(c)}>Relayed: {recordedAnswer.relayed}</Text>
+          )}
           {(decisionDetail.overtakenBy?.length ?? 0) > 0 && (
             <View
               style={{

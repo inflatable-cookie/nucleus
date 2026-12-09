@@ -188,7 +188,7 @@ function boardDecision(
             text: answer.answer ?? chosen?.label ?? "",
             answeredBy: answer.author,
             answeredAt: iso(answer.answeredAtMs),
-            relayed: null,
+            relayed: answer.relayed ?? null,
             note: answer.note ?? "",
           }
         : null,
@@ -829,10 +829,10 @@ export function createRustPlanning(
     ),
     "rust.lane-runway.resume": route(
       rustContracts.rustLaneRunwayResume.input,
-      async (input: { project: string; key: string; gateId: string }) => {
+      async (input: { project: string; key: string; gateId: string; reason: string }) => {
         const row = (await projects()).find(({ board }) => board.key === input.project);
         if (!row) throw new Error(`Project ${input.project} has no accessible plan.`);
-        await rust.resumeRunway(row.id, input.key, input.gateId);
+        await rust.resumeRunway(row.id, input.key, input.gateId, input.reason);
         return { ok: true as const };
       },
     ),
