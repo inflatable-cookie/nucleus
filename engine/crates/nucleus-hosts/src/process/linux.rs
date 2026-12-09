@@ -105,6 +105,15 @@ fn processes_from_procfs() -> Result<HashMap<u32, ProcessPaths>, HostError> {
     Ok(processes)
 }
 
+/// Whether `pid` no longer runs: its proc entry vanished or it is a zombie.
+pub(super) fn exited(pid: u32) -> bool {
+    let path = Path::new("/proc").join(pid.to_string()).join("stat");
+    match fs::read(&path) {
+        Ok(stat) => process_stat(&stat).is_ok_and(|(_, state)| state == b'Z'),
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+    }
+}
+
 fn process_uid(status: &[u8]) -> Result<u32, HostError> {
     let uid = status
         .split(|&byte| byte == b'\n')

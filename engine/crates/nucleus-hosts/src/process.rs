@@ -203,39 +203,83 @@ impl Inventory {
     #[cfg(target_os = "linux")]
     async fn complete_missing(&mut self, _scratch: &Path) {
         // Refresh after the first pass so a process that started during the
-        // scan, or whose cwd was briefly unreadable, gets one bounded retry.
-        if let Ok(processes) = linux::processes().await {
-            self.processes = processes;
+        // scan, or whose cwd was briefly unreadable, gets bounded retries. A
+        // process that departs mid-scan has no readable cwd; drop it once it
+        // is gone or a zombie instead of blocking custody on it.
+        for _ in 0..3 {
+            match linux::processes().await {
+                Ok(processes) => self.processes = processes,
+                Err(_) => break,
+            }
+            let departed: HashSet<u32> = self
+                .processes
+                .iter()
+                .filter(|(_, paths)| paths.unverified())
+                .map(|(pid, _)| *pid)
+                .filter(|pid| gone(*pid) || linux::exited(*pid))
+                .collect();
+            self.processes
+                .retain(|pid, paths| !(paths.unverified() && departed.contains(pid)));
+            if !self.processes.values().any(ProcessPaths::unverified) {
+                break;
+            }
         }
     }
 
     #[cfg(not(target_os = "linux"))]
     async fn complete_missing(&mut self, scratch: &Path) {
         // Read PIDs that started during the listing or whose cwd the first probe
-        // could not decode. One bounded follow-up covers the entire pass.
-        let missing = self
-            .processes
-            .iter()
-            .filter(|&(&pid, paths)| paths.cwd.is_none() && !gone(pid))
-            .map(|(pid, _)| pid.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        if !missing.is_empty()
-            && let Ok(listing) = read_listing(
+        // could not decode. Bounded follow-ups cover the entire pass. A process
+        // that exits mid-scan has no readable cwd and may linger as a zombie,
+        // which `gone` still sees as present; drop still-unverified departed
+        // PIDs instead of blocking custody on an unrelated exiting process.
+        for _ in 0..3 {
+            let missing: Vec<u32> = self
+                .processes
+                .iter()
+                .filter(|&(&pid, paths)| paths.unverified() && !gone(pid))
+                .map(|(pid, _)| *pid)
+                .collect();
+            if missing.is_empty() {
+                break;
+            }
+            let joined = missing
+                .iter()
+                .map(u32::to_string)
+                .collect::<Vec<_>>()
+                .join(",");
+            if let Ok(listing) = read_listing(
                 "/usr/sbin/lsof",
-                &["-a", "-p", &missing, "-d", "cwd", "-n", "-P", "-F0pfn"],
+                &["-a", "-p", &joined, "-d", "cwd", "-n", "-P", "-F0pfn"],
                 Some(scratch),
                 MAX_PROBE_OUTPUT,
             )
             .await
-            && let Some(paths) = listing.cwd_followup()
-        {
-            for (pid, paths) in paths {
-                if let Some(existing) = self.processes.get_mut(&pid) {
-                    existing.cwd = paths.cwd;
-                    existing.ambiguous_path = paths.ambiguous_path;
+                && let Some(paths) = listing.cwd_followup()
+            {
+                for (pid, paths) in paths {
+                    if let Some(existing) = self.processes.get_mut(&pid) {
+                        existing.cwd = paths.cwd;
+                        existing.ambiguous_path = paths.ambiguous_path;
+                    }
                 }
             }
+            let departed = exited_pids(
+                &missing
+                    .iter()
+                    .copied()
+                    .filter(|pid| {
+                        self.processes
+                            .get(pid)
+                            .is_some_and(ProcessPaths::unverified)
+                    })
+                    .collect::<Vec<_>>(),
+                scratch,
+            )
+            .await;
+            self.processes.retain(|pid, paths| {
+                !(paths.unverified() && (gone(*pid) || departed.contains(pid)))
+            });
         }
         self.processes.retain(|&pid, _| !gone(pid));
     }
@@ -480,6 +524,56 @@ fn gone(pid: u32) -> bool {
         .ok()
         .and_then(Pid::from_raw)
         .is_some_and(|pid| test_kill_process(pid) == Err(Errno::SRCH))
+}
+
+/// PIDs among `pids` that no longer run: absent from a targeted `ps` listing
+/// or listed as a zombie. A listing that cannot be read strictly leaves every
+/// PID live, so an unverified cwd stays blocking rather than silently gone.
+#[cfg(not(target_os = "linux"))]
+async fn exited_pids(pids: &[u32], scratch: &Path) -> HashSet<u32> {
+    if pids.is_empty() {
+        return HashSet::new();
+    }
+    let joined = pids
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(",");
+    let Ok(listing) = read_listing(
+        "/bin/ps",
+        &["-o", "pid=,stat=", "-p", &joined],
+        Some(scratch),
+        MAX_PROBE_OUTPUT,
+    )
+    .await
+    else {
+        return HashSet::new();
+    };
+    if !matches!(listing.exit, Some(0 | 1)) {
+        return HashSet::new();
+    }
+    let mut zombie: HashMap<u32, bool> = HashMap::new();
+    let Ok(text) = std::str::from_utf8(&listing.output) else {
+        return HashSet::new();
+    };
+    for line in text.lines() {
+        let mut columns = line.split_whitespace();
+        let parsed = columns
+            .next()
+            .and_then(|pid| pid.parse::<u32>().ok())
+            .zip(columns.next());
+        let Some((pid, stat)) = parsed else {
+            return HashSet::new();
+        };
+        zombie.insert(pid, stat.starts_with('Z'));
+    }
+    if zombie.is_empty() && listing.exit == Some(0) {
+        return HashSet::new();
+    }
+    pids.iter()
+        .copied()
+        .filter(|pid| zombie.get(pid).copied() != Some(false))
+        .collect()
 }
 
 /// The uid `ps` prints, as the unsigned value the kernel stores. `ps` prints a uid above
@@ -760,6 +854,52 @@ mod tests {
             inventory.writer(&[Some(&checkout)], &HashSet::new()),
             Ok(None)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_zombie_missing_pid_does_not_block_the_census() {
+        let directory = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("checkout");
+        let checkout = directory.path().canonicalize().expect("canonical checkout");
+        // `std` kill signals without reaping, unlike the tokio child above
+        // whose kill waits. Deliberately unwaited, the exited child stays a
+        // zombie: `gone` (`kill(pid, 0)`) still sees it as present and no
+        // cwd probe can read it, so only the departed check releases it.
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .current_dir(&checkout)
+            .spawn()
+            .expect("fixture child");
+        let pid = child.id();
+        child.kill().expect("stop fixture child");
+        let mut zombie = false;
+        for _ in 0..500 {
+            let output = std::process::Command::new("/bin/ps")
+                .args(["-o", "stat=", "-p", &pid.to_string()])
+                .output()
+                .expect("ps fixture");
+            let stat = String::from_utf8_lossy(&output.stdout);
+            if stat.trim_start().starts_with('Z') {
+                zombie = true;
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(zombie, "fixture child {pid} never became a zombie");
+        assert!(!gone(pid), "fixture zombie must still look present to gone");
+        let mut inventory = Inventory::quiet_fixture();
+        inventory.processes.insert(pid, ProcessPaths::default());
+        inventory.complete_missing(&checkout).await;
+        assert!(
+            matches!(
+                inventory.writer(&[Some(&checkout)], &HashSet::new()),
+                Ok(None)
+            ),
+            "zombie PID {pid} blocked the census"
+        );
+        let _ = child.wait();
     }
 
     #[tokio::test]
