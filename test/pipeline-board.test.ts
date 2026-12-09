@@ -15,6 +15,7 @@ import {
   triageStatus,
   isDispatchedLead,
   withDispatchedTask,
+  UNOBSERVED_DISPATCH_MS,
   type LiveTaskFacts,
 } from "../shared/pipeline-board";
 
@@ -749,15 +750,22 @@ void test("2031 a dispatched item names its live task, sorts last in each list, 
     null,
     "a finished task leaves the list",
   );
+  // A task the board has not observed keeps the card unstamped only shortly after
+  // its promotion; an older one (a pre-store task, or a failed list) leaves.
+  const promotedAt = Date.parse("2026-12-09T12:00:00.000Z");
+  const recent = { ...promoted, updatedAt: new Date(promotedAt).toISOString() };
+  const soon = promotedAt + UNOBSERVED_DISPATCH_MS - 1;
+  const later = promotedAt + UNOBSERVED_DISPATCH_MS;
   assert.equal(
-    withDispatchedTask(promoted, new Map()),
-    promoted,
-    "a loaded list that does not carry the task yet retains it as unknown",
+    withDispatchedTask(recent, new Map(), soon),
+    recent,
+    "a loaded list that does not carry a just-promoted task yet retains it as unknown",
   );
+  assert.equal(withDispatchedTask(recent, null, soon), recent, "unknown facts retain a new lead");
+  assert.equal(withDispatchedTask(recent, new Map(), later), null, "an old missing task leaves");
+  assert.equal(withDispatchedTask(recent, null, later), null, "old items leave on unknown facts");
+  assert.equal(withDispatchedTask(promoted, new Map()), null, "an undated missing task leaves");
   assert.equal(withDispatchedTask(openLead, liveFacts(false)), openLead, "open leads pass through");
-  // Unknown facts (task list loading or failed) retain the card as dispatched,
-  // without naming a task: no evidence of completion, so it stays in the list.
-  assert.equal(withDispatchedTask(promoted, null), promoted, "unknown facts retain the lead");
   assert.equal(isDispatchedLead(promoted), true);
   assert.equal(isDispatchedLead(openLead), false);
   assert.equal(isDispatchedLead(finished), false, "a legacy promoted lead is not dispatched");
