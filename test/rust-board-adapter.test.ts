@@ -1406,6 +1406,97 @@ test("pause, dispatch hold and stop write the Dispatch mode the scheduler reads"
   );
 });
 
+void test("Dispatch hold is refused while paused or stopped, and nothing is written", async () => {
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  for (const mode of ["paused", "stopped"]) {
+    fake.setDispatch({ mode });
+    for (const dispatchHeld of [true, false])
+      await assert.rejects(
+        adapter.rpc(contract_queueControl, { dispatchHeld }),
+        /Resume orchestration before changing Dispatch hold/,
+      );
+    assert.equal(fake.mode(), mode);
+  }
+  assert.deepEqual(fake.writes, []);
+  // Resuming and holding in one request leaves the pause first, so it applies.
+  await adapter.rpc(contract_queueControl, { paused: false, dispatchHeld: true });
+  assert.equal(fake.mode(), "held");
+});
+
+void test("a host outage leaves Pause and Stop usable and says which side is down", async () => {
+  useNativeStubs();
+  const { BoardHeader } = await import("../client/board/header");
+  const h = React.createElement;
+  const colors = {
+    accent: "#346cf1",
+    accentForeground: "#ffffff",
+    surface0: "#000000",
+    surface1: "#111111",
+    surface2: "#1c1c1c",
+    border: "#3a3a3a",
+    foreground: "#f5f5f5",
+    foregroundMuted: "#818181",
+    statusSuccess: "#19bc7d",
+    statusWarning: "#e8a33d",
+    statusDanger: "#ef5b5b",
+  } as Colors;
+  const fake = engine();
+  fake.setHosts(
+    { endpoint: "http://127.0.0.1:3773/", credentialRef: "T3" },
+    { endpoint: "http://127.0.0.1:3773/", status: "unavailable" },
+  );
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const read = async () => {
+    const board = await adapter.rpc(contract_uiSnapshot, {});
+    assert.ok(!("unchanged" in board));
+    return board as UiQueueState;
+  };
+  const header = (state: UiQueueState, activeWorkers: number | null) =>
+    h(PluginRpcProvider, {
+      invoke: async () => ({ ok: true }),
+      children: h(BoardHeader, {
+        c: colors,
+        state,
+        activeWorkers,
+        refetchState: async () => {},
+        busy: false,
+        act: async () => {},
+        error: "",
+        onDismissError: () => {},
+        readError: null,
+        staleRead: null,
+        inset: 12,
+        settingsOpener: null,
+        filter: null,
+        children: null,
+      }),
+    });
+  const ui = mount(header(await read(), 0));
+  const pill = (label: string) => ui.query(label) !== undefined;
+  try {
+    assert.ok(pill("T3 Code unavailable"));
+    assert.equal(ui.get("Pause and drain").props.disabled, false);
+    ui.press("Queue controls menu");
+    assert.equal(ui.get("Stop").props.disabled, false);
+    assert.equal(ui.get("Dispatch hold").props.disabled, false);
+
+    fake.setDispatch({ mode: "paused" });
+    const paused = await read();
+    ui.update(header(paused, 0));
+    assert.ok(pill("T3 Code unavailable") && pill("Paused"), "both facts show");
+    assert.doesNotMatch(ui.text(), /idle|unconfirmed|Draining/);
+    assert.equal(ui.get("Dispatch hold").props.disabled, true);
+    assert.equal(ui.get("Stop").props.disabled, false);
+    ui.update(header(paused, null));
+    assert.ok(pill("Paused"), "an unread task list claims no draining");
+    ui.update(header(paused, 2));
+    assert.ok(pill("Draining · 2 active"));
+  } finally {
+    ui.update(h("View", null));
+  }
+});
+
 test("a profile write keeps the engine's fields this client does not know", async () => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));

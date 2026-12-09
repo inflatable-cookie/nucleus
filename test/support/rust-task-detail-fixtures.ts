@@ -1,4 +1,6 @@
 /** Engine-shaped Rust task detail, next view and history for the task view (Spec 071). */
+import type { RustTaskDetail } from "../../client/web/rust-board";
+
 export const MINUTE = 60_000;
 export const HOUR = 60 * MINUTE;
 export const now = Date.now();
@@ -25,6 +27,7 @@ const labels: Record<string, string> = {
   review: "Review",
   merge: "Merge",
   close: "Close",
+  report_ready: "Report ready",
 };
 
 export function steps(...defs: Step[]) {
@@ -100,6 +103,7 @@ export type Fixture = {
   finishedAtMs?: number | null;
   pullRequest?: Json | null;
   verdict?: Json | null;
+  report?: RustTaskDetail["report"];
   run?: Json | null;
   allowance?: Json;
   batch?: Json;
@@ -182,6 +186,7 @@ export function engineTask(id: string, fixture: Fixture) {
     run: fixture.run ?? null,
     ...(fixture.batch ? { batch: fixture.batch } : {}),
     ...(fixture.shards ? { shards: fixture.shards } : {}),
+    report: fixture.report,
   };
   const next = {
     ...current,

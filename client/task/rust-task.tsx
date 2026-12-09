@@ -45,6 +45,10 @@ import { clockTime, type TimelineTone } from "./rust-timeline";
 type CommandName = RustNext["commands"][number]["name"];
 type Footer = "hold" | "done" | "cancel" | null;
 type Panel = "answer" | "complete" | "move_work" | null;
+/** Each action that sends typed text keeps its own draft. */
+type ReasonAction = "hold" | "done" | "complete" | "move_work";
+type ReasonDrafts = Record<ReasonAction, string>;
+const NO_REASONS: ReasonDrafts = { hold: "", done: "", complete: "", move_work: "" };
 
 export type RustTaskProject = {
   name: string;
@@ -198,7 +202,9 @@ export function RustTaskDialog({
   const [reportOpen, setReportOpen] = useState(false);
   const [activityOpen, setActivityOpen] = useState<boolean | null>(null);
   const [activityAll, setActivityAll] = useState(false);
-  const [reason, setReason] = useState("");
+  const [drafts, setDrafts] = useState<ReasonDrafts>(NO_REASONS);
+  const setDraft = (action: ReasonAction) => (value: string) =>
+    setDrafts((current) => ({ ...current, [action]: value }));
   const [prerequisiteDraft, setPrerequisiteDraft] = useState<PrerequisiteDraft | null>(null);
   const [busy, setBusy] = useState(false);
   const saving = useRef(false);
@@ -240,7 +246,8 @@ export function RustTaskDialog({
       invalidate(id);
     }
   };
-  const run = (command: RustCommand) => {
+  /** `action` names the reason draft the command sends; only that one is cleared. */
+  const run = (command: RustCommand, action?: ReasonAction) => {
     void submit(command).then(
       (outcome) => {
         if ("status" in outcome) {
@@ -248,7 +255,7 @@ export function RustTaskDialog({
         } else {
           setFooter(null);
           setPanel(null);
-          setReason("");
+          if (action) setDraft(action)("");
         }
       },
       (error: unknown) => setNotice(errorText(error)),
@@ -416,8 +423,8 @@ export function RustTaskDialog({
                 c={c}
                 label="Reason"
                 hideLabel
-                value={reason}
-                onChange={setReason}
+                value={drafts.hold}
+                onChange={setDraft("hold")}
                 disabled={locked}
               />
             </View>
@@ -427,7 +434,7 @@ export function RustTaskDialog({
               text="Hold"
               label="Hold task"
               disabled={locked}
-              onPress={() => run({ hold: reason.trim() })}
+              onPress={() => run({ hold: drafts.hold.trim() }, "hold")}
             />
             <Button c={c} small text="Keep" label="Keep running" onPress={() => setFooter(null)} />
           </>
@@ -438,8 +445,8 @@ export function RustTaskDialog({
                 c={c}
                 label="Reason"
                 hideLabel
-                value={reason}
-                onChange={setReason}
+                value={drafts.done}
+                onChange={setDraft("done")}
                 disabled={locked}
               />
             </View>
@@ -448,8 +455,8 @@ export function RustTaskDialog({
               small
               text="Done"
               label="Mark done"
-              disabled={locked || !reason.trim()}
-              onPress={() => run({ done: { reason: reason.trim() } })}
+              disabled={locked || !drafts.done.trim()}
+              onPress={() => run({ done: { reason: drafts.done.trim() } }, "done")}
             />
             <Button c={c} small text="Keep" label="Keep open" onPress={() => setFooter(null)} />
           </>
@@ -597,8 +604,8 @@ export function RustTaskDialog({
               canComplete={offered("done")}
               canReturn={offered("move_work")}
               busy={locked}
-              reason={reason}
-              setReason={setReason}
+              drafts={drafts}
+              setDraft={setDraft}
               run={run}
             />
           )}
@@ -986,8 +993,8 @@ function ReportActions({
   canComplete,
   canReturn,
   busy,
-  reason,
-  setReason,
+  drafts,
+  setDraft,
   run,
 }: {
   c: Colors;
@@ -997,13 +1004,14 @@ function ReportActions({
   canComplete: boolean;
   canReturn: boolean;
   busy: boolean;
-  reason: string;
-  setReason: (value: string) => void;
-  run: (command: RustCommand) => void;
+  drafts: ReasonDrafts;
+  setDraft: (action: ReasonAction) => (value: string) => void;
+  run: (command: RustCommand, action: ReasonAction) => void;
 }) {
   const artifact = detail.report?.delivery?.artifact;
   if (!artifact) return null;
-  const open = panel === "complete" || panel === "move_work";
+  const action = panel === "complete" || panel === "move_work" ? panel : null;
+  const reason = action ? drafts[action] : "";
   return (
     <>
       {canComplete && (
@@ -1026,14 +1034,14 @@ function ReportActions({
           onPress={() => setPanel(panel === "move_work" ? null : "move_work")}
         />
       )}
-      {open && (
+      {action && (
         <View style={{ ...row, gap: space.xs, width: "100%" }}>
           <View style={{ flex: 1, minWidth: 200 }}>
             <Field
               c={c}
               label={panel === "complete" ? "Acceptance reason" : "Revision instruction"}
               value={reason}
-              onChange={setReason}
+              onChange={setDraft(action)}
               disabled={busy}
             />
           </View>
@@ -1053,6 +1061,7 @@ function ReportActions({
                       },
                     }
                   : { move_work: { instruction: reason.trim() } },
+                action,
               )
             }
           />

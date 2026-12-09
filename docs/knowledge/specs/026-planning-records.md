@@ -574,7 +574,7 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   which has no filter. The menu counts ignore the filter.
 - **The header is one row** (Tom, 2026-11-21): the title, a state pill only when
   something is abnormal (paused or draining, dispatch held, stopped threads,
-  connecting), the project selector, then Settings, Refresh and the Pause
+  host unavailable), the project selector, then Settings, Refresh and the Pause
   split button. There is no status line, and a resumed-thread count never earns a pill:
   it outlives the restart it describes (nucleus#1511). A service state (not running,
   a roll retrying, deferred or failed, or a UI older than the service) is a pill too,

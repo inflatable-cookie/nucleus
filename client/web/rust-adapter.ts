@@ -249,7 +249,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
     return {
       revision,
       canEditSettings: caller.canEditSettings,
-      connected: all.hosts.active.status !== "unavailable",
+      hostUnavailable: all.hosts.active.status === "unavailable",
       ...modeFlags(dispatch.mode),
       error: [
         ...all.profileIssues,
@@ -257,9 +257,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           caller.planningProjects === null || caller.planningProjects.includes(id) ? [issue] : [],
         ),
       ].join("\n"),
-      quiet: false,
-      activeWorkers: 0,
-      unsettled: 0,
       stoppedThreads: 0,
       projectLimit: dispatch.projectDefaultSlots,
       usage: usageView(dispatch),
@@ -446,8 +443,12 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           let mode = value.mode;
           if (input.paused !== undefined)
             mode = input.paused ? (mode === "stopped" ? "stopped" : "paused") : "running";
-          if (input.dispatchHeld !== undefined && mode !== "paused" && mode !== "stopped")
+          if (input.dispatchHeld !== undefined) {
+            // The engine holds one mode, so a hold saved now would lift the pause.
+            if (mode === "paused" || mode === "stopped")
+              throw new Error("Resume orchestration before changing Dispatch hold.");
             mode = input.dispatchHeld ? "held" : "running";
+          }
           return { ...value, mode };
         });
         return { ok: true };

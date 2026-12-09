@@ -76,13 +76,9 @@ async function settle(probe: () => boolean) {
 }
 const board = () => ({
   revision: 1,
-  connected: true,
   hostId: "host",
   paused: false,
   error: "",
-  quiet: true,
-  activeWorkers: 0,
-  unsettled: 0,
   occupiedSlots: 0,
   globalLimit: 32,
   projectLimit: 5,
@@ -902,13 +898,9 @@ test("a resumed-thread count never adds a header pill", async () => {
   const { BoardHeader } = await import("../client/board/header");
   const { PopoverHost } = await import("../client/popover");
   const baseState = {
-    connected: true,
     paused: false,
-    quiet: true,
     dispatchHeld: false,
     stoppedThreads: 0,
-    unsettled: 0,
-    activeWorkers: 0,
   };
   const renderHeader = (stoppedThreads: number) =>
     mount(
