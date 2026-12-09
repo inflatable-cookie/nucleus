@@ -174,7 +174,6 @@ test("026 rendered bundle in dark theme lists leads and papercuts as separate me
     papercutArea: null,
     state: "open" as const,
     version: 1,
-    check: null,
     approved: false,
     targets: [],
   });
@@ -271,7 +270,6 @@ function domainBoard() {
     papercutArea: null,
     state: "open" as const,
     version: 1,
-    check: null,
     approved: false,
     targets: [],
   });

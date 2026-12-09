@@ -149,7 +149,6 @@ function boardItem(item: RustItem, project: RustProject, projectKey: string): ap
     papercutArea: null,
     state: item.state === "promoted" ? "promoted" : "open",
     version: item.version ?? 1,
-    check: null,
     approved: false,
     targets: [],
     createdAt: item.createdAtMs == null ? undefined : iso(item.createdAtMs),

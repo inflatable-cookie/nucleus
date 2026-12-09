@@ -263,7 +263,6 @@ export function planningFixture() {
     papercutArea: null,
     state: "open",
     version: 1,
-    check: null,
     approved: false,
     targets: [],
     createdAt: at,

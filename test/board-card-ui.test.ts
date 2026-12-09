@@ -277,7 +277,6 @@ const triageLead = (id: string, title: string, patch: Record<string, unknown> = 
   papercutArea: null,
   state: "open",
   version: 1,
-  check: null,
   approved: false,
   targets: [],
   ...patch,
@@ -292,7 +291,6 @@ const fullTriageLead = (patch: Partial<BoardLead>): BoardLead => ({
   papercutArea: null,
   state: "open",
   version: 1,
-  check: null,
   approved: false,
   targets: [],
   parked: null,
@@ -335,12 +333,11 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
       }),
       triageLead("long-lead", LONG_TITLE, {
         tags: ["idea"],
-        check: { ok: true },
       }),
     ];
     mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
-    await settle(() => Boolean(tree.query(/Checked · awaiting approval/)));
+    await settle(() => Boolean(tree.query(/^Lead: /)));
     const text = tree.text();
     assert.ok(
       tree.query(/^Papercut: A papercut whose title runs well past/),
@@ -352,7 +349,7 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
     // the title on its own line, then the status line.
     for (const [title, view, kind, icon, status] of [
       [LONG_CUT, "Papercuts", "Papercut", "Scissors", "Open"],
-      [LONG_TITLE, "Leads", "Lead", "Lightbulb", "Checked"],
+      [LONG_TITLE, "Leads", "Lead", "Lightbulb", "Open"],
     ] as const) {
       openView(tree, view);
       const rowNode = tree.raw.query(new RegExp(`^${kind}: `));
@@ -1139,7 +1136,7 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
   }
 });
 
-test("lead and decision rows keep failed rechecks, project badges, and ages", async () => {
+test("lead and decision rows keep approved leads, project badges, and ages", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -1157,9 +1154,8 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
         createdAt: at,
       },
       {
-        ...triageLead("rechecked", "Rechecked lead", {
+        ...triageLead("approved", "Approved lead", {
           tags: ["idea"],
-          check: { ok: false },
           approved: true,
         }),
         createdAt: at,
@@ -1212,13 +1208,13 @@ test("lead and decision rows keep failed rechecks, project badges, and ages", as
     const tree = mounted;
     await settle(() => Boolean(tree.query(/^Decision: Which repo hosts the badge\?/)));
 
-    // A failed recheck wins over a retained approval; the lead row carries its age and full status.
-    const lead = required(tree.query(/^Lead: Rechecked lead,/), "the rechecked lead");
+    // An approved lead keeps its approval state; the row carries its age and full status.
+    const lead = required(tree.query(/^Lead: Approved lead,/), "the approved lead");
     assert.equal(
       lead.props.accessibilityLabel,
-      "Lead: Rechecked lead, Status: Checks failed · brief needs revising",
+      "Lead: Approved lead, Status: Approved · awaiting promotion",
     );
-    assert.match(nodeText(lead), /^\s*AP\s+App\s+\d+d ago\s+Rechecked lead\s+Checks failed\s*$/);
+    assert.match(nodeText(lead), /^\s*AP\s+App\s+\d+d ago\s+Approved lead\s+Approved\s*$/);
 
     // A decision from a T3-matched repository draws that project's badge.
     const asked = required(

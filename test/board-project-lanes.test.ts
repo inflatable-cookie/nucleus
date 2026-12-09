@@ -169,10 +169,10 @@ test("built board keeps same-key lanes and item labels in their project", async 
   const text = () => dom.window.document.body.textContent ?? "";
   dom.window.eval(`(() => { ${script} })()`);
   await click("Leads, 2");
-  await click("Lead: Alpha item, Status: Unchecked · awaiting a check");
+  await click("Lead: Alpha item, Status: Open");
   await wait(() => text().includes("Alpha lane"), "Alpha item lane label");
   assert.doesNotMatch(find("Detail")?.textContent ?? "", /Beta lane/);
-  await click("Lead: Beta item, Status: Unchecked · awaiting a check");
+  await click("Lead: Beta item, Status: Open");
   await wait(
     () => (find("Detail")?.textContent ?? "").includes("Beta lane"),
     "Beta item lane label",

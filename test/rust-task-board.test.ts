@@ -2875,7 +2875,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   const beforeLeads = planningReads().length;
   await click("Leads, 4");
   await eventually(
-    () => Boolean(selector(`Lead: ${longLead}, Status: Unchecked · awaiting a check`)),
+    () => Boolean(selector(`Lead: ${longLead}, Status: Open`)),
     "the Leads view uses the loaded items",
   );
   assert.equal(planningReads().length, beforeLeads, "opening Leads makes no collection reads");
@@ -2902,7 +2902,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     await click(`Filter ${name} by state: ${to}`);
   };
   const expectLeadBadge = (title: string, badgeTitle: string) => {
-    const card = selector(`Lead: ${title}, Status: Unchecked · awaiting a check`);
+    const card = selector(`Lead: ${title}, Status: Open`);
     assert.ok(card, title);
     const badge = generatedProjectBadge(badgeTitle);
     const mark = [...card.querySelectorAll("div")].find(
@@ -2914,15 +2914,19 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     assert.ok(text, "full native title");
     assert.equal(style(text).whiteSpace, "nowrap");
     assert.equal(style(text).textOverflow, "ellipsis");
-    header(card, "Unchecked", "36m ago");
-    assert.equal(card.querySelector('[title="awaiting a check"]')?.textContent, "Unchecked");
+    header(card, "Open", "36m ago");
+    assert.equal(
+      card.querySelector('[title="awaiting a check"]'),
+      null,
+      "an open lead carries no check hint",
+    );
   };
   expectLeadBadge(longLead, "Fixture project");
   expectLeadBadge("Lead with a saved T3 title", boundTitle);
   expectLeadBadge("Lead spanning mixed bindings", "Fixture project");
   const leadOrder = triageTitles("Leads", "Lead");
   assert.deepEqual(leadOrder.slice(0, 3), [longLead, parkedLead, "Lead with a saved T3 title"]);
-  expectParked("Lead", parkedLead, `Lead: ${longLead}, Status: Unchecked · awaiting a check`);
+  expectParked("Lead", parkedLead, `Lead: ${longLead}, Status: Open`);
   const beforeFilters = planningReads().length;
   await filterState("leads", "All", "Open");
   await eventually(
@@ -2947,7 +2951,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     () => selector("Parked")?.textContent?.includes(parkReason) ?? false,
     "the parked lead detail shows the reason",
   );
-  await click(`Lead: ${longLead}, Status: Unchecked · awaiting a check`);
+  await click(`Lead: ${longLead}, Status: Open`);
   await eventually(
     () => selector("Lead detail")?.querySelector('[role="heading"]')?.textContent === longLead,
     "the entire lead title is shown in detail",
@@ -3534,7 +3538,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
       view: "Leads, 4",
       event: "planning",
       route: itemRoute,
-      card: () => selector(`Lead: ${longLead}, Status: Unchecked · awaiting a check`),
+      card: () => selector(`Lead: ${longLead}, Status: Open`),
     },
     {
       detail: "Papercut detail",
