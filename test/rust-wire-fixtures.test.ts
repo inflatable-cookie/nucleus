@@ -55,7 +55,9 @@ void test("board parsers account for every field in the engine wire fixtures", a
     ],
     // Raw journal detail is not shown; presentation contains the board events.
     history: ["$[].content.detail"],
-    planning: [],
+    // The engine's plan idle flag (no now or next lane) is not rendered; the
+    // board idle mark it once fed is retired (nucleus#2053).
+    planning: ["$.idle"],
     settings: [],
   };
   for (const name of ["list", "detail", "history", "planning", "settings"] as const) {
