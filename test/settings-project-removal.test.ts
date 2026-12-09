@@ -29,7 +29,6 @@ const project = (key: string, name = key, version = 3): Project => ({
   version,
   repositories: [repo(`acme/${key}`)],
   primary: repo(`acme/${key}`),
-  drain: null,
 });
 const settingsRowOf = (p: Project): ProjectSettingsRow => ({
   project: p,

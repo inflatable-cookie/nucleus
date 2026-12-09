@@ -21,7 +21,6 @@ const project = (key: string, ...repos: Array<{ origin: string; path: string }>)
     repositories: repos,
     primary: repos[0],
     planner: { agentId: "thread" },
-    drain: null,
   }) as unknown as Project;
 const alpha = project("alpha", repo("a"), repo("shared"));
 const beta = project("beta", repo("b"), repo("shared"));
@@ -74,7 +73,7 @@ const lanes = [
 ];
 const sections: PlanSection[] = [{ project: alpha, latest, saved: latest }];
 /** A search result's label ends in the lane's status; the roadmap's lane cards beside it do not. */
-const RESULT = /^Open lane .*, (Active|Paused|Done|Abandoned)$/;
+const RESULT = /^Open lane .*, (Active|Done|Abandoned)$/;
 
 type MountOver = {
   compact?: boolean;

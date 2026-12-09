@@ -45,7 +45,6 @@ const state = (overrides: Record<string, unknown> = {}) =>
     projects: [],
     projectLimit: 5,
     projectLimitOverrides: {},
-    projectCapacities: [],
     ...overrides,
   }) as never;
 const noop = async () => undefined;
@@ -284,16 +283,6 @@ test("a project override is one row: the name, the bare slots control and one re
     state: state({
       projects: [projectA],
       projectLimitOverrides: { "project-a": 3 },
-      projectCapacities: [
-        {
-          projectKey: "project-a",
-          projectName: "Project-A",
-          occupiedSlots: 1,
-          slotLimit: 3,
-          inFlightTasks: 0,
-          inFlightLimit: 6,
-        },
-      ],
     }),
   });
   try {

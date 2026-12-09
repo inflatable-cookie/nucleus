@@ -264,14 +264,6 @@ function LaneCard({
               c={c}
             />
           )}
-          {step.drained && (
-            <Pill
-              tone="muted"
-              text={`Drained · ${decisionAge(step.drained.since)}`}
-              label={`Drained ${step.lane}`}
-              c={c}
-            />
-          )}
         </View>
       </View>
       {Boolean(step.aim) && (
@@ -770,7 +762,7 @@ export function ProjectRoadmapView({
     ...(latest?.done ?? []).map((entry) => entry.lane),
   ]);
   const unplanned = projectLanes(project, scopedLanes).filter(
-    (lane) => !planned.has(lane.key) && (lane.status === "active" || lane.status === "paused"),
+    (lane) => !planned.has(lane.key) && lane.status === "active",
   );
   const roadmap = roadmapView({
     entries: latest?.entries ?? [],

@@ -619,7 +619,6 @@ test("plan cards summarize runways and open lane detail", async () => {
     createdAt: "",
     updatedAt: "",
     liveByPhase: {},
-    liveByRepository: {},
     terminalCount: 0,
     runway,
   });

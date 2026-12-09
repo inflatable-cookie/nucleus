@@ -54,7 +54,6 @@ function row(
 
       repositories: repos,
       primary: required(repos[0], "the first repository"),
-      drain: null,
       ...(planner
         ? {
             planner: {
@@ -352,10 +351,8 @@ test("Settings opens a project with its planner host offline and shows no planne
     projects: [],
     projectLimitOverrides: {},
     projectInFlightLimitOverrides: {},
-    projectCapacities: [],
     prStates: {},
     usage: { level: "normal", setLevel: "normal", until: null, expired: false },
-    backup: { newestSnapshotAt: new Date().toISOString(), localError: null },
   };
   const { QueueSettingsScreen } = await import("../client/settings-screen");
   const client = new QueryClient({

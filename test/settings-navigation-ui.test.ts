@@ -33,10 +33,8 @@ const board = {
   projects: [],
   projectLimitOverrides: {},
   projectInFlightLimitOverrides: {},
-  projectCapacities: [],
   prStates: {},
   usage: { level: "normal", setLevel: "normal", until: null, expired: false },
-  backup: { newestSnapshotAt: "2026-11-07T21:00:00Z", localError: null },
 };
 const capacity = {
   revision: "limits-0",
@@ -281,7 +279,6 @@ test("Settings backup health banner distinguishes fresh, stale, missing and fail
   // Missing backup: shows "No verified backup yet".
   const noBackupBoard = {
     ...board,
-    backup: { newestSnapshotAt: null, localError: null },
   };
   const missingUi = await screen(1024, async (method) => {
     if (method === "rust.profile-usage") return usageOf(noBackupBoard);

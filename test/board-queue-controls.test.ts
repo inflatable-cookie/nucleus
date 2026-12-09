@@ -30,7 +30,6 @@ test("queue actions lead a viewport-constrained scrolling menu", async () => {
     dispatchHeld: false,
     drained: false,
     projectLimitOverrides: {},
-    projectCapacities: [],
   };
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const ui = mount(

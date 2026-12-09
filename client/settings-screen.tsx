@@ -126,7 +126,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
     enabled: settingsTab === "hosts",
   });
   const rustBackups = storageQuery.data?.backups;
-  const newestBackupAt = rustBackups?.newestAt ?? state?.backup?.newestSnapshotAt ?? null;
+  const newestBackupAt = rustBackups?.newestAt ?? null;
   const backupAgeMs = newestBackupAt ? Date.now() - Date.parse(newestBackupAt) : Infinity;
   const backupStale = backupAgeMs > BACKUP_STALE_AFTER_MS;
   const backupError = (rustBackups?.issues ?? 0) > 0 ? "Some backups could not be verified." : null;

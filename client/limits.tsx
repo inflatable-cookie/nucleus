@@ -440,8 +440,8 @@ function PlannerModelSetting({
 
 /**
  * Project overrides, one line each (Tom, 2026-11-08): the project, its slot limit and a
- * trash icon that asks first. The slot limit is the server's effective value
- * (`projectCapacities`); its in-flight cap is always twice that, so it has no control.
+ * trash icon that asks first. The slot limit is the saved override; the in-flight cap is
+ * always twice that, so it has no control.
  * Only Settings' + picker creates an override.
  */
 function ProjectOverrides({
@@ -464,9 +464,6 @@ function ProjectOverrides({
   // never overwrite an edit made after the first (review #596).
   const [creating, setCreating] = useState<string | null>(null);
   const overrides = state.projectLimitOverrides ?? {};
-  const effective = new Map(
-    (state.projectCapacities ?? []).map((entry) => [entry.projectKey, entry]),
-  );
   const configuredProjects = Object.keys(overrides);
   const availableProjects = state.projects.filter(
     (project) => !Object.hasOwn(overrides, project.key) && project.key !== creating,
@@ -523,7 +520,7 @@ function ProjectOverrides({
       {addStatus && <SaveStatus c={c} status={addStatus} label="Project override" />}
       {configuredProjects.sort().map((projectKey) => {
         const projectRecord = state.projects.find((project) => project.key === projectKey);
-        const limit = effective.get(projectKey)?.slotLimit ?? overrides[projectKey];
+        const limit = overrides[projectKey];
         if (limit === undefined) return null;
         return (
           <ProjectLimitRow

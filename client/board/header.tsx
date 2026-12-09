@@ -59,13 +59,6 @@ function headerStatePills(
       tone: "warning",
     });
   if (state.dispatchHeld) pills.push({ label: "Dispatch held", tone: "warning" });
-  if (state.stoppedThreads)
-    pills.push({
-      label: state.paused
-        ? `${state.stoppedThreads} stopped`
-        : `${state.stoppedThreads} waiting to resume`,
-      tone: "warning",
-    });
   return pills;
 }
 

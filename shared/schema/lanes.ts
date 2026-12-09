@@ -36,7 +36,7 @@ export const laneRunwaySchema = z
   .passthrough();
 export type LaneRunway = z.infer<typeof laneRunwaySchema>;
 
-const laneStatusSchema = z.enum(["active", "paused", "done", "abandoned"]);
+const laneStatusSchema = z.enum(["active", "done", "abandoned"]);
 
 const laneRepositorySchema = z
   .object({
@@ -51,26 +51,6 @@ const laneRepositorySchema = z
       )
       .transform((value) => normalizeRepositoryOrigin(value) ?? ""),
     path: z.string().min(1).max(1024),
-  })
-  .strict();
-
-/** Spec 041: one drain episode, on a lane or on a project plan. `lane` names the project episode's top `now` step when the episode began. */
-export const laneDrainSchema = z
-  .object({
-    since: z.string(),
-    lane: laneKeySchema.optional(),
-    notices: z.number().int().nonnegative().default(0),
-    lastNoticeAt: z.string().nullable().default(null),
-    escalatedAt: z.string().nullable().default(null),
-  })
-  .strict();
-
-/** Spec 041: the recorded answer that ended a lane's drain episode. */
-const laneKeepSchema = z
-  .object({
-    reason: z.string().trim().min(1).max(4000),
-    at: z.string(),
-    by: z.string().min(1).max(240),
   })
   .strict();
 
@@ -91,9 +71,6 @@ export const laneSchema = z
     createdAt: z.string(),
     updatedAt: z.string(),
     closedAt: z.string().nullable().default(null),
-    // Spec 041: the open drain episode and the last keep answer; episodes re-form from activity.
-    drain: laneDrainSchema.nullable().default(null),
-    keep: laneKeepSchema.nullable().default(null),
   })
   .strict();
 
@@ -114,7 +91,6 @@ export const laneViewSchema = laneSchema
     runway: laneRunwaySchema.optional(),
     liveByPhase: z.record(z.string(), z.number()),
     attentionCount: z.number().int().nonnegative().optional(),
-    liveByRepository: z.record(z.string(), z.number()),
     terminalCount: z.number().int().nonnegative(),
     recentOutcomes: z.array(laneOutcomeSummarySchema).default([]),
   })

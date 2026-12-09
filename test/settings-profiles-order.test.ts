@@ -76,7 +76,6 @@ function uiState(pool: PoolEntry[]): UiQueueState {
     projects: [],
     projectLimitOverrides: {},
     projectInFlightLimitOverrides: {},
-    projectCapacities: [],
     prStates: {},
   } as unknown as UiQueueState;
 }

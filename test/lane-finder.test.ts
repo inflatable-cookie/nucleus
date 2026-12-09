@@ -20,7 +20,6 @@ const project = (key: string, ...repos: Array<{ origin: string; path: string }>)
     version: 1,
     repositories: repos,
     primary: repos[0],
-    drain: null,
   }) as unknown as Project;
 const lane = (key: string, over: Partial<LaneView> = {}) =>
   ({
@@ -105,11 +104,6 @@ test("866-2 a project that lists the lane but has not planned it says so; an unl
 
 test("866-3 Find lanes lists every lane in scope, open lanes first, and matches title, aim, key or project", () => {
   const lanes = [
-    lane("paused-one", {
-      status: "paused",
-      title: "Paused one",
-      repositories: [repo("a")],
-    }),
     lane("done-one", {
       status: "done",
       title: "Done one",
@@ -125,8 +119,8 @@ test("866-3 Find lanes lists every lane in scope, open lanes first, and matches 
   const rows = laneFinderRows({ lanes, projects, plans: [] });
   assert.deepEqual(
     rows.map((row) => row.key),
-    ["beta-one", "open-one", "paused-one", "done-one"],
-    "open lanes by title, then paused, then closed",
+    ["beta-one", "open-one", "done-one"],
+    "open lanes by title, then closed",
   );
   assert.deepEqual(
     laneFinderRows({ lanes, projects, plans: [], query: "search across" }).map((row) => row.key),

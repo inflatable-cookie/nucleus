@@ -56,7 +56,6 @@ const project = {
 
   repositories: [repo],
   primary: repo,
-  drain: null,
 };
 const lane = (key: string) => ({
   key,
@@ -138,7 +137,6 @@ test("026-14b two selected projects share one pipeline; none means all", () => {
 
     repositories: [otherRepo],
     primary: otherRepo,
-    drain: null,
   };
   const thirdProject = {
     key: "third-project",
@@ -147,7 +145,6 @@ test("026-14b two selected projects share one pipeline; none means all", () => {
 
     repositories: [thirdRepo],
     primary: thirdRepo,
-    drain: null,
   };
   const leads = [
     lead("app-lead", ["first"]),
@@ -206,9 +203,7 @@ const decision = (
   id,
   version: 1,
   question: `Question ${id}`,
-  context: null,
   options: [],
-  recommendation: null,
   askedBy: { agentId: "agent-asker", project },
   links: {
     tasks: links.tasks ?? [],
@@ -217,13 +212,8 @@ const decision = (
   },
   status: "open",
   answer: null,
-  withdrawal: null,
-  supersededBy: null,
-  delivery: null,
   createdAt: "2026-09-27T00:00:00.000Z",
   updatedAt: "2026-09-27T00:00:00.000Z",
-  versions: [],
-  stale: false,
   projectKey: null,
   askerLabel: "agent-asker",
   ...extra,
@@ -275,7 +265,6 @@ test("papercut decision links scope through tagged lead facts", () => {
 
     repositories: [other],
     primary: other,
-    drain: null,
   };
   const linked = {
     ...lead("cut-1", ["second"]),
@@ -313,7 +302,6 @@ test("032 decisions scope by their links, then by the asker's project, and answe
 
     repositories: [other],
     primary: other,
-    drain: null,
   };
   const inApp = decision("in-app", { leads: ["live"] });
   const byAsker = decision("by-asker", {}, {});
@@ -359,7 +347,6 @@ test("032 General decisions stay visible under a project filter when linked lead
 
     repositories: [other],
     primary: other,
-    drain: null,
   };
   const general = decision("general", { leads: ["project-d-lead"] });
   (general.askedBy as { project: unknown }).project = null;
@@ -380,16 +367,7 @@ test("032 General decisions stay visible under a project filter when linked lead
   );
 });
 
-test("032 a stale decision stays on the board, and the age label stays coarse", async () => {
-  const rows = board({
-    leads: [lead("live", ["first"])],
-    decisions: [decision("d1", { leads: ["live"] }, { stale: true })] as Input["decisions"],
-  });
-  assert.equal(
-    (required(rows.cards.Decisions[0], "the decision card").value as { stale: boolean }).stale,
-    true,
-    "stale decisions are shown, never hidden",
-  );
+test("032 the age label stays coarse", async () => {
   const { decisionAge, relativeAge } = await import("../shared/pipeline-board");
   const now = Date.parse("2026-09-29T12:00:00.000Z");
   // The numeric form the Rust card uses reads the same instants as the TypeScript age.
