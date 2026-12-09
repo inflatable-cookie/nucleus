@@ -113,7 +113,8 @@ else. It reads `t3-caller.key`, `t3-runtime.key` (or `t3-runtime-bearer`) and
 `github-token` file it uses `gh auth token`. It sets the standard `PATH`, the
 profile's scratch and `logs/service.log`, and T3's runtime descriptor when
 `~/.t3/userdata/server-runtime.json` exists. Activation refuses before changing
-anything if a key is missing.
+anything if a key is missing, if both bearer names exist, or if a `github-token`
+file sits beside a launcher that uses `gh`.
 
 Use `t3 auth session issue` to mint a short-lived session with
 `--scope providers:manage --scope orchestration:read` and supply its bearer as

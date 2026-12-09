@@ -3,7 +3,7 @@
 //! service launcher and an ACP launcher the installed engine generated.
 
 use std::{
-    fs,
+    fs::{self, File},
     net::{Ipv4Addr, SocketAddr, TcpListener},
     os::unix::fs::{DirBuilderExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
@@ -11,7 +11,10 @@ use std::{
     time::Duration,
 };
 
-use rustix::process::{Pid, Signal, kill_process};
+use rustix::{
+    fs::{FlockOperation, flock},
+    process::{Pid, Signal, kill_process},
+};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::{process::Command, time::timeout};
@@ -158,11 +161,16 @@ exec "{release}/nucleus" --endpoint {endpoint} serve --home "$root" --board-asse
         directory(&release.join("skills/nucleus"));
         directory(&release.join("board-assets"));
         let binary = release.join("nucleus");
-        match script {
-            Some(script) => write(&binary, script, 0o700),
-            None => {
-                fs::copy(CLI, &binary).expect("stage the engine binary");
-            }
+        if let Some(script) = script {
+            write(&binary, script, 0o700);
+        } else {
+            // Cloning `A` takes no more room; only `A` crosses volumes.
+            let source = if sha == A {
+                PathBuf::from(CLI)
+            } else {
+                self.releases.join(A).join("nucleus")
+            };
+            fs::copy(source, &binary).expect("stage the engine binary");
         }
         let digest = hex::encode(Sha256::digest(fs::read(&binary).expect("staged binary")));
         write(
@@ -503,4 +511,92 @@ async fn rollback_trusts_the_recorded_schema_of_a_release_that_cannot_answer() {
         "{}",
         install.explain(&started)
     );
+}
+
+/// A step that fails before the restart puts everything back.
+#[tokio::test]
+async fn a_swap_that_fails_restores_the_launchers_and_links() {
+    let install = Install::new().await;
+    let before = (install.installed(), install.engine());
+    let record = install.home.join("release-activations.json");
+
+    // A directory where a staged link goes fails that swap. The first blocks
+    // the runtime link after both launchers are written; the second blocks the
+    // skill link after the runtime link has moved.
+    for blocker in ["bin/nucleus-engine-runtime.new", "skills/nucleus.new"] {
+        let blocker = install.home.join(blocker);
+        directory(&blocker);
+        let failed = install.release(&["activate", B]).await;
+        assert!(!failed.status.success());
+        assert!(
+            stderr(&failed).contains("release activate stopped at writing launchers and links")
+                && stderr(&failed).contains("the earlier launchers and links are back"),
+            "{}",
+            stderr(&failed)
+        );
+        assert_eq!((install.installed(), install.engine()), before);
+        assert!(!record.exists());
+        assert_eq!(install.dispatch_mode().await, "running");
+        fs::remove_dir(blocker).expect("clear the blocker");
+    }
+}
+
+#[tokio::test]
+async fn a_held_lock_or_two_credential_sources_change_nothing() {
+    let install = Install::new().await;
+    let refuses = async |step: &str, reason: &str| {
+        let before = (install.installed(), install.engine());
+        let refused = install.release(&["activate", B]).await;
+        assert!(!refused.status.success());
+        assert!(
+            stderr(&refused).contains(&format!("release activate stopped at {step}"))
+                && stderr(&refused).contains(reason),
+            "{}",
+            stderr(&refused)
+        );
+        assert_eq!((install.installed(), install.engine()), before);
+        assert!(!install.home.join("release-activations.json").exists());
+        assert_eq!(install.dispatch_mode().await, "running");
+    };
+
+    // Another setup command holds the provider directory.
+    let held = File::open(install.home.join("bin")).expect("bin directory");
+    flock(&held, FlockOperation::NonBlockingLockExclusive).expect("hold the setup lock");
+    refuses("locking the launchers", "holds the provider directory lock").await;
+    drop(held);
+
+    let second = install.home.join("keys/t3-runtime-bearer");
+    write(&second, "another", 0o600);
+    refuses("launcher generation", "keep the one in use").await;
+    fs::remove_file(second).expect("one bearer");
+
+    // The running engine already read its token, so only the next launcher cares.
+    let from_gh = Install::read(&install.service()).replace(
+        "$(cat \"$root/keys/github-token\")",
+        "$(gh auth token --hostname github.com)",
+    );
+    write(&install.service(), &from_gh, 0o700);
+    refuses("launcher generation", "remove the one not in use").await;
+}
+
+#[tokio::test]
+async fn an_engine_that_does_not_name_its_release_leaves_dispatch_paused() {
+    let install = Install::new().await;
+    write(
+        &install.releases.join(B).join("release.json"),
+        "{}\n",
+        0o600,
+    );
+
+    let failed = install.release(&["activate", B]).await;
+    assert!(!failed.status.success());
+    let message = stderr(&failed);
+    assert!(
+        message.contains("release activate stopped at checking the new engine")
+            && message.contains("does not report this release's commit")
+            && message.contains("Dispatch is left paused (it was running)"),
+        "{}",
+        install.explain(&failed)
+    );
+    assert_eq!(install.dispatch_mode().await, "paused");
 }

@@ -132,6 +132,8 @@ impl Record {
 struct Release {
     sha: String,
     directory: PathBuf,
+    /// It answers `release schema`, so its health names its commit too.
+    reports_commit: bool,
 }
 
 impl Release {
@@ -150,6 +152,7 @@ impl Release {
         let release = Self {
             sha: sha.into(),
             directory,
+            reports_commit: false,
         };
         let binary = release.binary();
         for path in [
@@ -250,6 +253,10 @@ impl Link {
     }
 
     fn restore(&self) -> Result<()> {
+        // A link the swap never moved needs nothing, whatever stopped the swap.
+        if fs::read_link(&self.path).ok() == self.prior {
+            return Ok(());
+        }
         match &self.prior {
             Some(target) => self.point(target),
             None => match fs::remove_file(&self.path) {
@@ -350,11 +357,10 @@ impl<'a> Engine<'a> {
         sha: &str,
         record: &Record,
     ) -> Result<(Release, Option<i32>)> {
-        let target = Release::check(releases, sha)?;
-        let schema = match target.schema().await {
-            Some(schema) => Some(schema),
-            None => record.schemas.get(sha).copied(),
-        };
+        let mut target = Release::check(releases, sha)?;
+        let asked = target.schema().await;
+        target.reports_commit = asked.is_some();
+        let schema = asked.or_else(|| record.schemas.get(sha).copied());
         if let Some(database) = database_schema_version(self.storage)? {
             let schema = schema.ok_or("cannot tell which database schema this release reads")?;
             if schema < database {
@@ -386,15 +392,16 @@ impl<'a> Engine<'a> {
 
         let record_path = self.storage.home().join(RECORD);
         let prior_record = private_file(&record_path)?.map(read).transpose()?;
+        // Keep T3 setup and launcher refresh out from before the first write
+        // until any restore is done.
+        let setup = open_setup_directory(&self.acp.path)?.ok_or("bin directory is missing")?;
+        lock_setup(&setup).map_err(|error| stopped(verb, "locking the launchers", &error))?;
         let prior_mode = self
             .pause()
             .await
             .map_err(|error| stopped(verb, "pausing Dispatch", &error))?;
         let swap = || -> Result<()> {
             self.storage.log().ensure()?;
-            // Keep T3 setup and launcher refresh out until both files are written.
-            let setup = open_setup_directory(&self.acp.path)?.ok_or("bin directory is missing")?;
-            lock_setup(&setup)?;
             replace_file(&self.service.path, service.as_bytes(), 0o700)?;
             replace_file(&self.acp.path, acp.as_bytes(), 0o700)?;
             links[0].point(&target.binary())?;
@@ -425,6 +432,8 @@ impl<'a> Engine<'a> {
             }
         };
 
+        // The new engine refreshes its own launcher when it starts.
+        drop(setup);
         // The engine is about to stop. From here a failure leaves Dispatch paused.
         if let Err((step, error)) = self.restart(&running, &target, schema).await {
             let listening = match listeners(self.endpoint.port()) {
@@ -483,19 +492,22 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// Put back everything the swap writes. One failure does not stop the rest.
     fn undo(&self, links: &[Link], record: &Path, prior_record: Option<&[u8]>) -> Result<()> {
-        replace_file(&self.service.path, &self.service.prior, 0o700)?;
-        replace_file(&self.acp.path, &self.acp.prior, 0o700)?;
-        for link in links {
-            link.restore()?;
-        }
-        match prior_record {
+        let record = match prior_record {
             Some(bytes) => replace_file(record, bytes, 0o600),
             None => match fs::remove_file(record) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
                 _ => Ok(()),
             },
-        }
+        };
+        let mut restored = vec![
+            replace_file(&self.service.path, &self.service.prior, 0o700),
+            replace_file(&self.acp.path, &self.acp.prior, 0o700),
+            record,
+        ];
+        restored.extend(links.iter().map(Link::restore));
+        restored.into_iter().collect()
     }
 
     /// Both launchers for `target`, from the generators and never by editing the
@@ -534,7 +546,9 @@ impl<'a> Engine<'a> {
                 .endpoint
                 .to_string(),
         };
+        let uses_gh = std::str::from_utf8(&self.service.prior)?.contains("gh auth token");
         let service = service_script(&ServiceCommand {
+            uses_gh,
             storage: self.storage,
             release: target,
             endpoint: self.endpoint,
@@ -691,11 +705,9 @@ impl<'a> Engine<'a> {
             return Err(format!("the database did not open at schema {schema}").into());
         }
         let health = engine_health(self.endpoint, &self.key).await?;
-        if health["engine"]["release"]
-            .as_str()
-            .is_some_and(|release| release != target.sha)
-        {
-            return Err("the engine reports another release".into());
+        let reported = health["engine"]["release"].as_str();
+        if reported != Some(target.sha.as_str()) && (target.reports_commit || reported.is_some()) {
+            return Err("the engine does not report this release's commit".into());
         }
         let client = reqwest::Client::builder()
             .no_proxy()
@@ -742,6 +754,8 @@ struct ServiceCommand<'a> {
     t3: &'a str,
     actor: &'a str,
     provider: &'a str,
+    /// The installed launcher takes its GitHub token from `gh`.
+    uses_gh: bool,
 }
 
 /// The owner-only launcher that starts the engine. Its credentials sit beside
@@ -766,9 +780,27 @@ fn service_script(command: &ServiceCommand<'_>) -> Result<String> {
     if read_key_file(&caller)? == read_key_file(command.key_file)? {
         return Err("the T3 caller key must differ from the control key".into());
     }
-    let bearer = private(&["t3-runtime.key", "t3-runtime-bearer"])?
-        .ok_or_else(|| missing("t3-runtime.key"))?;
+    let bearer = match (
+        private(&["t3-runtime.key"])?,
+        private(&["t3-runtime-bearer"])?,
+    ) {
+        (Some(_), Some(_)) => {
+            return Err(format!(
+                "both t3-runtime.key and t3-runtime-bearer are in {}; keep the one in use",
+                keys.display()
+            )
+            .into());
+        }
+        (key, bearer) => key.or(bearer).ok_or_else(|| missing("t3-runtime.key"))?,
+    };
     let github = match private(&["github-token"])? {
+        Some(path) if command.uses_gh => {
+            return Err(format!(
+                "the service launcher uses `gh auth token` but {} exists; remove the one not in use",
+                path.display()
+            )
+            .into());
+        }
         Some(path) => format!("credential {}", quote(&path)?),
         None => "gh auth token --hostname github.com".into(),
     };
