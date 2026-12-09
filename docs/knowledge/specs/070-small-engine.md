@@ -334,7 +334,14 @@ Later decisions carry their own attribution.
     - The adapter requires a failed native run started by the reservation's message and a usage-limit classification, provider payment refusal (402), or quota-specific 429 on its latest failed root error. An active run, an earlier or nested error, unstructured text and an unknown read cannot establish a limit.
     - A bounded thread can prove a terminal failure. If the compact view omits its error, use the held shell's lookup of the presented run's latest failed root error at the matching revision. This adds no per-pass host request.
     - The scheduler excludes the run's subscription group until the error's reset or the latest reset among exhausted windows on the run’s provider that explicitly cover its model or model family. When neither gives a usable reset, pause for 24 hours from the failure. Next and Profiles identify the reset as unknown. An operator can clear that fallback in Profiles after topping up. A known or operator deadline takes precedence and stays protected. The deadline survives an engine restart and expires automatically.
-    - Profiles settings can also pause a group until an operator edits the setting. Both pauses apply across roles and projects. An otherwise eligible task waits for Capacity until its earliest eligible reset or a settings change.
+    - Profiles settings can also pause a group until an operator resumes it,
+      or until the retry time the operator set when pausing it. Both pauses
+      apply across roles and projects. Profiles resumes its own pause before
+      that time without clearing an independent provider limit, and a group
+      both pauses block shows the cause that clears last, so a finished
+      Settings pause never hides a limit still in force. An otherwise eligible
+      task waits for Capacity until its earliest eligible reset, the Settings
+      retry time or a settings change.
     - A terminal provider limit without an authenticated report skips the reminder and uses the role’s existing attempt budget. Retry on another eligible profile, or wait for the reset when the exhausted profile is required. Next records the last settled role’s subscription and reset. At exhaustion, the existing planner retry question or report-only block includes that cause. Existing send receipts and verified replay rules still apply.
 26. **Inbox answers carry the TypeScript trust level.** Tom chose this on 2026-11-24 after the planner found that T3 records no author on a native form answer: a person's click and an agent's `t3_pending_request` reply are identical, in the TypeScript Inbox as well.
     - A pinned Inbox form can appear in raw turn items or in the compact snapshot’s local visible items. It must match the pending request on the Inbox thread.

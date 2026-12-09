@@ -45,12 +45,28 @@ const fn enabled(value: &bool) -> bool {
     *value
 }
 
+/// Why the operator paused a subscription group, and when they expect it back.
+/// Settings keeps it beside the pause so a timed pause lifts at its retry time
+/// instead of staying until the operator resumes the group.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PauseDetail {
+    pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_at_ms: Option<u64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Profiles {
     pub profiles: Vec<NamedProfile>,
     #[serde(default)]
     pub paused_groups: BTreeSet<String>,
+    /// A paused group's operator detail. A detail never pauses a group by
+    /// itself, and one left behind by a pause the operator already resumed is
+    /// ignored.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pause_details: BTreeMap<String, PauseDetail>,
 }
 
 impl SettingsValue for Profiles {
@@ -84,6 +100,16 @@ impl SettingsValue for Profiles {
                 .all(|group| text(group) && group.trim() == group),
             "pausedGroups",
             "paused subscription group names must be nonempty and trimmed",
+        )?;
+        check(
+            self.pause_details.iter().all(|(group, detail)| {
+                text(group)
+                    && group.trim() == group
+                    && text(&detail.reason)
+                    && detail.retry_at_ms.is_none_or(|retry| retry > 0)
+            }),
+            "pauseDetails",
+            "each pause needs a group name and a reason, and any retry time must be positive",
         )
     }
 }
@@ -599,5 +625,81 @@ mod dispatch_mode_tests {
         }))
         .expect("dispatch settings");
         assert_eq!(stopped.mode, DispatchMode::Stopped);
+    }
+}
+
+#[cfg(test)]
+mod pause_detail_tests {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use serde_json::json;
+
+    use super::{PauseDetail, Profiles};
+    use crate::settings::SettingsValue;
+
+    fn paused(detail: PauseDetail) -> Profiles {
+        Profiles {
+            paused_groups: BTreeSet::from(["team".to_owned()]),
+            pause_details: BTreeMap::from([("team".to_owned(), detail)]),
+            ..Profiles::default()
+        }
+    }
+
+    #[test]
+    fn a_pause_detail_needs_a_trimmed_group_a_reason_and_a_positive_retry_time() {
+        let timed = PauseDetail {
+            reason: "Waiting for the plan to renew".into(),
+            retry_at_ms: Some(1_800_000_000_000),
+        };
+        assert!(paused(timed.clone()).validate().is_ok());
+        assert!(
+            paused(PauseDetail {
+                reason: "Resume by hand".into(),
+                retry_at_ms: None,
+            })
+            .validate()
+            .is_ok()
+        );
+        assert!(
+            paused(PauseDetail {
+                reason: " ".into(),
+                retry_at_ms: None,
+            })
+            .validate()
+            .is_err()
+        );
+        assert!(
+            paused(PauseDetail {
+                retry_at_ms: Some(0),
+                ..timed
+            })
+            .validate()
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_pause_written_without_a_detail_keeps_the_stored_file_shape() {
+        let profiles: Profiles = serde_json::from_value(json!({
+            "profiles": [], "pausedGroups": ["team"]
+        }))
+        .expect("paused group names");
+        assert_eq!(
+            serde_json::to_value(&profiles).expect("stored value"),
+            json!({"profiles": [], "pausedGroups": ["team"]})
+        );
+    }
+
+    #[test]
+    fn a_timed_pause_round_trips_its_reason_and_retry_time() {
+        let value = json!({
+            "profiles": [], "pausedGroups": ["team"],
+            "pauseDetails": {"team": {"reason": "Waiting", "retryAtMs": 1_800_000_000_000_u64}}
+        });
+        let profiles: Profiles = serde_json::from_value(value.clone()).expect("pause detail");
+        assert_eq!(
+            serde_json::to_value(&profiles).expect("stored value"),
+            value
+        );
     }
 }

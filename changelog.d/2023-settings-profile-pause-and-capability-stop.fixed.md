@@ -1,0 +1,1 @@
+A profile pause set in Settings now keeps its reason and retry time, so a timed pause lifts at that time; Profiles can resume that pause early without clearing an independent provider limit, and a group blocked by both shows the cause that clears last. Pressing a Capability stop that is already active leaves the profile as it is instead of reporting a failed save.

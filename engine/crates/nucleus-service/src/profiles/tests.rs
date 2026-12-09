@@ -2032,3 +2032,63 @@ async fn profile_request_without_required_flag_is_required_by_default() {
     native_server.abort();
     forge_server.abort();
 }
+
+#[test]
+fn a_settings_pause_lifts_at_its_retry_time_and_a_manual_pause_stays() {
+    let mut profiles = Profiles::default();
+    profiles.paused_groups.insert("team".into());
+    profiles.pause_details.insert(
+        "team".into(),
+        nucleus_store::PauseDetail {
+            reason: "Waiting for the plan to renew".into(),
+            retry_at_ms: Some(RESET_MS),
+        },
+    );
+    assert!(matches!(
+        settings_pause(&profiles, "team", RESET_MS - 1),
+        Some(GroupPause::Until {
+            reset: RESET_MS,
+            ..
+        })
+    ));
+    assert!(settings_pause(&profiles, "team", RESET_MS).is_none());
+    profiles.pause_details.clear();
+    assert!(matches!(
+        settings_pause(&profiles, "team", RESET_MS),
+        Some(GroupPause::Manual { .. })
+    ));
+    assert!(settings_pause(&profiles, "other", RESET_MS).is_none());
+}
+
+#[tokio::test]
+async fn a_timed_settings_pause_stops_blocking_a_group_at_its_retry_time() {
+    let (forge, forge_server) = serve_forge(Router::new()).await;
+    let (_home, service) = fixture(forge);
+    let mut state = service.state.lock().await;
+    let mut profiles = Profiles::default();
+    profiles.paused_groups.insert("team".into());
+    profiles.pause_details.insert(
+        "team".into(),
+        nucleus_store::PauseDetail {
+            reason: "Waiting for the plan to renew".into(),
+            retry_at_ms: Some(RESET_MS),
+        },
+    );
+    state.settings.profiles = Some(Arc::new(profiles));
+    assert!(matches!(
+        state
+            .group_pause("team", RESET_MS - 1)
+            .expect("stored group"),
+        Some(GroupPause::Until {
+            reset: RESET_MS,
+            ..
+        })
+    ));
+    assert!(
+        state
+            .group_pause("team", RESET_MS)
+            .expect("lifted at the retry time")
+            .is_none()
+    );
+    forge_server.abort();
+}

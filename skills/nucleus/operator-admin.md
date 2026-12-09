@@ -66,8 +66,10 @@ pending links and codes.
 
 `nucleus profiles.get` reads Profiles settings and their revision.
 `nucleus profiles.set REVISION --reason TEXT` takes a JSON object with
-`profiles`, `pausedGroups` or both; each supplied list replaces the whole list.
-Times are Unix milliseconds.
+`profiles`, `pausedGroups`, `pauseDetails` or any of them; each supplied field
+replaces the whole value. `pausedGroups` names a paused group and
+`pauseDetails` gives its operator reason and optional `retryAtMs`, the time it
+returns at. Times are Unix milliseconds.
 
 - `nucleus profiles.pause GROUP UNTIL_MS --reason TEXT` records a known provider
   reset.

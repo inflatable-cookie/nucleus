@@ -139,6 +139,10 @@ import {
 } from "../client/rust-contracts";
 import { defineRpc } from "../shared/board-contracts";
 import { profileUsage } from "../client/settings-profile-helpers";
+import { activeGroupLimit } from "../shared/pool";
+import type { PoolEntry } from "../shared/schema/settings/pool";
+import type { UiQueueState } from "../shared/board-contracts";
+import type { Colors } from "../client/design";
 import { nightlyProviders } from "./support/pool-shapes";
 import { z } from "zod";
 import type { HostList } from "../client/hosts-settings";
@@ -579,8 +583,12 @@ function engine(laneByProject: Record<string, RustLane> = {}) {
     setSession: (next: RustBrowserSession) => {
       session = next;
     },
-    setProfiles: (next: unknown, pausedGroups: string[]) => {
-      profiles = { profiles: next, pausedGroups };
+    setProfiles: (
+      next: unknown,
+      pausedGroups: string[],
+      pauseDetails?: Record<string, { reason: string; retryAtMs: number | null }>,
+    ) => {
+      profiles = { profiles: next, pausedGroups, ...(pauseDetails && { pauseDetails }) };
     },
     mode: () => dispatch.mode,
     setCatalog: (next: RustCachedCatalog) => {
@@ -2557,6 +2565,192 @@ test("paired operator and planner Profiles show stored flags, subscriptions and 
     );
   }
   assert.deepEqual(fake.planningReads(), []);
+});
+
+/** The board's theme colours as a test reads them: every role the same ink. */
+const testColors: Colors = {
+  surface0: "#fff",
+  surface1: "#fff",
+  surface2: "#fff",
+  border: "#000",
+  foreground: "#000",
+  foregroundMuted: "#666",
+  accent: "#00f",
+  accentForeground: "#fff",
+  statusSuccess: "#0a0",
+  statusWarning: "#aa0",
+  statusDanger: "#a00",
+};
+
+/** A Profiles panel on the real adapter: the shared screen, its RPCs, and the engine's wire. */
+async function mountProfilesPanel(
+  t: { after: (fn: () => void) => void },
+  adapter: ReturnType<typeof createRustAdapter>,
+  state: UiQueueState,
+  savePool: (entry: PoolEntry, groupChanged?: boolean) => Promise<void>,
+) {
+  const { ProfilesPanel } = await import("../client/settings-profiles");
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const h = React.createElement;
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h(PluginRpcProvider, {
+        invoke: async (method: string, input: unknown) => {
+          switch (method) {
+            case "profile.list":
+              return adapter.rpc(
+                contract_listNucleusProfiles,
+                contract_listNucleusProfiles.input.parse(input),
+              );
+            case "profile.compatibility":
+              return adapter.rpc(
+                contract_readProfileCompatibility,
+                contract_readProfileCompatibility.input.parse(input),
+              );
+            case "profile.vocabulary":
+              return adapter.rpc(
+                contract_readProfileVocabulary,
+                contract_readProfileVocabulary.input.parse(input),
+              );
+            default:
+              throw new Error(`Unexpected profile RPC ${method}`);
+          }
+        },
+        children: h((props) => props.children, {
+          children: h(ProfilesPanel, {
+            c: testColors,
+            compact: false,
+            inset: 0,
+            state,
+            busy: false,
+            savePool,
+            saveAvailability: async (input) => {
+              await adapter.rpc(contract_availabilityControl, input);
+            },
+          }),
+        }),
+      }),
+    }),
+  );
+  t.after(() => {
+    ui.update(h(React.Fragment));
+    client.clear();
+  });
+  return ui;
+}
+
+void test("a Settings pause keeps the operator's reason and retry time, and lifts at it", async (t) => {
+  const fake = engine();
+  fake.setProfiles(
+    [
+      {
+        name: "Worker",
+        group: "team",
+        selection: {
+          id: "w",
+          provider: "codex",
+          model: "m",
+          effort: "high",
+          capability: "worker",
+          weight: "default",
+        },
+      },
+    ],
+    [],
+  );
+  useNativeStubs();
+  const wire = z.object({ value: z.record(z.string(), z.unknown()) });
+  const writes: z.infer<typeof wire>[] = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).endsWith("/settings/profiles") && init?.method === "PUT")
+      writes.push(wire.parse(JSON.parse(String(init.body))));
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const board = await adapter.rpc(contract_uiSnapshot, {});
+  assert.ok(!("unchanged" in board));
+  const ui = await mountProfilesPanel(t, adapter, board, async () => {});
+  const deadline = Date.now() + 86_400_000;
+  ui.press("Pause team");
+  ui.type("Reason", "Waiting for the plan to renew");
+  ui.type("Retry at", new Date(deadline).toISOString());
+  ui.press("Mark team unavailable");
+  await waitFor(() => writes.length === 1);
+  assert.deepEqual(writes[0]?.value.pausedGroups, ["team"]);
+  assert.deepEqual(writes[0]?.value.pauseDetails, {
+    team: { reason: "Waiting for the plan to renew", retryAtMs: deadline },
+  });
+  const reread = await adapter.rpc(contract_uiSnapshot, {});
+  assert.ok(!("unchanged" in reread));
+  const row = reread.availability.find(({ group }) => group === "team");
+  assert.equal(row?.reason, "Waiting for the plan to renew");
+  assert.equal(row?.retryAt, new Date(deadline).toISOString());
+  assert.ok(activeGroupLimit(reread.availability, "team", deadline - 1));
+  assert.equal(
+    activeGroupLimit(reread.availability, "team", deadline + 1),
+    undefined,
+    "a timed pause lifts at its retry time",
+  );
+  await adapter.rpc(contract_availabilityControl, {
+    group: "team",
+    unavailable: false,
+    reason: "Reset by operator",
+    retryAt: null,
+  });
+  const resumed = await adapter.rust.storedProfiles();
+  assert.deepEqual(resumed.value.pausedGroups, []);
+  assert.equal(resumed.value.pauseDetails, undefined);
+});
+
+void test("pressing the active capability stop leaves the bracket as it is", async (t) => {
+  const fake = engine();
+  fake.setProfiles(
+    [
+      {
+        name: "Worker",
+        group: "team",
+        selection: {
+          id: "w",
+          provider: "codex",
+          model: "m",
+          effort: "high",
+          capability: "worker",
+          weight: "default",
+        },
+      },
+    ],
+    [],
+  );
+  useNativeStubs();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const board = await adapter.rpc(contract_uiSnapshot, {});
+  assert.ok(!("unchanged" in board));
+  // The engine keeps a stored bracket when a save asks for none, so the
+  // client can never confirm an unset one.
+  const entry = board.pool.find(({ profileId }) => profileId === "w");
+  assert.ok(entry);
+  const kept = await adapter.rpc(contract_configureProfile, { ...entry, capability: null });
+  assert.equal(kept.entry?.capability, "worker");
+  const saves: PoolEntry[] = [];
+  const ui = await mountProfilesPanel(t, adapter, board, async (pool) => {
+    saves.push(pool);
+  });
+  ui.press("Edit Worker");
+  const active = "Capability slider, Worker";
+  await waitFor(() => ui.get(active) !== undefined);
+  ui.press("Capability Worker");
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+  assert.equal(saves.length, 0, "pressing the active stop asks for no save");
+  assert.equal(ui.get(active).props.accessibilityValue.text, "Worker");
+  assert.doesNotMatch(ui.text(), /Not saved/);
+  ui.press("Capability Heavyweight");
+  await waitFor(() => saves.length === 1);
+  assert.equal(saves[0]?.capability, "heavyweight");
 });
 
 test("Rust board loads scoped collections on entry and shares them across views", async (t) => {
@@ -5742,13 +5936,9 @@ test("a failed or malformed milestone read leaves a cold plan visible and report
   }
 });
 
-void test("mounted Settings renders every section from captured Rust wire and saves capacity without changes", async () => {
-  useNativeStubs();
-  const fake = engine();
-  const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const capacity = await adapter.rpc(contract_capacityState, {});
-  assert.equal("changes" in capacity, false);
-  const invoke = async (method: string, input: unknown) => {
+/** The Settings screen's RPCs, answered by the real adapter. */
+function settingsRpc(adapter: ReturnType<typeof createRustAdapter>) {
+  return async (method: string, input: unknown) => {
     switch (method) {
       case contract_uiSnapshot.name:
         return adapter.rpc(contract_uiSnapshot, contract_uiSnapshot.input.parse(input));
@@ -5841,6 +6031,15 @@ void test("mounted Settings renders every section from captured Rust wire and sa
         throw new Error(`unexpected Settings RPC ${method}`);
     }
   };
+}
+
+void test("mounted Settings renders every section from captured Rust wire and saves capacity without changes", async () => {
+  useNativeStubs();
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const capacity = await adapter.rpc(contract_capacityState, {});
+  assert.equal("changes" in capacity, false);
+  const invoke = settingsRpc(adapter);
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -5948,4 +6147,148 @@ void test("mounted Settings renders every section from captured Rust wire and sa
     ui.update(React.createElement(React.Fragment));
     client.clear();
   }
+});
+
+/** The native Settings screen on the real adapter and the engine's wire. */
+async function mountSettings(
+  t: { after: (fn: () => void) => void },
+  adapter: ReturnType<typeof createRustAdapter>,
+) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const h = React.createElement;
+  const { QueueSettingsScreen } = await import("../client/settings-screen");
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h(PluginRpcProvider, {
+        invoke: settingsRpc(adapter),
+        children: h(QueueSettingsScreen, {
+          theme: {
+            colors: {
+              surface0: "#0d1117",
+              surface1: "#161b22",
+              surface2: "#30363d",
+              border: "#30363d",
+              foreground: "#f0f6fc",
+              foregroundMuted: "#8b949e",
+              accent: "#1f6feb",
+              accentForeground: "#ffffff",
+              statusSuccess: "#3fb950",
+              statusWarning: "#f0883e",
+              statusDanger: "#f85149",
+            },
+          },
+          layout: { compact: false },
+        }),
+      }),
+    }),
+  );
+  t.after(() => {
+    ui.update(React.createElement(React.Fragment));
+    client.clear();
+  });
+  return ui;
+}
+
+/** One stored profile in the group these Settings pause tests pause. */
+const pauseFixtureProfile = [
+  {
+    name: "Worker",
+    group: "team",
+    selection: {
+      id: "w",
+      provider: "codex",
+      model: "m",
+      effort: "high",
+      capability: "worker",
+      weight: "default",
+    },
+  },
+];
+
+const emptyUsageWindow = { counts: {}, groups: {}, sample: 0 };
+
+void test("an expired Settings pause leaves an active provider limit and its clear control visible", async (t) => {
+  useNativeStubs();
+  const fake = engine();
+  const expired = Date.now() - 60_000;
+  fake.setProfiles(pauseFixtureProfile, ["team"], {
+    team: { reason: "Waiting for the plan to renew", retryAtMs: expired },
+  });
+  const deadline = Date.now() + 86_400_000;
+  fake.setUsage({
+    recent: emptyUsageWindow,
+    worker: emptyUsageWindow,
+    reviewer: emptyUsageWindow,
+    totals: {},
+    groupTotals: {},
+    limitedGroups: { team: deadline },
+    fallbackGroups: ["team"],
+  });
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const ui = await mountSettings(t, adapter);
+  ui.press("Profiles");
+  await waitFor(
+    () => ui.text().includes("Reset unknown, clear in Profiles after topping up"),
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "the provider limit shows once the Settings pause has expired",
+  );
+  assert.ok(ui.query("Clear team pause"), "the fallback-clear control stays reachable");
+  assert.doesNotMatch(ui.text(), /Waiting for the plan to renew/);
+  ui.press("Edit team");
+  assert.match(
+    ui.text(),
+    /Reason: Provider usage limit/,
+    "the row names the cause still blocking the group",
+  );
+});
+
+void test("a timed Settings pause resumes early and leaves the provider limit in force", async (t) => {
+  useNativeStubs();
+  const fake = engine();
+  const settingsRetry = Date.now() + 2 * 86_400_000;
+  fake.setProfiles(pauseFixtureProfile, ["team"], {
+    team: { reason: "Waiting for the plan to renew", retryAtMs: settingsRetry },
+  });
+  fake.setUsage({
+    recent: emptyUsageWindow,
+    worker: emptyUsageWindow,
+    reviewer: emptyUsageWindow,
+    totals: {},
+    groupTotals: {},
+    limitedGroups: { team: Date.now() + 86_400_000 },
+    fallbackGroups: ["team"],
+  });
+  const wire = z.object({ value: z.record(z.string(), z.unknown()) });
+  const writes: z.infer<typeof wire>[] = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).endsWith("/settings/profiles") && init?.method === "PUT")
+      writes.push(wire.parse(JSON.parse(String(init.body))));
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const ui = await mountSettings(t, adapter);
+  ui.press("Profiles");
+  await waitFor(
+    () => Boolean(ui.query("Resume team")),
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "a timed Settings pause offers an early resume",
+  );
+  assert.match(ui.text(), /Unavailable until/);
+  ui.press("Resume team");
+  await waitFor(
+    () => writes.length === 1,
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "resuming saves the Settings pause away",
+  );
+  assert.deepEqual(writes[0]?.value.pausedGroups, []);
+  assert.equal(writes[0]?.value.pauseDetails, undefined);
+  await waitFor(
+    () => ui.text().includes("Reset unknown, clear in Profiles after topping up"),
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "the provider limit still blocks after the Settings pause is resumed",
+  );
+  assert.ok(ui.query("Clear team pause"), "its fallback-clear control is still offered");
 });

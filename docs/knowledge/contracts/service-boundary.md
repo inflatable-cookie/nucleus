@@ -226,10 +226,14 @@ The answer to a task gate grants only the authority bound to that decision. An
 merge questions are available as task decisions. See the [merge and closeout
 contract](orchestration.md#merge-and-closeout) for when an answer takes effect.
 `nucleus profiles.get` reads the saved profile and group settings and their
-revision. `profiles.set REVISION --reason TEXT` replaces each list named on
-stdin (`profiles` or `pausedGroups`) at that revision. A stale revision
-returns a conflict. The audit records the field names, leaving profile notes
-and native feature values in settings.
+revision. `profiles.set REVISION --reason TEXT` replaces each field named on
+stdin (`profiles`, `pausedGroups` or `pauseDetails`) at that revision. A stale
+revision returns a conflict. The audit records the field names, leaving profile
+notes and native feature values in settings. `pausedGroups` names a paused
+group; `pauseDetails` carries the operator's reason for it and, when they set
+one, the retry time the group returns at, as `retryAtMs`. A detail never pauses
+a group by itself, a resumed group keeps no detail, and a group paused with a
+retry time launches again at it.
 
 `nucleus profiles.pauses` shows the active deadlines in `limitedGroups` and
 identifies estimates in `fallbackGroups`. `profiles.pause GROUP UNTIL_MS

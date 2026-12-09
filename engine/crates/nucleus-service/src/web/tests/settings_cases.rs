@@ -167,6 +167,60 @@ async fn profile_pause_edits_wake_a_parked_profile_waiter() {
 }
 
 #[tokio::test]
+async fn a_profile_pause_keeps_its_reason_and_retry_time_until_the_operator_resumes() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").expect("client"));
+    let service = Arc::new(service);
+    let api = settings_api(&service);
+    let path = "/v1/settings/profiles";
+    let initial = json_body(get_as(&api, path, &BOARD_KEY).await).await;
+    let retry = 1_800_000_000_000_u64;
+    let paused = json_body(
+        put_settings(
+            &api,
+            path,
+            &BOARD_KEY,
+            &json!({"revision": initial["revision"], "value": {
+                "profiles": [],
+                "pausedGroups": ["shared"],
+                "pauseDetails": {"shared": {
+                    "reason": "Waiting for the plan to renew",
+                    "retryAtMs": retry,
+                }},
+            }}),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(paused["value"]["pausedGroups"], json!(["shared"]));
+    assert_eq!(
+        paused["value"]["pauseDetails"]["shared"]["reason"],
+        json!("Waiting for the plan to renew")
+    );
+    assert_eq!(
+        paused["value"]["pauseDetails"]["shared"]["retryAtMs"],
+        json!(retry)
+    );
+    let resumed = json_body(
+        put_settings(
+            &api,
+            path,
+            &BOARD_KEY,
+            &json!({
+                "revision": paused["revision"],
+                "value": {"profiles": [], "pausedGroups": []},
+            }),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(resumed["value"]["pausedGroups"], json!([]));
+    assert!(
+        resumed["value"].get("pauseDetails").is_none(),
+        "a resumed group keeps no detail"
+    );
+}
+
+#[tokio::test]
 #[expect(
     clippy::too_many_lines,
     reason = "one subscription is exercised through both operator and provider pauses"

@@ -470,6 +470,15 @@ function Availability({
     [reason, setReason] = useState(current?.reason ?? ""),
     [retryAt, setRetryAt] = useState(current?.retryAt ?? "");
   const paused = Boolean(activeGroupLimit(state.availability, group));
+  // The operator's own pause can be lifted before its retry time; a provider
+  // limit clears only through its fallback control and keeps its deadline.
+  const resumable = paused && current?.settingsPause === true;
+  const clearable = paused && current?.resetUnknown === true;
+  const control = clearable
+    ? `Clear ${group} pause`
+    : resumable && current.retryAt
+      ? `Resume ${group}`
+      : `Reset ${group}`;
   return (
     <View
       style={{
@@ -494,19 +503,19 @@ function Availability({
                   : "Unavailable"
                 : "Available"}
           </Text>
-          {canEdit && paused && (!current?.retryAt || current.resetUnknown) && (
+          {canEdit && paused && (clearable || resumable || !current?.retryAt) && (
             <Button
               small
               c={c}
-              text={current?.resetUnknown ? `Clear ${group} pause` : `Reset ${group}`}
+              text={control}
               disabled={busy}
               onPress={() =>
                 void save({
                   group,
                   unavailable: false,
-                  reason: "Reset by operator",
-                  retryAt: current?.resetUnknown ? current.retryAt : null,
-                  ...(current?.resetUnknown && { resetUnknown: true }),
+                  reason: clearable ? "Reset by operator" : "Resumed by operator",
+                  retryAt: clearable ? current?.retryAt : null,
+                  ...(clearable && { resetUnknown: true }),
                 })
               }
             />

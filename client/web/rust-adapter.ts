@@ -269,7 +269,12 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
       profiles: profiles.map((entry) => entry.view),
       pool: profiles.map((entry) => entry.pool),
       effectiveProfileGroups,
-      availability: boardSubscriptionAvailability(all.profiles.value.pausedGroups ?? [], {}),
+      availability: boardSubscriptionAvailability(
+        all.profiles.value.pausedGroups ?? [],
+        {},
+        [],
+        all.profiles.value.pauseDetails ?? {},
+      ),
       assignments: {},
       recentAssignments: {},
       recentAssignmentSample: 0,

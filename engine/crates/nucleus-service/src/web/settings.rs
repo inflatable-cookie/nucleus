@@ -955,6 +955,11 @@ impl Service {
     ) -> Result<(SettingsSnapshot<Profiles>, bool), StorageError> {
         let edited = edit(&self.settings, revision, move |current| {
             *current = value;
+            // A resumed group keeps no stale detail that could resurface later.
+            let paused = current.paused_groups.clone();
+            current
+                .pause_details
+                .retain(|group, _| paused.contains(group));
             Ok(())
         })
         .await;

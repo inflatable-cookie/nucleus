@@ -112,3 +112,57 @@ export function activeGroupLimit(
 ) {
   return availability.find((a) => a.group === group && groupIsUnavailable(a, at));
 }
+
+/** The soonest recorded retry time still ahead at `at`, or null when none is. */
+export function nextRetry(
+  availability: readonly { retryAt: string | null }[],
+  at = Date.now(),
+): number | null {
+  let soonest: number | null = null;
+  for (const { retryAt } of availability) {
+    if (retryAt === null) continue;
+    const deadline = Date.parse(retryAt);
+    if (deadline > at && (soonest === null || deadline < soonest)) soonest = deadline;
+  }
+  return soonest;
+}
+
+/** One subscription group's availability, as the board reads and writes it. */
+export type AvailabilityRow = {
+  group: string;
+  unavailable: boolean;
+  reason: string;
+  retryAt: string | null;
+  resetUnknown?: true;
+  settingsPause?: true;
+};
+
+/** When a cause lifts, as a number that sorts an indefinite pause after every deadline. */
+const liftAt = (row: AvailabilityRow) =>
+  row.retryAt === null ? Number.POSITIVE_INFINITY : Date.parse(row.retryAt);
+
+/**
+ * One row per group that is still unavailable, from the operator's Settings
+ * pauses and the provider's limits. A cause that has passed is left out, so an
+ * expired Settings pause cannot hide a provider limit still blocking the same
+ * group, and a group blocked by both returns only after the cause that clears
+ * last (an indefinite pause clears last of all). Its row is that cause's row,
+ * so the reason, retry time and any fallback-clear control stay truthful.
+ */
+export function mergeAvailability<T extends AvailabilityRow>(
+  settings: readonly T[],
+  provider: readonly T[],
+  at = Date.now(),
+): T[] {
+  const groups = new Set([...settings, ...provider].map(({ group }) => group));
+  const merged: T[] = [];
+  for (const group of groups) {
+    const active = [...settings, ...provider].filter(
+      (row) => row.group === group && groupIsUnavailable(row, at),
+    );
+    const first = active[0];
+    if (!first) continue;
+    merged.push(active.reduce((last, row) => (liftAt(row) > liftAt(last) ? row : last), first));
+  }
+  return merged;
+}
