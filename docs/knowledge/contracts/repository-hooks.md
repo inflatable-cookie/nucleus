@@ -68,10 +68,10 @@ committed repositories already carry, and it is still read.
   the program from the canonical checkout, so keep the legacy hook file in place
   until its pending occurrences settle.
 
-Approved, not yet built (R5 in [vision](../vision.md#simplification-rulings-2026-10-31)):
+Approved, not yet built (Tom, 2026-10-31):
 retire the integration-write mode with its isolated publication, closeout
 authority, and collapse the control and event schemas to one version each. The
-trusted runner approval registry is retired; hooks can name host tools directly.
+trusted runner approval registry is retired; hooks can name host tools directly (Tom, 2026-11-08).
 Everything below describes installed behaviour.
 
 A hook binds a repository executable or named host tool and literal arguments to named

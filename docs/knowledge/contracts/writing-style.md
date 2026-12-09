@@ -5,8 +5,7 @@ Audience: agents and operators
 
 ## Knowledge files
 
-Knowledge files hold current rules (Tom, 2026-10-31, R1 in
-[vision](../vision.md#simplification-rulings-2026-10-31)). State each rule in
+Knowledge files hold current rules (Tom, 2026-10-31). State each rule in
 one to three sentences and link the spec that holds its oracle. Record a ruling
 as the rule, its date and its owner. Quotes, relay chains, incident narratives
 and task, review or message identifiers belong in Git history and Nucleus, not in

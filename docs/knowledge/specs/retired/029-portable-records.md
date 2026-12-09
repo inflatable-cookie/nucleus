@@ -1,6 +1,6 @@
 # 029 — Portable records
 
-Status: retired (Tom, 2026-10-31, R3 in [vision](../../vision.md#simplification-rulings-2026-10-31)). `records.export`, `records.import`, their CLI routes, the daily backup export and the contract-008 mapping are removed; export directories already written stay inert history. The design below is retained history.
+Status: retired (Tom, 2026-10-31). `records.export`, `records.import`, their CLI routes, the daily backup export and the contract-008 mapping are removed; export directories already written stay inert history. The design below is retained history.
 Owner: Queue runtime maintainers
 Created: 2026-09-27
 Decision owner: Tom

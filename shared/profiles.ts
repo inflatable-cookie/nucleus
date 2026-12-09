@@ -17,7 +17,7 @@ import {
 
 /**
  * A Nucleus-owned profile record. Nucleus keeps its own list; the host only
- * reports what it can run (Tom, 2026-11-06/07, `docs/knowledge/vision.md`).
+ * reports what it can run (Tom, 2026-11-06/07, `docs/knowledge/specs/052-usage-level.md`).
  *
  * Every value is canonical (`shared/profile-vocabulary.ts`, Tom 2026-11-12): the
  * provider key, the thinking level and the runtime mode come from Nucleus's one

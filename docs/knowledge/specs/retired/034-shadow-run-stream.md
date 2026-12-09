@@ -1,6 +1,6 @@
 # 034 — Shadow-run stream producer
 
-Status: retired (Tom, 2026-10-31, R3 in [vision](../../vision.md#simplification-rulings-2026-10-31)). The producer, `shadow.configure`/`shadow.status`, the shadow journal writer and the rotation seed export are removed; stream files, seed directories and recorded journal rows already written stay inert history. The design below is retained history.
+Status: retired (Tom, 2026-10-31). The producer, `shadow.configure`/`shadow.status`, the shadow journal writer and the rotation seed export are removed; stream files, seed directories and recorded journal rows already written stay inert history. The design below is retained history.
 Owner: Queue runtime maintainers
 Created: 2026-09-30
 Decision owner: Tom
