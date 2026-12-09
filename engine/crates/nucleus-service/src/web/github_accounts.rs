@@ -7,9 +7,9 @@ use axum::{
 };
 use nucleus_core::Authority;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Value, json};
 
-use super::{Api, ApiError, body};
+use super::{Api, ApiError, settings::settings_body};
 use crate::github_accounts::{AccountError, FlowView, SettingsView};
 
 pub(super) fn routes(prefix: &str) -> Router<Api> {
@@ -102,10 +102,10 @@ async fn view(
 async fn select(
     State(api): State<Api>,
     Extension(authority): Extension<Authority>,
-    input: Result<Json<Selection>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<SettingsView>, AccountApiError> {
     operator(&authority)?;
-    let input = body(input)?;
+    let input: Selection = settings_body(input)?;
     let result = api
         .service
         .github_accounts
@@ -118,10 +118,10 @@ async fn select(
 async fn start(
     State(api): State<Api>,
     Extension(authority): Extension<Authority>,
-    input: Result<Json<Start>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<FlowView>, AccountApiError> {
     operator(&authority)?;
-    body(input)?;
+    let _: Start = settings_body(input)?;
     Ok(Json(api.service.github_accounts.start_device()?))
 }
 
@@ -148,10 +148,10 @@ async fn confirm(
     State(api): State<Api>,
     Extension(authority): Extension<Authority>,
     Path(id): Path<String>,
-    input: Result<Json<Revision>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<SettingsView>, AccountApiError> {
     operator(&authority)?;
-    let input = body(input)?;
+    let input: Revision = settings_body(input)?;
     let result = api
         .service
         .github_accounts
@@ -165,10 +165,10 @@ async fn sign_out(
     State(api): State<Api>,
     Extension(authority): Extension<Authority>,
     Path(id): Path<String>,
-    input: Result<Json<Revision>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<SettingsView>, AccountApiError> {
     operator(&authority)?;
-    let input = body(input)?;
+    let input: Revision = settings_body(input)?;
     let result = api
         .service
         .github_accounts

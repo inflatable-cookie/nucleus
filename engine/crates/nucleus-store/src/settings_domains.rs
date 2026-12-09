@@ -76,41 +76,69 @@ impl SettingsValue for Profiles {
 
     fn validate(&self) -> Result<(), DomainIssue> {
         let mut ids = std::collections::BTreeSet::new();
-        for profile in &self.profiles {
+        for (index, profile) in self.profiles.iter().enumerate() {
             check(
-                key(&profile.selection.id)
-                    && ids.insert(&profile.selection.id)
-                    && text(&profile.name)
-                    && (profile.selection.model.is_empty() || text(&profile.selection.model)),
-                "profile",
-                "each profile needs a stable ID and name, and any model must be valid",
+                key(&profile.selection.id),
+                "profiles.selection.id",
+                &format!(
+                    "profiles[{index}].selection.id must be a non-empty key without control characters"
+                ),
+            )?;
+            check(
+                ids.insert(&profile.selection.id),
+                "profiles.selection.id",
+                &format!("profiles[{index}].selection.id duplicates an existing profile ID"),
+            )?;
+            check(
+                text(&profile.name),
+                "profiles.name",
+                &format!(
+                    "profiles[{index}].name must be nonempty and at most 240 characters without control characters"
+                ),
+            )?;
+            check(
+                profile.selection.model.is_empty() || text(&profile.selection.model),
+                "profiles.selection.model",
+                &format!(
+                    "profiles[{index}].selection.model must be at most 240 characters without control characters"
+                ),
             )?;
             check(
                 profile
                     .group
                     .as_ref()
                     .is_none_or(|group| text(group) && group.trim() == group),
-                "group",
-                "subscription group names must be nonempty and trimmed",
+                "profiles.group",
+                &format!("profiles[{index}].group must be nonempty and trimmed"),
             )?;
         }
-        check(
-            self.paused_groups
-                .iter()
-                .all(|group| text(group) && group.trim() == group),
-            "pausedGroups",
-            "paused subscription group names must be nonempty and trimmed",
-        )?;
-        check(
-            self.pause_details.iter().all(|(group, detail)| {
-                text(group)
-                    && group.trim() == group
-                    && text(&detail.reason)
-                    && detail.retry_at_ms.is_none_or(|retry| retry > 0)
-            }),
-            "pauseDetails",
-            "each pause needs a group name and a reason, and any retry time must be positive",
-        )
+        for (index, group) in self.paused_groups.iter().enumerate() {
+            check(
+                text(group) && group.trim() == group,
+                "pausedGroups",
+                &format!("pausedGroups[{index}] must be nonempty and trimmed"),
+            )?;
+        }
+        for (group, detail) in &self.pause_details {
+            check(
+                text(group) && group.trim() == group,
+                "pauseDetails",
+                &format!("pauseDetails[{group:?}]: group name must be nonempty and trimmed"),
+            )?;
+            check(
+                text(&detail.reason),
+                "pauseDetails.reason",
+                &format!(
+                    "pauseDetails[{group:?}].reason must be nonempty and at most 240 characters without control characters"
+                ),
+            )?;
+            check(
+                detail.retry_at_ms.is_none_or(|retry| retry > 0),
+                "pauseDetails.retryAtMs",
+                &format!("pauseDetails[{group:?}].retryAtMs must be positive"),
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -250,7 +278,7 @@ impl SettingsValue for DispatchSettings {
         check(
             self.total_slots > 0,
             "totalSlots",
-            "use at least one total slot",
+            "totalSlots must be at least 1",
         )?;
         check(
             self.heavy_slots <= self.total_slots,
@@ -259,33 +287,49 @@ impl SettingsValue for DispatchSettings {
         )?;
         check(
             text(&self.planner_model.model),
-            "plannerModel",
-            "choose a planner model",
+            "plannerModel.model",
+            "plannerModel.model must be nonempty and valid",
         )?;
         check(
-            (1..=32).contains(&self.project_default_slots)
-                && self
-                    .project_slot_overrides
-                    .iter()
-                    .all(|(id, &slots)| key(id) && slots <= 64),
-            "projectSlots",
-            "use 1–32 default project slots and 0–64 per override",
+            (1..=32).contains(&self.project_default_slots),
+            "projectDefaultSlots",
+            "projectDefaultSlots must be between 1 and 32",
+        )?;
+        for (id, &slots) in &self.project_slot_overrides {
+            check(
+                key(id),
+                "projectSlotOverrides",
+                &format!("projectSlotOverrides[{id:?}]: project ID must be a valid key"),
+            )?;
+            check(
+                slots <= 64,
+                "projectSlotOverrides",
+                &format!("projectSlotOverrides[{id:?}] must be between 0 and 64"),
+            )?;
+        }
+        check(
+            (1..=90).contains(&self.thread_retention_days),
+            "threadRetentionDays",
+            "threadRetentionDays must be between 1 and 90",
         )?;
         check(
-            (1..=90).contains(&self.thread_retention_days)
-                && (1..=168).contains(&self.thread_retention_interval_hours),
-            "threadRetention",
-            "use 1–90 retention days and 1–168 hours between sweeps",
+            (1..=168).contains(&self.thread_retention_interval_hours),
+            "threadRetentionIntervalHours",
+            "threadRetentionIntervalHours must be between 1 and 168",
+        )?;
+        check(
+            self.usage_until_ms != Some(0),
+            "usageUntilMs",
+            "usageUntilMs must be positive",
         )?;
         check(
             self.usage_until_ms.is_none()
-                || (self.usage_until_ms != Some(0)
-                    && matches!(
-                        self.usage,
-                        UsageLevel::High | UsageLevel::ExtraHigh | UsageLevel::Maximum
-                    )),
-            "usage",
-            "only High, Extra high and Maximum can have an end time",
+                || matches!(
+                    self.usage,
+                    UsageLevel::High | UsageLevel::ExtraHigh | UsageLevel::Maximum
+                ),
+            "usageUntilMs",
+            "usageUntilMs is only allowed when usage is High, Extra high or Maximum",
         )
     }
 }
@@ -481,59 +525,156 @@ impl SettingsValue for Projects {
         let mut host_projects = std::collections::BTreeSet::new();
         let mut planners = std::collections::BTreeSet::new();
         for (id, project) in &self.projects {
+            self.validate_project(id, project, &mut origins, &mut host_projects, &mut planners)?;
+        }
+        Ok(())
+    }
+}
+
+impl Projects {
+    fn validate_project<'a>(
+        &self,
+        id: &str,
+        project: &'a ProjectSettings,
+        origins: &mut BTreeSet<String>,
+        host_projects: &mut BTreeSet<&'a str>,
+        planners: &mut BTreeSet<&'a str>,
+    ) -> Result<(), DomainIssue> {
+        check(
+            Self::valid_id(id),
+            "projects",
+            &format!("projects[{id:?}]: project ID must be a valid key"),
+        )?;
+        check(
+            text(&project.name),
+            "projects.name",
+            &format!(
+                "projects[{id:?}].name must be nonempty and at most 240 characters without control characters"
+            ),
+        )?;
+        for (index, thread) in project.claimed_planner_threads.iter().enumerate() {
             check(
-                Self::valid_id(id)
-                    && text(&project.name)
-                    && project
-                        .claimed_planner_threads
-                        .iter()
-                        .all(|thread| text(thread) && thread.trim() == thread)
-                    && self
-                        .removed
-                        .get(id)
-                        .is_none_or(|removed| !removed.cleanup_pending)
-                    && project
-                        .archive_event
-                        .is_none_or(|sequence| project.archived && sequence > 0),
-                "project",
-                "each project needs a stable ID and name",
+                text(thread) && thread.trim() == thread,
+                "projects.claimedPlannerThreads",
+                &format!(
+                    "projects[{id:?}].claimedPlannerThreads[{index}] must be nonempty and trimmed"
+                ),
+            )?;
+        }
+        check(
+            self.removed
+                .get(id)
+                .is_none_or(|removed| !removed.cleanup_pending),
+            "projects",
+            &format!("projects[{id:?}] still has pending removal cleanup"),
+        )?;
+        check(
+            project
+                .archive_event
+                .is_none_or(|sequence| project.archived && sequence > 0),
+            "projects.archiveEvent",
+            &format!(
+                "projects[{id:?}].archiveEvent requires archived to be true and a positive sequence"
+            ),
+        )?;
+        check(
+            project.pre_merge_check.as_deref().is_none_or(|cmd| {
+                !cmd.is_empty()
+                    && cmd.trim() == cmd
+                    && cmd.len() <= 1000
+                    && !cmd.chars().any(char::is_control)
+            }),
+            "projects.preMergeCheck",
+            &format!("projects[{id:?}].preMergeCheck must be a single non-empty line"),
+        )?;
+        for (index, repo) in project.repositories.iter().enumerate() {
+            self.validate_repository(id, index, repo, origins, host_projects, planners)?;
+        }
+        Ok(())
+    }
+
+    fn validate_repository<'a>(
+        &self,
+        id: &str,
+        index: usize,
+        repo: &'a RepositorySettings,
+        origins: &mut BTreeSet<String>,
+        host_projects: &mut BTreeSet<&'a str>,
+        planners: &mut BTreeSet<&'a str>,
+    ) -> Result<(), DomainIssue> {
+        check(
+            repo.origin
+                .split_once('/')
+                .is_some_and(|(owner, name)| key(owner) && key(name)),
+            "projects.repositories.origin",
+            &format!(
+                "projects[{id:?}].repositories[{index}].origin must use the owner/repo format"
+            ),
+        )?;
+        check(
+            !self.removed_origin(&repo.origin),
+            "projects.repositories.origin",
+            &format!(
+                "projects[{id:?}].repositories[{index}].origin is blocked by a previous removal"
+            ),
+        )?;
+        check(
+            origins.insert(repo.origin.to_ascii_lowercase()),
+            "projects.repositories.origin",
+            &format!(
+                "projects[{id:?}].repositories[{index}].origin is already assigned to a project"
+            ),
+        )?;
+        check(
+            absolute_path(&repo.path),
+            "projects.repositories.path",
+            &format!(
+                "projects[{id:?}].repositories[{index}].path must be an absolute path without parent segments"
+            ),
+        )?;
+        check(
+            branch(&repo.base),
+            "projects.repositories.base",
+            &format!("projects[{id:?}].repositories[{index}].base must be a valid branch name"),
+        )?;
+        if let Some(host_project) = repo.host_project.as_deref() {
+            check(
+                text(host_project) && host_project.trim() == host_project,
+                "projects.repositories.hostProject",
+                &format!(
+                    "projects[{id:?}].repositories[{index}].hostProject must be nonempty and trimmed"
+                ),
             )?;
             check(
-                project.pre_merge_check.as_deref().is_none_or(|cmd| {
-                    !cmd.is_empty()
-                        && cmd.trim() == cmd
-                        && cmd.len() <= 1000
-                        && !cmd.chars().any(char::is_control)
-                }),
-                "preMergeCheck",
-                "pre-merge check must be a single non-empty line",
+                host_projects.insert(host_project),
+                "projects.repositories.hostProject",
+                &format!(
+                    "projects[{id:?}].repositories[{index}].hostProject is already bound to another repository"
+                ),
             )?;
-            for repo in &project.repositories {
-                check(
-                    repo.origin
-                        .split_once('/')
-                        .is_some_and(|(owner, name)| key(owner) && key(name))
-                        && !self.removed_origin(&repo.origin)
-                        && origins.insert(repo.origin.to_ascii_lowercase())
-                        && absolute_path(&repo.path)
-                        && branch(&repo.base)
-                        && repo.host_project.as_deref().is_none_or(|id| {
-                            text(id) && id.trim() == id && host_projects.insert(id)
-                        }),
-                    "repository",
-                    "each repository needs a unique GitHub origin, absolute path and base",
-                )?;
-                check(
-                    repo.planner_threads.iter().all(|id| {
-                        repo.host_project.is_some()
-                            && text(id)
-                            && id.trim() == id
-                            && planners.insert(id.as_str())
-                    }),
-                    "routing",
-                    "a planner binding requires its native project",
-                )?;
-            }
+        }
+        for (thread_index, thread) in repo.planner_threads.iter().enumerate() {
+            check(
+                repo.host_project.is_some(),
+                "projects.repositories.plannerThreads",
+                &format!(
+                    "projects[{id:?}].repositories[{index}].plannerThreads requires hostProject to be set"
+                ),
+            )?;
+            check(
+                text(thread) && thread.trim() == thread,
+                "projects.repositories.plannerThreads",
+                &format!(
+                    "projects[{id:?}].repositories[{index}].plannerThreads[{thread_index}] must be nonempty and trimmed"
+                ),
+            )?;
+            check(
+                planners.insert(thread.as_str()),
+                "projects.repositories.plannerThreads",
+                &format!(
+                    "projects[{id:?}].repositories[{index}].plannerThreads[{thread_index}] is already bound to another repository"
+                ),
+            )?;
         }
         Ok(())
     }
@@ -575,8 +716,8 @@ impl SettingsValue for Hosts {
                     && endpoint.path() == "/"
                     && endpoint.query().is_none()
                     && endpoint.fragment().is_none(),
-                "endpoint",
-                "T3 requires a loopback HTTP endpoint without credentials, a path or a query",
+                "t3.endpoint",
+                "t3.endpoint must be a loopback HTTP endpoint without credentials, a path or a query",
             )?;
             let reference = t3.credential_ref.as_bytes();
             check(
@@ -585,8 +726,8 @@ impl SettingsValue for Hosts {
                     && reference
                         .iter()
                         .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_'),
-                "credential",
-                "supply a credential environment key",
+                "t3.credentialRef",
+                "t3.credentialRef must be an uppercase ASCII environment variable name (up to 128 characters)",
             )?;
         }
         Ok(())

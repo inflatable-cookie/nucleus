@@ -56,20 +56,46 @@ impl SettingsValue for GitHubAccountSettings {
 
     fn validate(&self) -> Result<(), DomainIssue> {
         let mut ids = BTreeSet::new();
-        check(
-            self.accounts
-                .iter()
-                .all(|account| account.valid() && ids.insert(account.id())),
-            "github-accounts",
-            "each GitHub account must have a unique verified identity",
-        )?;
-        check(
-            [&self.worker_account_id, &self.reviewer_account_id]
-                .into_iter()
-                .flatten()
-                .all(|id| ids.contains(id)),
-            "github-account-selection",
-            "each selected role must name a saved GitHub account",
-        )
+        for (index, account) in self.accounts.iter().enumerate() {
+            check(
+                account.host == GITHUB_HOST,
+                "accounts.host",
+                &format!("accounts[{index}].host must be {GITHUB_HOST}"),
+            )?;
+            check(
+                account.numeric_id().is_some(),
+                "accounts.userId",
+                &format!("accounts[{index}].userId must be a positive canonical integer"),
+            )?;
+            check(
+                (1..=100).contains(&account.login.len())
+                    && account
+                        .login
+                        .bytes()
+                        .all(|byte| byte.is_ascii_alphanumeric() || b"-_[]".contains(&byte)),
+                "accounts.login",
+                &format!("accounts[{index}].login must be a valid GitHub login"),
+            )?;
+            check(
+                ids.insert(account.id()),
+                "accounts",
+                &format!("accounts[{index}] duplicates an existing GitHub account"),
+            )?;
+        }
+        if let Some(worker) = &self.worker_account_id {
+            check(
+                ids.contains(worker),
+                "workerAccountId",
+                "workerAccountId must name a saved GitHub account",
+            )?;
+        }
+        if let Some(reviewer) = &self.reviewer_account_id {
+            check(
+                ids.contains(reviewer),
+                "reviewerAccountId",
+                "reviewerAccountId must name a saved GitHub account",
+            )?;
+        }
+        Ok(())
     }
 }

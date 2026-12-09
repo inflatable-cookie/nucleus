@@ -706,6 +706,27 @@ fn verify_optional(directory: &StorageDirectory) -> Result<(), StorageError> {
     }
 }
 
+fn describe_override_error(field: &str, error: StorageError) -> StorageError {
+    match error {
+        StorageError::OutsideRoot | StorageError::Layout => StorageError::InvalidSettings(format!(
+            "{field} must be an absolute path without parent segments"
+        )),
+        StorageError::ConfinedDirectory(rustix::io::Errno::LOOP) => {
+            StorageError::InvalidSettings(format!("{field} must not follow symlinks"))
+        }
+        StorageError::ConfinedDirectory(rustix::io::Errno::NOTDIR) => {
+            StorageError::InvalidSettings(format!("{field} must name a directory"))
+        }
+        StorageError::ConfinedDirectory(errno) => {
+            StorageError::InvalidSettings(format!("{field} cannot be opened ({errno})"))
+        }
+        StorageError::Directory(io) => {
+            StorageError::InvalidSettings(format!("{field} cannot be opened ({io})"))
+        }
+        other => other,
+    }
+}
+
 fn schema_backup(path: &Path) -> bool {
     let Some((version, suffix)) = path
         .file_name()
@@ -797,13 +818,31 @@ impl SettingsValue for EngineSettings {
     fn validate(&self) -> Result<(), DomainIssue> {
         use crate::settings_domains::check;
         check(
-            self.retention.keep_newest > 0 && self.retention.max_age_days != Some(0),
-            "retention",
-            "use a positive backup count and age",
+            self.retention.keep_newest > 0,
+            "retention.keepNewest",
+            "retention.keepNewest must be at least 1",
+        )?;
+        check(
+            self.retention.max_age_days != Some(0),
+            "retention.maxAgeDays",
+            "retention.maxAgeDays must be at least 1 or null",
         )
     }
 
     fn verify_for_save(&self, file: &SettingsFile) -> Result<(), StorageError> {
+        for (field, path) in [
+            ("workRoot", &self.work_root),
+            ("scratchRoot", &self.scratch_root),
+            ("buildsRoot", &self.builds_root),
+            ("logRoot", &self.log_root),
+        ] {
+            if let Some(path) = path {
+                let directory = StorageDirectory::native(path.clone())
+                    .map_err(|error| describe_override_error(field, error))?;
+                verify_optional(&directory)
+                    .map_err(|error| describe_override_error(field, error))?;
+            }
+        }
         EngineStorage::resolve(&file.layout, &file.home, self).map(|_| ())
     }
 }
@@ -913,7 +952,8 @@ impl<S: SettingsValue> ConfigDomain for SettingsDomain<S> {
     }
 
     fn decode(&self, value: Value) -> Result<S, DomainIssue> {
-        serde_json::from_value(value).map_err(|error| DomainIssue::new("decode", error.to_string()))
+        crate::settings_decode::decode_domain(value)
+            .map_err(|detail| DomainIssue::new("decode", detail))
     }
 
     fn encode(&self, value: &S) -> Result<Value, DomainIssue> {
@@ -1001,15 +1041,21 @@ fn combine_weight_slots(value: &mut Value) -> Result<(), DomainIssue> {
     Ok(())
 }
 
-/// A durable store under a fresh portable root, for store-level tests.
+/// Storage under a fresh portable root, for store-level tests.
 #[cfg(test)]
-pub(crate) fn test_store(home: &Path) -> crate::Store {
+pub(crate) fn test_storage(home: &Path) -> EngineStorage {
     let settings = EngineSettings {
         enabled: true,
         ..EngineSettings::default()
     };
-    let storage = EngineStorage::resolve(&portable_layout(home).expect("layout"), home, &settings)
-        .expect("storage");
+    EngineStorage::resolve(&portable_layout(home).expect("layout"), home, &settings)
+        .expect("storage")
+}
+
+/// A durable store under a fresh portable root, for store-level tests.
+#[cfg(test)]
+pub(crate) fn test_store(home: &Path) -> crate::Store {
+    let storage = test_storage(home);
     crate::Store::open(&storage).expect("open store")
 }
 

@@ -15,8 +15,24 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio::{task, time::Instant};
 
-use super::{Api, ApiError, body};
+use super::{Api, ApiError};
 use crate::{Service, ServiceError};
+
+pub(super) fn settings_body<T: DeserializeOwned>(
+    input: Result<Json<Value>, JsonRejection>,
+) -> Result<T, ApiError> {
+    let Json(value) = input.map_err(|rejection| {
+        let message = match rejection {
+            JsonRejection::JsonSyntaxError(_) => "request body is not valid JSON",
+            JsonRejection::MissingJsonContentType(_) => {
+                "request must have Content-Type: application/json"
+            }
+            _ => "request body could not be read",
+        };
+        ApiError::from(StorageError::InvalidSettings(message.into()))
+    })?;
+    Ok(nucleus_store::decode_settings(value)?)
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -28,15 +44,13 @@ pub(super) async fn pause_group(
     State(api): State<Api>,
     Extension(authority): Extension<Authority>,
     Path(group): Path<String>,
-    input: Result<Json<ProviderPause>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
     require_operator(&authority)?;
     let now = crate::now_ms();
-    let pause = body(input)?;
+    let pause: ProviderPause = settings_body(input)?;
     let mut state = api.service.state.lock().await;
-    if !state.can_record_pause(&group, pause.until_ms, now) {
-        return Err(ApiError::Invalid);
-    }
+    state.validate_record_pause(&group, pause.until_ms, now)?;
     let until_ms =
         api.service
             .publish_subscription_pause(&mut state, &group, pause.until_ms, now)?;
@@ -47,10 +61,10 @@ pub(super) async fn clear_fallback_pause(
     State(api): State<Api>,
     Extension(authority): Extension<Authority>,
     Path(group): Path<String>,
-    input: Result<Json<ProviderPause>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
     require_operator(&authority)?;
-    let pause = body(input)?;
+    let pause: ProviderPause = settings_body(input)?;
     let mut state = api.service.state.lock().await;
     api.service
         .publish_fallback_clear(&mut state, &group, pause.until_ms)?;
@@ -58,14 +72,34 @@ pub(super) async fn clear_fallback_pause(
 }
 
 impl crate::State {
-    pub(crate) fn can_record_pause(&self, group: &str, until_ms: u64, now: u64) -> bool {
-        until_ms > now
-            && self.settings.profiles.as_ref().is_some_and(|profiles| {
-                profiles
-                    .profiles
-                    .iter()
-                    .any(|profile| profile.group.as_deref() == Some(group))
-            })
+    pub(crate) fn validate_record_pause(
+        &self,
+        group: &str,
+        until_ms: u64,
+        now: u64,
+    ) -> Result<(), StorageError> {
+        if i64::try_from(until_ms).is_err() {
+            return Err(StorageError::InvalidSettings(
+                "untilMs exceeds the maximum supported timestamp".into(),
+            ));
+        }
+        if until_ms <= now {
+            return Err(StorageError::InvalidSettings(
+                "untilMs must be in the future".into(),
+            ));
+        }
+        let known = self.settings.profiles.as_ref().is_some_and(|profiles| {
+            profiles
+                .profiles
+                .iter()
+                .any(|profile| profile.group.as_deref() == Some(group))
+        });
+        if !known {
+            return Err(StorageError::InvalidSettings(format!(
+                "group {group:?} is not a configured subscription group"
+            )));
+        }
+        Ok(())
     }
 }
 
@@ -476,10 +510,10 @@ pub(super) async fn put(
     State(api): State<Api>,
     Path(domain): Path<Domain>,
     Extension(authority): Extension<Authority>,
-    input: Result<Json<Save>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
     let actor = require_operator(&authority)?.to_owned();
-    let Save { revision, value } = body(input)?;
+    let Save { revision, value } = settings_body(input)?;
     let service = api.service;
     // Finish publishing the local read model even if the HTTP client disconnects.
     let saved = task::spawn(async move {
@@ -539,10 +573,10 @@ pub(super) async fn clear_planner(
     State(api): State<Api>,
     Path(project): Path<String>,
     Extension(authority): Extension<Authority>,
-    input: Result<Json<ClearClaim>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
     let actor = require_operator(&authority)?.to_owned();
-    let revision = body(input)?.revision;
+    let ClearClaim { revision } = settings_body(input)?;
     let service = api.service;
     let saved = task::spawn(async move {
         save_projects(&service, &actor, revision, move |projects| {
@@ -557,14 +591,14 @@ pub(super) async fn clear_planner(
 pub(super) async fn reassign(
     State(api): State<Api>,
     Extension(authority): Extension<Authority>,
-    input: Result<Json<Reassign>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
     let actor = require_operator(&authority)?.to_owned();
     let Reassign {
         revision,
         origin,
         to_project,
-    } = body(input)?;
+    } = settings_body(input)?;
     let service = api.service;
     Ok(Json(
         task::spawn(async move {
@@ -610,14 +644,17 @@ pub(super) async fn remove_project(
     State(api): State<Api>,
     Path(project): Path<String>,
     Extension(authority): Extension<Authority>,
-    input: Result<Json<ConfirmRemoval>, JsonRejection>,
+    input: Result<Json<Value>, JsonRejection>,
 ) -> Result<Json<Value>, ApiError> {
     require_operator(&authority)?;
-    let ConfirmRemoval { digest, reason } = body(input)?;
+    let ConfirmRemoval { digest, reason } = settings_body(input)?;
     let reason = reason.trim().to_owned();
     let service = api.service;
     if reason.is_empty() || reason.chars().count() > 4000 {
-        return Err(ApiError::Invalid);
+        return Err(StorageError::InvalidSettings(
+            "reason must be between 1 and 4000 characters".into(),
+        )
+        .into());
     }
     task::spawn(async move {
         let _projects = service.project_writes.write().await;
@@ -656,12 +693,15 @@ fn removal_error(error: StoreError) -> ApiError {
 }
 
 fn edit_project_details(current: &mut Projects, value: Projects) -> Result<(), StorageError> {
-    if !current
+    if let Some(missing) = current
         .projects
         .keys()
-        .all(|id| value.projects.contains_key(id))
+        .find(|id| !value.projects.contains_key(*id))
     {
-        return Err(changed_route());
+        return Err(route_error(
+            &format!("projects[{missing:?}]"),
+            "projects cannot be removed through Settings",
+        ));
     }
     for (id, edits) in value.projects {
         edit_registered_project(current, id, edits)?;
@@ -669,8 +709,8 @@ fn edit_project_details(current: &mut Projects, value: Projects) -> Result<(), S
     Ok(())
 }
 
-fn changed_route() -> StorageError {
-    StorageError::InvalidSettings("Nucleus discovers project routes from T3".into())
+fn route_error(field: &str, detail: &str) -> StorageError {
+    StorageError::InvalidSettings(format!("{field}: {detail}"))
 }
 
 pub(crate) fn edit_registered_project(
@@ -680,58 +720,156 @@ pub(crate) fn edit_registered_project(
 ) -> Result<(), StorageError> {
     let known = current.projects.get(&id);
     let existing = known.map_or(0, |project| project.repositories.len());
-    if edits.repositories.len() < existing || (known.is_none() && edits.repositories.is_empty()) {
-        return Err(changed_route());
+    if edits.repositories.len() < existing {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories"),
+            "existing repositories cannot be removed through Settings",
+        ));
     }
-    for repo in &edits.repositories[existing..] {
-        if !current.removed_origin(&repo.origin)
-            || repo.host_project.is_some()
-            || repo.host_project_title.is_some()
-            || !repo.planner_threads.is_empty()
-        {
-            return Err(changed_route());
-        }
+    if known.is_none() && edits.repositories.is_empty() {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories"),
+            "at least one repository is required",
+        ));
+    }
+    for (offset, repo) in edits.repositories[existing..].iter().enumerate() {
+        check_restored_repository(current, &id, existing + offset, repo)?;
         current.restore_origin(&repo.origin)?;
     }
     if let Some(project) = current.projects.get_mut(&id) {
-        if edits.planner_claim.is_some() && edits.planner_claim != project.planner_claim {
-            return Err(changed_route());
-        }
-        if !edits.claimed_planner_threads.is_empty()
-            && edits.claimed_planner_threads != project.claimed_planner_threads
-        {
-            return Err(changed_route());
-        }
-        if edits.archive_event.is_some() && edits.archive_event != project.archive_event {
-            return Err(changed_route());
-        }
+        check_existing_project_edits(&id, project, &edits)?;
         project.name = edits.name;
         project.archived = edits.archived;
         project.require_up_to_date_base = edits.require_up_to_date_base;
         project.pre_merge_check = edits.pre_merge_check;
         project.test_temp = edits.test_temp;
-        for (repo, edit) in project
+        for (index, (repo, edit)) in project
             .repositories
-            .iter_mut()
+            .iter()
             .zip(edits.repositories.drain(..existing))
+            .enumerate()
         {
-            if (repo.origin.as_str(), &repo.path, repo.base.as_str())
-                != (edit.origin.as_str(), &edit.path, edit.base.as_str())
-                || edit
-                    .host_project
-                    .as_ref()
-                    .is_some_and(|id| Some(id) != repo.host_project.as_ref())
-                || !edit.planner_threads.is_empty() && edit.planner_threads != repo.planner_threads
-            {
-                return Err(changed_route());
-            }
+            check_existing_repository_route(&id, index, repo, &edit)?;
         }
         project.repositories.extend(edits.repositories);
     } else {
-        if edits.planner_claim.is_some() || edits.archive_event.is_some() {
-            return Err(changed_route());
+        if edits.planner_claim.is_some() {
+            return Err(route_error(
+                &format!("projects[{id:?}].plannerClaim"),
+                "Nucleus manages planner claims",
+            ));
+        }
+        if edits.archive_event.is_some() {
+            return Err(route_error(
+                &format!("projects[{id:?}].archiveEvent"),
+                "Nucleus records project archive events",
+            ));
         }
         current.projects.insert(id, edits);
+    }
+    Ok(())
+}
+
+fn check_restored_repository(
+    current: &Projects,
+    id: &str,
+    index: usize,
+    repo: &RepositorySettings,
+) -> Result<(), StorageError> {
+    if !current.removed_origin(&repo.origin) {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories[{index}].origin"),
+            "Nucleus discovers project routes from T3",
+        ));
+    }
+    if repo.host_project.is_some() {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories[{index}].hostProject"),
+            "T3 sets the native project binding",
+        ));
+    }
+    if repo.host_project_title.is_some() {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories[{index}].hostProjectTitle"),
+            "T3 sets the native project title",
+        ));
+    }
+    if !repo.planner_threads.is_empty() {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories[{index}].plannerThreads"),
+            "T3 sets planner bindings",
+        ));
+    }
+    Ok(())
+}
+
+fn check_existing_project_edits(
+    id: &str,
+    project: &ProjectSettings,
+    edits: &ProjectSettings,
+) -> Result<(), StorageError> {
+    if edits.planner_claim.is_some() && edits.planner_claim != project.planner_claim {
+        return Err(route_error(
+            &format!("projects[{id:?}].plannerClaim"),
+            "Nucleus manages planner claims",
+        ));
+    }
+    if !edits.claimed_planner_threads.is_empty()
+        && edits.claimed_planner_threads != project.claimed_planner_threads
+    {
+        return Err(route_error(
+            &format!("projects[{id:?}].claimedPlannerThreads"),
+            "Nucleus records planner claim history",
+        ));
+    }
+    if edits.archive_event.is_some() && edits.archive_event != project.archive_event {
+        return Err(route_error(
+            &format!("projects[{id:?}].archiveEvent"),
+            "Nucleus records project archive events",
+        ));
+    }
+    Ok(())
+}
+
+fn check_existing_repository_route(
+    id: &str,
+    index: usize,
+    repo: &RepositorySettings,
+    edit: &RepositorySettings,
+) -> Result<(), StorageError> {
+    if repo.origin != edit.origin {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories[{index}].origin"),
+            "Nucleus discovers project routes from T3",
+        ));
+    }
+    if repo.path != edit.path {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories[{index}].path"),
+            "Nucleus discovers project routes from T3",
+        ));
+    }
+    if repo.base != edit.base {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories[{index}].base"),
+            "Nucleus discovers project routes from T3",
+        ));
+    }
+    if edit
+        .host_project
+        .as_ref()
+        .is_some_and(|host| Some(host) != repo.host_project.as_ref())
+    {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories[{index}].hostProject"),
+            "Nucleus discovers project routes from T3",
+        ));
+    }
+    if !edit.planner_threads.is_empty() && edit.planner_threads != repo.planner_threads {
+        return Err(route_error(
+            &format!("projects[{id:?}].repositories[{index}].plannerThreads"),
+            "Nucleus discovers project routes from T3",
+        ));
     }
     Ok(())
 }
@@ -746,9 +884,9 @@ pub(crate) fn move_repository(
         .get(destination)
         .is_none_or(|project| project.archived)
     {
-        return Err(StorageError::InvalidSettings(
-            "select an active destination project".into(),
-        ));
+        return Err(StorageError::InvalidSettings(format!(
+            "toProject: {destination:?} must name an active (non-archived) project"
+        )));
     }
     for (id, project) in &mut projects.projects {
         let Some(index) = project
@@ -770,16 +908,15 @@ pub(crate) fn move_repository(
             .push(repo);
         return Ok(());
     }
-    Err(StorageError::InvalidSettings(
-        "the repository is not assigned to a project".into(),
-    ))
+    Err(StorageError::InvalidSettings(format!(
+        "origin: {origin:?} is not assigned to any project"
+    )))
 }
 
 pub(crate) fn clear_claim(projects: &mut Projects, project: &str) -> Result<(), StorageError> {
-    let entry = projects
-        .projects
-        .get_mut(project)
-        .ok_or(StorageError::SettingsConflict)?;
+    let entry = projects.projects.get_mut(project).ok_or_else(|| {
+        StorageError::InvalidSettings(format!("project: {project:?} is not a registered project"))
+    })?;
     if let Some(claim) = entry.planner_claim.take() {
         for thread in [Some(claim.thread), claim.replaced].into_iter().flatten() {
             if !entry.claimed_planner_threads.contains(&thread) {
@@ -798,7 +935,7 @@ fn require_operator(authority: &Authority) -> Result<&str, ApiError> {
 }
 
 fn decode<S: DeserializeOwned>(value: Value) -> Result<S, ApiError> {
-    serde_json::from_value(value).map_err(|_| ApiError::Invalid)
+    Ok(nucleus_store::decode_settings(value)?)
 }
 
 async fn replace<S: SettingsValue + Send + 'static>(

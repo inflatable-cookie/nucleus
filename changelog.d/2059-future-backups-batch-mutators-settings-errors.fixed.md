@@ -1,0 +1,1 @@
+Fixed scheduled backups skipping captures when a future-dated backup exists, gated test-only batch store mutators behind test configuration, and reported the failing field and reason on invalid settings writes without leaking secrets.

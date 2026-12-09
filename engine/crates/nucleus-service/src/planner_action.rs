@@ -398,8 +398,7 @@ impl Service {
         let mut delegation = self.delegation(scope, &reason).await?;
         let current = self.settings.read::<Profiles>()?;
         // Profile notes and native feature values can contain private data.
-        let value =
-            replaced("Profiles", &current.value, &change).map_err(|_| ServiceError::Input)?;
+        let value = replaced("Profiles", &current.value, &change)?;
         if revision == current.revision && value == current.value {
             return Ok(json!({"revision": current.revision, "changed": false}));
         }
@@ -437,15 +436,15 @@ impl Service {
             reason,
         } = request;
         let mut delegation = self.delegation(scope, &reason).await?;
-        if group.is_empty() || i64::try_from(until_ms).is_err() {
-            return Err(ServiceError::Input);
+        if group.is_empty() {
+            return Err(StorageError::InvalidSettings("group must not be empty".into()).into());
         }
         let now = now_ms();
         let command = match action {
             PauseAction::Record => {
-                if !delegation.state.can_record_pause(&group, until_ms, now) {
-                    return Err(ServiceError::Input);
-                }
+                delegation
+                    .state
+                    .validate_record_pause(&group, until_ms, now)?;
                 // The pause store keeps authoritative evidence at a later deadline.
                 if let Some(pause) = delegation.state.store.subscription_pause(&group, now)?
                     && !pause.fallback
@@ -457,7 +456,15 @@ impl Service {
                 }
                 "profiles.pause"
             }
-            PauseAction::ClearFallback => "profiles.clear-pause",
+            PauseAction::ClearFallback => {
+                if i64::try_from(until_ms).is_err() {
+                    return Err(StorageError::InvalidSettings(
+                        "untilMs exceeds the maximum supported timestamp".into(),
+                    )
+                    .into());
+                }
+                "profiles.clear-pause"
+            }
         };
         let record = delegation.begin(command, &group, &json!({"untilMs": until_ms}))?;
         let published = match action {
@@ -888,9 +895,9 @@ impl ProjectEdit {
                     .flat_map(|project| &project.repositories)
                     .find(|repo| repo.origin.eq_ignore_ascii_case(origin))
                     .ok_or_else(|| {
-                        StorageError::InvalidSettings(
-                            "the repository is not assigned to a project".into(),
-                        )
+                        StorageError::InvalidSettings(format!(
+                            "origin: {origin:?} is not assigned to any project"
+                        ))
                     })?;
                 (
                     "project.reassign",
@@ -901,7 +908,18 @@ impl ProjectEdit {
             Self::ClearPlanner { project } if Projects::valid_id(project) => {
                 ("project.clear-planner", project, json!({}))
             }
-            _ => return Err(ServiceError::Input),
+            Self::Update { project, .. } | Self::ClearPlanner { project } => {
+                return Err(StorageError::InvalidSettings(format!(
+                    "project: {project:?} must be a valid project ID"
+                ))
+                .into());
+            }
+            Self::Reassign { to_project, .. } => {
+                return Err(StorageError::InvalidSettings(format!(
+                    "toProject: {to_project:?} must be a valid project ID"
+                ))
+                .into());
+            }
         })
     }
 
@@ -911,9 +929,9 @@ impl ProjectEdit {
                 if !current.projects.contains_key(&project)
                     && !value.claimed_planner_threads.is_empty()
                 {
-                    return Err(StorageError::InvalidSettings(
-                        "Nucleus records planner claim history".into(),
-                    ));
+                    return Err(StorageError::InvalidSettings(format!(
+                        "projects[{project:?}].claimedPlannerThreads: Nucleus records planner claim history"
+                    )));
                 }
                 edit_registered_project(current, project, value)
             }
@@ -1154,8 +1172,7 @@ fn replaced_fields<S: DeserializeOwned>(
             })?
             .clone_from(value);
     }
-    serde_json::from_value(fields)
-        .map_err(|_| StorageError::InvalidSettings(format!("invalid {domain} settings value")))
+    nucleus_store::decode_settings(fields)
 }
 
 fn replaced_hosts(current: &Hosts, change: &Map<String, Value>) -> Result<Hosts, StorageError> {
@@ -1175,7 +1192,7 @@ fn reject_host_secrets(hosts: &Hosts) -> Result<(), StorageError> {
             || endpoint.fragment().is_some()
         {
             return Err(StorageError::InvalidSettings(
-                "T3 requires a loopback HTTP endpoint without credentials, a path or a query"
+                "t3.endpoint must be a loopback HTTP endpoint without credentials, a path or a query"
                     .into(),
             ));
         }
@@ -1187,7 +1204,8 @@ fn reject_host_secrets(hosts: &Hosts) -> Result<(), StorageError> {
                 .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || *c == b'_');
         if !valid_key {
             return Err(StorageError::InvalidSettings(
-                "supply a credential environment key".into(),
+                "t3.credentialRef must be an uppercase ASCII environment variable name (up to 128 characters)"
+                    .into(),
             ));
         }
     }
