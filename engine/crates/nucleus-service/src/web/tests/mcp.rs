@@ -647,6 +647,20 @@ async fn mcp_end_to_end_planning_and_task_lifecycle_without_filesystem_access() 
         .unwrap()
         .to_owned();
 
+    let edited = call_tool(
+        &api,
+        &token,
+        "item_edit",
+        json!({"project": project_key, "id": item_id, "title": "Edited", "body": "Updated"}),
+    )
+    .await;
+    assert_eq!(edited["structuredContent"]["lanes"], json!(["mcp-server"]));
+    let detached = call_tool(
+        &api, &token, "item_edit",
+        json!({"project": project_key, "id": item_id, "title": "Edited", "body": "Updated", "lanes": []}),
+    ).await;
+    assert_eq!(detached["structuredContent"]["lanes"], json!([]));
+
     let parked = call_tool(
         &api,
         &token,
@@ -714,6 +728,51 @@ async fn mcp_end_to_end_planning_and_task_lifecycle_without_filesystem_access() 
             .iter()
             .any(|event| event["content"]["detail"].as_str() == Some(expected_actor.as_str())),
         "expected MCP actor in task history: {events:?}"
+    );
+
+    {
+        let mut state = service.state.lock().await;
+        for n in 0..205 {
+            state
+                .store
+                .record_task_effect(
+                    &task_id,
+                    &EventDraft {
+                        at: n,
+                        kind: "fixture".into(),
+                        detail: format!("event {n}"),
+                    },
+                )
+                .unwrap();
+        }
+    }
+    let history = call_tool(
+        &api,
+        &token,
+        "task_history",
+        json!({"task": task_id, "limit": 200}),
+    )
+    .await;
+    assert_eq!(
+        history["structuredContent"]["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        200
+    );
+    let history = call_tool(
+        &api,
+        &token,
+        "task_history",
+        json!({"task": task_id, "limit": 500}),
+    )
+    .await;
+    assert_eq!(
+        history["structuredContent"]["events"]
+            .as_array()
+            .unwrap()
+            .len(),
+        200
     );
 
     // 6. Hold -> attention_list surfaces held task & pending decision -> release -> amend -> cancel.

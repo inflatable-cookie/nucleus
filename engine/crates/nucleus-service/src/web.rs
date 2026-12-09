@@ -388,9 +388,7 @@ async fn claim_planner(
 ) -> Result<Json<Value>, ApiError> {
     let supplied = credential(&headers)?;
     let caller = request_controller(&api, &supplied, &headers).ok_or(ApiError::Unauthorized)?;
-    tokio::spawn(async move { api.service.claim_planner(&caller.scope).await })
-        .await
-        .map_err(|_| ServiceError::Input)??;
+    tokio::spawn(async move { api.service.claim_planner(&caller.scope).await }).await??;
     Ok(Json(json!({"claimed": true})))
 }
 
@@ -1342,8 +1340,7 @@ async fn command(
                     .release_operator_merge_hold_for_planner(&id, &scope, release)
                     .await
             })
-            .await
-            .map_err(|_| ServiceError::Input)??;
+            .await??;
             changed = Some(result.changed);
             result.row
         }
@@ -1359,8 +1356,7 @@ async fn command(
                     .amend_operator_merge_hold_for_planner(&id, &scope, amend_hold)
                     .await
             })
-            .await
-            .map_err(|_| ServiceError::Input)??;
+            .await??;
             changed = Some(result.changed);
             result.row
         }
@@ -2030,12 +2026,20 @@ enum ApiError {
     PlanningBodyTooLarge,
     SettingsOperator,
     GitHubAccountsOperator,
+    McpTokensOperator,
+    HandlerFailed,
     Conflict(&'static str),
     ProjectOpenTasks,
     BoardUnavailable,
     BoardOperator,
     BoardRevocationUncertain,
     Service(ServiceError),
+}
+
+impl From<tokio::task::JoinError> for ApiError {
+    fn from(_error: tokio::task::JoinError) -> Self {
+        Self::HandlerFailed
+    }
 }
 
 impl From<ServiceError> for ApiError {
@@ -2084,6 +2088,14 @@ impl IntoResponse for ApiError {
             Self::GitHubAccountsOperator => (
                 StatusCode::FORBIDDEN,
                 "GitHub account settings require an operator".into(),
+            ),
+            Self::McpTokensOperator => (
+                StatusCode::FORBIDDEN,
+                "MCP token management requires an operator".into(),
+            ),
+            Self::HandlerFailed => (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "request handler failed".into(),
             ),
             Self::Conflict(cause) => (StatusCode::CONFLICT, cause.into()),
             Self::ProjectOpenTasks => (

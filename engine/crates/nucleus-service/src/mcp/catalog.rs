@@ -519,7 +519,7 @@ fn planning_write_tools() -> Vec<Value> {
         ),
         tool(
             "item_edit",
-            "Edit an existing lead or papercut's title, body, and attached lanes. Pass `version` from `items_list` for optimistic concurrency checking.",
+            "Edit an existing lead or papercut. Omit `lanes` to keep them, or pass an empty array to detach them. Pass `version` from `items_list` for optimistic concurrency checking.",
             json!({
                 "type": "object",
                 "properties": {

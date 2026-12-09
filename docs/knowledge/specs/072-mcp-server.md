@@ -49,7 +49,8 @@ The operator API uses `GET` and `POST /v1/settings/mcp-tokens` and
 its response includes `token` once alongside camel-case metadata. Names are
 trimmed before storage. The CLI commands are `mcp.token.create NAME`,
 `mcp.token.list` and `mcp.token.revoke ID_OR_NAME`. These settings endpoints
-require operator authority and never accept MCP client tokens.
+require operator authority and never accept MCP client tokens. Authenticated planners
+receive 403 with a reason when they access them.
 
 ## Actor identity and authority
 
@@ -77,6 +78,9 @@ operator-only Inbox answers; and operator merge-hold overrides. In particular,
 `decision.add` can raise a decision but does not authorize answering an
 operator-only decision. Task hold and release remain ordinary task controls;
 they cannot override an operator-owned merge hold.
+
+`task_history` returns up to 200 events per page. For `item_edit`, omitting
+`lanes` preserves the current attachments; an empty array removes them.
 
 ## MCP-originated tasks and notices
 

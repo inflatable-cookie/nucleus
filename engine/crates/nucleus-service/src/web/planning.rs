@@ -256,8 +256,7 @@ async fn set_archived(
             .set_project_archived(&scope, project.as_deref(), archived, &reason)
             .await
     })
-    .await
-    .map_err(|_| ServiceError::Input)??;
+    .await??;
     Ok(Json(saved))
 }
 
@@ -386,7 +385,7 @@ fn board_runways(
                 .push(BoardRunwayTask {
                     id,
                     phase_id: link.phase_id,
-                    reference: row.task.identity().reference.clone(),
+                    reference: row.reference().into_owned(),
                     phase: row.task.phase(),
                 });
         }

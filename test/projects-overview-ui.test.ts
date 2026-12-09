@@ -608,6 +608,17 @@ void test("plan cards summarize runways and open lane detail", async () => {
     churn: false,
     tasks: [{ id: "b", phaseId: "build", reference: "example#2", phase: "working" }],
   };
+  const { LaneRunwayProgress } = await import("../client/lane-runway");
+  const openedTasks: string[] = [];
+  const runwayUi = mount(
+    h(LaneRunwayProgress, {
+      runway,
+      c: colors,
+      onOpenTask: (id) => openedTasks.push(id),
+    }),
+  );
+  runwayUi.press("example#2");
+  assert.deepEqual(openedTasks, ["b"]);
   const lane = contract_laneViewSchema.parse({
     id: "delivery",
     key: "delivery",

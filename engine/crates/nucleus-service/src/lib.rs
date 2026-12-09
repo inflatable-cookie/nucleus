@@ -2229,7 +2229,7 @@ impl Service {
         let state = self.state.lock().await;
         let row = self.lookup(&state, id)?;
         scope.task(&state, row.task.identity())?;
-        Ok(state.store.history(id, before, limit.min(100))?)
+        Ok(state.store.history(id, before, limit.min(200))?)
     }
 
     /// Subscribe to revision changes. A subscriber refetches its own task views.

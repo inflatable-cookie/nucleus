@@ -321,8 +321,7 @@ pub(super) async fn get(
                 });
                 (scheduled, engine.storage.backups())
             })
-            .await
-            .map_err(|_| ServiceError::Input)?;
+            .await?;
             let mut view = storage_view(&service, &settings);
             view["active"]["backupRoot"] = scheduled.as_ref().map_or_else(
                 |_| json!("Scheduled archives unavailable"),
@@ -344,9 +343,7 @@ async fn read<S: SettingsValue + Send + 'static>(
     file: &SettingsFile,
 ) -> Result<SettingsSnapshot<S>, ApiError> {
     let file = file.clone();
-    Ok(task::spawn_blocking(move || file.read())
-        .await
-        .map_err(|_| ServiceError::Input)??)
+    Ok(task::spawn_blocking(move || file.read()).await??)
 }
 
 fn profiles_view(service: &Service, settings: &SettingsSnapshot<Profiles>) -> Value {
@@ -521,8 +518,7 @@ pub(super) async fn put(
         }
         result
     })
-    .await
-    .map_err(|_| ServiceError::Input)??;
+    .await??;
     Ok(Json(saved))
 }
 
@@ -554,8 +550,7 @@ pub(super) async fn clear_planner(
         })
         .await
     })
-    .await
-    .map_err(|_| ServiceError::Input)??;
+    .await??;
     Ok(Json(saved))
 }
 
@@ -578,8 +573,7 @@ pub(super) async fn reassign(
             })
             .await
         })
-        .await
-        .map_err(|_| ServiceError::Input)??,
+        .await??,
     ))
 }
 
@@ -650,8 +644,7 @@ pub(super) async fn remove_project(
             "removedAtMs": removed.removed_at_ms,
         })))
     })
-    .await
-    .map_err(|_| ServiceError::Input)?
+    .await?
 }
 
 fn removal_error(error: StoreError) -> ApiError {

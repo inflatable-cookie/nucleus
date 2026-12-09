@@ -2009,3 +2009,18 @@ async fn redeem_code(api: &Router, code: &str) -> Response {
 
 #[path = "tests/wire_fixtures.rs"]
 mod wire_fixtures;
+
+#[tokio::test]
+async fn panicking_handler_returns_internal_server_error() {
+    async fn handler() -> Result<(), ApiError> {
+        tokio::spawn(async { panic!("fixture handler panic") }).await?;
+        Ok(())
+    }
+    let api = Router::new().route("/", get(handler));
+    let response = api
+        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(json_body(response).await["error"], "request handler failed");
+}

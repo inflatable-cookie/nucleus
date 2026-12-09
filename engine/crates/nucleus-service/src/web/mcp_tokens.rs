@@ -89,7 +89,7 @@ fn operator(authority: &Authority) -> Result<(), ApiError> {
     if matches!(authority, Authority::Operator { .. }) {
         Ok(())
     } else {
-        Err(ApiError::Unauthorized)
+        Err(ApiError::McpTokensOperator)
     }
 }
 #[derive(Deserialize)]
