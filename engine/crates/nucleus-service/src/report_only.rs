@@ -317,7 +317,9 @@ impl Service {
         Ok(head)
     }
 
-    /// Use only the run ticket, never a controller credential, for the bound report lane.
+    /// Use only the run ticket, never a controller credential. A report-only run
+    /// reads and writes its bound report lane. An implementation run reads, and
+    /// never writes, a lane its held brief names.
     pub(crate) async fn report_lane(
         &self,
         id: &str,
@@ -332,18 +334,24 @@ impl Service {
         let mut state = self.state.lock().await;
         let row = self.lookup(&state, id)?;
         let run = row.task.authenticate_run(instance, credential)?;
-        let report = row
-            .task
-            .report_task()
-            .ok_or(CommandError::InvalidReportCredential)?;
         if run.launch().role != Role::Worker
             || run.last_send_at_ms().is_none()
             || run.report().is_some()
-            || report.project != project
-            || report.lane.as_deref() != Some(key)
-            || !state.report_project_matches(&row.task)
         {
             return Err(CommandError::InvalidReportCredential.into());
+        }
+        match row.task.report_task() {
+            Some(report) => {
+                if report.project != project
+                    || report.lane.as_deref() != Some(key)
+                    || !state.report_project_matches(&row.task)
+                {
+                    return Err(CommandError::InvalidReportCredential.into());
+                }
+            }
+            None => {
+                self.check_brief_lane(&state, &row.task, project, key, update.is_some())?;
+            }
         }
         let mut lane = state
             .store
@@ -364,6 +372,35 @@ impl Service {
             self.planning_changes.send_replace(());
         }
         Ok(lane)
+    }
+
+    /// Admit an implementation run's lane read only when its held brief names
+    /// the lane in this task's project. Writes need a report-only delivery lane.
+    fn check_brief_lane(
+        &self,
+        state: &State,
+        task: &Task,
+        project: &str,
+        key: &str,
+        write: bool,
+    ) -> Result<(), ServiceError> {
+        if write {
+            return Err(ServiceError::ReportInput(
+                "an implementation run reads its brief's lanes; only a report-only delivery lane accepts edits".into(),
+            ));
+        }
+        if self.resolve_project(state, task.identity())?.project_id != project {
+            return Err(ServiceError::ReportInput(format!(
+                "lane {key} is not in this task's project"
+            )));
+        }
+        let policy = nucleus_core::profiles::BriefPolicy::parse(&task.brief().text)?;
+        if !policy.lanes().iter().any(|lane| lane == key) {
+            return Err(ServiceError::ReportInput(format!(
+                "lane {key} is not named by this task's brief"
+            )));
+        }
+        Ok(())
     }
 
     /// The task branch report completion asks GitHub about, on a verified route.

@@ -1,0 +1,1 @@
+An implementation worker's run ticket can read the lanes its held brief names (`lane`, `lanes` or `reportLane`) with `lane.get`, read-only. Other lanes and lane writes are refused with a named reason. Report-only runs keep their existing access.

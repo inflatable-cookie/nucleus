@@ -95,7 +95,8 @@ much of the host the task takes. Other supported keys include `lane` or `lanes`,
 `notifyOriginOnCloseout: false`, `dependsOn`, `workerNoticeProjects`,
 `profileRequests`, `mergeHold` with `mergeHoldReason`, and `laneDocuments`.
 `reportOnly: true` sends findings as text; `reportLane: qa` delivers them to a
-lane and implies it. A run ticket reads only that delivery lane with `lane.get`.
+lane and implies it. A report-only run's ticket reads and writes only that
+delivery lane, with `lane.get` and `lane.put`.
 `task.add --planning-commit HEAD` pins the published commit, and admission
 accepts it only for a lane-backed report-only task such as milestone QA. For
 review entry, pass `--review PR_URL HEAD` with the exact full head. Declare
@@ -165,3 +166,8 @@ instruction.
 A worker or reviewer follows its run prompt, which carries the role steps,
 reporting and contact rules, and its `report` and `worker-notice` bindings. This
 skill covers planning and dispatch.
+
+An implementation worker's run ticket reads, and never writes, the lanes its held
+brief names (`lane`, `lanes` or `reportLane`), for example a quality lane's
+re-read batch row, with `lane.get`. The role prompt does not list this, so read
+a lane only when the brief points there. Any other lane is refused.
