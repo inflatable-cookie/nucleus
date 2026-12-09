@@ -1,0 +1,1 @@
+Split `nucleus-store/src/lib.rs` into cohesive submodules for schema setup and migrations, scheduler queries, housekeeping and archive settlement, completion notices and watchers, and task event history without changing behavior or public paths, and added a schema parity test comparing fresh initialization against upgrading from schema 14.

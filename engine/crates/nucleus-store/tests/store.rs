@@ -1,4 +1,4 @@
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 use nucleus_core::{
     Action, Authority, CheckState, Command, Entry, Forge, Host, Identity, LaunchInputs,
@@ -1737,6 +1737,147 @@ fn a_schema_fourteen_database_upgrades_with_its_rows() {
             .command,
         "replacement"
     );
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct ColumnShape {
+    name: String,
+    data_type: String,
+    not_null: bool,
+    default_value: Option<String>,
+    pk: i64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct IndexShape {
+    table: String,
+    columns: Vec<Option<String>>,
+    sql: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SchemaShape {
+    user_version: i32,
+    tables: BTreeMap<String, Vec<ColumnShape>>,
+    indexes: BTreeMap<String, IndexShape>,
+}
+
+fn read_schema_shape(db: &Connection) -> SchemaShape {
+    let user_version = stored_version(db);
+    let mut table_stmt = db
+        .prepare("SELECT name FROM sqlite_schema WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name")
+        .unwrap();
+    let table_names: Vec<String> = table_stmt
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut tables = BTreeMap::new();
+    for table in table_names {
+        let mut col_stmt = db
+            .prepare(&format!("PRAGMA table_info(\"{table}\")"))
+            .unwrap();
+        let cols: Vec<ColumnShape> = col_stmt
+            .query_map([], |row| {
+                Ok(ColumnShape {
+                    name: row.get(1)?,
+                    data_type: row.get(2)?,
+                    not_null: row.get::<_, i64>(3)? != 0,
+                    default_value: row.get(4)?,
+                    pk: row.get(5)?,
+                })
+            })
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        tables.insert(table, cols);
+    }
+
+    let mut idx_stmt = db
+        .prepare(
+            "SELECT name, tbl_name, sql FROM sqlite_schema
+             WHERE type = 'index' AND name NOT LIKE 'sqlite_autoindex_%'
+             ORDER BY name",
+        )
+        .unwrap();
+    let raw_indexes: Vec<(String, String, Option<String>)> = idx_stmt
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    let mut indexes = BTreeMap::new();
+    for (name, table, sql) in raw_indexes {
+        let mut info_stmt = db
+            .prepare(&format!("PRAGMA index_info(\"{name}\")"))
+            .unwrap();
+        let columns: Vec<Option<String>> = info_stmt
+            .query_map([], |row| row.get(2))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        let sql = sql.map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "));
+        indexes.insert(
+            name,
+            IndexShape {
+                table,
+                columns,
+                sql,
+            },
+        );
+    }
+
+    SchemaShape {
+        user_version,
+        tables,
+        indexes,
+    }
+}
+
+#[test]
+fn fresh_and_upgraded_from_oldest_schema_have_identical_shape() {
+    let fresh_home = tempfile::tempdir().unwrap();
+    let fresh_storage = fixture_storage(fresh_home.path());
+    let _fresh_store = Store::open(&fresh_storage).expect("initialize fresh schema");
+    let fresh_db = Connection::open(fresh_storage.database().path().join("engine.sqlite")).unwrap();
+
+    let upgraded_home = tempfile::tempdir().unwrap();
+    let upgraded_storage = fixture_storage(upgraded_home.path());
+    drop(schema_fourteen(&upgraded_storage));
+    let _upgraded_store = Store::open(&upgraded_storage).expect("upgrade from schema 14");
+    let upgraded_db =
+        Connection::open(upgraded_storage.database().path().join("engine.sqlite")).unwrap();
+
+    let fresh = read_schema_shape(&fresh_db);
+    let upgraded = read_schema_shape(&upgraded_db);
+
+    assert_eq!(
+        upgraded.user_version, fresh.user_version,
+        "user_version mismatch between fresh and upgraded schema"
+    );
+    assert_eq!(
+        upgraded.tables.keys().collect::<Vec<_>>(),
+        fresh.tables.keys().collect::<Vec<_>>(),
+        "table list mismatch between fresh and upgraded schema"
+    );
+    for (table, fresh_cols) in &fresh.tables {
+        assert_eq!(
+            upgraded.tables.get(table),
+            Some(fresh_cols),
+            "column mismatch on table {table}"
+        );
+    }
+    assert_eq!(
+        upgraded.indexes.keys().collect::<Vec<_>>(),
+        fresh.indexes.keys().collect::<Vec<_>>(),
+        "index list mismatch between fresh and upgraded schema"
+    );
+    for (index, fresh_index) in &fresh.indexes {
+        assert_eq!(
+            upgraded.indexes.get(index),
+            Some(fresh_index),
+            "index definition mismatch on index {index}"
+        );
+    }
 }
 
 #[test]
