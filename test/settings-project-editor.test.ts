@@ -354,13 +354,9 @@ test("Settings opens a project with its planner host offline and shows no planne
   const writes: Array<[string, unknown]> = [];
   const board = {
     revision: 1,
-    connected: true,
     hostId: "t3code:synthetic",
     paused: false,
     error: "",
-    quiet: true,
-    activeWorkers: 0,
-    unsettled: 0,
     globalLimit: 32,
     projectLimit: 4,
     tasks: [],

@@ -95,13 +95,9 @@ const settingsOf = (projects: ProjectSettingsRow[]): ProjectSettings => ({
 
 const board = {
   revision: 1,
-  connected: true,
   hostId: "host",
   paused: false,
   error: "",
-  quiet: true,
-  activeWorkers: 0,
-  unsettled: 0,
   globalLimit: 32,
   projectLimit: 5,
   tasks: [],

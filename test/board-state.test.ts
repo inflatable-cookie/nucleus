@@ -70,12 +70,8 @@ const project = {
 };
 const board = {
   revision: 1,
-  connected: true,
   paused: false,
   error: "",
-  quiet: true,
-  activeWorkers: 0,
-  unsettled: 0,
   projectLimit: 5,
   profiles: [],
   pool: [],
@@ -367,11 +363,11 @@ test("an unavailable decision read stays visible on the board", async () => {
 });
 
 /** A full projection whose per-domain planning revision marks which board it is. */
-function boardWithRevision(revision: number, leads: number, activeWorkers = 0) {
+function boardWithRevision(revision: number, leads: number, projectLimit = 5) {
   return {
     ...board,
     revision,
-    activeWorkers,
+    projectLimit,
     planning: { leads, decisions: 0, plans: 0 },
   };
 }
@@ -405,10 +401,10 @@ test("a board read keeps newer projections and a replacement can restart its rev
     response = uiSnapshot.output.parse(boardWithRevision(6, 6, 8));
     await client.refetchQueries({ queryKey: BOARD_STATE_KEY, exact: true });
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision, 6);
-    assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.activeWorkers, 8);
+    assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.projectLimit, 8);
     assert.equal(client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.planning?.leads, 6);
 
-    response = uiSnapshot.output.parse(boardWithRevision(1, 1, 0));
+    response = uiSnapshot.output.parse(boardWithRevision(1, 1, 5));
     await client.refetchQueries({ queryKey: BOARD_STATE_KEY, exact: true });
     await settle(() => client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1);
     const replacement = client.getQueryData<UiBoard>(BOARD_STATE_KEY);

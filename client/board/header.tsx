@@ -47,19 +47,17 @@ import {
  */
 function headerStatePills(
   state: UiQueueState | undefined,
-  activeWorkers = state?.activeWorkers ?? null,
-): Array<{ label: string; tone: "warning" | "neutral" }> {
+  activeWorkers: number | null,
+): Array<{ label: string; tone: "warning" }> {
   if (!state) return [];
-  if (!state.connected) return [{ label: "Connecting to the queue backend…", tone: "neutral" }];
-  const pills: Array<{ label: string; tone: "warning" | "neutral" }> = [];
-  if (state.paused) {
-    const label = state.quiet
-      ? "Paused · managed threads are idle"
-      : activeWorkers === null
-        ? "Draining"
-        : `Draining · ${activeWorkers} active · ${state.unsettled} unconfirmed`;
-    pills.push({ label, tone: "warning" });
-  }
+  const pills: Array<{ label: string; tone: "warning" }> = [];
+  if (state.hostUnavailable) pills.push({ label: "T3 Code unavailable", tone: "warning" });
+  // No running task in the list does not prove every thread is idle, so say only "Paused".
+  if (state.paused)
+    pills.push({
+      label: activeWorkers ? `Draining · ${activeWorkers} active` : "Paused",
+      tone: "warning",
+    });
   if (state.dispatchHeld) pills.push({ label: "Dispatch held", tone: "warning" });
   if (state.stoppedThreads)
     pills.push({
@@ -74,7 +72,7 @@ function headerStatePills(
 export type BoardHeaderProps = {
   c: Colors;
   state: UiQueueState | undefined;
-  /** Rust derives this from the existing task list. Null means the list has yet to load. */
+  /** Running tasks in the loaded task list. Null means the list has yet to load. */
   activeWorkers?: number | null;
   refetchState: () => Promise<unknown>;
   busy: boolean;
@@ -105,7 +103,7 @@ export type BoardHeaderProps = {
 export function BoardHeader({
   c,
   state,
-  activeWorkers,
+  activeWorkers = null,
   refetchState,
   busy,
   act,
@@ -234,7 +232,7 @@ export function BoardHeader({
             style={{ ...row, flexWrap: "nowrap", flexShrink: 0 }}
           >
             {filter}
-            {headerControls(Boolean(state?.paused), Boolean(state?.connected), busy)
+            {headerControls(Boolean(state?.paused), state !== undefined, busy)
               .filter((control) => control.id !== "refresh")
               .map((control) =>
                 control.id === "pause" ? (
@@ -381,7 +379,7 @@ export function BoardHeader({
                               key={item.key}
                               role="menuitem"
                               label={item.label}
-                              disabled={control.disabled}
+                              disabled={control.disabled || (item.key === "hold" && state?.paused)}
                               c={c}
                               corner={radius.control}
                               onPress={() => {

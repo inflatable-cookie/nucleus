@@ -102,13 +102,9 @@ const usageOf = (state: Record<string, unknown>) => ({
 const board = (overrides: Record<string, unknown> = {}) => ({
   revision: 1,
   canEditSettings: true,
-  connected: true,
   hostId: "host",
   paused: false,
   error: "",
-  quiet: true,
-  activeWorkers: 0,
-  unsettled: 0,
   globalLimit: 32,
   projectLimit: 5,
   tasks: [],
@@ -272,7 +268,7 @@ test("a live profile row is one line at narrow and wide sizes, with no By reques
 test("an empty or disconnected catalog marks nothing stale", async () => {
   await load();
   const pool = [entry("live"), { ...entry("opencode-go", "opencode-go"), enabled: false }];
-  const empty = mount(screenTree(board({ connected: true, profiles: [], pool })));
+  const empty = mount(screenTree(board({ profiles: [], pool })));
   selectSettingsTab(empty, "Profiles");
   await settle(() =>
     empty.text().includes("No profiles yet. Add one from what your hosts can run."),
@@ -284,7 +280,7 @@ test("an empty or disconnected catalog marks nothing stale", async () => {
   const disconnected = mount(
     screenTree(
       board({
-        connected: false,
+        hostUnavailable: true,
         profiles: [profile("live", "Live model")],
         pool,
       }),

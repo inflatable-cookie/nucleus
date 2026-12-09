@@ -62,14 +62,10 @@ function storedPoolEntry(profileId: string, capability?: PoolEntry["capability"]
 function uiState(pool: PoolEntry[]): UiQueueState {
   return {
     revision: 1,
-    connected: true,
     canEditSettings: true,
     hostId: "host",
     paused: false,
     error: "",
-    quiet: true,
-    activeWorkers: 0,
-    unsettled: 0,
     globalLimit: 32,
     projectLimit: 5,
     tasks: [],

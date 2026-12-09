@@ -312,12 +312,8 @@ export function planningFixture() {
       if (method === "queue.ui-snapshot")
         return uiSnapshot.output.parse({
           revision: 1,
-          connected: true,
           paused: false,
           error: "",
-          quiet: true,
-          activeWorkers: 0,
-          unsettled: 0,
           projectLimit: 5,
           profiles: [],
           pool: [],

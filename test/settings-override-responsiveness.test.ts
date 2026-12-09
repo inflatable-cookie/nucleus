@@ -57,14 +57,10 @@ test("Settings override removal stays locked across tab switches, distinguishes 
 
   const boardState = () => ({
     revision,
-    connected: true,
     hostId: "host",
     paused: false,
     error: "",
     dispatchHeld: false,
-    quiet: true,
-    activeWorkers: 0,
-    unsettled: 0,
     occupiedSlots: 0,
     stoppedThreads: 0,
     resumedThreads: 0,

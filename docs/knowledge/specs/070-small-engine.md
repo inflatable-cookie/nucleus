@@ -1241,7 +1241,12 @@ and keep fields the client does not know.
 The board's Pause, Dispatch hold and Stop controls write the Dispatch domain's
 `mode` (`running`, `held`, `paused` or `stopped`), which Settings writes and the
 [planner's `dispatch.set`](../contracts/service-boundary.md#planner-actions)
-change. Stop writes `stopped` in one revisioned settings update. The scheduler reads it from the in-memory read model: `held` starts no
+change. Stop writes `stopped` in one revisioned settings update. One mode holds
+both, so the board offers no Dispatch hold while paused or stopped and refuses a
+change that arrives then. A host outage leaves these controls usable, and the
+header names it separately ("T3 Code unavailable"). The paused pill reads
+Draining with the running task count, otherwise Paused; it never claims the
+threads are idle. The scheduler reads it from the in-memory read model: `held` starts no
 task's first run, `paused` starts no run, and `stopped` revokes each live run
 and routes it through stop custody before returning a live wait. The send claim
 checks the current mode under the same lock that publishes Stop. A revoked run

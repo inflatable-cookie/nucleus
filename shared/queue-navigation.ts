@@ -23,6 +23,7 @@ export type SettingsSectionId = (typeof settingsViews)[number]["id"];
 
 export type SettingsTarget = SettingsSectionId;
 
+/** `connected` means the engine has answered; host health never disables a control. */
 export function headerControls(paused: boolean, connected: boolean, busy: boolean) {
   const controls = [
     { id: "settings", icon: "Settings", label: "Settings", disabled: false },

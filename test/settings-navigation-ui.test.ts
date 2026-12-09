@@ -14,13 +14,9 @@ const settle = (probe: () => boolean) =>
   waitFor(probe, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, "screen to settle");
 const board = {
   revision: 1,
-  connected: true,
   hostId: "host",
   paused: false,
   error: "",
-  quiet: true,
-  activeWorkers: 0,
-  unsettled: 0,
   globalLimit: 32,
   projectLimit: 5,
   tasks: [],

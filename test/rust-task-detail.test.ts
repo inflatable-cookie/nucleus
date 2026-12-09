@@ -1065,6 +1065,68 @@ test("an audit with no PR finishes with Done and a reason", async () => {
   });
 });
 
+void test("Hold, Done, Accept report and Return each keep their own reason", async () => {
+  const { ui, detail } = await open("drafts", {
+    phase: "report_ready",
+    stateLabel: "Report ready",
+    attention: "attention",
+    wait: null,
+    report: {
+      lane: "audit",
+      planningBase: head,
+      failure: null,
+      delivery: {
+        artifact: { key: "audit", version: 2, digest: "d".repeat(64) },
+        summary: "Findings",
+      },
+    },
+    steps: steps(
+      { key: "queued", state: "done" },
+      { key: "working", state: "done" },
+      { key: "report_ready", state: "current" },
+    ),
+    commands: [
+      { name: "hold", preflight: "ready" },
+      { name: "done", preflight: "ready" },
+      { name: "move_work", preflight: "ready" },
+    ],
+  });
+  ui.press("Complete");
+  ui.type("Acceptance reason", "Report accepted");
+  ui.press("Return to work");
+  assert.equal(
+    ui.get("Revision instruction").props.value,
+    "",
+    "Return does not inherit the acceptance",
+  );
+  ui.type("Revision instruction", "Cover the second module");
+  ui.press("Hold");
+  assert.equal(ui.get("Reason").props.value, "", "Hold does not inherit either");
+  ui.type("Reason", "Waiting on a ruling");
+  ui.press("Keep running");
+  ui.press("Done");
+  assert.equal(ui.get("Reason").props.value, "", "Done does not inherit the hold reason");
+  assert.equal(ui.get("Mark done").props.disabled, true);
+  ui.press("Keep open");
+
+  // A successful command clears its own draft and leaves the others.
+  postReplies.set("/tasks/drafts/commands", { status: 200, body: detail });
+  ui.press("Hold");
+  assert.equal(ui.get("Reason").props.value, "Waiting on a ruling");
+  ui.press("Hold task");
+  await waitFor(() => !ui.query("Hold task"), 5000, "hold accepted");
+  assert.deepEqual(posts.findLast(({ path }) => path === "/tasks/drafts/commands")?.command, {
+    hold: "Waiting on a ruling",
+  });
+  ui.press("Hold");
+  assert.equal(ui.get("Reason").props.value, "");
+  ui.press("Keep running");
+  ui.press("Complete");
+  assert.equal(ui.get("Acceptance reason").props.value, "Report accepted");
+  ui.press("Return to work");
+  assert.equal(ui.get("Revision instruction").props.value, "Cover the second module");
+});
+
 test("every history record kind renders, and an unknown one is skipped", async () => {
   const at = (minutes: number) => ({ at: now - minutes * MINUTE });
   const { ui } = await open("history", {

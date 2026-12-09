@@ -34,13 +34,11 @@ const roleAssignmentUsageSchema = z.object({
 
 const stateSchema = z.object({
   canEditSettings: z.boolean().optional(),
-  connected: z.boolean(),
+  /** The engine answered this read but cannot reach its host. */
+  hostUnavailable: z.boolean().default(false),
   paused: z.boolean(),
   dispatchHeld: z.boolean().default(false),
   error: z.string(),
-  quiet: z.boolean(),
-  activeWorkers: z.number(),
-  unsettled: z.number(),
   /** Queue #650: live threads the operator stopped while paused and still waiting to resume. */
   stoppedThreads: z.number().int().nonnegative().default(0),
   projectLimit: z.number(),

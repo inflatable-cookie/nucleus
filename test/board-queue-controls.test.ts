@@ -26,7 +26,6 @@ const pill = (alpha: number) => `rgba(245, 245, 245, ${alpha})`;
 test("queue actions lead a viewport-constrained scrolling menu", async () => {
   const { BoardHeader } = await import("../client/board/header");
   const state = {
-    connected: true,
     paused: false,
     dispatchHeld: false,
     drained: false,
