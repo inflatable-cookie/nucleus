@@ -85,9 +85,6 @@ const board = {
   profiles: [],
   pool: [],
   availability: [],
-  assignments: {},
-  recentAssignments: {},
-  lanes: [],
   projects: [],
   projectLimitOverrides: {},
   projectInFlightLimitOverrides: {},
@@ -587,8 +584,7 @@ void test("archived project rows show current actor, reason and time, or unavail
       };
       return json(Object.entries(domains).find(([key]) => path === `/settings/${key}`)?.[1]);
     }
-    if (path === "/session")
-      return json({ id: "op", canEditSettings: true, planningProjects: null });
+    if (path === "/session") return json({ id: "op", canEditSettings: true });
     return json({ error: `no route ${path}` }, 404);
   }) as typeof fetch;
 
@@ -760,8 +756,7 @@ void test("pre-binding archived project shows unavailable audit state in mounted
       };
       return json(Object.entries(domains).find(([key]) => path === `/settings/${key}`)?.[1]);
     }
-    if (path === "/session")
-      return json({ id: "op", canEditSettings: true, planningProjects: null });
+    if (path === "/session") return json({ id: "op", canEditSettings: true });
     return json({ error: `no route ${path}` }, 404);
   }) as typeof fetch;
 

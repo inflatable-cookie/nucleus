@@ -669,12 +669,11 @@ void test("the board identifies malformed projects and profiles without losing h
   await assert.rejects(adapter.rpc(rustProjectArchive, { project: "lantern", archived: true }));
   assert.equal(fake.writes.length, 0);
   fake.setSession({
-    id: "restricted",
+    id: "planner-session",
     canEditSettings: false,
-    planningProjects: ["lantern"],
   });
   await adapter.refreshSession();
-  assert.doesNotMatch((await read()).error, /broken|renamed/);
+  assert.match((await read()).error, /broken|renamed/);
   corrupt = false;
   assert.equal((await read()).error, "");
 });
@@ -1572,7 +1571,6 @@ void test("paired operator and planner Profiles show stored flags, subscriptions
     fake.setSession({
       id: canEditSettings ? "operator-session" : "planner-session",
       canEditSettings,
-      planningProjects: canEditSettings ? null : ["Orbit_Main"],
     });
     const board = await adapter.rpc(contract_uiSnapshot, {});
     assert.ok(!("unchanged" in board));
@@ -1720,7 +1718,7 @@ void test("a Settings pause keeps the operator's reason and retry time, and lift
     return fake.fetcher(url, init);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const board = await adapter.rpc(contract_uiSnapshot, {});
+  const board = { ...(await adapter.rpc(contract_uiSnapshot, {})), ...(await adapter.rpc(rustProfileUsage, {})) };
   assert.ok(!("unchanged" in board));
   const ui = await mountProfilesPanel(t, adapter, board, async () => {});
   const deadline = Date.now() + 86_400_000;
@@ -1764,7 +1762,7 @@ void test("the paired Profiles panel adds, edits, and duplicates using the share
   };
   fake.setCatalog(catalog);
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const state = await adapter.rpc(contract_uiSnapshot, {});
+  const state = { ...(await adapter.rpc(contract_uiSnapshot, {})), ...(await adapter.rpc(rustProfileUsage, {})) };
   assert.ok(!("unchanged" in state));
   installNativeStubs();
   const h = React.createElement;

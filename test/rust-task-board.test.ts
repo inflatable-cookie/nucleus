@@ -982,7 +982,6 @@ void test("the paired Board tracks Rust task changes and uses the next command c
       json({
         id: "fixture-session",
         canEditSettings: true,
-        planningProjects: null,
       });
       return;
     }
@@ -2134,7 +2133,6 @@ void test("the standalone bundle is the shared web board on the Rust routes and 
       return Response.json({
         id: operator ? "operator-session" : "planner-session",
         canEditSettings: operator,
-        planningProjects: operator ? null : ["fixture"],
       });
     if (path === "/api/engine/theme")
       return Response.json({

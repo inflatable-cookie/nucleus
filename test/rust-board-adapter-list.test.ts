@@ -149,9 +149,12 @@ void test("Rust board loads scoped collections on entry and shares them across v
   fake.setSession({
     id: "planner-session",
     canEditSettings: false,
-    planningProjects: ["Orbit_Main"],
   });
+  fake.denied.add("lantern");
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  // Settle the lantern refusal in this pairing first; later reads reuse it.
+  await adapter.rpc(contract_decisionList, { status: "open" });
+  fake.reads.length = 0;
   installNativeStubs();
   const { useBoardState } = await import("../client/board-state");
   const { useRecordQueries } = await import("../client/board/use-board-data");
@@ -758,7 +761,7 @@ async function mountedNarrowerRepairing(
   t: { after(fn: () => void): void },
   fake: ReturnType<typeof engine>,
 ) {
-  fake.setSession({ id: "operator-session", canEditSettings: true, planningProjects: null });
+  fake.setSession({ id: "operator-session", canEditSettings: true });
   const output = join(process.env.TMPDIR!, "repairing-board");
   const bundle = await buildBoardBundle(output);
   const dom = new JSDOM('<!doctype html><div id="root"></div>', {
@@ -855,7 +858,7 @@ async function mountedNarrowerRepairing(
   assert.ok(document.querySelector('[aria-label="Pair this device"]'));
 
   // A narrower pairing: its first confirmation is held, then fails once before it succeeds.
-  fake.setSession({ id: "narrow-session", canEditSettings: false, planningProjects: ["lantern"] });
+  fake.setSession({ id: "planner-session", canEditSettings: false });
   const readsBefore = fake.reads.length;
   const input = document.querySelector<HTMLInputElement>('input[placeholder="XXXX-XXXX"]');
   assert.ok(input);
@@ -888,16 +891,15 @@ async function mountedNarrowerRepairing(
   await waitFor(
     () => Boolean(document.querySelector('[aria-label^="Status for Lantern:"]')),
     10000,
-    "narrower board shows Lantern",
+    "planner board shows Lantern",
   );
-  assert.equal(document.querySelector('[aria-label^="Status for Orbit:"]'), null);
-  assert.equal(
+  assert.ok(document.querySelector('[aria-label^="Status for Orbit:"]'));
+  assert.ok(
     fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")),
-    false,
   );
 }
 
-void test("a project refusal settles lists until the paired session changes, and a narrower re-pairing shows only its projects", async (t) => {
+void test("a project refusal settles lists until the paired session changes, and a planner re-pairing reads every project", async (t) => {
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   fake.denied.add("lantern");
@@ -934,7 +936,6 @@ void test("a project refusal settles lists until the paired session changes, and
   fake.setSession({
     id: "new-operator-session",
     canEditSettings: false,
-    planningProjects: null,
   });
   assert.equal(await adapter.refreshSession(), true);
   assert.equal((await adapter.rpc(rustPlanningProjects, {})).canEditSettings, false);
@@ -942,27 +943,26 @@ void test("a project refusal settles lists until the paired session changes, and
     (await decisions()).map(({ id }) => id),
     ["d-Orbit_Main", "d-lantern"],
   );
-  // A narrower re-pairing replaces the adapter. The new /session wire alone decides what
+  // A planner re-pairing replaces the adapter. The new /session wire alone decides what
   // the board, Planning and writes may read; the old pairing's cache plays no part.
-  fake.setSession({ id: "narrow-session", canEditSettings: false, planningProjects: ["lantern"] });
+  fake.setSession({ id: "planner-session-2", canEditSettings: false });
   const readsBefore = fake.reads.length;
   const narrow = createRustAdapter(createRustApi(fake.fetcher));
   const board = await narrow.rpc(contract_uiSnapshot, {});
   assert.ok(!("unchanged" in board));
   assert.deepEqual(
     board.projects.map((project) => project.name),
-    ["Lantern"],
+    ["Orbit", "Lantern"],
   );
   assert.equal(board.canEditSettings, false);
   assert.deepEqual(
     (await narrow.rpc(contract_plans, {})).map((plan) => plan.project),
-    [projectKey("lantern")],
+    [projectKey("Orbit_Main"), "lantern"],
   );
   assert.equal((await narrow.rpc(rustPlanningProjects, {})).canEditSettings, false);
   assert.ok(fake.reads.slice(readsBefore).includes("GET /session"));
-  assert.equal(
+  assert.ok(
     fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")),
-    false,
   );
   await mountedNarrowerRepairing(t, fake);
 });

@@ -157,9 +157,6 @@ const board = () => ({
   profiles: [],
   pool: [{ profileId: "imported", group: "anthropic", weight: "default", enabled: true }],
   availability: [],
-  assignments: {},
-  recentAssignments: {},
-  lanes: [],
   projects: [],
   projectLimitOverrides: {},
   projectInFlightLimitOverrides: {},
@@ -1259,7 +1256,7 @@ function usageTree(
     if (method === "rust.profile-usage")
       return {
         availability: snapshot.availability,
-        assignments: snapshot.assignments,
+        assignments: {},
         recentAssignments: snapshot.recentAssignments,
         recentAssignmentSample: snapshot.recentAssignmentSample,
         recentAssignmentRoles: snapshot.recentAssignmentRoles,

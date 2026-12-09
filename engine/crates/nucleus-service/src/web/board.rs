@@ -612,7 +612,6 @@ async fn session(
     Json(json!({
         "id": hex::encode(session.id),
         "canEditSettings": matches!(authority, Authority::Operator { .. }),
-        "planningProjects": Value::Null,
     }))
 }
 

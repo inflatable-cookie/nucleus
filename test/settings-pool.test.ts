@@ -89,11 +89,14 @@ const capacityAuthorityState = (overrides: Record<string, unknown> = {}): Capaci
     ...overrides,
   }) as CapacityView;
 const usageOf = (state: Record<string, unknown>) => ({
-  availability: state.availability,
-  assignments: state.assignments,
-  recentAssignments: state.recentAssignments,
-  recentAssignmentSample: state.recentAssignmentSample,
-  recentAssignmentRoles: state.recentAssignmentRoles,
+  availability: state.availability ?? [],
+  assignments: state.assignments ?? {},
+  recentAssignments: state.recentAssignments ?? {},
+  recentAssignmentSample: state.recentAssignmentSample ?? 0,
+  recentAssignmentRoles: state.recentAssignmentRoles ?? {
+    worker: { counts: {}, sample: 0 },
+    reviewer: { counts: {}, sample: 0 },
+  },
 });
 const board = (overrides: Record<string, unknown> = {}) => ({
   revision: 1,
@@ -107,9 +110,6 @@ const board = (overrides: Record<string, unknown> = {}) => ({
   profiles: [],
   pool: [],
   availability: [],
-  assignments: {},
-  recentAssignments: {},
-  lanes: [],
   projects: [],
   projectLimitOverrides: {},
   prStates: {},

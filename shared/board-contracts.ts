@@ -141,21 +141,11 @@ export const planSet = defineRpc({
       version: z.number().int().nonnegative(),
       entries: planEntriesSchema,
       author: z.string().min(1),
-      idle: z.string().trim().min(1).max(300).optional(),
     })
     .strict()
     .refine(
       (input) => Boolean(input.project) !== Boolean(input.repository),
       "Provide project or repository",
-    )
-    .refine(
-      (input) =>
-        !input.idle ||
-        !input.entries.some((entry) => entry.horizon === "now" || entry.horizon === "next"),
-      {
-        path: ["idle"],
-        message: "An idle plan has no now or next lane; move them to later or drop idle",
-      },
     ),
   output: projectPlanSchema,
 });
@@ -605,4 +595,4 @@ export type {
 export { MAX_GLOBAL_SLOTS } from "./schema/settings/capacity";
 export type { PoolEntry, Profile } from "./schema/settings/pool";
 export { poolSchema, profileSchema } from "./schema/settings/pool";
-export type { AssignmentRole, UiBoard, UiQueueState } from "./schema/state";
+export type { AssignmentRole, ProfileUsageState, UiBoard, UiQueueState } from "./schema/state";

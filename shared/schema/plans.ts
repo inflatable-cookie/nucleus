@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { laneKeySchema } from "./lane-keys";
-import { planningTriageSchema } from "./triage";
 import { laneViewSchema } from "./lanes";
 import { milestoneSchema } from "./milestones";
 
@@ -48,12 +47,6 @@ export const projectPlanSchema = z
     done: z.array(planDoneEntrySchema).optional(),
     author: z.string().nullable(),
     createdAt: z.string().nullable(),
-    /** The owner's acknowledgement that the board is idle on purpose (Tom, 2026-10-15): it answers the drained-board prompt until the plan changes or new work finishes. */
-    idle: z
-      .object({ reason: z.string().trim().min(1).max(300), at: z.string() })
-      .strict()
-      .nullable()
-      .optional(),
   })
   .strict();
 
@@ -65,7 +58,6 @@ export const planningPlanSnapshotSchema = projectPlanSchema
     savedEntries: orderedEntries(planEntrySchema),
     stalledRunways: z.number().int().nonnegative().optional(),
     milestones: z.array(milestoneSchema).optional(),
-    triage: planningTriageSchema.optional(),
     laneViews: z.array(laneViewSchema).optional(),
     laneViewsComplete: z.boolean().optional(),
   })

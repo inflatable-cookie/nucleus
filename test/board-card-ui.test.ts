@@ -3,11 +3,11 @@ import type { BoardLead } from "../shared/schema/leads";
 import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { recentProjectActivity } from "./support/project-activity";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, required, installNativeStubs, type HostNode } from "./support/render";
+import { createRustBoardTransport } from "../client/web/rust-board";
 import { observeIntersections } from "./support/intersection";
 import { acrossViews, openPlanning, openView, planningEntry } from "./support/inbox";
 
@@ -66,7 +66,6 @@ const board = () => ({
   occupiedSlots: 0,
   globalLimit: 32,
   projectLimit: 5,
-  queuedCounts: [] as Array<{ repoPath: string; count: number }>,
   profiles: [workerProfile],
   pool: [
     {
@@ -77,9 +76,6 @@ const board = () => ({
     },
   ],
   availability: [],
-  assignments: {},
-  recentAssignments: {},
-  lanes: [],
   projects: [project],
   prStates: {},
 });
@@ -117,7 +113,10 @@ function mountBoard(invoke: (method: string, input: unknown) => Promise<unknown>
 }
 
 /** The board mounted the way the app mounts it: with the Rust board's invalidator, so the planning reads are the Rust ones. */
-function mountRustBoard(invoke: (method: string, input: unknown) => Promise<unknown>) {
+function mountRustBoard(
+  invoke: (method: string, input: unknown) => Promise<unknown>,
+  tasks: unknown[] = [],
+) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
@@ -132,6 +131,7 @@ function mountRustBoard(invoke: (method: string, input: unknown) => Promise<unkn
             host: { id: "host", label: "Host" },
             layout: { compact: false, platform: "ios" as const },
             rustBoard: () => undefined,
+            boardTransport: createRustBoardTransport(async () => Response.json(tasks)),
           }),
         }),
       }),
@@ -206,7 +206,6 @@ void test("a decision card keeps stored IDs and hashes out of visible and access
     ],
     recommended: `Keep ${uuid}`,
     details: null,
-    options: [],
     overtakenBy: [],
     askedBy: { agentId: "agent-asker", project: null },
     links: { tasks: [], leads: [], papercuts: [] },
@@ -1008,13 +1007,14 @@ void test("Planning lists its projects as inbox rows, grouped, with the selected
         },
       ],
     });
-    // Store-wide activity keeps two projects out of Planning's Dormant group; the
+    // Store-wide lead activity keeps two projects out of Planning's Dormant group; the
     // third has none and lists under it (nucleus#1511's gutter check).
     const snapshot = {
       ...board(),
       projects: [project, second, sleepy],
-      projectActivity: recentProjectActivity([project, second]),
     };
+    const activity = (key: string) =>
+      [1, 2].map((n) => ({ project: key, id: `${key}-${n}`, at, taskIds: [] }));
     mounted = mountRustBoard(async (method: string) => {
       if (method === "queue.ui-snapshot") return snapshot;
       if (method === "projects") return snapshot.projects;
@@ -1030,7 +1030,8 @@ void test("Planning lists its projects as inbox rows, grouped, with the selected
           runs: [],
           accounting: { readAt: at, entries: [], complete: true },
         };
-      if (method === "lead.board") return { cards: [], links: [] };
+      if (method === "lead.board")
+        return { cards: [], links: [], activity: [...activity("app"), ...activity("second")] };
       return [];
     });
     const tree = mounted;
@@ -1123,7 +1124,6 @@ void test("lead and decision rows keep project badges and ages", async () => {
       ],
       recommended: "This one",
       details: null,
-      options: [],
       overtakenBy: [],
       askedBy: { agentId: "agent-asker", project: repo },
       askerLabel: "the App planner",

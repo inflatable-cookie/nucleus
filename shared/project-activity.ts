@@ -48,7 +48,7 @@ type ProjectActivityFacts = {
   latest?: Array<ActivityRepository & { at: string }>;
 };
 
-export const projectActivitySchema = z
+const projectActivitySchema = z
   .object({
     key: z.string(),
     /** The recent work items in the project, by identity. Distinct ids are counted once. */

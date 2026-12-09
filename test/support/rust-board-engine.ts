@@ -15,7 +15,7 @@ import { createRustAdapter } from "../../client/web/rust-adapter";
 import { namedProfile } from "../../client/web/rust-api";
 import type { Colors } from "../../client/design";
 import type { PoolEntry } from "../../shared/schema/settings/pool";
-import type { UiQueueState } from "../../shared/board-contracts";
+import type { ProfileUsageState, UiQueueState } from "../../shared/board-contracts";
 import type {
   RustBrowserSession,
   RustCachedCatalog,
@@ -46,7 +46,6 @@ export function engine(laneByProject: Record<string, RustLane> = {}) {
   let session: RustBrowserSession = {
     id: "operator-session",
     canEditSettings: true,
-    planningProjects: null,
   };
   const denied = new Set<string>();
   let dispatch = {
@@ -341,11 +340,7 @@ export function engine(laneByProject: Record<string, RustLane> = {}) {
     const [, project, collection] =
       /^\/planning\/([^/]+)\/(plan|items|decisions|milestones)$/.exec(path.split("?")[0] ?? "") ??
       [];
-    if (
-      project &&
-      (denied.has(project) ||
-        (session.planningProjects !== null && !session.planningProjects.includes(project)))
-    ) {
+    if (project && denied.has(project)) {
       return Response.json(
         { error: "controller is not authorized for this project" },
         { status: 403 },
@@ -517,7 +512,7 @@ export const testColors: Colors = {
 export async function mountProfilesPanel(
   t: { after: (fn: () => void) => void },
   adapter: ReturnType<typeof createRustAdapter>,
-  state: UiQueueState,
+  state: UiQueueState & ProfileUsageState,
   savePool: (entry: PoolEntry, groupChanged?: boolean) => Promise<void>,
 ) {
   const { ProfilesPanel } = await import("../../client/settings-profiles");

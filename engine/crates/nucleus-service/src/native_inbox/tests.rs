@@ -411,7 +411,6 @@ async fn preview_opens_once_per_connection_and_each_claimed_ui_has_one_attempt()
     )
     .await;
     assert_eq!(session["canEditSettings"], true);
-    assert_eq!(session["planningProjects"], Value::Null);
 
     inbox.host_stream_ended(Err(HostError::Unavailable));
     synchronize_preview_session(&service).await;

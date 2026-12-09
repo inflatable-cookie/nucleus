@@ -1,10 +1,8 @@
 import { z } from "zod";
 import { projectSchema } from "./projects";
-import { projectActivitySchema } from "../project-activity";
 import { projectDispatchLimitOverridesSchema } from "./settings/capacity";
 import { poolSchema, profileSchema } from "./settings/pool";
 import { usageViewSchema } from "./settings/usage";
-import { laneViewSchema } from "./lanes";
 import { projectBadgeMapSchema, repositoryBadgeMapSchema } from "../t3/project-badge";
 
 /** A subscription group's availability. A set/reset payload keeps its historical tolerance: unknown keys are stripped (contract, see `availabilityMarkSchema`). */
@@ -31,6 +29,30 @@ const roleAssignmentUsageSchema = z.object({
   sample: z.number().int().nonnegative(),
 });
 
+/**
+ * The Profiles usage counts (`rust.profile-usage`, nucleus#2053). The board
+ * snapshot once carried these as empty constants beside the real read; only
+ * the usage read carries them now.
+ */
+export const profileUsageStateSchema = z.object({
+  assignments: z.record(z.string(), z.number()),
+  recentAssignments: z.record(z.string(), z.number()),
+  // nucleus#1502: the size of the All window behind `recentAssignments` (its
+  // real sample, below 50 while history is short), and each role's own window.
+  recentAssignmentSample: z.number().int().nonnegative().default(0),
+  recentAssignmentRoles: z
+    .object({
+      worker: roleAssignmentUsageSchema,
+      reviewer: roleAssignmentUsageSchema,
+    })
+    .default({
+      worker: { counts: {}, sample: 0 },
+      reviewer: { counts: {}, sample: 0 },
+    }),
+});
+
+export type ProfileUsageState = z.infer<typeof profileUsageStateSchema>;
+
 const stateSchema = z.object({
   canEditSettings: z.boolean().optional(),
   /** The engine answered this read but cannot reach its host. */
@@ -53,36 +75,12 @@ const stateSchema = z.object({
   pool: z.array(poolSchema),
   effectiveProfileGroups: z.record(z.string(), z.string()).optional(),
   availability: z.array(availabilitySchema),
-  assignments: z.record(z.string(), z.number()),
-  recentAssignments: z.record(z.string(), z.number()),
-  // nucleus#1502: the size of the All window behind `recentAssignments` (its
-  // real sample, below 50 while history is short), and each role's own window.
-  recentAssignmentSample: z.number().int().nonnegative().default(0),
-  recentAssignmentRoles: z
-    .object({
-      worker: roleAssignmentUsageSchema,
-      reviewer: roleAssignmentUsageSchema,
-    })
-    .default({
-      worker: { counts: {}, sample: 0 },
-      reviewer: { counts: {}, sample: 0 },
-    }),
 });
 
 export const uiStateSchema = stateSchema.extend({
   projectBadges: projectBadgeMapSchema.optional(),
   repositoryBadges: repositoryBadgeMapSchema.optional(),
-  queuedCounts: z
-    .array(
-      z.object({
-        repoPath: z.string(),
-        count: z.number().int().nonnegative(),
-      }),
-    )
-    .default([]),
-  lanes: z.array(laneViewSchema).default([]),
   projects: z.array(projectSchema).default([]),
-  projectActivity: z.array(projectActivitySchema).default([]),
 });
 
 export type UiQueueState = z.infer<typeof uiStateSchema>;

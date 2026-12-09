@@ -75,7 +75,6 @@ const decisionSchema = z
       .optional(),
     recommended: z.string().trim().min(1).max(120).optional(),
     details: z.string().max(48000).nullable().optional(),
-    options: z.array(z.string().trim().min(1).max(200)).max(16).default([]),
     overtakenBy: z.array(decisionOvertakingReferenceSchema).max(100).optional(),
     askedBy: decisionAskerSchema,
     links: decisionLinksSchema,

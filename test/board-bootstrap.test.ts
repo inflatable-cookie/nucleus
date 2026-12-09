@@ -80,7 +80,7 @@ void test("built board gates an existing session on a new link", async (t) => {
           JSON.stringify({
             id: "previous-session",
             canEditSettings: true,
-            planningProjects: null,
+
             marker: "Previous board data",
           }),
           { status: 200, headers: { "content-type": "application/json" } },

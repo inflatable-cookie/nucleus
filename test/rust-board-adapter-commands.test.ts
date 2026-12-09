@@ -183,7 +183,7 @@ void test("pressing the active capability stop leaves the bracket as it is", asy
   );
   installNativeStubs();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const board = await adapter.rpc(contract_uiSnapshot, {});
+  const board = { ...(await adapter.rpc(contract_uiSnapshot, {})), ...(await adapter.rpc(rustProfileUsage, {})) };
   assert.ok(!("unchanged" in board));
   // The engine keeps a stored bracket when a save asks for none, so the
   // client can never confirm an unset one.
@@ -273,9 +273,8 @@ void test("the board reads, edits, and closes the selected project's lane when k
   };
   const fake = engine(lanes);
   fake.setSession({
-    id: "scoped-planner-session",
+    id: "planner-session",
     canEditSettings: false,
-    planningProjects: ["Orbit_Main", "lantern", "meadow"],
   });
   const adapter = createRustAdapter(
     createRustApi(async (url, init) => {
@@ -590,11 +589,7 @@ void test("item editing refuses ambiguous and out-of-scope records before a writ
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   await assert.rejects(adapter.rpc(contract_itemGet, { id: "promoted" }), /ambiguous/);
-  fake.setSession({
-    id: "planner",
-    canEditSettings: false,
-    planningProjects: ["Orbit_Main"],
-  });
+  fake.denied.add("lantern");
   await adapter.refreshSession();
   const scoped = await adapter.rpc(contract_itemGet, { id: "promoted" });
   assert.equal(scoped.projectKey, projectKey("Orbit_Main"));

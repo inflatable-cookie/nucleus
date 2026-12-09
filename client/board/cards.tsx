@@ -541,8 +541,7 @@ export function ProjectBadgeMark({ badge, c }: { badge: ProjectBadge; c: Colors 
  * A decision's choices with the recommended one first, for the decision detail.
  */
 export function decisionChoicePresentation(decision: DecisionView) {
-  const raw =
-    decision.choices ?? decision.options.slice(0, 3).map((label) => ({ label, consequence: "" }));
+  const raw = decision.choices ?? [];
   const identified = raw.some((choice) => "id" in choice);
   const recommended =
     decision.recommended ??

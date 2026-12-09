@@ -1,6 +1,12 @@
 import { activeGroupLimit } from "../shared/pool";
 import type { NucleusProfile } from "../shared/profiles";
-import type { AssignmentRole, PoolEntry, Profile, UiQueueState } from "../shared/board-contracts";
+import type {
+  AssignmentRole,
+  PoolEntry,
+  Profile,
+  ProfileUsageState,
+  UiQueueState,
+} from "../shared/board-contracts";
 import type { HostCatalog, HostFeature, HostProvider } from "../shared/host";
 import * as api from "../shared/board-contracts";
 import {
@@ -250,7 +256,7 @@ export const USAGE_ROLE_TABS: readonly {
 /** The window one view reads: its profile counts and its real sample size. */
 export function usageWindow(
   state: Pick<
-    UiQueueState,
+    ProfileUsageState,
     "recentAssignments" | "recentAssignmentSample" | "recentAssignmentRoles"
   >,
   role: UsageRole,
@@ -270,7 +276,7 @@ export function usageWindow(
  */
 export function profileUsage(
   state: Pick<
-    UiQueueState,
+    ProfileUsageState,
     "recentAssignments" | "recentAssignmentSample" | "recentAssignmentRoles"
   > | null,
   profileId: string,

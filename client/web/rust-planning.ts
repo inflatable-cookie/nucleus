@@ -172,7 +172,6 @@ function boardDecision(
       ...option,
       consequence: "",
     })),
-    options: [],
     askedBy: { agentId: decision.author, project: primary },
     links: {
       tasks: decision.task ? [decision.task.taskId] : [],
@@ -339,12 +338,7 @@ export function createRustPlanning(
     }
     const access = scope;
     return Object.entries(view.settings.value.projects).flatMap(([id, project]) => {
-      if (
-        project.archived ||
-        access.denied.has(id) ||
-        (caller.planningProjects !== null && !caller.planningProjects.includes(id))
-      )
-        return [];
+      if (project.archived || access.denied.has(id)) return [];
       return [
         {
           id,

@@ -22,6 +22,7 @@ import {
   profileCapabilityLevels,
   type PoolEntry,
   type Profile,
+  type ProfileUsageState,
   type UiQueueState,
 } from "../shared/board-contracts";
 import { type NucleusProfile } from "../shared/profiles";
@@ -71,7 +72,7 @@ export function ProfilesPanel({
   c: Colors;
   compact: boolean;
   inset: number;
-  state: UiQueueState | null;
+  state: (UiQueueState & ProfileUsageState) | null;
   stateError?: unknown;
   usageReady?: boolean;
   usageError?: unknown;
@@ -460,7 +461,7 @@ function Availability({
 }: {
   c: Colors;
   group: string;
-  state: UiQueueState;
+  state: UiQueueState & ProfileUsageState;
   busy: boolean;
   canEdit: boolean;
   save: (v: UiQueueState["availability"][number]) => Promise<unknown>;

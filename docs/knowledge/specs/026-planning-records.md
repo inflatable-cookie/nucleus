@@ -882,6 +882,10 @@ shells. That screen was retired in nucleus#1941 after it became unreachable. The
 ## Planning tab
 
 > Superseded in part by [Spec 041](041-planning-roadmap.md) (Tom, 2026-10-03): Now/Next/Later, `doneWhen`, the plan editor and lane close-out prompts. The read view below is nucleus#1531's.
+>
+> **Idle on purpose retired (nucleus#2053, 2026-12-09).** The plan `idle` mark
+> and the **Idle on purpose** group below are retired: nothing produced the
+> mark, so projects group as Active or Dormant only.
 
 Planning is a menu view of the inbox board (Tom, 2026-11-21; top-level since
 2026-10-03; the Lanes tab was folded into Planning in Spec 019's 2026-11-07 revision).

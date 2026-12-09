@@ -345,9 +345,6 @@ void test("Settings opens a project with its planner host offline and shows no p
     profiles: [],
     pool: [],
     availability: [],
-    assignments: {},
-    recentAssignments: {},
-    lanes: [],
     projects: [],
     projectLimitOverrides: {},
     projectInFlightLimitOverrides: {},
@@ -649,7 +646,7 @@ void test("Settings → Projects drives the Rust adapter for premerge edits, pla
         headers: { "content-type": "application/json" },
       });
     if (path === "/session") {
-      return json({ id: "op", canEditSettings: true, planningProjects: null });
+      return json({ id: "op", canEditSettings: true });
     }
     if (method === "GET" && /^\/settings\/(profiles|dispatch|hosts|storage)$/.test(path)) {
       const domains = {

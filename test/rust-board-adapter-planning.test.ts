@@ -93,7 +93,7 @@ void test("Planning discovers and edits through Projects while other settings fa
     status: "open",
   };
   const fake = engine({ Orbit_Main: lane });
-  fake.setSession({ id: "scoped", canEditSettings: false, planningProjects: ["Orbit_Main"] });
+  fake.setSession({ id: "planner-session", canEditSettings: false });
   const blocked: string[] = [];
   const fetcher: typeof fetch = async (url, init) => {
     const path = String(url);
@@ -107,15 +107,15 @@ void test("Planning discovers and edits through Projects while other settings fa
   const projects = await adapter.rpc(contract_projects, {});
   assert.deepEqual(
     projects.map((p) => p.name),
-    ["Orbit"],
+    ["Orbit", "Lantern"],
   );
   const plans = await adapter.rpc(contract_plans, {});
   assert.deepEqual(
     plans.map((p) => p.project),
-    [projectKey("Orbit_Main")],
+    [projectKey("Orbit_Main"), "lantern"],
   );
   assert.equal((await adapter.rpc(contract_leadBoard, {})).cards[0]?.title, "An idea");
-  assert.equal((await adapter.rpc(contract_decisionList, { status: "open" })).length, 1);
+  assert.equal((await adapter.rpc(contract_decisionList, { status: "open" })).length, 2);
   await adapter.rpc(contract_laneDocumentEdit, {
     project: projectKey("Orbit_Main"),
     key: "delivery",
@@ -126,7 +126,6 @@ void test("Planning discovers and edits through Projects while other settings fa
   assert.equal(lane.document, "After");
   assert.equal(blocked.length, 0);
   assert.ok(fake.reads.includes("PUT /planning/Orbit_Main/lanes/delivery"));
-  assert.ok(!fake.reads.some((path) => path.includes("/planning/lantern/")));
   await assert.rejects(adapter.rpc(contract_uiSnapshot, {}));
   assert.ok(blocked.some((path) => path.endsWith("/settings/profiles")));
 });
@@ -1757,7 +1756,7 @@ void test("plan acknowledgment does not wait for scope verification or publish i
     await waitFor(() => registryStarted, 4000, "scope verification held");
     assert.equal(events.length, 0);
     if (scenario === "repaired") {
-      fake.setSession({ id: "new-session", canEditSettings: true, planningProjects: null });
+      fake.setSession({ id: "new-session", canEditSettings: true });
       await adapter.refreshSession();
     }
     release();
