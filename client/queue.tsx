@@ -577,6 +577,7 @@ export function MainSurface({
         key={recordKey}
         project={recordProject}
         id={openDecisionId}
+        canAnswer={rustBoard ? projectPermissions === true : projectPermissions !== false}
         compact={compact}
         busy={busy}
         act={act}

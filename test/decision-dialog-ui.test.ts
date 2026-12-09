@@ -35,7 +35,7 @@ const base: DecisionView = {
   projectKey: null,
 };
 
-async function setup(decision: DecisionView, inline = true) {
+async function setup(decision: DecisionView, inline = true, canAnswer = true) {
   const { DecisionDialog } = await import("../client/records/decision-dialog");
   const answers: Record<string, unknown>[] = [];
   const client = new QueryClient({
@@ -56,6 +56,7 @@ async function setup(decision: DecisionView, inline = true) {
         children: h(DecisionDialog, {
           id: decision.id,
           compact: false,
+          canAnswer,
           busy: false,
           act: async (fn) => {
             await fn();
@@ -108,6 +109,18 @@ void test("decision choice, editable answer and replacement", async () => {
     const custom = required(answers[1], "the custom answer");
     assert.equal(custom.answer, "First with changes");
     assert.equal(custom.basedOnOptionId, "one");
+  } finally {
+    close();
+  }
+});
+
+void test("planner pairings cannot answer decisions", async () => {
+  const { ui, answers, close } = await setup(base, true, false);
+  try {
+    assert.equal(ui.query("Operator answer"), undefined);
+    assert.equal(ui.query("Answer"), undefined);
+    assert.equal(ui.get("Use option: First, recommended").props.disabled, true);
+    assert.equal(answers.length, 0);
   } finally {
     close();
   }

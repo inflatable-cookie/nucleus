@@ -42,7 +42,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   const inset = compact ? 16 : 24;
   const { stateQuery, state } = useBoardState();
   const canManageGitHub = state?.canEditSettings === true;
-  const canManageSettings = Boolean(state) && state?.canEditSettings !== false;
+  const canManageSettings = state?.canEditSettings !== false;
   const fetchProjectSettings = useRpc(api.projectSettings),
     upsertProject = useRpc(api.projectUpsert);
   const setProjectPlanner = useRpc(api.projectSetPlanner);

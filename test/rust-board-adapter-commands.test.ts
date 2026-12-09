@@ -272,6 +272,7 @@ void test("the board reads, edits, and closes the selected project's lane when k
     meadow: lane("Meadow"),
   };
   const fake = engine(lanes);
+  fake.questions.set("Orbit_Main", "Orbit decision");
   fake.setSession({
     id: "scoped-planner-session",
     canEditSettings: false,
@@ -440,6 +441,24 @@ void test("the board reads, edits, and closes the selected project's lane when k
   ui.press("Edit the Lantern delivery document");
   await visible("Lane document text");
   assert.equal(ui.get("Lane document text").props.value, "# Lantern document");
+  ui.type("Lane document text", "# Unsaved Lantern draft");
+  ui.press("Project row Lantern");
+  await visible("Open lane Lantern delivery");
+  ui.press("Open lane Lantern delivery");
+  await visible("Lane document text");
+  assert.equal(ui.get("Lane document text").props.value, "# Unsaved Lantern draft");
+
+  ui.press("Project row Orbit");
+  await visible("Open lane Orbit delivery");
+  ui.press("Open lane Orbit delivery");
+  await visible("Read full document for Orbit delivery");
+  ui.press("Project row Lantern");
+  await visible("Open lane Lantern delivery");
+  ui.press("Open lane Lantern delivery");
+  await visible("Edit the Lantern delivery document");
+  ui.press("Edit the Lantern delivery document");
+  await visible("Lane document text");
+  assert.equal(ui.get("Lane document text").props.value, "# Lantern document");
   ui.type("Lane document text", "# Revised Lantern document");
   ui.press("Save the Lantern delivery document");
   await waitFor(
@@ -481,6 +500,18 @@ void test("the board reads, edits, and closes the selected project's lane when k
     HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
     "Lantern lane dropped",
   );
+  ui.press(/^Needs you(?:,|$)/);
+  await visible(/^Decision: Orbit decision,/);
+  ui.press(/^Decision: Orbit decision,/);
+  await visible(/^Use option: First/);
+  assert.equal(ui.query("Operator answer"), undefined);
+  assert.equal(ui.query("Answer"), undefined);
+  assert.equal(ui.get(/^Use option: First/).props.disabled, true);
+  assert.equal(
+    fake.reads.some((path) => /POST .*\/decisions\/.*\/answer/.test(path)),
+    false,
+  );
+
   const nativeCases = JSON.parse(readFileSync("test/fixtures/lane-dispositions.json", "utf8"));
   assert.deepEqual(fake.dispositions, nativeCases);
   assert.deepEqual(lanes.Orbit_Main, lane("Orbit"));

@@ -221,6 +221,21 @@ void test("projects distinguish loading, failure and empty results", async () =>
   ui.update(h("View"));
 });
 
+void test("Storage remains visible while the board state is loading", async () => {
+  const { hintSettingsSection } = await import("../client/settings-hint");
+  hintSettingsSection("storage");
+  const pending = new Promise<unknown>(() => {});
+  const ui = await screen(1024, async (method) => {
+    if (method === "queue.ui-snapshot" || method === "queue.work-storage") return pending;
+    return missing();
+  });
+  try {
+    await settle(() => ui.text().includes("Loading storage paths"));
+  } finally {
+    ui.update(h("View"));
+  }
+});
+
 void test("backup warning waits for the storage read and planner settings hide operator controls", async () => {
   const pending = new Promise<unknown>(() => {});
   const ui = await screen(1024, async (method) => {
