@@ -2,7 +2,7 @@ use nucleus_core::{
     Action, Answer, Authority, CallbackCredential, CheckState, CloseWorkspace, Command,
     CommandError, Entry, Forge, Head, Host, Identity, Launch, LaunchInputs, Observation, Observed,
     Phase, PreStartCancelled, PullRequest, Question, QueuePriority, Repair, Report, RetainedThread,
-    Review, Role, RunState, Task, Verdict, WaitReason, WorkflowRunRef, Workspace, decide,
+    Review, Role, Run, RunState, Task, Verdict, WaitReason, WorkflowRunRef, Workspace, decide,
 };
 
 const SEED: [u8; 32] = [7; 32];
@@ -152,6 +152,12 @@ fn stored_with_declaration(task: &Task, code_changed: Option<bool>) -> Task {
 /// Round-trip the task through its stored form.
 fn restored(task: &Task) -> Task {
     serde_json::from_value(serde_json::to_value(task).expect("store task")).expect("restore task")
+}
+
+fn operator() -> Authority {
+    Authority::Operator {
+        actor: "operator".into(),
+    }
 }
 
 fn planner() -> Authority {
@@ -2101,4 +2107,215 @@ fn a_third_startup_stall_blocks_a_report_only_task() {
     .expect("owner retry");
     assert_eq!(task.phase(), Phase::Working);
     assert_eq!(task.attempts(), 0);
+}
+
+#[test]
+fn held_laneless_report_records_without_finishing_until_released() {
+    let base = task(Entry::Brief);
+    let mut task = Task::new_report_only(
+        base.identity().clone(),
+        base.brief().text.clone(),
+        "fixture".into(),
+        None,
+    );
+    assert_eq!(
+        task.reconcile(&observation()),
+        Action::Advance(Phase::Working)
+    );
+    let clean = Observation {
+        workspace: Observed::Known(Workspace::Clean(sha('a'))),
+        ..observation()
+    };
+    let bearer = start(&mut task, &clean, Role::Worker, "worker", "write report");
+    let run_id = instance(&task);
+    task.record_send(&run_id, 1).unwrap();
+    task.command(
+        Command::Hold("Wait before finishing".into()),
+        &operator(),
+        &clean,
+    )
+    .expect("hold task");
+    let mut task = restored(&task);
+
+    let report: Report = serde_json::from_str(
+        r#"{"report_ready":{"headline":"Audit complete","summary":"No repository changes needed."}}"#,
+    )
+    .expect("wire report_ready");
+    task.record_report(&run_id, bearer.as_bytes(), report.clone())
+        .expect("record lane-less report while held");
+
+    assert_eq!(task.phase(), Phase::Working);
+    assert!(task.hold().is_some());
+    assert_eq!(task.run().and_then(Run::report), Some(&report));
+    assert!(task.report_task().unwrap().delivery.is_none());
+
+    let mut task = restored(&task);
+    assert_eq!(task.reconcile(&clean), Action::Wait(WaitReason::Hold));
+    assert_eq!(task.phase(), Phase::Working);
+
+    // Identical retries stay harmless while held; conflicting reports are refused.
+    task.record_report(&run_id, bearer.as_bytes(), report.clone())
+        .expect("idempotent retry while held");
+    let conflict: Report = serde_json::from_str(
+        r#"{"report_ready":{"headline":"Different","summary":"Conflicting findings."}}"#,
+    )
+    .expect("conflicting wire report");
+    assert_eq!(
+        task.record_report(&run_id, bearer.as_bytes(), conflict),
+        Err(CommandError::ReportAlreadyReceived)
+    );
+
+    task.command(Command::Release, &operator(), &clean)
+        .expect("release hold");
+    assert!(task.hold().is_none());
+    assert_eq!(task.reconcile(&clean), Action::Advance(Phase::Done));
+    assert_eq!(task.phase(), Phase::Done);
+    assert!(task.run().is_none());
+    let delivery = task
+        .report_task()
+        .unwrap()
+        .delivery
+        .as_ref()
+        .expect("applied delivery");
+    assert_eq!(delivery.headline.as_deref(), Some("Audit complete"));
+    assert_eq!(delivery.summary, "No repository changes needed.");
+    assert!(delivery.artifact.is_none());
+
+    let mut task = restored(&task);
+    task.record_report(&run_id, bearer.as_bytes(), report)
+        .expect("idempotent retry after finish");
+}
+
+#[test]
+fn operator_extend_is_refused_with_planner_reason() {
+    let (mut task, obs) = working();
+    assert!(task.ask_allowance(120_000, 60_000));
+    let mut task = restored(&task);
+
+    let extend: Command = serde_json::from_str(r#"{"answer":"extend"}"#).expect("wire extend");
+    let error = task
+        .command(extend.clone(), &operator(), &obs)
+        .expect_err("operator cannot extend allowance");
+    assert_eq!(error, CommandError::PlannerRequired);
+    assert!(
+        error.to_string().contains("planner"),
+        "refusal should explain why extend cannot apply: {error}"
+    );
+    assert!(
+        !error.to_string().contains("Use nucleus answer"),
+        "refusal should not misdirect the operator to rerun extend: {error}"
+    );
+    assert!(matches!(task.question(), Some(Question::Allowance { .. })));
+
+    task.command(extend, &planner(), &obs)
+        .expect("planner can extend allowance");
+    assert!(task.question().is_none());
+}
+
+#[test]
+fn blank_work_answers_are_refused_with_a_reason() {
+    let (mut task, obs) = working();
+    let bearer = start(&mut task, &obs, Role::Worker, "worker", "implement");
+    let run_id = instance(&task);
+    task.record_report(
+        &run_id,
+        bearer.as_bytes(),
+        Report::Question {
+            prompt: "Which approach?".into(),
+            options: vec!["A".into(), "B".into()],
+        },
+    )
+    .expect("worker question");
+    let ended = host(&task, obs.clone(), RunState::Ended);
+    assert!(matches!(
+        task.reconcile(&ended),
+        Action::Ask(Question::Work { .. })
+    ));
+    let mut task = restored(&task);
+    let version = task.brief().version;
+
+    for wire in [
+        r#"{"answer":{"work":""}}"#,
+        r#"{"answer":{"work":"   "}}"#,
+        r#"{"answer":{"work":"\n\t  "}}"#,
+    ] {
+        let command: Command = serde_json::from_str(wire).expect("wire work answer");
+        let error = task
+            .command(command, &planner(), &obs)
+            .expect_err("blank work answer must be refused");
+        assert_eq!(error, CommandError::WorkAnswerRequired);
+        assert!(
+            error.to_string().contains("nonblank"),
+            "refusal should explain why blank work answer failed: {error}"
+        );
+        assert_eq!(task.brief().version, version);
+        assert!(matches!(task.question(), Some(Question::Work { .. })));
+    }
+
+    let valid: Command =
+        serde_json::from_str(r#"{"answer":{"work":"Use approach A"}}"#).expect("valid work answer");
+    task.command(valid, &planner(), &obs)
+        .expect("nonblank work answer succeeds");
+    assert_eq!(task.brief().version, version + 1);
+    assert!(task.brief().text.contains("Use approach A"));
+    assert!(task.question().is_none());
+
+    // Repair questions that accept `work` also refuse blank text.
+    let mut repair = ready_for_merge();
+    let closed = Observation {
+        forge: Observed::Known(Forge::Closed(pr('a'))),
+        ..obs.clone()
+    };
+    assert_eq!(
+        repair.reconcile(&closed),
+        Action::Ask(Question::Repair(Repair::PullRequestUnavailable))
+    );
+    let mut repair = restored(&repair);
+    let blank: Command = serde_json::from_str(r#"{"answer":{"work":" \t\n"}}"#).expect("blank");
+    assert_eq!(
+        repair.command(blank, &planner(), &closed),
+        Err(CommandError::WorkAnswerRequired)
+    );
+    assert_eq!(
+        repair.question(),
+        Some(&Question::Repair(Repair::PullRequestUnavailable))
+    );
+}
+
+#[test]
+fn cancel_refuses_terminal_tasks_without_mutating() {
+    let cancel: Command = serde_json::from_str(r#""cancel""#).expect("wire cancel");
+
+    let (mut done, obs) = working();
+    done.command(
+        Command::Done {
+            reason: "Already handled".into(),
+        },
+        &operator(),
+        &obs,
+    )
+    .expect("close task as done");
+    let mut done = restored(&done);
+    let done_before = done.clone();
+    for authority in [operator(), planner()] {
+        let error = done
+            .command(cancel.clone(), &authority, &obs)
+            .expect_err("cancel on done task must be refused");
+        assert_eq!(error, CommandError::CancelTerminal);
+        assert_eq!(done, done_before);
+    }
+
+    let (mut cancelled, obs) = working();
+    cancelled
+        .command(cancel.clone(), &operator(), &obs)
+        .expect("cancel active task");
+    let mut cancelled = restored(&cancelled);
+    let cancelled_before = cancelled.clone();
+    for authority in [operator(), planner()] {
+        let error = cancelled
+            .command(cancel.clone(), &authority, &obs)
+            .expect_err("cancel on cancelled task must be refused");
+        assert_eq!(error, CommandError::CancelTerminal);
+        assert_eq!(cancelled, cancelled_before);
+    }
 }

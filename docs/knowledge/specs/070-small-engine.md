@@ -1056,7 +1056,7 @@ warning once per name. It validates the readiness of each recognized command.
 | `move_work` | `nucleus move REF work --instruction TEXT` | Returns a delivered, blocked or errored report-only task to work. |
 | `done` | `nucleus done REF --reason TEXT [--version V --lane KEY --artifact-version N --digest DIGEST]` | Closes ordinary brief work under ruling 71, or accepts the exact delivered report for a lane-backed task. |
 | `answer` | `nucleus answer REF (work TEXT \| retry \| extend \| accept HEAD REASON)` | Answers the open question. Work guidance becomes a new brief version, retry clears the capped count, and authorized acceptance binds to the exact observed head. |
-| `cancel` | `nucleus cancel REF` | Sets `cancelled`, revokes the live run and clears the open question. Late answers are refused. Closeout waits for the exact run to settle and requires no worker report or PR. Dirty worktrees are retained. |
+| `cancel` | `nucleus cancel REF` | Sets `cancelled`, revokes the live run and clears the open question (refused once `done` or `cancelled`). Late answers are refused. Closeout waits for the exact run to settle and requires no worker report or PR. Dirty worktrees are retained. |
 | `amend` | `nucleus amend REF` | Replaces the brief and records the new version; rejects changes to delivery policy or `queue.priority`. |
 | `hold` / `release` | `nucleus hold REF REASON` / `nucleus release REF` | Place or release one task hold. |
 | `recheck` | `nucleus recheck REF --version V [--shard N]` | Rechecks a repaired task at the version shown by Next. |

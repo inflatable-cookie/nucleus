@@ -548,6 +548,9 @@ fn settled(
     };
     if task.report_task().is_some() {
         return match report {
+            Some(Report::ReportReady(delivery)) if delivery.artifact.is_none() => {
+                Signal::ReportSettled(Phase::Done)
+            }
             Some(Report::ReportReady(_)) => Signal::ReportSettled(Phase::ReportReady),
             Some(Report::Blocked(_)) => Signal::ReportSettled(Phase::Blocked),
             Some(Report::Error(_)) => Signal::ReportSettled(Phase::Error),
