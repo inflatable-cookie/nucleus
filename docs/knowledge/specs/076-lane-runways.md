@@ -12,7 +12,7 @@ graph: stages of leads, per-lead assessment, revision fences and an operator
 go-ahead per segment. On 2026-12-06, 4 of 526 lanes used it, and about 92% of
 tasks were plain `task.add` with no lane. Every safeguard cost the planner a
 command, so a long plan took more work than dispatching tasks one at a time.
-Where planners did use it (Praxis), it served mostly as a list of places to
+Where planners did use it, it served mostly as a list of places to
 stop for the operator's visual check.
 
 Ordering alone isn't the missing piece: `dependsOn` and the queue already run

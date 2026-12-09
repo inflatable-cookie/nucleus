@@ -313,7 +313,7 @@ replacement.
 | 6b (follow-up) | Remove remaining proof requirements from legacy retries, release and coordinator recovery. | `retry-evidence`, `retry-routes`, `non-delivery`, `refused-launch`, `retired-observation`, `live-noop`, `host-read-transient` and remaining proof branches in `verb-fences`, `fence-settlement` and coordinator episode modules. |
 
 Acceptance for every batch: today's cases resolve in one explicit step each —
-praxis#369 and underlay#046 (`run.start reviewer fresh replacing=…`), oxide
+consumer#369 and underlay#046 (`run.start reviewer fresh replacing=…`), oxide
 (`turn.release`), #1491 (`record.clear escalation` and `effect`), #1508
 (`run.start reviewer head=…`), #1498 (`run.start worker retained`) — with real
 stored shapes, and each command's warnings appear and are honoured only when

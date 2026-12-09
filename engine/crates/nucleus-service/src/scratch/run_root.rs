@@ -1882,9 +1882,9 @@ mod tests {
 
         let legacy_task = "t-readonly-legacy";
         let legacy_dir = seed_legacy_run(root, legacy_task, b"evidence");
-        let legacy_pkg = legacy_dir.join("praxis-viewer/sha/node_modules/pkg");
-        let legacy_src = legacy_dir.join("praxis-viewer/sha/src");
-        let legacy_locked = legacy_dir.join("praxis-viewer/sha/locked");
+        let legacy_pkg = legacy_dir.join("example-viewer/sha/node_modules/pkg");
+        let legacy_src = legacy_dir.join("example-viewer/sha/src");
+        let legacy_locked = legacy_dir.join("example-viewer/sha/locked");
         fs::create_dir_all(&legacy_pkg).unwrap();
         fs::create_dir_all(&legacy_src).unwrap();
         fs::create_dir_all(&legacy_locked).unwrap();
@@ -1893,7 +1893,7 @@ mod tests {
         fs::write(legacy_locked.join("secret.txt"), vec![b'c'; 256]).unwrap();
         fs::set_permissions(&legacy_pkg, fs::Permissions::from_mode(0o555)).unwrap();
         fs::set_permissions(
-            legacy_dir.join("praxis-viewer/sha/node_modules"),
+            legacy_dir.join("example-viewer/sha/node_modules"),
             fs::Permissions::from_mode(0o555),
         )
         .unwrap();
@@ -1903,7 +1903,7 @@ mod tests {
         let barge_task = "t-readonly-barge";
         let barge_instance = format!("task-{barge_task}-run-1");
         let allocated = prepare_run_scratch_with_barge(root, &barge_instance, &barge).unwrap();
-        let barge_nested = allocated.path.join("praxis-viewer/sha/node_modules");
+        let barge_nested = allocated.path.join("example-viewer/sha/node_modules");
         fs::create_dir_all(&barge_nested).unwrap();
         fs::write(barge_nested.join("bundle.js"), vec![b'd'; 512]).unwrap();
         fs::set_permissions(&barge_nested, fs::Permissions::from_mode(0o555)).unwrap();

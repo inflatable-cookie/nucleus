@@ -89,11 +89,11 @@ const papercut = (over: Partial<StoredItem> & Pick<StoredItem, "id" | "title">):
 const reviewingTask = {
   identity: {
     id: "t-promoted",
-    reference: "acowtancy-v2#1203",
-    repository: "example/acowtancy-v2",
+    reference: "alder-v2#1203",
+    repository: "example/alder-v2",
     base: "main",
   },
-  reference: "acowtancy-v2#1203",
+  reference: "alder-v2#1203",
   title: "Learner-effort mapping for practice sets",
   phase: "reviewing",
   stateLabel: "Reviewing",
@@ -157,7 +157,7 @@ async function open(
           c: colors,
           onClose: () => {},
           laneName: (project: string, key: string) =>
-            project === "acowtancy" && key === "marking-hub" ? "Marking Hub for December" : key,
+            project === "alder" && key === "marking-hub" ? "Marking Hub for December" : key,
           badge: () => null,
           task: (taskId: string) =>
             options.task && taskId === options.task.identity.id ? options.task : undefined,
@@ -186,47 +186,47 @@ const footer = (ui: ReturnType<typeof mount>) =>
 void test("lead · open: Send to planner has one button with no repository or complexity selects, then shows With planner since and Send again", async () => {
   const engine = planningEngine();
   const recipient = "01adc496-18f0-4b9e-a22c-d1acb7facdab";
-  engine.setRecipient("acowtancy", recipient);
-  engine.setThreadTitle(recipient, "Acowtancy planner");
+  engine.setRecipient("alder", recipient);
+  engine.setThreadTitle(recipient, "Alder planner");
   engine.seed(
-    "acowtancy",
+    "alder",
     lead({
       id: "i-offline",
       title: "Offline marking queue",
-      repositories: ["example/acowtancy-v2", "example/dairy"],
+      repositories: ["example/alder-v2", "example/dairy"],
     }),
     {
       actor: "planner",
       atMs: now - 2 * DAY,
     },
   );
-  const { ui } = await open(engine, "i-offline", "acowtancy", "lead");
+  const { ui } = await open(engine, "i-offline", "alder", "lead");
   assert.equal(state(ui), "State: Open");
   assert.deepEqual(panels(ui), ["Send to planner"]);
   assert.deepEqual(footer(ui), ["Park lead", "Open drop for lead"]);
   assert.equal(ui.query(/^Repository, /), undefined, "no repository select");
   assert.equal(ui.query(/^Complexity, /), undefined, "no complexity select");
   assert.ok(ui.query("About sending to planner help"), "help tip explains what the planner does");
-  assert.match(ui.text(), /Acowtancy/);
+  assert.match(ui.text(), /Alder/);
   assert.match(ui.text(), /Marking Hub for December/);
-  assert.match(ui.text(), /example\/acowtancy-v2, example\/dairy/);
-  const version = engine.item("acowtancy", "i-offline").version;
+  assert.match(ui.text(), /example\/alder-v2, example\/dairy/);
+  const version = engine.item("alder", "i-offline").version;
   ui.press("Send lead to planner");
   await waitFor(() => /With planner since /.test(ui.text()), 4000, "with planner shown");
   assert.deepEqual(engine.writes, [
     {
       method: "POST",
-      path: "/planning/acowtancy/items/i-offline/assess",
+      path: "/planning/alder/items/i-offline/assess",
       body: { version },
     },
   ]);
   assert.equal(state(ui), "State: Open", "item stays open until the planner drops or promotes it");
-  assert.match(ui.text(), /Acowtancy planner/);
+  assert.match(ui.text(), /Alder planner/);
   assert.doesNotMatch(ui.text(), new RegExp(recipient));
   ui.press("Activity, collapsed");
   assert.ok(ui.query("Activity, expanded"), "Activity is open");
   assert.ok(
-    ui.text().split("Acowtancy planner").length >= 3,
+    ui.text().split("Alder planner").length >= 3,
     "activity repeats the readable recipient label",
   );
   assert.doesNotMatch(ui.text(), new RegExp(recipient));
@@ -234,12 +234,12 @@ void test("lead · open: Send to planner has one button with no repository or co
   assert.match(ui.text(), new RegExp(recipient));
   assert.ok(ui.query("Send lead to planner again"), "Send again offered after first send");
   // Sending again sends at the new version and records a second entry.
-  const nextVersion = engine.item("acowtancy", "i-offline").version;
+  const nextVersion = engine.item("alder", "i-offline").version;
   ui.press("Send lead to planner again");
   await waitFor(() => engine.writes.length === 2, 4000, "second send");
   assert.deepEqual(engine.writes.at(-1), {
     method: "POST",
-    path: "/planning/acowtancy/items/i-offline/assess",
+    path: "/planning/alder/items/i-offline/assess",
     body: { version: nextVersion },
   });
 });
@@ -318,12 +318,12 @@ void test("papercut · open: an earlier send's progress never replaces the lates
 
 void test("lead · open: a stale view refuses Send to planner and reloads", async () => {
   const engine = planningEngine();
-  engine.seed("acowtancy", lead({ id: "i-stale", title: "Stale lead" }), {
+  engine.seed("alder", lead({ id: "i-stale", title: "Stale lead" }), {
     actor: "planner",
     atMs: now - DAY,
   });
-  const { ui } = await open(engine, "i-stale", "acowtancy", "lead");
-  engine.editElsewhere("acowtancy", "i-stale", { title: "Updated lead" });
+  const { ui } = await open(engine, "i-stale", "alder", "lead");
+  engine.editElsewhere("alder", "i-stale", { title: "Updated lead" });
   ui.press("Send lead to planner");
   await waitFor(() => /changed since you opened it/.test(ui.text()), 4000, "refusal said");
   assert.match(ui.text(), /Updated lead/);
@@ -347,11 +347,11 @@ void test("papercut · open: Send to planner records new planner thread when no 
 void test("lead · parked: reason, who parked it, revisit date, Send to planner and Reopen", async () => {
   const engine = planningEngine();
   engine.setThreadTitle("Tom", "Tom");
-  engine.setRecipient("acowtancy", "planner-acowtancy");
+  engine.setRecipient("alder", "planner-alder");
   const revisitAt = new Date(now + 7 * DAY).toISOString();
   const item = lead({ id: "i-fonts", title: "Self-hosted fonts", lanes: [] });
   engine.seed(
-    "acowtancy",
+    "alder",
     { ...item, state: "parked", reason: "Waiting on Ben's type choices.", revisitAt },
     { actor: "planner", atMs: now - 6 * DAY },
     [
@@ -363,7 +363,7 @@ void test("lead · parked: reason, who parked it, revisit date, Send to planner 
       },
     ],
   );
-  const { ui } = await open(engine, "i-fonts", "acowtancy", "lead");
+  const { ui } = await open(engine, "i-fonts", "alder", "lead");
   assert.equal(state(ui), "State: Parked");
   assert.deepEqual(panels(ui), ["Send to planner", "Parked"]);
   assert.match(ui.text(), /Waiting on Ben's type choices\./);
@@ -373,12 +373,12 @@ void test("lead · parked: reason, who parked it, revisit date, Send to planner 
   ui.press("Send lead to planner");
   await waitFor(() => /With planner since /.test(ui.text()), 4000, "parked item sent to planner");
   assert.equal(state(ui), "State: Parked");
-  const version = engine.item("acowtancy", "i-fonts").version;
+  const version = engine.item("alder", "i-fonts").version;
   ui.press("Reopen lead");
   await waitFor(() => state(ui) === "State: Open", 4000, "reopened");
   assert.deepEqual(engine.writes.at(-1), {
     method: "POST",
-    path: "/planning/acowtancy/items/i-fonts/reopen",
+    path: "/planning/alder/items/i-fonts/reopen",
     body: { version },
   });
   assert.deepEqual(panels(ui), ["Send to planner"]);
@@ -387,14 +387,14 @@ void test("lead · parked: reason, who parked it, revisit date, Send to planner 
 void test("lead · promoted: the linked task card opens the task; the body collapses", async () => {
   const engine = planningEngine();
   engine.setThreadTitle("Tom", "Tom");
-  engine.setProjectSettings("acowtancy", { claimedPlannerThreads: ["planner"] });
+  engine.setProjectSettings("alder", { claimedPlannerThreads: ["planner"] });
   const item = lead({
     id: "i-effort",
     title: "Learner-effort mapping",
-    repositories: ["example/acowtancy-v2"],
+    repositories: ["example/alder-v2"],
   });
   engine.seed(
-    "acowtancy",
+    "alder",
     { ...item, state: "promoted", taskId: "t-promoted", taskLinks: ["t-promoted"] },
     { actor: "planner", atMs: now - 3 * DAY },
     [
@@ -406,20 +406,20 @@ void test("lead · promoted: the linked task card opens the task; the body colla
       },
     ],
   );
-  const { ui, openedTasks } = await open(engine, "i-effort", "acowtancy", "lead", {
+  const { ui, openedTasks } = await open(engine, "i-effort", "alder", "lead", {
     task: reviewingTask,
   });
   assert.equal(state(ui), "State: Promoted");
   assert.deepEqual(panels(ui), []);
-  assert.match(ui.text(), /acowtancy-v2#1203/);
+  assert.match(ui.text(), /alder-v2#1203/);
   assert.match(ui.text(), /Reviewing/);
   assert.ok(ui.query("Lead, collapsed"), "the body is collapsed");
   assert.deepEqual(footer(ui), []);
-  ui.press("Open task acowtancy-v2#1203");
+  ui.press("Open task alder-v2#1203");
   assert.deepEqual(openedTasks, ["t-promoted"]);
   ui.press("Activity, collapsed");
   await waitFor(() => /Promoted\s*Tom/.test(ui.text()), 2000, "activity opens");
-  assert.match(ui.text(), /Filed\s*Acowtancy planner/);
+  assert.match(ui.text(), /Filed\s*Alder planner/);
 });
 
 void test("papercut · open: park from the footer with a reason and revisit day", async () => {
@@ -520,11 +520,11 @@ void test("papercut · dropped as completed: outcome panel with the note and who
 
 void test("lead drop records deprecated with the note; leads offer no disposition", async () => {
   const engine = planningEngine();
-  engine.seed("acowtancy", lead({ id: "i-drop", title: "Drop me" }), {
+  engine.seed("alder", lead({ id: "i-drop", title: "Drop me" }), {
     actor: "planner",
     atMs: now - DAY,
   });
-  const { ui } = await open(engine, "i-drop", "acowtancy", "lead");
+  const { ui } = await open(engine, "i-drop", "alder", "lead");
   ui.press("Open drop for lead");
   await waitFor(() => Boolean(ui.query("Note")), 2000, "drop form");
   assert.equal(ui.query(/^Disposition, /), undefined);
@@ -540,17 +540,17 @@ void test("lead drop records deprecated with the note; leads offer no dispositio
 
 void test("edit saves at the opened version; after a refusal the saved version is shown before anything is replaced", async () => {
   const engine = planningEngine();
-  engine.seed("acowtancy", lead({ id: "i-edit", title: "Before" }), {
+  engine.seed("alder", lead({ id: "i-edit", title: "Before" }), {
     actor: "planner",
     atMs: now - DAY,
   });
-  const { ui } = await open(engine, "i-edit", "acowtancy", "lead");
-  const opened = engine.item("acowtancy", "i-edit").version;
+  const { ui } = await open(engine, "i-edit", "alder", "lead");
+  const opened = engine.item("alder", "i-edit").version;
   ui.press("Edit lead");
   await waitFor(() => Boolean(ui.query("Title")), 2000, "editor");
   ui.type("Title", "After");
   // Another writer changes the body while this editor changes only the title.
-  engine.editElsewhere("acowtancy", "i-edit", { body: "The planner's newer body." });
+  engine.editElsewhere("alder", "i-edit", { body: "The planner's newer body." });
   ui.press("Save changes");
   await waitFor(() => Boolean(ui.query("Saved version")), 4000, "saved version shown");
   assert.match(ui.text(), /changed since you opened the editor/);
@@ -558,7 +558,7 @@ void test("edit saves at the opened version; after a refusal the saved version i
   assert.match(ui.text(), /The planner's newer body\./, "the other writer's body is visible");
   assert.equal(ui.query("Save changes"), undefined, "no ordinary save over unseen content");
   assert.equal(
-    engine.item("acowtancy", "i-edit").body,
+    engine.item("alder", "i-edit").body,
     "The planner's newer body.",
     "the refused save changed nothing",
   );
@@ -571,8 +571,8 @@ void test("edit saves at the opened version; after a refusal the saved version i
   await waitFor(() => !ui.query("Title"), 4000, "saved");
   assert.deepEqual(
     {
-      title: engine.item("acowtancy", "i-edit").title,
-      body: engine.item("acowtancy", "i-edit").body,
+      title: engine.item("alder", "i-edit").title,
+      body: engine.item("alder", "i-edit").body,
     },
     { title: "After", body: "The planner's newer body." },
   );
@@ -607,29 +607,27 @@ void test("item authors and activity actors use engine labels with raw IDs in to
   engine.setThreadTitle("parked-thread", "Parked by Longhorn");
   engine.setThreadTitle("dropped-thread", "Dropped by Longhorn");
   engine.setThreadTitle("archived-thread", "Archived collaborator");
-  engine.setProjectSettings("acowtancy", { claimedPlannerThreads: [planner] });
+  engine.setProjectSettings("alder", { claimedPlannerThreads: [planner] });
   engine.setProjectSettings("legacy", {
     name: "Longhorn",
     archived: true,
     claimedPlannerThreads: ["mcp:launch:old-planner"],
   });
+  engine.seed("alder", papercut({ id: "known-author", title: "Known author", author: planner }), {
+    actor: planner,
+    atMs: now,
+  });
   engine.seed(
-    "acowtancy",
-    papercut({ id: "known-author", title: "Known author", author: planner }),
-    { actor: planner, atMs: now },
-  );
-  engine.seed(
-    "acowtancy",
+    "alder",
     papercut({ id: "unknown-author", title: "Unknown author", author: unknown }),
     { actor: unknown, atMs: now },
   );
+  engine.seed("alder", papercut({ id: "titled-author", title: "Titled author", author: titled }), {
+    actor: titled,
+    atMs: now,
+  });
   engine.seed(
-    "acowtancy",
-    papercut({ id: "titled-author", title: "Titled author", author: titled }),
-    { actor: titled, atMs: now },
-  );
-  engine.seed(
-    "acowtancy",
+    "alder",
     papercut({
       id: "archived-planner",
       title: "Archived planner",
@@ -639,7 +637,7 @@ void test("item authors and activity actors use engine labels with raw IDs in to
     { actor: "mcp:launch:old-planner", atMs: now },
   );
   engine.seed(
-    "acowtancy",
+    "alder",
     papercut({ id: "operator-author", title: "Operator author", author: "operator" }),
     { actor: "operator", atMs: now },
   );
@@ -650,7 +648,7 @@ void test("item authors and activity actors use engine labels with raw IDs in to
     reason: "Later",
     revisitAt: null,
   });
-  engine.seed("acowtancy", parkedItem, { actor: planner, atMs: now - 1 }, [
+  engine.seed("alder", parkedItem, { actor: planner, atMs: now - 1 }, [
     { actor: "parked-thread", atMs: now, action: "park", item: parkedItem },
   ]);
   const droppedItem = papercut({
@@ -660,44 +658,44 @@ void test("item authors and activity actors use engine labels with raw IDs in to
     disposition: "completed",
     reason: "Done",
   });
-  engine.seed("acowtancy", droppedItem, { actor: planner, atMs: now - 1 }, [
+  engine.seed("alder", droppedItem, { actor: planner, atMs: now - 1 }, [
     { actor: "dropped-thread", atMs: now, action: "drop", item: droppedItem },
   ]);
   engine.seed(
-    "acowtancy",
+    "alder",
     papercut({ id: "archived-title", title: "Archived title", author: "archived-thread" }),
     { actor: "archived-thread", atMs: now },
   );
   const configured = engine;
-  const known = await open(configured, "known-author", "acowtancy", "papercut");
-  assert.match(known.ui.text(), /Acowtancy planner/);
+  const known = await open(configured, "known-author", "alder", "papercut");
+  assert.match(known.ui.text(), /Alder planner/);
   assert.doesNotMatch(known.ui.text(), /mcp:launch:planner-example/);
   known.ui.get(planner).props.onHoverIn();
   assert.match(known.ui.text(), /mcp:launch:planner-example/);
-  const fallback = await open(configured, "unknown-author", "acowtancy", "papercut");
+  const fallback = await open(configured, "unknown-author", "alder", "papercut");
   assert.match(fallback.ui.text(), /Agent thread/);
   assert.doesNotMatch(fallback.ui.text(), /mcp:launch:unknown-example/);
   fallback.ui.get(unknown).props.onHoverIn();
   assert.match(fallback.ui.text(), /mcp:launch:unknown-example/);
-  const oldPlanner = await open(configured, "archived-planner", "acowtancy", "papercut");
+  const oldPlanner = await open(configured, "archived-planner", "alder", "papercut");
   assert.match(oldPlanner.ui.text(), /Longhorn planner/);
-  const titledItem = await open(configured, "titled-author", "acowtancy", "papercut");
+  const titledItem = await open(configured, "titled-author", "alder", "papercut");
   assert.match(titledItem.ui.text(), /Longhorn papercut details view/);
   titledItem.ui.press(/Activity/);
   assert.match(titledItem.ui.text(), /Longhorn papercut details view/);
   titledItem.ui.all(titled).forEach((node) => node.props.onHoverIn());
   assert.match(titledItem.ui.text(), new RegExp(titled));
-  const parked = await open(configured, "parked-item", "acowtancy", "papercut");
+  const parked = await open(configured, "parked-item", "alder", "papercut");
   assert.match(parked.ui.text(), /Parked by Longhorn/);
   parked.ui.get("parked-thread").props.onHoverIn();
   assert.match(parked.ui.text(), /parked-thread/);
-  const dropped = await open(configured, "dropped-item", "acowtancy", "papercut");
+  const dropped = await open(configured, "dropped-item", "alder", "papercut");
   assert.match(dropped.ui.text(), /Dropped by Longhorn/);
   dropped.ui.get("dropped-thread").props.onHoverIn();
   assert.match(dropped.ui.text(), /dropped-thread/);
-  const archivedTitle = await open(configured, "archived-title", "acowtancy", "papercut");
+  const archivedTitle = await open(configured, "archived-title", "alder", "papercut");
   assert.match(archivedTitle.ui.text(), /Archived collaborator/);
-  const operator = await open(configured, "operator-author", "acowtancy", "papercut");
+  const operator = await open(configured, "operator-author", "alder", "papercut");
   assert.match(operator.ui.text(), /Operator/);
 });
 
@@ -814,12 +812,12 @@ void test("an acknowledged park keeps one event when the item read is lost; Retr
 
 void test("an acknowledged edit keeps its save when the item read is lost; the retry reads without saving again", async () => {
   const engine = planningEngine();
-  engine.seed("acowtancy", lead({ id: "i-edit-lost", title: "Before the lost read" }), {
+  engine.seed("alder", lead({ id: "i-edit-lost", title: "Before the lost read" }), {
     actor: "planner",
     atMs: now - DAY,
   });
   const lost = readsLostAfter(engine, "i-edit-lost", "");
-  const { ui } = await open(engine, "i-edit-lost", "acowtancy", "lead", { fetcher: lost.fetcher });
+  const { ui } = await open(engine, "i-edit-lost", "alder", "lead", { fetcher: lost.fetcher });
   ui.press("Edit lead");
   await waitFor(() => Boolean(ui.query("Title")), 2000, "editor");
   ui.type("Title", "After the lost read");
@@ -827,7 +825,7 @@ void test("an acknowledged edit keeps its save when the item read is lost; the r
   await waitFor(() => Boolean(ui.query("Retry refresh")), 4000, "refresh retry offered");
   assert.match(ui.text(), /Saved, but the item could not be refreshed/);
   assert.equal(writesTo(engine, "/items/i-edit-lost"), 1);
-  assert.equal(await eventCount(engine, "i-edit-lost", "edit", "acowtancy"), 1);
+  assert.equal(await eventCount(engine, "i-edit-lost", "edit", "alder"), 1);
   lost.outage.down = false;
   ui.press("Retry refresh");
   await waitFor(
@@ -835,15 +833,15 @@ void test("an acknowledged edit keeps its save when the item read is lost; the r
     4000,
     "edit shown after the retry",
   );
-  assert.equal(engine.item("acowtancy", "i-edit-lost").title, "After the lost read");
+  assert.equal(engine.item("alder", "i-edit-lost").title, "After the lost read");
   assert.equal(writesTo(engine, "/items/i-edit-lost"), 1);
-  assert.equal(await eventCount(engine, "i-edit-lost", "edit", "acowtancy"), 1);
-  const reloaded = await open(engine, "i-edit-lost", "acowtancy", "lead");
+  assert.equal(await eventCount(engine, "i-edit-lost", "edit", "alder"), 1);
+  const reloaded = await open(engine, "i-edit-lost", "alder", "lead");
   assert.equal(state(reloaded.ui), "State: Open");
   assert.match(reloaded.ui.text(), /After the lost read/);
   assert.equal(writesTo(engine, "/items/i-edit-lost"), 1, "a reload writes nothing");
   assert.equal(
-    await eventCount(engine, "i-edit-lost", "edit", "acowtancy"),
+    await eventCount(engine, "i-edit-lost", "edit", "alder"),
     1,
     "a reload appends nothing",
   );
@@ -877,12 +875,12 @@ void test("an acknowledged reopen keeps one event when the item read is lost; th
 
 void test("an acknowledged send to planner keeps one assessment when the item read is lost", async () => {
   const engine = planningEngine();
-  engine.seed("acowtancy", lead({ id: "i-assess-lost", title: "Assess with a lost read" }), {
+  engine.seed("alder", lead({ id: "i-assess-lost", title: "Assess with a lost read" }), {
     actor: "planner",
     atMs: now - DAY,
   });
   const lost = readsLostAfter(engine, "i-assess-lost", "/assess");
-  const { ui } = await open(engine, "i-assess-lost", "acowtancy", "lead", {
+  const { ui } = await open(engine, "i-assess-lost", "alder", "lead", {
     fetcher: lost.fetcher,
   });
   ui.press("Send lead to planner");
@@ -893,12 +891,12 @@ void test("an acknowledged send to planner keeps one assessment when the item re
   ui.press("Retry refresh");
   await waitFor(() => /With planner since /.test(ui.text()), 4000, "sent after the retry read");
   assert.equal(writesTo(engine, "/assess"), 1);
-  assert.equal(await eventCount(engine, "i-assess-lost", "assess", "acowtancy"), 1);
-  const reloaded = await open(engine, "i-assess-lost", "acowtancy", "lead");
+  assert.equal(await eventCount(engine, "i-assess-lost", "assess", "alder"), 1);
+  const reloaded = await open(engine, "i-assess-lost", "alder", "lead");
   assert.match(reloaded.ui.text(), /With planner since /);
   assert.equal(writesTo(engine, "/assess"), 1, "a reload writes nothing");
   assert.equal(
-    await eventCount(engine, "i-assess-lost", "assess", "acowtancy"),
+    await eventCount(engine, "i-assess-lost", "assess", "alder"),
     1,
     "a reload appends nothing",
   );
@@ -1050,11 +1048,11 @@ function editResponseLost(engine: ReturnType<typeof planningEngine>, id: string,
 
 void test("an unconfirmed edit that the engine applied closes the draft and shows the stored text", async () => {
   const engine = planningEngine();
-  engine.seed("acowtancy", lead({ id: "i-edit-applied", title: "Before" }), {
+  engine.seed("alder", lead({ id: "i-edit-applied", title: "Before" }), {
     actor: "planner",
     atMs: now - DAY,
   });
-  const { ui } = await open(engine, "i-edit-applied", "acowtancy", "lead", {
+  const { ui } = await open(engine, "i-edit-applied", "alder", "lead", {
     fetcher: editResponseLost(engine, "i-edit-applied", true),
   });
   ui.press("Edit lead");
@@ -1070,16 +1068,16 @@ void test("an unconfirmed edit that the engine applied closes the draft and show
   assert.equal(ui.query("Save changes"), undefined, "no save is offered over the stored text");
   assert.match(ui.text(), /Applied edit/);
   assert.equal(writesTo(engine, "/items/i-edit-applied"), 1);
-  assert.equal(await eventCount(engine, "i-edit-applied", "edit", "acowtancy"), 1);
+  assert.equal(await eventCount(engine, "i-edit-applied", "edit", "alder"), 1);
 });
 
 void test("an unconfirmed edit the engine did not apply keeps the draft beside the stored version, and nothing is sent again", async () => {
   const engine = planningEngine();
-  engine.seed("acowtancy", lead({ id: "i-edit-unapplied", title: "Before" }), {
+  engine.seed("alder", lead({ id: "i-edit-unapplied", title: "Before" }), {
     actor: "planner",
     atMs: now - DAY,
   });
-  const { ui } = await open(engine, "i-edit-unapplied", "acowtancy", "lead", {
+  const { ui } = await open(engine, "i-edit-unapplied", "alder", "lead", {
     fetcher: editResponseLost(engine, "i-edit-unapplied", false),
   });
   ui.press("Edit lead");
@@ -1093,18 +1091,18 @@ void test("an unconfirmed edit the engine did not apply keeps the draft beside t
   );
   assert.ok(ui.query("Title"), "the draft is still open");
   assert.ok(ui.query("Saved version"), "the stored version is shown beside the draft");
-  assert.equal(engine.item("acowtancy", "i-edit-unapplied").title, "Before");
+  assert.equal(engine.item("alder", "i-edit-unapplied").title, "Before");
   assert.equal(
     writesTo(engine, "/items/i-edit-unapplied"),
     0,
     "the lost write never reached the engine",
   );
-  assert.equal(await eventCount(engine, "i-edit-unapplied", "edit", "acowtancy"), 0);
+  assert.equal(await eventCount(engine, "i-edit-unapplied", "edit", "alder"), 0);
 });
 
 void test("an unconfirmed applied edit with a lost read closes the draft once the retry reads the item", async () => {
   const engine = planningEngine();
-  engine.seed("acowtancy", lead({ id: "i-edit-retry", title: "Before" }), {
+  engine.seed("alder", lead({ id: "i-edit-retry", title: "Before" }), {
     actor: "planner",
     atMs: now - DAY,
   });
@@ -1121,7 +1119,7 @@ void test("an unconfirmed applied edit with a lost read closes the draft once th
     }
     return lost.fetcher(input, init);
   };
-  const { ui } = await open(engine, "i-edit-retry", "acowtancy", "lead", { fetcher });
+  const { ui } = await open(engine, "i-edit-retry", "alder", "lead", { fetcher });
   ui.press("Edit lead");
   await waitFor(() => Boolean(ui.query("Title")), 2000, "editor");
   ui.type("Title", "Retried read");
@@ -1138,12 +1136,12 @@ void test("an unconfirmed applied edit with a lost read closes the draft once th
   );
   assert.equal(ui.query("Save changes"), undefined);
   assert.equal(writesTo(engine, "/items/i-edit-retry"), 1, "the retry only reads");
-  assert.equal(await eventCount(engine, "i-edit-retry", "edit", "acowtancy"), 1);
+  assert.equal(await eventCount(engine, "i-edit-retry", "edit", "alder"), 1);
 });
 
 void test("an unconfirmed unapplied edit with a lost read keeps the draft beside the saved version after retry", async () => {
   const engine = planningEngine();
-  engine.seed("acowtancy", lead({ id: "i-edit-retry-unapplied", title: "Before" }), {
+  engine.seed("alder", lead({ id: "i-edit-retry-unapplied", title: "Before" }), {
     actor: "planner",
     atMs: now - DAY,
   });
@@ -1159,7 +1157,7 @@ void test("an unconfirmed unapplied edit with a lost read keeps the draft beside
     }
     return lost.fetcher(input, init);
   };
-  const { ui } = await open(engine, "i-edit-retry-unapplied", "acowtancy", "lead", { fetcher });
+  const { ui } = await open(engine, "i-edit-retry-unapplied", "alder", "lead", { fetcher });
   ui.press("Edit lead");
   await waitFor(() => Boolean(ui.query("Title")), 2000, "editor");
   ui.type("Title", "Lost before engine");
@@ -1176,5 +1174,5 @@ void test("an unconfirmed unapplied edit with a lost read keeps the draft beside
   assert.ok(ui.query("Title"), "the draft stays open");
   assert.equal(ui.get("Title").props.value, "Lost before engine");
   assert.equal(writesTo(engine, "/items/i-edit-retry-unapplied"), 0);
-  assert.equal(await eventCount(engine, "i-edit-retry-unapplied", "edit", "acowtancy"), 0);
+  assert.equal(await eventCount(engine, "i-edit-retry-unapplied", "edit", "alder"), 0);
 });

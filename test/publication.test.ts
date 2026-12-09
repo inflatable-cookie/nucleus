@@ -267,3 +267,72 @@ void test("publication checks indexed files even if missing from the working tre
   execFileSync("git", ["add", "--update"], { cwd: root });
   assert.deepEqual(checkPublication(root, { env }), []);
 });
+
+void test("publication linked worktrees inherit the primary checkout denylist unless overridden", () => {
+  const primary = fixture({
+    "README.md": "Clean",
+    ".gitignore": ".publication-denylist\n.agents.local.env\n",
+  });
+  execFileSync(
+    "git",
+    ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "init"],
+    { cwd: primary },
+  );
+  write(primary, ".publication-denylist", "private-consumer\n");
+  const worktree = join(mkdtempSync(join(tmpdir(), "publication-wt-")), "checkout");
+  execFileSync("git", ["worktree", "add", "--detach", worktree, "HEAD"], { cwd: primary });
+  try {
+    assert.deepEqual(publicationDenylist(worktree, {}), ["private-consumer"]);
+    const clean = cli(worktree);
+    assert.equal(clean.status, 0, clean.stderr);
+    assert.match(clean.stdout, /Publication check passed \(1 private name\(s\) loaded/);
+
+    write(worktree, "README.md", "Mentions private-consumer here.");
+    execFileSync("git", ["add", "README.md"], { cwd: worktree });
+    const rejected = cli(worktree);
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, /README\.md: private name/);
+
+    write(worktree, ".publication-denylist", "worktree-only-name\n");
+    assert.deepEqual(publicationDenylist(worktree, {}), ["worktree-only-name"]);
+    assert.deepEqual(checkPublication(worktree, { env }), []);
+  } finally {
+    execFileSync("git", ["worktree", "remove", "--force", worktree], { cwd: primary });
+  }
+});
+
+void test("publication linked worktrees inherit primary .agents.local.env denylist when unset in env", () => {
+  const primary = fixture({ "README.md": "Clean", ".gitignore": ".agents.local.env\n" });
+  execFileSync(
+    "git",
+    ["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "init"],
+    { cwd: primary },
+  );
+  write(primary, "custom-names.txt", "private-consumer\n");
+  write(primary, ".agents.local.env", 'NUCLEUS_PUBLICATION_DENYLIST="custom-names.txt"\n');
+  const worktree = join(mkdtempSync(join(tmpdir(), "publication-wt-")), "checkout");
+  execFileSync("git", ["worktree", "add", "--detach", worktree, "HEAD"], { cwd: primary });
+  try {
+    assert.deepEqual(publicationDenylist(worktree, {}), ["private-consumer"]);
+  } finally {
+    execFileSync("git", ["worktree", "remove", "--force", worktree], { cwd: primary });
+  }
+});
+
+void test("publication documented false positives mask only the exact phrase in the named file", () => {
+  const word = ["mon", "key"].join("");
+  const phrase = ["mon", "key-patched"].join("");
+  const csv = "docs/knowledge/quality/code/retired/N5.csv";
+  const root = fixture({ [csv]: `createAgent is ${phrase} in the constructor\n` });
+  write(root, ".publication-denylist", `${word}\n`);
+  assert.deepEqual(checkPublication(root, { env }), []);
+
+  write(root, csv, `createAgent is ${phrase} beside bare ${word}\n`);
+  execFileSync("git", ["add", csv], { cwd: root });
+  assert.deepEqual(checkPublication(root, { env }), [`${csv}: private name`]);
+
+  write(root, csv, `createAgent is ${phrase} in the constructor\n`);
+  write(root, "docs/other.md", `Unlisted ${phrase} text\n`);
+  execFileSync("git", ["add", csv, "docs/other.md"], { cwd: root });
+  assert.deepEqual(checkPublication(root, { env }), ["docs/other.md: private name"]);
+});

@@ -1,0 +1,1 @@
+- Replace private project names in tracked files with synthetic examples, document ordinary-word false positives in the publication check, and inherit the primary checkout's denylist in linked worktrees so `effigy check` enforces the same publication gate everywhere.

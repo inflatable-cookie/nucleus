@@ -181,7 +181,7 @@ safe. The LLM coordinator is kept for ambiguity, and planners for judgement.
   a fourth readmission in one episode with nothing started records
   `operator_needed` with fact `orphan_phase`. The readmission is the backstop: a
   state that reaches it is some owner deferring silently, and the cause is fixed
-  in that owner. bovine-accelerator#6935's was result application's participant
+  in that owner. consumer#6935's was result application's participant
   lease. While the worker's thread stayed in its turn after reporting, the lease
   declined without a word; it now records the same visible wait every launch's
   lease decline does.
@@ -200,7 +200,7 @@ safe. The LLM coordinator is kept for ambiguity, and planners for judgement.
   T3's explicit `lastOutputAt` is tested. Verify BB's timeline shape (and any
   other host's) before it relies on this.
 - **Interrupted tool.** A call the host reports `interrupted` with its turn
-  (bovine#6928: T3's "Stopped by user") is finished once the turn is proven
+  (consumer#6928: T3's "Stopped by user") is finished once the turn is proven
   over. A kind that can outlive its turn, such as a shell command, still takes the
   owned-process proof, so a background child that survived the interrupt holds.
   Built in batch 5b.

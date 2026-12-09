@@ -18,7 +18,7 @@ void test("the built dark Board shows runways and resumes operator gates", async
     pretendToBeVisual: true,
   });
   const engine = planningEngine();
-  engine.setProjectSettings("acowtancy", { archived: true });
+  engine.setProjectSettings("alder", { archived: true });
   engine.setProjectSettings("orchard", { archived: true });
   const titles = {
     ready: "Ready lane",
