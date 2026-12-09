@@ -324,6 +324,14 @@ pub enum ServiceError {
     ReviewTransitionDeferred { until: SystemTime },
 }
 
+/// The commit an installed release records beside its binary.
+fn release_commit(command: &std::path::Path) -> Option<String> {
+    let metadata = std::fs::read(command.parent()?.join("release.json")).ok()?;
+    serde_json::from_slice::<serde_json::Value>(&metadata).ok()?["sourceCommit"]
+        .as_str()
+        .map(str::to_owned)
+}
+
 pub struct Service {
     storage: EngineStorage,
     volume: volume::WorkVolume,
@@ -338,6 +346,8 @@ pub struct Service {
     board: std::sync::OnceLock<web::Board>,
     callback: SocketAddr,
     report_command: PathBuf,
+    /// The source commit of the release this process runs from, if it is one.
+    release: Option<String>,
     state: Arc<StateMutex>,
     /// Held shared only from a project check to the write it admits, never
     /// across checkout work: a waiting writer holds back every later reader.
@@ -648,6 +658,7 @@ impl Service {
             native_inbox: None,
             board: std::sync::OnceLock::new(),
             callback,
+            release: release_commit(&report_command),
             report_command,
             state: Arc::new(StateMutex::new(State {
                 store,

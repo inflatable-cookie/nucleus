@@ -1,0 +1,1 @@
+`nucleus release activate <sha>` switches the engine to a staged release: it pauses Dispatch, regenerates both launchers, swaps the links, restarts, checks the result and restores Dispatch. `nucleus release rollback [<sha>]` returns to a kept release and refuses one older than the database. Health and `t3 status` report the running engine's release and version.

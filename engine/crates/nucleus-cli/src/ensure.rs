@@ -24,26 +24,32 @@ use crate::{
 pub(super) struct Args {
     /// The engine profile to start.
     #[arg(long)]
-    home: Option<PathBuf>,
+    pub(super) home: Option<PathBuf>,
     /// Owner-only file with the local engine's controller credential.
     #[arg(long)]
-    control_key_file: PathBuf,
+    pub(super) control_key_file: PathBuf,
     /// Owner-only executable that starts the engine for this profile.
     #[arg(long)]
-    serve_launcher: PathBuf,
+    pub(super) serve_launcher: PathBuf,
     /// Enter a new process session before executing the verified launcher.
     #[arg(long, hide = true)]
-    detached: bool,
+    pub(super) detached: bool,
 }
 
 #[derive(PartialEq, Eq)]
-enum Health {
+pub(super) enum Health {
     Ready,
     Absent,
     Waiting,
 }
 
 pub(super) async fn run(endpoint: SocketAddr, args: Args) -> Result<()> {
+    start_if_absent(endpoint, args, true).await
+}
+
+/// Start the engine if absent. Release activation passes `refresh: false`,
+/// because it has just written the target release's launchers itself.
+pub(super) async fn start_if_absent(endpoint: SocketAddr, args: Args, refresh: bool) -> Result<()> {
     if endpoint.ip() != Ipv4Addr::LOCALHOST || endpoint.port() == 0 {
         return Err("use an explicit engine address on 127.0.0.1".into());
     }
@@ -70,7 +76,9 @@ pub(super) async fn run(endpoint: SocketAddr, args: Args) -> Result<()> {
     }
     let storage = open_settings(args.home.as_deref())?.storage()?;
     let key = read_key_file(&args.control_key_file)?;
-    refresh_launcher(&storage, endpoint);
+    if refresh {
+        refresh_launcher(&storage, endpoint);
+    }
     if probe(endpoint, &key, &storage).await? == Health::Ready {
         return Ok(());
     }
@@ -159,7 +167,7 @@ fn is_caller_session_env(key: &std::ffi::OsStr) -> bool {
     PREFIXES.iter().any(|prefix| name.starts_with(prefix)) || EXACT.contains(&name)
 }
 
-async fn probe(
+pub(super) async fn probe(
     endpoint: SocketAddr,
     key: &[u8; 32],
     storage: &nucleus_store::EngineStorage,

@@ -21,18 +21,25 @@ With Node.js and Python 3 available, you can also run
 directly. Both commands use the [same release format and checks](../docs/knowledge/contracts/release.md#engine-release-packages)
 and prepare an inactive release under `<builds-root>/releases/<git-sha>/`.
 
-At activation, point the CLI runtime link and the service and ACP launchers
-at the staged `nucleus`. The new release then
-[refreshes the ACP command lines](#set-up-t3). The
-[registry launcher](#registry-serve-launcher) uses its matching board assets.
-The managed skill link at `<engine-home>/skills/nucleus` points to that release's skill
-directory. Configure each provider to discover the stable link once. On later
-rolls, update the stable target with the runtime and keep the provider's skill
-path. Assignments carry the worker and reviewer run protocol; the installed
-skill covers planning.
+A roll is stage, then activate, then a board check:
 
-Keep the matching release files for recovery. The engine upgrades a schema 14
-or later database and refuses an older one by name. Schema upgrades follow the
+```sh
+/absolute/builds-root/releases/COMMIT/nucleus release activate COMMIT
+```
+
+Activation switches the CLI runtime link `bin/nucleus-engine-runtime`, the
+service and ACP launchers and the managed skill link
+`<engine-home>/skills/nucleus` to that release, restarts the engine and checks
+it. Configure each provider to discover the skill link once. Assignments carry
+the worker and reviewer run protocol; the installed skill covers planning.
+`nucleus release rollback [COMMIT]` returns to a kept release. The
+[release contract](../docs/knowledge/contracts/release.md#local-staging-and-activation)
+owns the order and failure behaviour. Add `--home` for a non-default engine home.
+
+The engine address, ACP key path and serve launcher path come from the installed
+ACP launcher, so [set up T3](#set-up-t3) once first. The engine upgrades a
+schema 14 or later database and refuses an older one by name. Schema upgrades
+follow the
 [forward-only recovery policy](../docs/knowledge/specs/070-small-engine.md#parent-delivery-storage-and-upgrade).
 Staging leaves running processes and launcher definitions untouched.
 
@@ -75,10 +82,10 @@ lock lives beside `bin`.
 
 ### Registry serve launcher
 
-Point the owner-only serve launcher at the staged release and the enabled
-profile. Substitute the engine and T3 loopback addresses for this installation.
-Keep the four input files owner-readable only. The controller and caller keys
-each contain 64 hex digits and must be distinct. Give the installed CLI the same
+For the first install, point an owner-only serve launcher at the staged release
+and the enabled profile. Substitute the engine and T3 loopback addresses for this
+installation. Keep the input files owner-readable only, in one directory. The
+controller and caller keys each contain 64 hex digits and must be distinct. Give the installed CLI the same
 caller key and give T3 setup the same controller key and engine endpoint.
 
 ```sh
@@ -86,7 +93,7 @@ caller key and give T3 setup the same controller key and engine endpoint.
 set -eu
 engine_home=/absolute/engine-home
 release=/absolute/builds-root/releases/COMMIT
-keys=/absolute/private-credentials
+keys=/absolute/engine-home/keys
 NUCLEUS_ENGINE_CONTROL_KEY=$(cat "$keys/operator.key")
 NUCLEUS_ENGINE_T3_CALLER_KEY=$(cat "$keys/t3-caller.key")
 NUCLEUS_ENGINE_T3_BEARER=$(cat "$keys/t3-runtime-bearer")
@@ -98,6 +105,16 @@ exec "$release/nucleus" serve --home "$engine_home" --actor operator \
   --endpoint 127.0.0.1:4319 --t3 http://127.0.0.1:3773 \
   --acp-provider nucleus-rust --board-assets "$release/board-assets"
 ```
+
+`release activate` replaces this file with a generated launcher. It carries over
+the `serve` command's `--actor`, `--t3` and `--acp-provider` values and nothing
+else. It reads `t3-caller.key`, `t3-runtime.key` (or `t3-runtime-bearer`) and
+`github-token` from the ACP launcher's control-key directory. Without a
+`github-token` file it uses `gh auth token`. It sets the standard `PATH`, the
+profile's scratch and `logs/service.log`, and T3's runtime descriptor when
+`~/.t3/userdata/server-runtime.json` exists. Activation refuses before changing
+anything if a key is missing, if both bearer names exist, or if a `github-token`
+file sits beside a launcher that uses `gh`.
 
 Use `t3 auth session issue` to mint a short-lived session with
 `--scope providers:manage --scope orchestration:read` and supply its bearer as
@@ -128,8 +145,8 @@ stdio with the profile's binding directory and `loadSession: true`.
 When `ensure` or `serve` starts, it rewrites a marked ACP launcher that differs
 from this release's output and logs the change. It keeps the launcher's control
 key and serve launcher paths. It leaves unmarked launchers, and launchers for
-another endpoint, unchanged. The engine does not generate the serve launcher
-and never rewrites it. Clients get new command lines on their next launch.
+another endpoint, unchanged. Only `release activate` and `rollback` write the
+serve launcher. Clients get new command lines on their next launch.
 Install waits for the exact T3 registration, the `nucleus` model probe and the
 engine's observation of the pinned Rust Inbox.
 
@@ -137,8 +154,8 @@ Install publishes the bundled `nucleus-icon.svg` in the engine home and sets
 the fixed Rust Inbox project's `faviconPath` to that file.
 
 Status uses the runtime bearer for T3 readback and the control key for
-authenticated engine health. It reports configured Storage roots, the CLI
-version, the exact Rust provider and launcher, and native Inbox presence, pin,
+authenticated engine health. It reports configured Storage roots, the running
+engine's release commit and version, the exact Rust provider and launcher, and native Inbox presence, pin,
 favicon path and session health. Missing credentials or unavailable reads leave the
 corresponding status unknown.
 

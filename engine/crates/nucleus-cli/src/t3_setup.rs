@@ -26,8 +26,8 @@ use crate::{
 };
 
 const INSTALL_BEARER: &str = "NUCLEUS_ENGINE_T3_INSTALL_BEARER";
-const LAUNCHER: &str = "nucleus-rust-acp";
-const MARKER: &str = "#!/bin/sh\n# nucleus-rust-acp-launcher-v1\n";
+pub(super) const LAUNCHER: &str = "nucleus-rust-acp";
+pub(super) const MARKER: &str = "#!/bin/sh\n# nucleus-rust-acp-launcher-v1\n";
 const INBOX_ICON: &[u8] = include_bytes!("../../../assets/nucleus-icon.svg");
 
 #[derive(clap::Args)]
@@ -414,7 +414,7 @@ fn rewrite_launcher(
 }
 
 /// Read the path after `flag`, as `quote` wrote it.
-fn quoted_argument(script: &str, flag: &str) -> Option<PathBuf> {
+pub(super) fn quoted_argument(script: &str, flag: &str) -> Option<PathBuf> {
     let (_, mut rest) = script.split_once(&format!(" {flag} '"))?;
     let mut value = String::new();
     loop {
@@ -428,7 +428,7 @@ fn quoted_argument(script: &str, flag: &str) -> Option<PathBuf> {
     }
 }
 
-fn launcher_script(
+pub(super) fn launcher_script(
     storage: &EngineStorage,
     port: u16,
     directory: &Path,
@@ -477,11 +477,11 @@ fn path_string(path: &Path) -> Result<&str> {
         .ok_or_else(|| "launcher paths must be UTF-8 without control characters".into())
 }
 
-fn quote(path: &Path) -> Result<String> {
+pub(super) fn quote(path: &Path) -> Result<String> {
     Ok(format!("'{}'", path_string(path)?.replace('\'', "'\\''")))
 }
 
-fn open_setup_directory(path: &Path) -> Result<Option<File>> {
+pub(super) fn open_setup_directory(path: &Path) -> Result<Option<File>> {
     let directory = path.parent().ok_or("invalid launcher directory")?;
     let file = match open(
         directory,
@@ -498,12 +498,12 @@ fn open_setup_directory(path: &Path) -> Result<Option<File>> {
     Ok(Some(file))
 }
 
-fn lock_setup(directory: &File) -> Result<()> {
+pub(super) fn lock_setup(directory: &File) -> Result<()> {
     flock(directory, FlockOperation::NonBlockingLockExclusive)
         .map_err(|_| "another T3 setup command holds the provider directory lock".into())
 }
 
-fn private_launcher(path: &Path) -> Result<Option<Vec<u8>>> {
+pub(super) fn private_launcher(path: &Path) -> Result<Option<Vec<u8>>> {
     if open_setup_directory(path)?.is_none() {
         return Ok(None);
     }
@@ -620,7 +620,9 @@ async fn status(
                     .map(|healthy| healthy && native_inbox == Some(InboxStatus::Pinned))
             }),
         },
-        "version": env!("CARGO_PKG_VERSION"),
+        // The running engine's, not this CLI's.
+        "release": health.as_ref().map(|health| &health["engine"]["release"]),
+        "version": health.as_ref().map(|health| &health["engine"]["version"]),
         "storage": {
             "home": storage.home(),
             "placement": storage.placement(),

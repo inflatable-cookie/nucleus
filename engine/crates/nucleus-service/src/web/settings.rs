@@ -311,6 +311,8 @@ pub(super) async fn health(State(api): State<Api>) -> Json<Value> {
         "engine": {
             "databaseRoot": api.service.storage.database().path(),
             "t3Endpoint": api.service.host.endpoint(),
+            "release": api.service.release,
+            "version": env!("CARGO_PKG_VERSION"),
         },
         "lanes": {"t3": {
             "depth": state.schedule.depth(),
