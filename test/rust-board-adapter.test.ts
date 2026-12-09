@@ -118,7 +118,12 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { createRustBoardTransport, createRustInvalidator } from "../client/web/rust-board";
+import {
+  createRustBoardTransport,
+  createRustInvalidator,
+  rustTaskFactsById,
+} from "../client/web/rust-board";
+import { withDispatchedTask } from "../shared/pipeline-board";
 import { rustTaskCard } from "./support/rust-task-card";
 import { useNativeStubs, mount } from "./support/render";
 import { waitFor, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
@@ -2802,7 +2807,7 @@ test("Rust board loads scoped collections on entry and shares them across views"
         projects: state?.projects.map(({ key }) => key),
         needs: inbox.counts.needs,
         decisions: records.decisionsQuery.data?.map(({ question }) => question),
-        leads: records.leadsQuery.data?.cards.length,
+        leads: inbox.counts.leads,
         lanes: records.planQuery.data?.flatMap(
           ({ laneViews }) => laneViews?.map(({ title }) => title) ?? [],
         ),
@@ -3865,7 +3870,8 @@ test("unreadable planning records leave healthy siblings readable in lists and d
   const leads = await adapter.rpc(contract_leadBoard, {});
   assert.deepEqual(
     leads.cards.map((card) => card.projectKey),
-    [projectKey("Orbit_Main"), "lantern"],
+    // Each project carries its open lead and its promoted papercut (nucleus#2031).
+    [projectKey("Orbit_Main"), projectKey("Orbit_Main"), "lantern", "lantern"],
   );
   assert.ok(leads.activity?.every((activity) => activity.id !== "bad-item"));
   assert.equal((await adapter.rpc(contract_itemGet, { id: "i-lantern" }))?.title, "An idea");
@@ -4162,7 +4168,7 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
   );
 });
 
-void test("2031 lead.board keeps a promoted item as dispatched only while its task is live", async () => {
+void test("2031 Rust item and task wire shapes join into a dispatched card only while its task is live", async () => {
   const fake = engine();
   let livePhase: "working" | "done" = "working";
   const fetcher: typeof fetch = async (url, init) => {
@@ -4225,36 +4231,47 @@ void test("2031 lead.board keeps a promoted item as dispatched only while its ta
     (await adapter.rpc(contract_leadBoard, {})).cards.filter(
       (card) => card.projectKey === "lantern",
     );
-  const live = await lanternCards();
+  // The adapter stamps each promoted item's task id; the board joins live facts.
   assert.deepEqual(
-    live.map((card) => [card.id, card.state, card.dispatchedTask]),
+    (await lanternCards()).map((card) => [card.id, card.state, card.promotedTaskId]),
     [
       ["open-1", "open", null],
-      ["cut-live", "promoted", { reference: "#2019", phaseLabel: "Working" }],
+      ["cut-live", "promoted", "task-live"],
+      ["cut-done", "promoted", "task-done"],
     ],
-    "the working task's item stays as a dispatched card; the finished task's item leaves",
   );
-  const closedLive = (await adapter.rpc(contract_itemClosed, { kind: "papercut" })).filter(
-    (item) => item.projectKey === "lantern",
-  );
+  const transport = createRustBoardTransport(fetcher);
+  const joined = async () => {
+    const facts = rustTaskFactsById(await transport.list(new AbortController().signal));
+    return (await lanternCards()).flatMap((card) => {
+      const lead = withDispatchedTask(card, facts);
+      return lead ? [lead] : [];
+    });
+  };
   assert.deepEqual(
-    closedLive.map((item) => item.id),
-    ["cut-done"],
-    "Closed keeps the finished promoted item, not the dispatched one",
+    (await joined()).map((card) => [card.id, card.dispatchedTask]),
+    [
+      ["open-1", null],
+      ["cut-live", { reference: "#2019", phaseLabel: "Working" }],
+    ],
+    "the working task's item joins as a dispatched card; the finished task's item leaves",
   );
   livePhase = "done";
   assert.deepEqual(
-    (await lanternCards()).map((card) => card.id),
+    (await joined()).map((card) => card.id),
     ["open-1"],
     "once the task finishes, the dispatched card leaves the default list",
   );
-  const closedDone = (await adapter.rpc(contract_itemClosed, { kind: "papercut" })).filter(
+  const closed = (await adapter.rpc(contract_itemClosed, { kind: "papercut" })).filter(
     (item) => item.projectKey === "lantern",
   );
   assert.deepEqual(
-    closedDone.map((item) => item.id).sort(),
-    ["cut-done", "cut-live"],
-    "the finished item joins Closed as promoted items did before",
+    closed.map((item) => [item.id, item.taskId]).sort((a, b) => String(a).localeCompare(String(b))),
+    [
+      ["cut-done", "task-done"],
+      ["cut-live", "task-live"],
+    ],
+    "Closed carries each promoted item's task id for the board's live-task check",
   );
 });
 
@@ -4795,7 +4812,7 @@ test("a project refusal settles lists until the paired session changes, and a na
   const leads = await adapter.rpc(contract_leadBoard, {});
   assert.deepEqual(
     leads.cards.map((card) => card.id),
-    ["i-Orbit_Main"],
+    ["i-Orbit_Main", "promoted"],
   );
   assert.deepEqual(
     leads.activity?.map(({ id, at, taskIds }) => [id, at, taskIds]),

@@ -16,7 +16,7 @@ import type {
   RustPlanView,
   RustProject,
 } from "./rust-api";
-import { isRustHttpError, rustPhaseLabels, rustTaskLabel, type RustTask } from "./rust-board";
+import { isRustHttpError } from "./rust-board";
 
 /**
  * Planning records (Spec 070, planning model) mapped onto the board's planning
@@ -135,38 +135,7 @@ function boardPlan(
   };
 }
 
-/**
- * Nucleus#2031: the live task a promoted item was dispatched to, named for its card.
- * A finished or missing task leaves the default lists, as promoted items did before.
- */
-function dispatchedTaskFor(
-  item: RustItem,
-  tasksById: ReadonlyMap<string, RustTask>,
-): { reference: string; phaseLabel: string } | null {
-  const taskId = item.taskId ?? item.taskLinks?.[0];
-  const task = taskId ? tasksById.get(taskId) : undefined;
-  if (!task || task.phase === "done" || task.phase === "cancelled") return null;
-  return {
-    reference: typeof task.number === "number" ? `#${task.number}` : rustTaskLabel(task),
-    phaseLabel: rustPhaseLabels[task.phase],
-  };
-}
-
-/** The board's task summaries by id; a failed read leaves dispatched items out, as before. */
-async function tasksById(rust: RustApi): Promise<Map<string, RustTask>> {
-  const tasks = await rust.board.list(new AbortController().signal).catch(() => [] as RustTask[]);
-  return new Map(tasks.map((task) => [task.identity.id, task]));
-}
-
-function boardItem(
-  item: RustItem,
-  project: RustProject,
-  projectKey: string,
-  tasksById: ReadonlyMap<string, RustTask>,
-): api.BoardLead | null {
-  const dispatchedTask = item.state === "promoted" ? dispatchedTaskFor(item, tasksById) : null;
-  // A promoted item whose task has finished (or cannot be read) leaves the default lists.
-  if (item.state === "promoted" && !dispatchedTask) return null;
+function boardItem(item: RustItem, project: RustProject, projectKey: string): api.BoardLead | null {
   if (item.state !== "open" && item.state !== "parked" && item.state !== "promoted") return null;
   return {
     id: item.id,
@@ -190,7 +159,9 @@ function boardItem(
         ? { reason: item.reason ?? "", revisitAt: item.revisitAt ?? null }
         : null,
     recheck: null,
-    dispatchedTask,
+    // Nucleus#2031: the board joins the promoted task's live facts by id.
+    promotedTaskId: item.state === "promoted" ? (item.taskId ?? item.taskLinks?.[0] ?? null) : null,
+    dispatchedTask: null,
   };
 }
 
@@ -923,12 +894,11 @@ export function createRustPlanning(
       },
     ),
     "lead.board": route(api.leadBoard.input, async () => {
-      const live = await tasksById(rust);
       const items = await collectProjects("Items", async (row, issues) => {
         const raw = await planningRead(row, "items", rawList);
         return collectRows(raw ?? [], `${row.id} item`, issues, (value) => {
           const record = item.parse(value);
-          const card = boardItem(record, row.project, row.board.key, live);
+          const card = boardItem(record, row.project, row.board.key);
           const at = record.updatedAtMs ?? record.createdAtMs;
           return {
             card: card && api.boardLeadSchema.parse(card),
@@ -996,17 +966,12 @@ export function createRustPlanning(
       },
     ),
     "item.closed": route(api.itemClosed.input, async (input: { kind: "lead" | "papercut" }) => {
-      // Nucleus#2031: a promoted item with a live task is a dispatched card in the
-      // default lists, so Closed keeps only promoted items whose task has finished.
-      const live = await tasksById(rust);
       const closed = await collectProjects("Items", async (row, issues) => {
         const raw = await planningRead(row, "items", rawList);
         return collectRows(raw ?? [], `${row.id} item`, issues, (value) =>
           item.parse(value),
         ).flatMap((record): api.ClosedItem[] =>
-          record.kind === input.kind &&
-          (record.state === "dropped" ||
-            (record.state === "promoted" && !dispatchedTaskFor(record, live)))
+          record.kind === input.kind && (record.state === "promoted" || record.state === "dropped")
             ? [
                 {
                   id: record.id,
@@ -1018,6 +983,8 @@ export function createRustPlanning(
                   disposition:
                     record.state === "dropped" ? (record.disposition ?? "deprecated") : null,
                   atMs: record.updatedAtMs ?? record.createdAtMs ?? null,
+                  // Nucleus#2031: the board drops a live dispatched item from Closed by id.
+                  taskId: record.taskId ?? record.taskLinks?.[0] ?? null,
                 },
               ]
             : [],

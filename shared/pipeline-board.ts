@@ -103,6 +103,28 @@ export function triageStatus(lead: BoardLead): TriageStatus {
     : { tone: "accent", state: "Checked", detail: "awaiting approval" };
 }
 
+/** A task's card facts, joined by id from the board's task list (nucleus#2031). */
+export type LiveTaskFacts = {
+  reference: string;
+  phaseLabel: string;
+  finished: boolean;
+};
+
+/**
+ * Nucleus#2031: join a promoted lead's live task onto its card facts. A promoted
+ * item whose task has finished, or is not in the loaded task list, leaves the
+ * default lists (null); every other lead passes through unchanged.
+ */
+export function withDispatchedTask(
+  lead: BoardLead,
+  tasksById: ReadonlyMap<string, LiveTaskFacts>,
+): BoardLead | null {
+  if (!lead.promotedTaskId) return lead;
+  const task = tasksById.get(lead.promotedTaskId);
+  if (!task || task.finished) return null;
+  return { ...lead, dispatchedTask: { reference: task.reference, phaseLabel: task.phaseLabel } };
+}
+
 /**
  * Operator order for Triage (Tom, 2026-11-07): checked leads awaiting approval first, then
  * other leads awaiting approval, then approved leads waiting on promotion, then papercuts.

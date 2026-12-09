@@ -302,6 +302,7 @@ const fullTriageLead = (patch: Partial<BoardLead>): BoardLead => ({
   targets: [],
   parked: null,
   recheck: null,
+  promotedTaskId: null,
   dispatchedTask: null,
   ...patch,
 });

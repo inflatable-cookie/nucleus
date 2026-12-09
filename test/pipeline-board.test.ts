@@ -13,6 +13,8 @@ import {
   triagePage,
   triagePageSize,
   triageStatus,
+  withDispatchedTask,
+  type LiveTaskFacts,
 } from "../shared/pipeline-board";
 
 useNativeStubs();
@@ -666,6 +668,7 @@ const fullLead = (patch: Partial<BoardLeadFixture>): BoardLeadFixture => ({
   targets: [],
   parked: null,
   recheck: null,
+  promotedTaskId: null,
   dispatchedTask: null,
   ...patch,
 });
@@ -677,6 +680,8 @@ const dispatchedLead = (id: string, reference: string, tags: string[]): BoardLea
     state: "promoted",
     dispatchedTask: { reference, phaseLabel: "Working" },
   });
+const liveFacts = (finishedNow: boolean): Map<string, LiveTaskFacts> =>
+  new Map([["task-live", { reference: "#2019", phaseLabel: "Working", finished: finishedNow }]]);
 
 void test("2031 a dispatched item names its live task, sorts last in each list, and leaves when unstamped", () => {
   const openLead = fullLead({ id: "open-lead", title: "open-lead" });
@@ -724,4 +729,23 @@ void test("2031 a dispatched item names its live task, sorts last in each list, 
     [],
     "a promoted lead whose repositories all carry its task leaves the list",
   );
+  // The join itself (nucleus#2031): a live task stamps the card facts, a finished
+  // or missing task drops the promoted lead, and other leads pass through.
+  const promoted = fullLead({
+    id: "joined",
+    title: "joined",
+    state: "promoted",
+    promotedTaskId: "task-live",
+  });
+  assert.deepEqual(withDispatchedTask(promoted, liveFacts(false))?.dispatchedTask, {
+    reference: "#2019",
+    phaseLabel: "Working",
+  });
+  assert.equal(
+    withDispatchedTask(promoted, liveFacts(true)),
+    null,
+    "a finished task leaves the list",
+  );
+  assert.equal(withDispatchedTask(promoted, new Map()), null, "an unloaded task list drops it too");
+  assert.equal(withDispatchedTask(openLead, liveFacts(false)), openLead, "open leads pass through");
 });

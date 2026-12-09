@@ -368,6 +368,7 @@ export function MainSurface({
     leadLinks,
     decisions: decisionsQuery.data,
     triageTag: pipeline.triageTag,
+    rustTasks: rustTasks.data,
   });
   /** A read or save failure's message; undefined when there was no failure. */
   const planMessage = (error: unknown) => (error == null ? undefined : errorText(error));
@@ -900,6 +901,7 @@ export function MainSurface({
                           }
                         : undefined
                     }
+                    rustTasks={rustTasks.data}
                     leadsLoading={leadsQuery.isLoading}
                     decisions={decisionsQuery.data}
                     decisionsError={decisionsQuery.error}
