@@ -1216,6 +1216,19 @@ impl ReportFixture {
         assert_eq!(response.status(), StatusCode::CREATED);
     }
 
+    /// An implementation brief that names `qa` as a read lane and no delivery lane.
+    async fn admit_implementation_naming_qa(&self) {
+        let brief = "---\nqueue:\n  complexity: low\n  lane: qa\n---\nApply the qa re-read batch.";
+        let response = post_as(
+            &self.api,
+            &format!("/v1/planning/{PROJECT}/tasks"),
+            &BOARD_KEY,
+            &json!({"id": TASK, "brief": brief}),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::CREATED);
+    }
+
     async fn offers_done(&self) -> bool {
         let next =
             json_body(get_as(&self.api, &format!("/v1/tasks/{TASK}/next"), &BOARD_KEY).await).await;
@@ -1680,6 +1693,144 @@ async fn report_lane_routes_accept_240_byte_registry_project_id_and_enforce_cred
         .unwrap();
     assert_eq!(stored.version, 2);
     assert_eq!(stored.document.document, "worker edit at 240");
+}
+
+#[tokio::test]
+async fn implementation_run_reads_its_brief_lane_and_refuses_others_and_writes() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit_implementation_naming_qa().await;
+    let turn = fixture.reserve().await;
+    let before = fixture
+        .service
+        .state
+        .lock()
+        .await
+        .store
+        .lane(PROJECT, "qa")
+        .unwrap()
+        .unwrap();
+
+    let read = get_as(&fixture.api, &turn.lane("qa"), turn.key()).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let lane = json_body(read).await;
+    assert_eq!(lane["artifact"]["key"], "qa");
+    assert_eq!(lane["version"], before.version);
+
+    let other = get_as(&fixture.api, &turn.lane("notes"), turn.key()).await;
+    assert_eq!(other.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(other).await["error"],
+        "lane notes is not named by this task's brief"
+    );
+
+    let wrong_key = [99_u8; 32];
+    assert_eq!(
+        get_as(&fixture.api, &turn.lane("qa"), &wrong_key)
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let edit = put_as(
+        &fixture.api,
+        &turn.lane("qa"),
+        turn.key(),
+        &json!({"version": before.version, "document": "worker edit"}),
+    )
+    .await;
+    assert_eq!(edit.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(edit).await["error"],
+        "an implementation run reads its brief's lanes; only a report-only delivery lane accepts edits"
+    );
+    let stored = fixture
+        .service
+        .state
+        .lock()
+        .await
+        .store
+        .lane(PROJECT, "qa")
+        .unwrap()
+        .unwrap();
+    assert_eq!(stored.version, before.version);
+    assert_eq!(stored.document.document, before.document.document);
+}
+
+#[tokio::test]
+async fn implementation_run_refuses_a_same_named_lane_in_another_project() {
+    const OTHER: &str = "other-product";
+    let fixture = ReportFixture::new().await;
+    fixture.admit_implementation_naming_qa().await;
+    let turn = fixture.reserve().await;
+
+    // Register a second project with its own repository, so task resolution
+    // still finds the fixture project, then seed a same-named `qa` lane there.
+    let snapshot = fixture
+        .service
+        .settings
+        .read::<nucleus_store::Projects>()
+        .expect("read projects");
+    let (saved, _) = fixture
+        .service
+        .settings
+        .edit(
+            &snapshot.revision,
+            |projects: &mut nucleus_store::Projects| {
+                let mut entry = projects
+                    .projects
+                    .get(PROJECT)
+                    .cloned()
+                    .expect("fixture project");
+                entry.name = "Other product".into();
+                entry.planner_claim = None;
+                entry.claimed_planner_threads.clear();
+                for repo in &mut entry.repositories {
+                    repo.origin = "fixture/other-repository".into();
+                    repo.host_project = None;
+                    repo.host_project_title = None;
+                    repo.planner_threads.clear();
+                }
+                projects.projects.insert(OTHER.to_owned(), entry);
+                Ok(())
+            },
+        )
+        .expect("register second project");
+    fixture.service.state.lock().await.settings.projects = Some(saved.value);
+    let seeded = put_as(
+        &fixture.api,
+        &format!("/v1/planning-current/lanes/qa?project={OTHER}"),
+        &BOARD_KEY,
+        &json!({"version": 0, "title": "qa", "aim": "other", "document": "other project qa"}),
+    )
+    .await;
+    assert_eq!(seeded.status(), StatusCode::OK);
+
+    let refused = get_as(
+        &fixture.api,
+        &turn.lane_for_project(OTHER, "qa"),
+        turn.key(),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(refused).await["error"],
+        "lane qa is not in this task's project"
+    );
+
+    let own = get_as(&fixture.api, &turn.lane("qa"), turn.key()).await;
+    assert_eq!(own.status(), StatusCode::OK);
+    let own = json_body(own).await;
+    assert!(!own.to_string().contains("other project qa"));
+    let other = fixture
+        .service
+        .state
+        .lock()
+        .await
+        .store
+        .lane(OTHER, "qa")
+        .unwrap()
+        .unwrap();
+    assert_eq!(other.document.document, "other project qa");
 }
 
 #[tokio::test]
