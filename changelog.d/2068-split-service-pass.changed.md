@@ -1,0 +1,1 @@
+Split the run-stop, merge/check-rerun, and closeout/retirement seams out of `nucleus-service/src/pass.rs` into dedicated `pass/stop.rs`, `pass/merge.rs`, and `pass/closeout.rs` submodules without changing behaviour or public paths.
