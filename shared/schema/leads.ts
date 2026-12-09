@@ -1,11 +1,6 @@
 import { z } from "zod";
 import { laneKeyListSchema } from "./lane-keys";
 import { papercutRepositorySchema } from "./repository-identity";
-import { briefDigestSchema, draftApprovalSchema, gitBranchNameSchema } from "./briefs";
-import { leadParkSchema } from "./parking";
-
-/** Spec 026: a triage lead body is long-form Markdown, up to 1 MB. */
-const LEAD_BODY_MAX = 1_000_000;
 
 const leadStateSchema = z.enum(["open", "promoted", "dropped", "closed"]);
 
@@ -21,87 +16,13 @@ const leadTagsSchema = z
   .max(32)
   .refine((tags) => new Set(tags).size === tags.length, "Duplicate tag");
 
-const leadClosureSchema = z
-  .object({
-    reason: z.enum(["completed", "deprecated"]),
-    note: z.string().nullable(),
-    at: z.string(),
-  })
-  .strict();
-
-const leadPapercutSchema = z
-  .object({
-    area: z.string().nullable(),
-    happened: z.string(),
-    impact: z.string(),
-    fix: z.string().nullable(),
-    source: z
-      .object({ file: z.string(), line: z.number().int().positive(), contentKey: z.string() })
-      .strict()
-      .nullable(),
-    draftId: z.string().nullable().default(null),
-  })
-  .strict();
-
-const leadTargetSchema = z
-  .object({
-    kind: z.enum(["draft", "task", "question", "knowledge"]),
-    repository: z.string().nullable(),
-    reference: z.string().trim().min(1).max(4000),
-    at: z.string(),
-  })
-  .strict();
-
-/** Durable planning audit for one reopen of a dropped lead: the actor, time and reason, plus the prior drop's disposition kept after its current-state fields clear. */
-const leadReopenSchema = z
-  .object({
-    reason: z.string().min(1),
-    by: z.string().min(1),
-    at: z.string(),
-    drop: z.object({ reason: z.string().nullable(), at: z.string().nullable() }).strict(),
-  })
-  .strict();
-
-const leadSchema = z
-  .object({
-    id: z.string(),
-    title: z.string().trim().min(1).max(400),
-    body: z.string().max(LEAD_BODY_MAX),
-    repositories: z
-      .array(papercutRepositorySchema)
-      .min(1)
-      .max(32)
-      .refine(
-        (repos) => new Set(repos.map((repo) => repo.origin)).size === repos.length,
-        "Duplicate repository origin",
-      ),
-    lanes: laneKeyListSchema.default([]),
-    tags: leadTagsSchema.default([]),
-    papercut: leadPapercutSchema.nullable().default(null),
-    closure: leadClosureSchema.nullable().default(null),
-    author: z.string().min(1),
-    state: leadStateSchema,
-    version: z.number().int().positive(),
-    digest: briefDigestSchema.optional(),
-    approval: draftApprovalSchema.nullable().default(null),
-    originAgentId: z.string().min(1).optional(),
-    baseBranch: gitBranchNameSchema.default("main"),
-    dropReason: z.string().nullable(),
-    reopens: z.array(leadReopenSchema).default([]),
-    // Optional, not defaulted: an unparked lead's stored record keeps its exact bytes, so its digests do not move.
-    parked: leadParkSchema.nullable().optional(),
-    targets: z.array(leadTargetSchema),
-    source: z.object({ file: z.string(), contentKey: z.string() }).strict().nullable(),
-    createdAt: z.string(),
-    updatedAt: z.string(),
-    closedAt: z.string().nullable(),
-  })
-  .strict();
-
-type Lead = z.infer<typeof leadSchema>;
-
-/** The lead facts list surfaces read without bodies: board cards, selector counts, roadmap counts and lane leads. Full Lead and the narrow board read both satisfy it. */
-export type LeadListFacts = Pick<Lead, "id" | "title" | "state" | "lanes" | "repositories"> & {
+/** The lead facts list surfaces read without bodies: board cards, selector counts, roadmap counts and lane leads. The narrow board read satisfies it. */
+export type LeadListFacts = {
+  id: string;
+  title: string;
+  state: z.infer<typeof leadStateSchema>;
+  lanes: z.infer<typeof laneKeyListSchema>;
+  repositories: z.infer<typeof papercutRepositorySchema>[];
   projectKey?: string;
   /** Nucleus#1543: a parked lead is off the to-do list and excluded from planning counts. */
   parked?: { revisitAt: string | null } | null;
@@ -113,7 +34,7 @@ export type LeadListFacts = Pick<Lead, "id" | "title" | "state" | "lanes" | "rep
  * reads the complete body and history through item.get; this projection never carries bodies,
  * versions or history, so its size does not grow with them.
  */
-const LEAD_PREVIEW_MAX = 400;
+export const LEAD_PREVIEW_MAX = 400;
 
 export const boardLeadSchema = z
   .object({
