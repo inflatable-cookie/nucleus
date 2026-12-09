@@ -1718,7 +1718,10 @@ void test("a Settings pause keeps the operator's reason and retry time, and lift
     return fake.fetcher(url, init);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
-  const board = { ...(await adapter.rpc(contract_uiSnapshot, {})), ...(await adapter.rpc(rustProfileUsage, {})) };
+  const board = {
+    ...(await adapter.rpc(contract_uiSnapshot, {})),
+    ...(await adapter.rpc(rustProfileUsage, {})),
+  };
   assert.ok(!("unchanged" in board));
   const ui = await mountProfilesPanel(t, adapter, board, async () => {});
   const deadline = Date.now() + 86_400_000;
@@ -1762,7 +1765,10 @@ void test("the paired Profiles panel adds, edits, and duplicates using the share
   };
   fake.setCatalog(catalog);
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const state = { ...(await adapter.rpc(contract_uiSnapshot, {})), ...(await adapter.rpc(rustProfileUsage, {})) };
+  const state = {
+    ...(await adapter.rpc(contract_uiSnapshot, {})),
+    ...(await adapter.rpc(rustProfileUsage, {})),
+  };
   assert.ok(!("unchanged" in state));
   installNativeStubs();
   const h = React.createElement;

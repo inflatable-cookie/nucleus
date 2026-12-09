@@ -40,6 +40,7 @@ import type { Colors } from "../client/design";
 import { z } from "zod";
 import type { RustLane } from "../client/web/rust-api";
 import { engine, projectKey, mountProfilesPanel } from "./support/rust-board-engine";
+import { rustProfileUsage } from "../client/rust-contracts";
 
 void test("pause, dispatch hold and stop write the Dispatch mode the scheduler reads", async () => {
   const fake = engine();
@@ -183,7 +184,10 @@ void test("pressing the active capability stop leaves the bracket as it is", asy
   );
   installNativeStubs();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
-  const board = { ...(await adapter.rpc(contract_uiSnapshot, {})), ...(await adapter.rpc(rustProfileUsage, {})) };
+  const board = {
+    ...(await adapter.rpc(contract_uiSnapshot, {})),
+    ...(await adapter.rpc(rustProfileUsage, {})),
+  };
   assert.ok(!("unchanged" in board));
   // The engine keeps a stored bracket when a save asks for none, so the
   // client can never confirm an unset one.

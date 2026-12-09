@@ -894,9 +894,7 @@ async function mountedNarrowerRepairing(
     "planner board shows Lantern",
   );
   assert.ok(document.querySelector('[aria-label^="Status for Orbit:"]'));
-  assert.ok(
-    fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")),
-  );
+  assert.ok(fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")));
 }
 
 void test("a project refusal settles lists until the paired session changes, and a planner re-pairing reads every project", async (t) => {
@@ -961,8 +959,6 @@ void test("a project refusal settles lists until the paired session changes, and
   );
   assert.equal((await narrow.rpc(rustPlanningProjects, {})).canEditSettings, false);
   assert.ok(fake.reads.slice(readsBefore).includes("GET /session"));
-  assert.ok(
-    fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")),
-  );
+  assert.ok(fake.reads.slice(readsBefore).some((path) => path.includes("/planning/Orbit_Main/")));
   await mountedNarrowerRepairing(t, fake);
 });
