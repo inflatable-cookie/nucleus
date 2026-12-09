@@ -1,0 +1,1 @@
+Split `nucleus-hosts/src/lib.rs` into submodules for the host contract and errors, authorized dispatches, thread observation evidence, per-pass custody, the `TaskHost` implementation, run-state helpers and rejection classification, with no behaviour or public path changes.

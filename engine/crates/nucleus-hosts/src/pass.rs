@@ -1,0 +1,146 @@
+//! Per-pass custody evidence: process inventory, send accounting and quiet checks.
+
+use super::{
+    Arc, Binding, HostError, Inventory, Ordering, PassEvidence, Path, PathBuf, Projection,
+    ProviderLimit, Role, RunRouting, ServerRuntime, T3Pass, Task, process,
+};
+
+impl T3Pass<'_> {
+    pub(super) fn terminal_limit(
+        &self,
+        thread: &Projection,
+        message: &str,
+        routing: Option<&RunRouting>,
+    ) -> Option<ProviderLimit> {
+        let mut limit = thread.provider_limit(message)?;
+        if let Some(routing) = routing
+            && limit
+                .reset_at_ms
+                .is_none_or(|reset| reset <= limit.ended_at_ms)
+        {
+            limit.reset_at_ms = self
+                .host
+                .cached_profile_catalog()
+                .and_then(|catalog| catalog.exhausted_reset(routing, limit.ended_at_ms));
+        }
+        Some(limit)
+    }
+
+    /// Scope custody to the task's recorded roles, run scratch and external test temp.
+    #[must_use]
+    pub fn for_task(&self, task: &Task, run_roots: [Option<PathBuf>; 2]) -> Self {
+        Self {
+            host: self.host,
+            evidence: self.current_evidence(),
+            scratch: self.scratch,
+            run_roots,
+            role_threads: [Role::Worker, Role::Reviewer]
+                .map(|role| task.threads().get(role).map(str::to_owned)),
+        }
+    }
+
+    /// The pass's shared evidence for its next task. Passes run beside each
+    /// other, and another may have sent this task's run since this one began,
+    /// so a census begun before any such send is taken again. A pass's own
+    /// send still bars its later census.
+    pub(super) fn current_evidence(&self) -> Arc<PassEvidence> {
+        let sends = self.host.sends.load(Ordering::Acquire);
+        // Only a fixture pass has no scratch, and its census is given.
+        if sends == self.evidence.sends
+            || self.scratch.is_none()
+            || self.evidence.sent.load(Ordering::Acquire)
+        {
+            return Arc::clone(&self.evidence);
+        }
+        Arc::new(PassEvidence {
+            profiles: self.evidence.profiles.clone(),
+            sends,
+            ..PassEvidence::default()
+        })
+    }
+
+    pub(super) async fn quiet(
+        &self,
+        binding: &Binding,
+        thread: &str,
+        projection: Option<&Projection>,
+    ) -> Result<bool, HostError> {
+        if let Some(view) = projection.filter(|projection| !projection.deleted())
+            && !self
+                .host
+                .projection_quiet(thread, view, |row| binding.matches_shell_row(row))
+                .await?
+        {
+            return Ok(false);
+        }
+        let inventory = self.process_inventory().await?;
+        let checkout = Path::new(&binding.worktree_path);
+        let mut runtime = inventory.standing_pids(thread);
+        for sibling in self
+            .role_threads
+            .iter()
+            .flatten()
+            .filter(|id| *id != thread)
+        {
+            let helpers = inventory.bound_helpers(checkout, sibling);
+            if !helpers.is_empty()
+                && self.host.quiet_row_at(sibling, 0, |row| {
+                    row["deletedAt"].is_null() && binding.matches_shell_row(row)
+                })
+            {
+                runtime.extend(helpers);
+            }
+        }
+        let [scratch, test_temp] = self.run_roots.each_ref().map(Option::as_deref);
+        let roots = [Some(checkout), scratch, test_temp];
+        process::verify_custody_roots(&roots)
+            .await
+            .map_err(process::coverage_error)?;
+        Ok(inventory.writer(&roots, &runtime)?.is_none())
+    }
+
+    pub(super) fn mark_sent(&self) {
+        self.evidence.sent.store(true, Ordering::Release);
+        self.host.sends.fetch_add(1, Ordering::AcqRel);
+    }
+
+    pub(super) async fn process_inventory(&self) -> Result<&Inventory, HostError> {
+        if self.evidence.sent.load(Ordering::Acquire) {
+            // A fresh launch may have started processes after this inventory.
+            return Err(HostError::Uncertain);
+        }
+        self.evidence
+            .processes
+            .get_or_init(|| async {
+                let server = self
+                    .host
+                    .runtime_descriptor
+                    .as_deref()
+                    .and_then(|path| ServerRuntime::read(path, self.host.rpc.endpoint()));
+                let scratch = self.scratch.ok_or(HostError::Configuration)?;
+                Inventory::capture(server, scratch).await
+            })
+            .await
+            .as_ref()
+            .map_err(|&error| process::coverage_error(error))
+    }
+}
+
+/// A local cwd census used only to protect trash from deletion.
+pub struct TrashCensus(pub(super) Inventory);
+
+impl TrashCensus {
+    /// Capture process evidence for one trash sweep.
+    ///
+    /// # Errors
+    /// Returns an error when the local census cannot be read.
+    pub async fn capture(scratch: &Path) -> Result<Self, HostError> {
+        Inventory::capture(None, scratch).await.map(Self)
+    }
+
+    /// A listed process working inside the entry leaves it in trash for a later
+    /// sweep. A process whose working directory cannot be read does not.
+    pub async fn can_remove(&self, entry: &Path) -> bool {
+        self.0.trash_clear(entry).await
+    }
+}
