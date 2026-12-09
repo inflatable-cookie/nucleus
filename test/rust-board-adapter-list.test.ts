@@ -11,11 +11,8 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import {
-  createRustBoardTransport,
-  createRustInvalidator,
-  rustTaskFactsById,
-} from "../client/web/rust-board";
+import { createRustBoardTransport, rustTaskFactsById } from "../client/web/rust-board";
+import { rustSurfaceProps } from "./support/rust-surface";
 import { withDispatchedTask } from "../shared/pipeline-board";
 import { rustTaskCard } from "./support/rust-task-card";
 import { installNativeStubs, mount } from "./support/render";
@@ -94,7 +91,7 @@ void test("a saved filter keeps its owner across a registry collision and a fres
             children: h(MainSurface, {
               theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
               layout: { compact: false },
-              rustBoard: createRustInvalidator(client),
+              ...rustSurfaceProps(client, fetcher),
             }),
           }),
         }),
@@ -334,10 +331,8 @@ void test("a fresh Rust board opens promoted and dropped items from the Closed f
     defaultOptions: { queries: { retry: false } },
   });
   // The promoted papercuts' task is loaded and finished, so they read in Closed only.
-  client.setQueryData(
-    ["rust-board", "list"],
-    [rustTaskCard("finished", "done", "finished", "example/lantern")],
-  );
+  const finishedTask = rustTaskCard("finished", "done", "finished", "example/lantern");
+  client.setQueryData(["rust-board", "list"], [finishedTask]);
   const h = React.createElement;
   const ui = mount(
     h(QueryClientProvider, {
@@ -348,7 +343,7 @@ void test("a fresh Rust board opens promoted and dropped items from the Closed f
           children: h(MainSurface, {
             theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
             layout: { compact: false },
-            rustBoard: createRustInvalidator(client),
+            ...rustSurfaceProps(client, async () => Response.json([finishedTask])),
           }),
         }),
       }),
@@ -611,8 +606,7 @@ void test("2031 a failed task read keeps dispatched items listed, offers retry, 
           children: h(MainSurface, {
             theme: { colors: testColors },
             layout: { compact: false },
-            rustBoard: createRustInvalidator(client),
-            boardTransport: createRustBoardTransport(fetcher),
+            ...rustSurfaceProps(client, fetcher),
           }),
         }),
       }),
@@ -719,7 +713,7 @@ void test("the mounted Rust board counts parked leads and papercuts like their A
           children: h(MainSurface, {
             theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
             layout: { compact: false },
-            rustBoard: createRustInvalidator(client),
+            ...rustSurfaceProps(client, fetcher),
           }),
         }),
       }),

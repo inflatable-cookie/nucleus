@@ -20,6 +20,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createRustBoardTransport } from "../client/web/rust-board";
+import { rustSurfaceProps } from "./support/rust-surface";
 import { installNativeStubs, mount } from "./support/render";
 import { waitFor } from "./support/fixtures";
 import { createRustApi } from "../client/web/rust-api";
@@ -214,8 +215,7 @@ for (const mode of ["failed", "stalled"] as const)
           children: h(MainSurface, {
             theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
             layout: { compact: false },
-            rustBoard: () => {},
-            boardTransport,
+            ...rustSurfaceProps(client, boardTransport),
           }),
         }),
       }),
@@ -491,8 +491,7 @@ void test("Planning rows show a project read failure and recover through retry",
     return h(MainSurface, {
       theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
       layout: { compact: false },
-      rustBoard: () => {},
-      boardTransport,
+      ...rustSurfaceProps(client, boardTransport),
       failedPlans,
     });
   }

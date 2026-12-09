@@ -26,7 +26,8 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { createRustBoardTransport, createRustInvalidator } from "../client/web/rust-board";
+import { createRustBoardTransport } from "../client/web/rust-board";
+import { rustSurfaceProps } from "./support/rust-surface";
 import { rustTaskCard } from "./support/rust-task-card";
 import { installNativeStubs, mount } from "./support/render";
 import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
@@ -380,7 +381,7 @@ void test("the board reads, edits, and closes the selected project's lane when k
           children: h(MainSurface, {
             theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
             layout: { compact: false },
-            rustBoard: createRustInvalidator(client),
+            ...rustSurfaceProps(client, transport),
           }),
         }),
       }),

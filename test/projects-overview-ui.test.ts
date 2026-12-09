@@ -26,6 +26,7 @@ import {
   rustSelectorCounts,
   type RustTask,
 } from "../client/web/rust-board";
+import { rustSurfaceProps } from "./support/rust-surface";
 
 installNativeStubs();
 const h = React.createElement;
@@ -764,8 +765,7 @@ void test("the Projects entry opens the overview, a tab stays on the board, and 
         children: h(MainSurface, {
           theme: { colors },
           layout: { compact: false },
-          rustBoard: () => {},
-          boardTransport,
+          ...rustSurfaceProps(client, boardTransport),
         }),
       }),
     }),

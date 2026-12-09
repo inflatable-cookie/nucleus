@@ -18,7 +18,7 @@ import { installNativeStubs, mount } from "./support/render";
 import { waitFor } from "./support/fixtures";
 import { createRustApi } from "../client/web/rust-api";
 import { createRustAdapter } from "../client/web/rust-adapter";
-import { createRustBoardTransport, createRustInvalidator } from "../client/web/rust-board";
+import { rustSurfaceProps } from "./support/rust-surface";
 import { listenForPlanningIssues } from "../client/web/rust-planning";
 import { engine, projectKey } from "./support/rust-board-engine";
 
@@ -425,8 +425,7 @@ void test("a board click and action address the selected project's colliding dec
           children: h(MainSurface, {
             theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
             layout: { compact: false },
-            rustBoard: createRustInvalidator(client),
-            boardTransport: createRustBoardTransport(fetcher),
+            ...rustSurfaceProps(client, fetcher),
           }),
         }),
       }),
