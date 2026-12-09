@@ -238,18 +238,14 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
     for (const round of rounds) lastByLabel.set(round.batchLabel, round);
     for (const round of rounds) {
       const latest = round.cards.at(-1);
-      const unreportedAttempt =
-        latest !== undefined && !latest.ended && latest.outcome === null;
+      const unreportedAttempt = latest !== undefined && !latest.ended && latest.outcome === null;
       // A shard attempt runs beside its siblings under the parent, so its own
       // card start is its liveness evidence; the parent attempt keeps the
       // engine's active-run fact, on the final round only.
       const live =
         round.batchLabel !== null
-          ? !stopped && unreportedAttempt && latest?.startedAtMs != null
-          : active &&
-            round === lastRound &&
-            unreportedAttempt &&
-            step.activeSinceMs !== null;
+          ? !stopped && unreportedAttempt && (latest?.startedAtMs ?? null) !== null
+          : active && round === lastRound && unreportedAttempt && step.activeSinceMs !== null;
       const attempt = live
         ? Math.max(
             0,
@@ -266,10 +262,7 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
       roundMs.set(round, recorded);
       if (live && attempt !== null) liveAttemptMs.set(round, attempt);
       const resting =
-        active &&
-        !live &&
-        lastByLabel.get(round.batchLabel) === round &&
-        paused(round.outcome);
+        active && !live && lastByLabel.get(round.batchLabel) === round && paused(round.outcome);
       const unreported = !live && unreportedAttempt;
       const words = live
         ? "in progress"
@@ -278,8 +271,7 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
             ? "stopped"
             : "not reported"
           : outcomeWords(round.outcome);
-      const roundLiveMs =
-        live && attempt !== null && recorded !== null ? recorded + attempt : null;
+      const roundLiveMs = live && attempt !== null && recorded !== null ? recorded + attempt : null;
       const ms = live ? roundLiveMs : recorded;
       const timing =
         ms !== null
@@ -308,7 +300,10 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
       ? [...liveAttemptMs.values()].reduce((sum, value) => sum + value, 0)
       : null;
     /** The sole live round's whole time; null when several rounds run or a time is unrecorded. */
-    const onlyLiveRound = anyLive && liveAttemptMs.size === 1 ? rounds.find((round) => liveAttemptMs.has(round)) : undefined;
+    const onlyLiveRound =
+      anyLive && liveAttemptMs.size === 1
+        ? rounds.find((round) => liveAttemptMs.has(round))
+        : undefined;
     const onlyRecorded = onlyLiveRound ? (roundMs.get(onlyLiveRound) ?? null) : null;
     const liveMs =
       onlyLiveRound && onlyRecorded !== null

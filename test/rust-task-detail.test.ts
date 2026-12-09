@@ -1730,7 +1730,7 @@ void test("batch shard review rounds stay separate by the label the engine sends
   );
 });
 
-void void test("parallel shard rounds run live from their own cards while the parent does not", async () => {
+void test("parallel shard rounds run live from their own cards while the parent does not", async () => {
   const { ui } = await open("batch-rounds-live", {
     phase: "reviewing",
     stateLabel: "Reviewing",
@@ -1777,7 +1777,7 @@ void void test("parallel shard rounds run live from their own cards while the pa
   );
 });
 
-test("the answerer comes from the entry kind, not from the state label", async () => {
+void test("the answerer comes from the entry kind, not from the state label", async () => {
   for (const [id, entry, expected] of [
     ["accept-brief", "brief", ["Planner question"]],
     ["accept-review", "review_entry", ["Your decision"]],
