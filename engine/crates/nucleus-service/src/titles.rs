@@ -1920,14 +1920,14 @@ mod tests {
     #[test]
     fn shard_titles_keep_reference_and_shard_when_the_batch_title_is_cut() {
         assert_eq!(
-            shard_title("bovine#40", 3, "Port the parser"),
-            "bovine#40 · Shard 3 · Port the parser"
+            shard_title("example#40", 3, "Port the parser"),
+            "example#40 · Shard 3 · Port the parser"
         );
-        assert_eq!(shard_title("bovine#40", 3, "  "), "bovine#40 · Shard 3");
+        assert_eq!(shard_title("example#40", 3, "  "), "example#40 · Shard 3");
         let batch = "word ".repeat(80);
-        let title = shard_title("bovine#40", 3, batch.trim());
+        let title = shard_title("example#40", 3, batch.trim());
         assert!(
-            title.starts_with("bovine#40 · Shard 3 · word word"),
+            title.starts_with("example#40 · Shard 3 · word word"),
             "{title}"
         );
         assert!(title.ends_with("word…"), "{title}");

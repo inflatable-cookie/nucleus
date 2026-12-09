@@ -62,15 +62,15 @@ const planningProjects: Record<
       { origin: "example/nucleus", path: "/work/nucleus", base: "main", hostProject: "t3-nucleus" },
     ],
   },
-  acowtancy: {
-    name: "Acowtancy",
+  alder: {
+    name: "Alder",
     archived: false,
     repositories: [
       {
-        origin: "example/acowtancy-v2",
-        path: "/work/acowtancy-v2",
+        origin: "example/alder-v2",
+        path: "/work/alder-v2",
         base: "main",
-        hostProject: "t3-acowtancy",
+        hostProject: "t3-alder",
       },
       { origin: "example/dairy", path: "/work/dairy", base: "main" },
     ],

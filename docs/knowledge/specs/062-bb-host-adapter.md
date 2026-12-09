@@ -249,11 +249,11 @@ questions climb — the planner the brief named, else its owner, else the projec
 whose planner is on T3 or Paseo, or that has none, is created with no parent at all, a standalone
 top-level group. The parent link is presentation only, so an off-host planner never changes a question
 route: asks climb the task's real ladder on the planner's own host (amended 2026-11-17, nucleus#1313). Every thread title names the task's full reference — the repository it works on plus its unpadded
-number, `poodle-lab#29`, never a bare or padded number (Tom, 2026-11-17). While the worker is the
+number, `example-repo#29`, never a bare or padded number (Tom, 2026-11-17). While the worker is the
 task's only thread its title is the shared `taskWorkspaceTitle` projection
-(`Working: poodle-lab#29 <title>`) plus ` · ` and the step its role threads report, as T3Code's
+(`Working: example-repo#29 <title>`) plus ` · ` and the step its role threads report, as T3Code's
 row does; once the container holds a second participant the worker is named by role like the
-others (`poodle-lab#29 worker: <title>`) and the phase lives on the container's state line alone.
+others (`example-repo#29 worker: <title>`) and the phase lives on the container's state line alone.
 The container is the task's **live** threads: an archived participant is no member, so a worker left
 alone again by the superseded-participant archive returns to its phase-prefixed title (a fresh read
 proves the row left the earlier title, so a settled title intent never blocks that return).
@@ -475,7 +475,7 @@ exclusive slot does not care which plugin owns it.
 - **line two:** the repository the task works on, then the task's state from the shared title helper —
   phase label, then whichever of hold, wait, stop or attention applies (`shared/task-state.ts` via
   `phaseStateLabel`/`taskStateLabel`, which the Paseo client already reads, so the two hosts name a
-  state the same way). The repository leads (`<folder> poodle-lab · Reviewing · <PR>#39`) because a
+  state the same way). The repository leads (`<folder> example-repo · Reviewing · <PR>#39`) because a
   task can nest under a planner from another BB project, one Nucleus project can span several
   repositories, and a standalone group has no planner context at all; its label is the board's own
   rule (`shared/repository-label.ts`: the short name, `owner/name` when a short name is ambiguous);
@@ -1767,7 +1767,7 @@ is refused for install and uninstall and left byte-identical; and an unrelated p
 
 ## Sandboxed role threads (nucleus#1315)
 
-Tom's live trial (poodle-lab#29) ran Claude Code threads inside Claude Code's own
+Tom's live trial (example-repo#29) ran Claude Code threads inside Claude Code's own
 sandbox (`provider-claude-code`'s `sandboxEnabled`, on by default, applies in
 Accept Edits and Approve for me modes). It found that a Nucleus role thread
 could not deliver its report, could not write its recorded scratch root, and

@@ -417,10 +417,10 @@ void test("Settings opens a project with its planner host offline and shows no p
 });
 
 void test("Settings → Projects edits the up-to-date base toggle and pre-merge check command", async () => {
-  const app = harness(settingsOf([row("acowtancy", "Acowtancy", [repo("acme/acowtancy-v2")])]));
+  const app = harness(settingsOf([row("alder", "Alder", [repo("acme/alder-v2")])]));
   const ui = await app.mount(true);
   try {
-    ui.press("Acowtancy");
+    ui.press("Alder");
     const toggle = ui.get("Up-to-date base");
     assert.equal(toggle.props.accessibilityRole, "switch");
     assert.equal(toggle.props.accessibilityState?.checked, false);
@@ -434,7 +434,7 @@ void test("Settings → Projects edits the up-to-date base toggle and pre-merge 
     // Toggle Up-to-date base on: autosaves immediately.
     ui.press("Up-to-date base");
     await settle(() => app.calls.length === 1, "toggle saved");
-    const baseRow = row("acowtancy", "Acowtancy", [repo("acme/acowtancy-v2")]);
+    const baseRow = row("alder", "Alder", [repo("acme/alder-v2")]);
     app.set({
       data: settingsOf([
         {
@@ -448,9 +448,9 @@ void test("Settings → Projects edits the up-to-date base toggle and pre-merge 
     assert.deepEqual(app.calls[0], [
       "project.upsert",
       {
-        key: "acowtancy",
-        name: "Acowtancy",
-        repositories: [repo("acme/acowtancy-v2")],
+        key: "alder",
+        name: "Alder",
+        repositories: [repo("acme/alder-v2")],
         requireUpToDateBase: true,
       },
     ]);
@@ -474,9 +474,9 @@ void test("Settings → Projects edits the up-to-date base toggle and pre-merge 
     assert.deepEqual(app.calls[1], [
       "project.upsert",
       {
-        key: "acowtancy",
-        name: "Acowtancy",
-        repositories: [repo("acme/acowtancy-v2")],
+        key: "alder",
+        name: "Alder",
+        repositories: [repo("acme/alder-v2")],
         requireUpToDateBase: true,
         preMergeCheck: "effigy farmyard/host:check",
       },
@@ -502,9 +502,9 @@ void test("Settings → Projects edits the up-to-date base toggle and pre-merge 
     assert.deepEqual(app.calls[2], [
       "project.upsert",
       {
-        key: "acowtancy",
-        name: "Acowtancy",
-        repositories: [repo("acme/acowtancy-v2")],
+        key: "alder",
+        name: "Alder",
+        repositories: [repo("acme/alder-v2")],
         requireUpToDateBase: true,
         preMergeCheck: null,
       },
@@ -524,11 +524,11 @@ void test("Settings → Projects edits the up-to-date base toggle and pre-merge 
 });
 
 void test("a project keeps test temp on RAM or the scratch drive and says which it saved", async () => {
-  const baseRow = row("acowtancy", "Acowtancy", [repo("acme/acowtancy-v2")]);
+  const baseRow = row("alder", "Alder", [repo("acme/alder-v2")]);
   const app = harness(settingsOf([baseRow]));
   const ui = await app.mount(false);
   try {
-    ui.press("Acowtancy");
+    ui.press("Alder");
     // RAM is the default, so the placement is shown and nothing is written yet.
     assert.equal(textOf(ui.get("Test temp, RAM")), "RAM");
     assert.equal(ui.get("Test temp, RAM").props.accessibilityRole, "button");
@@ -541,9 +541,9 @@ void test("a project keeps test temp on RAM or the scratch drive and says which 
     assert.deepEqual(app.calls[0], [
       "project.upsert",
       {
-        key: "acowtancy",
-        name: "Acowtancy",
-        repositories: [repo("acme/acowtancy-v2")],
+        key: "alder",
+        name: "Alder",
+        repositories: [repo("acme/alder-v2")],
         testTemp: "scratch",
       },
     ]);
@@ -559,9 +559,9 @@ void test("a project keeps test temp on RAM or the scratch drive and says which 
     assert.deepEqual(app.calls[1], [
       "project.upsert",
       {
-        key: "acowtancy",
-        name: "Acowtancy",
-        repositories: [repo("acme/acowtancy-v2")],
+        key: "alder",
+        name: "Alder",
+        repositories: [repo("acme/alder-v2")],
         testTemp: "ram",
       },
     ]);

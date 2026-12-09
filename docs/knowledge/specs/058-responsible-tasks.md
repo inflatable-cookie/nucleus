@@ -417,7 +417,7 @@ lifecycle; use a direct PR with operator source acceptance. Historical task rows
   stage it interrupted — work, review, merge, closeout, awaiting validation — and
   changes no phase, so clearing it resumes exactly that stage: a passed validation at
   an unchanged head and base goes straight back to the merge gate, and no revision or
-  review is dispatched because a pause cleared (nucleus#1214; the praxis#328 revision
+  review is dispatched because a pause cleared (nucleus#1214; the consumer#328 revision
   came from the cross-task carry gate, not from the pause). A recorded budget pause is current
   only while the measured budget still shows it: the pass that reads the task's runs
   and events clears the stop and supersedes the question it raised once the figure is
@@ -467,7 +467,7 @@ lifecycle; use a direct PR with operator source acceptance. Historical task rows
 - **Answers.** `Extend the budget` always clears the pause in one answer: the granted
   limits (`resolution.budgetLimits`) are one default increment past the greater of the
   current limit and the task's own use, so an overrun larger than a single increment
-  still needs only one extension (praxis#328 used 1,925 minutes against a 960-minute
+  still needs only one extension (consumer#328 used 1,925 minutes against a 960-minute
   limit; a per-answer increment left the pause standing through three answers). The
   `budget_extended` event records the limit it found, the limit it granted and the use
   that set them. `Change the approach` grants the same increment and sends the

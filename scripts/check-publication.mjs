@@ -15,6 +15,12 @@ export const syntheticVolumeFixtures = {
   "test/settings-pool.test.ts": ["retired-volume"],
   "test/backups-panel-ui.test.ts": ["example-volume"],
 };
+// Documented false positives where an ordinary phrase contains a denylisted word.
+// An exception masks only those exact phrases in that file before private-name
+// matching; any other occurrence in the file still fails.
+export const documentedFalsePositives = {
+  "docs/knowledge/quality/code/retired/N5.csv": [["mon", "key-patched"].join("")],
+};
 const imageExtension = /\.(?:png|jpe?g|gif|webp|avif|ico|bmp|tiff?|svg)$/i;
 const assetFolder = /^(?:(?:docs|engine)\/)?assets\//;
 const machinePath =
@@ -22,15 +28,27 @@ const machinePath =
 
 class PublicationConfigError extends Error {}
 
+function escapeRegExp(value) {
+  return value.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`);
+}
+
 // Decode one JSON string layer only in data files. Source escapes can describe
 // regex syntax rather than a literal path and must retain their original meaning.
-function searchableContent(file, text) {
-  const content = [file, text];
+function searchableBody(file, text) {
+  const parts = [text];
   if (/\.json$/i.test(file)) {
     const strings = /"(?:[^"\\\u0000-\u001f]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*"/g;
-    for (const match of text.matchAll(strings)) content.push(JSON.parse(match[0]));
+    for (const match of text.matchAll(strings)) parts.push(JSON.parse(match[0]));
   }
-  return content.join("\n");
+  return parts.join("\n");
+}
+
+function maskFalsePositives(file, body) {
+  const phrases = documentedFalsePositives[file] ?? [];
+  let masked = body;
+  for (const phrase of phrases)
+    masked = masked.replaceAll(new RegExp(escapeRegExp(phrase), "gi"), " ");
+  return masked;
 }
 
 function localSetting(source, key) {
@@ -42,7 +60,7 @@ function localSetting(source, key) {
   return raw.replace(/\s+#.*$/, "").trim();
 }
 
-export function publicationDenylist(root, env = process.env) {
+function configuredDenylist(root, env) {
   const local = resolve(root, ".agents.local.env");
   const setting =
     env.NUCLEUS_PUBLICATION_DENYLIST ??
@@ -50,12 +68,59 @@ export function publicationDenylist(root, env = process.env) {
       ? localSetting(readFileSync(local, "utf8"), "NUCLEUS_PUBLICATION_DENYLIST")
       : undefined);
   const configured = setting?.trim();
-  const path = resolve(root, configured || ".publication-denylist");
-  if (!existsSync(path)) {
-    if (configured) throw new PublicationConfigError("Configured publication denylist is missing");
+  return configured ? resolve(root, configured) : undefined;
+}
+
+function primaryWorktreeRoot(root) {
+  try {
+    const [gitDir, commonDir] = execFileSync(
+      "git",
+      ["rev-parse", "--git-dir", "--git-common-dir"],
+      { cwd: root, encoding: "utf8" },
+    )
+      .trim()
+      .split(/\r?\n/);
+    if (!gitDir || !commonDir || resolve(root, gitDir) === resolve(root, commonDir))
+      return undefined;
+    const list = execFileSync("git", ["worktree", "list", "--porcelain"], {
+      cwd: root,
+      encoding: "utf8",
+    });
+    const first = list.match(/^worktree (.+)$/m)?.[1];
+    return first ? resolve(first) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function resolveDenylistPath(root, env) {
+  const configured = configuredDenylist(root, env);
+  if (configured) return { path: configured, required: true };
+  const local = resolve(root, ".publication-denylist");
+  if (existsSync(local)) return { path: local, required: false };
+  // Linked worktrees inherit the primary checkout's local denylist when they
+  // do not override it, so task and QA worktrees run the same gate as main.
+  const primary = primaryWorktreeRoot(root);
+  if (!primary) return undefined;
+  const primaryEnv =
+    env.NUCLEUS_PUBLICATION_DENYLIST === undefined
+      ? {}
+      : { NUCLEUS_PUBLICATION_DENYLIST: env.NUCLEUS_PUBLICATION_DENYLIST };
+  const primaryConfigured = configuredDenylist(primary, primaryEnv);
+  if (primaryConfigured) return { path: primaryConfigured, required: true };
+  const primaryLocal = resolve(primary, ".publication-denylist");
+  return existsSync(primaryLocal) ? { path: primaryLocal, required: false } : undefined;
+}
+
+export function publicationDenylist(root, env = process.env) {
+  const resolved = resolveDenylistPath(root, env);
+  if (!resolved) return [];
+  if (!existsSync(resolved.path)) {
+    if (resolved.required)
+      throw new PublicationConfigError("Configured publication denylist is missing");
     return [];
   }
-  const source = readFileSync(path, "utf8");
+  const source = readFileSync(resolved.path, "utf8");
   if (/[\u0000-\u0008\x0b\u000c\x0e-\u001f\ufffd]/.test(source))
     throw new PublicationConfigError(
       "Publication denylist must be UTF-8 text with one name per line",
@@ -102,19 +167,17 @@ export function checkPublication(root, { env = process.env } = {}) {
   const display = (file) => {
     let safe = file.replaceAll(machinePath, "[machine-path]");
     for (const name of names)
-      safe = safe.replaceAll(
-        new RegExp(name.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`), "gi"),
-        "[private]",
-      );
+      safe = safe.replaceAll(new RegExp(escapeRegExp(name), "gi"), "[private]");
     return safe;
   };
   for (const [file, bytes] of indexed) {
     const label = display(file);
     const text = bytes.toString("utf8");
-    const content = searchableContent(file, text);
+    const body = searchableBody(file, text);
+    const content = `${file}\n${body}`;
+    const nameContent = `${file}\n${maskFalsePositives(file, body)}`.toLowerCase();
     // Do not echo matches: local names and machine paths must stay local.
-    if (names.some((name) => content.toLowerCase().includes(name)))
-      findings.push(`${label}: private name`);
+    if (names.some((name) => nameContent.includes(name))) findings.push(`${label}: private name`);
     const paths = [...content.matchAll(machinePath)].map((match) => match[0]);
     const volumes = syntheticVolumeFixtures[file] ?? [];
     const forbiddenPath = paths.some(

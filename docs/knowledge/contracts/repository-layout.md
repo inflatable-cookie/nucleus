@@ -40,8 +40,9 @@ readers. Keep the native host client and controller credentials in Rust.
 
 When moving code, preserve method shapes, task identity, callback authentication,
 frozen delivery intent and UI behaviour. Update affected paths, entrypoints and
-instructions together. The publication check scans the Git index, including staged content and symlink targets. Private
-task evidence, runtime state, credentials and local paths stay outside Git.
+instructions together. See the [publication-gate contract](publication-gate.md)
+for the Git index publication check and denylist rules. Private task evidence,
+runtime state, credentials and local paths stay outside Git.
 
 The last unified pre-retirement source is available at `737246d22`, for
 example `git show 737246d22:core/engine.ts`. The
