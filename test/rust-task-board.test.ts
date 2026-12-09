@@ -2591,9 +2591,13 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "planning and decision counts settle before any navigation",
   );
   assert.ok(stream, "the board subscribed to engine changes");
-  const initialPlanningReads = ["decisions?pending=true", "items", "milestones", "plan"].map(
-    (key) => `/api/engine/planning/fixture/${key}`,
-  );
+  const initialPlanningReads = [
+    "decisions?pending=true",
+    "history/lane/delivery",
+    "items",
+    "milestones",
+    "plan",
+  ].map((key) => `/api/engine/planning/fixture/${key}`);
   assert.deepEqual(
     planningReads().sort(),
     initialPlanningReads,
