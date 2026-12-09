@@ -162,7 +162,7 @@ pub fn evaluate_milestone_qa_record(
     let (record_pin, slices, mut faults, parsed_verdict) = match parsed {
         Ok(mut record) => {
             for slice in &mut record.slices {
-                if slice.exit_code.is_some_and(|code| code != 0) {
+                if slice.exit_code != Some(0) {
                     slice.failing = true;
                 }
             }
@@ -327,5 +327,31 @@ mod tests {
         let eval = evaluate_milestone_qa_record(&fault_only, PIN, None, None);
         assert_eq!(eval.verdict, MilestoneQaVerdict::Fail);
         assert_eq!(eval.next_action.as_deref(), Some("reopen"));
+    }
+
+    #[test]
+    fn missing_or_null_slice_exit_code_fails_even_when_verdict_is_pass() {
+        for (label, exit_line) in [("omitted", ""), ("null", "    exitCode: null\n")] {
+            let doc = format!(
+                "```yaml\npinSha: {PIN}\nverdict: pass\nslices:\n  - selector: engine:nextest\n    runKey: qa-0123456-engine-nextest\n{exit_line}    failing: false\nfaults: []\n```\n"
+            );
+            let eval = evaluate_milestone_qa_record(&doc, PIN, None, None);
+            assert_eq!(
+                eval.verdict,
+                MilestoneQaVerdict::Fail,
+                "{label} exitCode must not pass"
+            );
+            assert_eq!(eval.cause, "fail", "{label} exitCode cause");
+            assert_eq!(
+                eval.next_action.as_deref(),
+                Some("file_repairs"),
+                "{label} exitCode next_action"
+            );
+            assert_eq!(eval.slices.len(), 1);
+            assert!(
+                eval.slices[0].failing,
+                "{label} exitCode must mark slice failing"
+            );
+        }
     }
 }
