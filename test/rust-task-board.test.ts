@@ -2872,14 +2872,14 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
   dispatch = { ...dispatch, mode: "paused" };
   emit("settings");
   await eventually(
-    () => Boolean(selector("Draining · 1 active · 0 unconfirmed")),
+    () => Boolean(selector("Draining · 1 active")),
     "the paused header keeps the live worker count",
   );
   assert.equal(taskReads(), beforePause, "pausing reuses the loaded task list");
   dispatch = { ...dispatch, mode: "running" };
   emit("settings");
   await eventually(
-    () => !selector("Draining · 1 active · 0 unconfirmed"),
+    () => !selector("Draining · 1 active"),
     "resuming clears the draining pill",
   );
 
@@ -3077,7 +3077,7 @@ test("the standalone bundle is the shared web board on the Rust routes and refre
     "the board presents the Dispatch Stop error truthfully",
   );
   await eventually(
-    () => Boolean(selector("Draining · 1 active · 0 unconfirmed")),
+    () => Boolean(selector("Draining · 1 active")),
     "the settings wake updates the board to the persisted Stopped mode",
   );
   assert.ok(count("/settings/dispatch") > dispatchBeforeFailedStop, "fresh Dispatch readback ran");
