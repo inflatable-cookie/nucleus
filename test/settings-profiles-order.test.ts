@@ -1,3 +1,4 @@
+import { tick } from "./support/fixtures";
 import { poolSchema } from "../shared/schema/settings/pool";
 import type { PoolEntry } from "../shared/schema/settings/pool";
 import { profileCapabilityLevels } from "../shared/schema/settings/capability";
@@ -22,7 +23,6 @@ useNativeStubs();
 
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#000" }) as never;
-const tick = () => new Promise((resolve) => setImmediate(resolve));
 
 async function settle(probe: () => boolean) {
   for (let attempt = 0; attempt < 200; attempt++) {

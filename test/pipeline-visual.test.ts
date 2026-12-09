@@ -1,4 +1,5 @@
 import { rustOrderRows } from "./support/rust-order-fixture";
+import { boardDark } from "./support/fixtures";
 import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import { leadActionHints } from "./support/lead-actions";
@@ -21,18 +22,7 @@ useNativeStubs();
 const h = React.createElement;
 /** Dark-theme palette standing in for the operator's Paseo theme. Every themed
  * style in the board must resolve to one of these (or a fixed overlay literal). */
-const dark = {
-  accent: "#1f6feb",
-  accentForeground: "#ffffff",
-  surface0: "#0d1117",
-  surface1: "#161b22",
-  surface2: "#30363d",
-  border: "#30363d",
-  foreground: "#f0f6fc",
-  foregroundMuted: "#8b949e",
-  statusWarning: "#f0883e",
-  statusDanger: "#f85149",
-} as const;
+const dark = boardDark;
 const fixedLiterals = new Set(["#000", "rgba(0, 0, 0, 0.68)", "rgba(0,0,0,0.68)", "transparent"]);
 const c = dark as never;
 

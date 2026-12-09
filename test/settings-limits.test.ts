@@ -1,3 +1,4 @@
+import { boardDarkFull } from "./support/fixtures";
 import type {
   CapacityAuthorityState,
   CapacityAuthorityValues,
@@ -16,19 +17,7 @@ useNativeStubs();
 const h = React.createElement;
 const limits = () => import("../client/limits");
 
-const dark = {
-  accent: "#1f6feb",
-  accentForeground: "#ffffff",
-  surface0: "#0d1117",
-  surface1: "#161b22",
-  surface2: "#30363d",
-  border: "#30363d",
-  foreground: "#f0f6fc",
-  foregroundMuted: "#8b949e",
-  statusWarning: "#f0883e",
-  statusDanger: "#f85149",
-  statusSuccess: "#3fb950",
-} as const;
+const dark = boardDarkFull;
 const c = dark as never;
 
 const CAPACITY: CapacityAuthorityValues = {

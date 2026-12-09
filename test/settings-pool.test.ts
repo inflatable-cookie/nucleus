@@ -1,3 +1,4 @@
+import { tick } from "./support/fixtures";
 import { capacitySchema } from "../shared/schema/settings/capacity";
 import { poolSchema } from "../shared/schema/settings/pool";
 import type { PoolEntry, Profile } from "../shared/schema/settings/pool";
@@ -44,7 +45,6 @@ const loadBundle = async () => {
 
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
-const tick = () => new Promise((resolve) => setImmediate(resolve));
 /** Real time for debounced autosaves: poll every 20 ms for up to 3 s. */
 async function waitFor(probe: () => boolean, label = "condition") {
   for (const deadline = Date.now() + 3_000; Date.now() < deadline;) {

@@ -86,7 +86,12 @@ export function mount(initial: React.ReactElement) {
   let effects: Array<() => void> = [],
     seen = new Set<string>();
 
-  function call(type: (props: unknown) => React.ReactNode, props: unknown, path: string) {
+  function call(
+    type: (props: unknown) => React.ReactNode,
+    props: unknown,
+    path: string,
+    componentEffects: Array<() => void>,
+  ) {
     seen.add(path);
     const slots = states.get(path) ?? [];
     states.set(path, slots);
@@ -97,7 +102,7 @@ export function mount(initial: React.ReactElement) {
       if (prev && !changed(prev.deps, deps)) return;
       const slot: Slot = { deps, cleanup: prev?.cleanup };
       slots[at] = slot;
-      effects.push(() => {
+      componentEffects.push(() => {
         slot.cleanup?.();
         const cleanup = fn();
         slot.cleanup = typeof cleanup === "function" ? cleanup : undefined;
@@ -215,7 +220,13 @@ export function mount(initial: React.ReactElement) {
       );
     if (typeof type === "function") {
       const next = `${path}/${type.name}`;
-      return walk(call(type as (props: unknown) => React.ReactNode, props, next), next);
+      const componentEffects: Array<() => void> = [];
+      const children = walk(
+        call(type as (props: unknown) => React.ReactNode, props, next, componentEffects),
+        next,
+      );
+      effects.push(...componentEffects);
+      return children;
     }
     // React 19 context providers: the provider is the context object itself, and
     // useContext reads `_currentValue`, so scope it around the children walk.

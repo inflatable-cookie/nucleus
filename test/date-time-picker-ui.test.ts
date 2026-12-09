@@ -1,3 +1,4 @@
+import { basicTheme } from "./support/fixtures";
 /**
  * nucleus#1909: the date-time picker's minute choices are a segmented control,
  * so they take the same soft-pill surfaces as the other Board and Settings
@@ -10,19 +11,7 @@ import { mount, useNativeStubs } from "./support/render";
 
 useNativeStubs();
 const h = React.createElement;
-const theme = {
-  accent: "#4a90e2",
-  accentForeground: "#ffffff",
-  surface0: "#101010",
-  surface1: "#181818",
-  surface2: "#202020",
-  border: "#333333",
-  foreground: "#f0f0f0",
-  foregroundMuted: "#9a9a9a",
-  statusSuccess: "#4caf50",
-  statusWarning: "#e0a800",
-  statusDanger: "#d9534f",
-} as const;
+const theme = basicTheme;
 const c = theme as never;
 /** The soft pill: a foreground wash at the `pillWash` step. */
 const pill = (alpha: number) => `rgba(240, 240, 240, ${alpha})`;

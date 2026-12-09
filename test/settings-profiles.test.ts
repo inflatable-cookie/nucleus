@@ -1,3 +1,4 @@
+import { tick } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -28,7 +29,6 @@ const load = async () => {
 
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
-const tick = () => new Promise((resolve) => setImmediate(resolve));
 async function settle(probe: () => boolean) {
   for (let attempt = 0; attempt < 200; attempt++) {
     if (probe()) return;

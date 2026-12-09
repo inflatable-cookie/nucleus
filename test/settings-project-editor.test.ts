@@ -1,3 +1,5 @@
+import { settle } from "./support/fixtures";
+import { settingsDark } from "./support/fixtures";
 import type { Project } from "../shared/schema/projects";
 import type { ProjectSettings, ProjectSettingsRow } from "../shared/schema/project-settings";
 import { test } from "node:test";
@@ -24,26 +26,7 @@ import { mount, required, useNativeStubs, type HostNode } from "./support/render
 useNativeStubs();
 const h = React.createElement;
 const syntheticHome = ["", "Users", "example"].join("/");
-const dark = {
-  accent: "#1f6feb",
-  accentForeground: "#fff",
-  surface0: "#0d1117",
-  surface1: "#161b22",
-  surface2: "#30363d",
-  border: "#30363d",
-  foreground: "#f0f6fc",
-  foregroundMuted: "#8b949e",
-  statusSuccess: "#3fb950",
-  statusWarning: "#f0883e",
-  statusDanger: "#f85149",
-} as never;
-async function settle(probe: () => boolean, label = "screen") {
-  for (const deadline = Date.now() + 3_000; Date.now() < deadline;) {
-    if (probe()) return;
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.fail(`${label} did not settle`);
-}
+const dark = settingsDark as never;
 const textOf = (node: HostNode | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
 const done = (ui: { update(next: React.ReactElement): void }) => ui.update(h("View"));

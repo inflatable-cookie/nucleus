@@ -1,3 +1,5 @@
+import { tick } from "./support/fixtures";
+import { boardDarkFull } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -12,20 +14,7 @@ import {
 useNativeStubs();
 const h = React.createElement;
 // The dark theme roles the Settings screen paints with (Settings is dark-only for now).
-const dark = {
-  accent: "#1f6feb",
-  accentForeground: "#ffffff",
-  surface0: "#0d1117",
-  surface1: "#161b22",
-  surface2: "#30363d",
-  border: "#30363d",
-  foreground: "#f0f6fc",
-  foregroundMuted: "#8b949e",
-  statusWarning: "#f0883e",
-  statusDanger: "#f85149",
-  statusSuccess: "#3fb950",
-} as never;
-const tick = () => new Promise((resolve) => setImmediate(resolve));
+const dark = boardDarkFull as never;
 const ROOT = "/workspace/volume";
 const DEFAULTS = {
   worktreesRoot: `${ROOT}/worktrees/nucleus`,

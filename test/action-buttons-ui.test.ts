@@ -1,3 +1,4 @@
+import { basicTheme } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
@@ -11,19 +12,7 @@ import { mount, useNativeStubs, type HostNode } from "./support/render";
 
 useNativeStubs();
 const h = React.createElement;
-const theme = {
-  surface0: "#101010",
-  surface1: "#181818",
-  surface2: "#202020",
-  border: "#333333",
-  foreground: "#f0f0f0",
-  foregroundMuted: "#9a9a9a",
-  accent: "#4a90e2",
-  accentForeground: "#ffffff",
-  statusSuccess: "#4caf50",
-  statusWarning: "#e0a800",
-  statusDanger: "#d9534f",
-} as const;
+const theme = basicTheme;
 const c = theme as never;
 const noop = () => undefined;
 const controls = () => import("../client/controls");
