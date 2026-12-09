@@ -124,6 +124,20 @@ async fn forward_http_response(
         Err(error) => {
             let detail = redact_token(&error.to_string(), token);
             eprintln!("nucleus mcp: response body from {url} (HTTP {status}) failed: {detail}");
+            if status == StatusCode::UNAUTHORIZED {
+                if let Some(target) = error_target {
+                    write_json_line(
+                        stdout,
+                        &target.jsonrpc_error(
+                            AUTHENTICATION_FAILED,
+                            "MCP authentication failed: invalid or revoked token",
+                            Some(json!({"httpStatus": status.as_u16(), "cause": detail})),
+                        ),
+                    )
+                    .await?;
+                }
+                return Err("MCP authentication failed: invalid or revoked token".into());
+            }
             if let Some(target) = error_target {
                 let rpc_error = target.unknown_outcome_error(
                     Some(status),
@@ -161,10 +175,12 @@ async fn forward_http_response(
     }
 
     let parsed = serde_json::from_slice::<Value>(&body);
-    if status.is_success()
-        && let Ok(payload) = &parsed
+    if let Ok(payload) = &parsed
         && is_jsonrpc_response(payload)
     {
+        if !status.is_success() {
+            eprintln!("nucleus mcp: JSON-RPC response returned HTTP {status}");
+        }
         write_json_line(stdout, payload).await?;
         return Ok(());
     }

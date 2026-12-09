@@ -855,6 +855,9 @@ async fn nucleus_mcp_distinguishes_connect_failure_from_unknown_outcome() {
     assert_eq!(err["error"]["code"], -32603);
     assert_eq!(err["error"]["data"]["outcome"], "not_sent");
     assert_eq!(err["error"]["data"]["retryable"], true);
+    let cause = err["error"]["data"]["cause"].as_str().unwrap();
+    assert!(!cause.is_empty());
+    assert!(!cause.contains(&token));
     drop(stdin);
     let status = timeout(Duration::from_secs(5), child.wait())
         .await
@@ -929,6 +932,100 @@ async fn stdio_bridge_preserves_http_failure_details_and_only_forwards_rpc() {
         );
         drop(stdin);
         assert!(child.wait().await.unwrap().success());
+        server.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn empty_batch_forwards_the_servers_invalid_request_and_keeps_the_bridge_running() {
+    let server = TestMcpServer::start().await;
+    let (_, token) = server.create_token("empty-batch").await;
+    let response = Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .post(format!("http://{}/mcp", server.address))
+        .bearer_auth(&token)
+        .json(&json!([]))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    let expected: Value = response.json().await.unwrap();
+    assert_eq!(expected["id"], Value::Null);
+    assert_eq!(expected["error"]["code"], -32600);
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+        .args([
+            "mcp",
+            "--endpoint",
+            &server.address.to_string(),
+            "--token",
+            &token,
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+    let actual = rpc_round_trip(&mut stdin, &mut lines, &json!([])).await;
+    assert_eq!(actual, expected);
+    let ping = rpc_round_trip(
+        &mut stdin,
+        &mut lines,
+        &json!({"jsonrpc":"2.0", "id":1, "method":"ping"}),
+    )
+    .await;
+    assert_eq!(ping["id"], 1);
+    assert!(ping.get("result").is_some(), "{ping}");
+    drop(stdin);
+    assert!(child.wait().await.unwrap().success());
+}
+
+#[tokio::test]
+async fn unauthorized_response_keeps_status_and_redacts_cause_even_when_body_is_lost() {
+    const TOKEN: &str = "fixture-secret-token";
+    for truncated in [false, true] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_http_request(&mut stream).await;
+            let body = format!("invalid token {TOKEN}");
+            let length = body.len() + if truncated { 100 } else { 0 };
+            let response = format!(
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        let mut child = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+            .args(["mcp", "--endpoint", &address.to_string(), "--token", TOKEN])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        send_line(
+            child.stdin.as_mut().unwrap(),
+            &json!({"jsonrpc":"2.0", "id": 3, "method":"ping"}),
+        )
+        .await;
+        let output = timeout(Duration::from_secs(5), child.wait_with_output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!output.status.success());
+        let result: Value = serde_json::from_slice(&output.stdout).unwrap();
+        assert_eq!(result["error"]["code"], -32001);
+        assert_eq!(result["error"]["data"]["httpStatus"], 401);
+        let cause = result["error"]["data"]["cause"].as_str().unwrap();
+        assert!(!cause.is_empty());
+        assert!(!cause.contains(TOKEN));
+        assert!(!String::from_utf8_lossy(&output.stderr).contains(TOKEN));
         server.await.unwrap();
     }
 }
