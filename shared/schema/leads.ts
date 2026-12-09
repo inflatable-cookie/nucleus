@@ -204,6 +204,18 @@ export const boardLeadSchema = z
       .default(null),
     /** Nucleus#1543: a due recheck the planner has not acted on yet. */
     recheck: z.object({ reason: z.string() }).strict().nullable().default(null),
+    /** Nucleus#2031: the task a promoted item was dispatched to; the board joins its live facts by id. */
+    promotedTaskId: z.string().nullable().default(null),
+    /**
+     * Nucleus#2031: the live task's facts for the card, joined from the board's task
+     * list. Present only while the task has not finished; the card names it
+     * (`#2019 · Working`) instead of the Promoted state.
+     */
+    dispatchedTask: z
+      .object({ reference: z.string(), phaseLabel: z.string() })
+      .strict()
+      .nullable()
+      .default(null),
   })
   .strict();
 

@@ -264,7 +264,15 @@ happened") and the kind icon differ.
 - **Revisit (parked).** Why was it parked, by whom, and is the date due?
   Change the date, or drop it. Reopen returns it to Open.
 - **Follow (promoted).** Where's the task now? The view becomes a pointer to
-  the task.
+  the task. On the board lists and project pages, a promoted item whose task has
+  not finished stays as a dispatched card (nucleus#2031): muted title and tile,
+  a Play tile icon, and a status line naming the task (`#2019 · Working`).
+  Dispatched cards sort after open and parked items. When the task finishes,
+  the card leaves the default lists and the item reads in Closed, as promoted
+  items did before. Until a terminal phase is observed — while the task list
+  is loading or failed, or has not yet refreshed to carry the task — the facts
+  are unknown rather than finished: the card stays in the default lists reading
+  Promoted, and stays out of Closed, until the list loads or is retried.
 - **Look back (dropped).** Completed or deprecated, the note, who and when.
 
 ### Layout

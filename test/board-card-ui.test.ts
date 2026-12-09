@@ -1,4 +1,4 @@
-import { LEAD_PREVIEW_MAX } from "../shared/schema/leads";
+import { LEAD_PREVIEW_MAX, type BoardLead } from "../shared/schema/leads";
 import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -282,6 +282,41 @@ const triageLead = (id: string, title: string, patch: Record<string, unknown> = 
   targets: [],
   ...patch,
 });
+const fullTriageLead = (patch: Partial<BoardLead>): BoardLead => ({
+  id: "lead",
+  title: "lead",
+  preview: LONG_BODY,
+  repositories: [repo],
+  lanes: [],
+  tags: [],
+  papercutArea: null,
+  state: "open",
+  version: 1,
+  check: null,
+  approved: false,
+  targets: [],
+  parked: null,
+  recheck: null,
+  promotedTaskId: null,
+  dispatchedTask: null,
+  ...patch,
+});
+const renderTriageLead = (lead: BoardLead) =>
+  mount(
+    h(queue.TriageLeadCard, {
+      lead,
+      c,
+      selected: false,
+      onSelectLead: () => {},
+      onSelectPapercut: () => {},
+      showKindWord: false,
+    }),
+  );
+const titleTextColor = (tree: ReturnType<typeof mount>, title: string): string | undefined => {
+  const color: unknown = tree.ofType("Text").find((node) => node.children.join("") === title)?.props
+    .style?.color;
+  return typeof color === "string" ? color : undefined;
+};
 const triagePapercuts = (count: number) =>
   Array.from({ length: count }, (_, index) =>
     triageLead(`cut-${index}`, `Papercut ${index}`, {
@@ -723,6 +758,142 @@ test("single-kind views drop the kind word from line 1; mixed lists keep it", as
     } finally {
       mixed.update(h("View", null));
     }
+  } finally {
+    mounted?.update(h("View", null));
+  }
+});
+
+void test("2031 a dispatched lead and papercut read muted, swap to the Play tile, and name their task", async () => {
+  await load();
+  try {
+    const dispatchedLead = renderTriageLead(
+      fullTriageLead({
+        id: "dispatched-lead",
+        title: "Dispatched lead",
+        state: "promoted",
+        dispatchedTask: { reference: "#2019", phaseLabel: "Working" },
+      }),
+    );
+    try {
+      assert.match(dispatchedLead.text(), /#2019 · Working/, "the status line names the task");
+      assert.ok(
+        dispatchedLead.ofType("Icon").some((node) => node.props.name === "Play"),
+        "the kind tile swaps to the dispatched Play icon",
+      );
+      assert.ok(
+        !dispatchedLead.ofType("Icon").some((node) => node.props.name === "Lightbulb"),
+        "the lead kind icon is gone",
+      );
+      assert.equal(
+        dispatchedLead.ofType("Icon").find((node) => node.props.name === "Play")?.props.color,
+        dark.foregroundMuted,
+        "the dispatched tile draws in the muted tone",
+      );
+      assert.equal(
+        titleTextColor(dispatchedLead, "Dispatched lead"),
+        dark.foregroundMuted,
+        "the dispatched title uses the muted label colour",
+      );
+      assert.ok(
+        dispatchedLead.query(/^Lead: Dispatched lead, Status: #2019 · Working$/),
+        "the accessible label carries the task status",
+      );
+    } finally {
+      dispatchedLead.update(h("View", null));
+    }
+    const dispatchedCut = renderTriageLead(
+      fullTriageLead({
+        id: "dispatched-cut",
+        title: "Dispatched papercut",
+        tags: ["papercut"],
+        state: "promoted",
+        dispatchedTask: { reference: "#2020", phaseLabel: "Reviewing" },
+      }),
+    );
+    try {
+      assert.match(dispatchedCut.text(), /#2020 · Reviewing/);
+      assert.ok(
+        dispatchedCut.ofType("Icon").some((node) => node.props.name === "Play"),
+        "a dispatched papercut swaps its Scissors tile for Play",
+      );
+      assert.ok(
+        !dispatchedCut.ofType("Icon").some((node) => node.props.name === "Scissors"),
+        "the papercut kind icon is gone",
+      );
+      assert.equal(titleTextColor(dispatchedCut, "Dispatched papercut"), dark.foregroundMuted);
+    } finally {
+      dispatchedCut.update(h("View", null));
+    }
+    // Unknown task facts (list loading or failed): the card is retained as
+    // dispatched, reading Promoted in the muted tone without naming a task.
+    const unknownLead = renderTriageLead(
+      fullTriageLead({
+        id: "unknown-lead",
+        title: "Unknown lead",
+        state: "promoted",
+        promotedTaskId: "task-live",
+      }),
+    );
+    try {
+      assert.ok(
+        unknownLead.ofType("Icon").some((node) => node.props.name === "Play"),
+        "an unknown-facts dispatched card keeps the Play tile",
+      );
+      assert.equal(titleTextColor(unknownLead, "Unknown lead"), dark.foregroundMuted);
+      assert.ok(
+        unknownLead.query(/^Lead: Unknown lead, Status: Promoted$/),
+        "its status stays Promoted while the task facts are unknown",
+      );
+    } finally {
+      unknownLead.update(h("View", null));
+    }
+    const openLead = renderTriageLead(
+      fullTriageLead({ id: "open-lead", title: "Open lead", tags: ["idea"] }),
+    );
+    try {
+      assert.ok(
+        openLead.ofType("Icon").some((node) => node.props.name === "Lightbulb"),
+        "an open lead keeps its kind tile",
+      );
+      assert.notEqual(
+        titleTextColor(openLead, "Open lead"),
+        dark.foregroundMuted,
+        "an open lead keeps the normal title colour",
+      );
+      assert.doesNotMatch(openLead.text(), /#2019/);
+    } finally {
+      openLead.update(h("View", null));
+    }
+  } finally {
+    // Each render above unmounts itself.
+  }
+});
+
+void test("2031 a dispatched item stays in the Papercuts list while the task facts are unknown", async () => {
+  await load();
+  let mounted: ReturnType<typeof mountBoard> | undefined;
+  try {
+    const leads = [
+      triageLead("unknown-cut", "Unknown cut", {
+        tags: ["papercut"],
+        state: "promoted",
+        promotedTaskId: "task-live",
+      }),
+      triageLead("open-cut", "Open cut", { tags: ["papercut"] }),
+    ];
+    mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
+    const tree = mounted;
+    await settle(() => Boolean(tree.query(/^Papercut: Open cut, Status: /)));
+    openView(tree, "Papercuts");
+    assert.ok(
+      tree.raw.query(/^Papercut: Unknown cut, Status: Promoted$/),
+      "the dispatched row is retained while the task list is unavailable",
+    );
+    assert.deepEqual(
+      tree.raw.all(/^Papercut: /).map((node) => String(node.props.accessibilityLabel)),
+      ["Papercut: Open cut, Status: Open", "Papercut: Unknown cut, Status: Promoted"],
+      "the retained dispatched row sorts after the open one",
+    );
   } finally {
     mounted?.update(h("View", null));
   }

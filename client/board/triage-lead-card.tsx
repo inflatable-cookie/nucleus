@@ -5,7 +5,12 @@ import {
   type BoardLead,
   type UiQueueState,
 } from "../../shared/board-contracts";
-import { decisionAge, triageKind, triageStatus } from "../../shared/pipeline-board";
+import {
+  decisionAge,
+  isDispatchedLead,
+  triageKind,
+  triageStatus,
+} from "../../shared/pipeline-board";
 import { generatedProjectBadge, type ProjectBadge } from "../../shared/t3/project-badge";
 import { Icon } from "../shell";
 import { BoardCard, ProjectBadgeMark, statusLabel } from "./cards";
@@ -185,6 +190,7 @@ export function TriageLeadCard({
       title={lead.title}
       status={status}
       selected={selected}
+      dispatched={isDispatchedLead(lead)}
       parked={Boolean(lead.parked)}
       onPress={() => (kind === "papercut" ? onSelectPapercut(lead.id) : onSelectLead(lead.id))}
     />

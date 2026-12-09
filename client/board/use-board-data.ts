@@ -10,7 +10,8 @@ import {
 } from "../../shared/project-scope";
 import { lanePlaces, laneProjects } from "../../shared/lane-finder";
 import { useRpc } from "../shell";
-import { isRustHttpError, type RustTask } from "../web/rust-board";
+import { withDispatchedTask } from "../../shared/pipeline-board";
+import { isRustHttpError, rustTaskFactsById, type RustTask } from "../web/rust-board";
 import { useRetainedRead } from "../retained-read";
 import { clearDecisionRead } from "../decision-read";
 import { errorText } from "../error-text";
@@ -221,8 +222,13 @@ export function usePlanningData({
   const planningLaneProjects = planningLaneRecord
     ? lanePlaces(planningLaneRecord, projects ?? [], planQuery.data ?? []).map((place) => place.key)
     : [];
+  // Nucleus#2031: lane cards join dispatched facts like the lists do.
+  const dispatchedFacts = rustTaskFactsById(rustTasks);
   const planningLeads = planningLaneLeads(
-    boardLeads,
+    boardLeads.flatMap((item) => {
+      const joined = withDispatchedTask(item, dispatchedFacts);
+      return joined ? [joined] : [];
+    }),
     planningLane,
     projects ?? [],
     planningLaneProjects.length

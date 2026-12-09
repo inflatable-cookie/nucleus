@@ -19,6 +19,7 @@ import {
   projectTriageCards,
   type InboxView,
 } from "../../shared/inbox-board";
+import { withDispatchedTask } from "../../shared/pipeline-board";
 import type { ProjectBadge } from "../../shared/t3/project-badge";
 import { SurfacePress, muted, noOutline, popover, type Colors } from "../controls";
 import { Popover } from "../popover";
@@ -39,6 +40,7 @@ import {
   compareRustTasks,
   groupRustTasks,
   rustTaskColumn,
+  rustTaskFactsById,
   type RustBoardView,
   type RustTask,
 } from "../web/rust-board";
@@ -103,6 +105,12 @@ export function projectOverviewColumns({
   plans?: readonly (ProjectPlanWithMilestones & { laneViews?: LaneView[] })[];
   nowMs?: number;
 }): ProjectOverviewColumn[] {
+  // Nucleus#2031: project columns join dispatched cards from the same task list.
+  const facts = rustTaskFactsById(tasks);
+  const joinedLeads = leads?.flatMap((lead) => {
+    const joined = withDispatchedTask(lead, facts);
+    return joined ? [joined] : [];
+  });
   const byKey = new Map(projects.map((project) => [project.key, project]));
   const order = projectSelectorRows(
     projects,
@@ -117,7 +125,7 @@ export function projectOverviewColumns({
   return order.flatMap(({ key }) => {
     const project = byKey.get(key);
     if (!project) return [];
-    const triage = leads && projectTriageCards(projects, leads, key);
+    const triage = joinedLeads && projectTriageCards(projects, joinedLeads, key);
     const own = tasks?.filter(({ identity }) =>
       projectHasRepository(project, identity.repository, identity.repository),
     );

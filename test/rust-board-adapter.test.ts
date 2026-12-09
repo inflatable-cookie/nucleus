@@ -118,7 +118,12 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { createRustBoardTransport, createRustInvalidator } from "../client/web/rust-board";
+import {
+  createRustBoardTransport,
+  createRustInvalidator,
+  rustTaskFactsById,
+} from "../client/web/rust-board";
+import { withDispatchedTask } from "../shared/pipeline-board";
 import { rustTaskCard } from "./support/rust-task-card";
 import { useNativeStubs, mount } from "./support/render";
 import { waitFor, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
@@ -2817,7 +2822,7 @@ test("Rust board loads scoped collections on entry and shares them across views"
         projects: state?.projects.map(({ key }) => key),
         needs: inbox.counts.needs,
         decisions: records.decisionsQuery.data?.map(({ question }) => question),
-        leads: records.leadsQuery.data?.cards.length,
+        leads: inbox.counts.leads,
         lanes: records.planQuery.data?.flatMap(
           ({ laneViews }) => laneViews?.map(({ title }) => title) ?? [],
         ),
@@ -3880,7 +3885,8 @@ test("unreadable planning records leave healthy siblings readable in lists and d
   const leads = await adapter.rpc(contract_leadBoard, {});
   assert.deepEqual(
     leads.cards.map((card) => card.projectKey),
-    [projectKey("Orbit_Main"), "lantern"],
+    // Each project carries its open lead and its promoted papercut (nucleus#2031).
+    [projectKey("Orbit_Main"), projectKey("Orbit_Main"), "lantern", "lantern"],
   );
   assert.ok(leads.activity?.every((activity) => activity.id !== "bad-item"));
   assert.equal((await adapter.rpc(contract_itemGet, { id: "i-lantern" }))?.title, "An idea");
@@ -4102,6 +4108,11 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
+  // The promoted papercuts' task is loaded and finished, so they read in Closed only.
+  client.setQueryData(
+    ["rust-board", "list"],
+    [rustTaskCard("finished", "done", "finished", "example/lantern")],
+  );
   const h = React.createElement;
   const ui = mount(
     h(QueryClientProvider, {
@@ -4112,6 +4123,7 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
           children: h(MainSurface, {
             theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
             layout: { compact: false },
+            rustBoard: createRustInvalidator(client),
           }),
         }),
       }),
@@ -4174,6 +4186,231 @@ test("a fresh Rust board opens promoted and dropped items from the Closed filter
     () => !ui.query(/^Papercut: Dropped cut, Status: Dropped/),
     4000,
     "the reopened item leaves the Closed list",
+  );
+});
+
+void test("2031 Rust item and task wire shapes join into a dispatched card only while its task is live", async () => {
+  const fake = engine();
+  let livePhase: "working" | "done" = "working";
+  const fetcher: typeof fetch = async (url, init) => {
+    const path = String(url);
+    if (path === "/api/engine/tasks") {
+      return Response.json([
+        {
+          ...rustTaskCard("task-live", livePhase, "lantern#2019", "example/lantern"),
+          number: 2019,
+        },
+        { ...rustTaskCard("task-done", "done", "lantern#2020", "example/lantern"), number: 2020 },
+      ]);
+    }
+    if (path === "/api/engine/planning/lantern/items") {
+      return Response.json([
+        {
+          id: "open-1",
+          kind: "lead",
+          author: "planner",
+          title: "Open idea",
+          body: "An open idea",
+          lanes: [],
+          state: "open",
+          version: 1,
+          createdAtMs: 10,
+          updatedAtMs: 10,
+        },
+        {
+          id: "cut-live",
+          kind: "papercut",
+          author: "planner",
+          title: "Live cut",
+          body: "Being fixed",
+          lanes: [],
+          state: "promoted",
+          taskId: "task-live",
+          version: 4,
+          createdAtMs: 20,
+          updatedAtMs: 200,
+        },
+        {
+          id: "cut-done",
+          kind: "papercut",
+          author: "planner",
+          title: "Done cut",
+          body: "Fixed",
+          lanes: [],
+          state: "promoted",
+          taskId: "task-done",
+          version: 5,
+          createdAtMs: 30,
+          updatedAtMs: 300,
+        },
+      ]);
+    }
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const lanternCards = async () =>
+    (await adapter.rpc(contract_leadBoard, {})).cards.filter(
+      (card) => card.projectKey === "lantern",
+    );
+  // The adapter stamps each promoted item's task id; the board joins live facts.
+  assert.deepEqual(
+    (await lanternCards()).map((card) => [card.id, card.state, card.promotedTaskId]),
+    [
+      ["open-1", "open", null],
+      ["cut-live", "promoted", "task-live"],
+      ["cut-done", "promoted", "task-done"],
+    ],
+  );
+  // Failed or still-loading task read: the transport rejects, the board's task
+  // data stays undefined, and dispatched items are retained without a task name.
+  const failedTransport = createRustBoardTransport(
+    async () => new Response("unavailable", { status: 500 }),
+  );
+  await assert.rejects(failedTransport.list(new AbortController().signal));
+  assert.equal(rustTaskFactsById(undefined), null);
+  assert.deepEqual(
+    (await lanternCards()).flatMap((card) => {
+      const lead = withDispatchedTask(card, null);
+      return lead ? [[lead.id, lead.dispatchedTask]] : [];
+    }),
+    [
+      ["open-1", null],
+      ["cut-live", null],
+      ["cut-done", null],
+    ],
+    "unknown facts retain every promoted item, unstamped",
+  );
+  const transport = createRustBoardTransport(fetcher);
+  // A loaded list that does not carry the task yet (queries refresh independently)
+  // also retains it unstamped; the observed-finished task still leaves.
+  const withoutLive = rustTaskFactsById(
+    (await transport.list(new AbortController().signal)).filter(
+      (task) => task.identity.id !== "task-live",
+    ),
+  );
+  assert.deepEqual(
+    (await lanternCards()).flatMap((card) => {
+      const lead = withDispatchedTask(card, withoutLive);
+      return lead ? [[lead.id, lead.dispatchedTask]] : [];
+    }),
+    [
+      ["open-1", null],
+      ["cut-live", null],
+    ],
+    "missing from a loaded list retains the dispatched item unstamped",
+  );
+  const joined = async () => {
+    const facts = rustTaskFactsById(await transport.list(new AbortController().signal));
+    return (await lanternCards()).flatMap((card) => {
+      const lead = withDispatchedTask(card, facts);
+      return lead ? [lead] : [];
+    });
+  };
+  assert.deepEqual(
+    (await joined()).map((card) => [card.id, card.dispatchedTask]),
+    [
+      ["open-1", null],
+      ["cut-live", { reference: "#2019", phaseLabel: "Working" }],
+    ],
+    "the working task's item joins as a dispatched card; the finished task's item leaves",
+  );
+  livePhase = "done";
+  assert.deepEqual(
+    (await joined()).map((card) => card.id),
+    ["open-1"],
+    "once the task finishes, the dispatched card leaves the default list",
+  );
+  const closed = (await adapter.rpc(contract_itemClosed, { kind: "papercut" })).filter(
+    (item) => item.projectKey === "lantern",
+  );
+  assert.deepEqual(
+    closed.map((item) => [item.id, item.taskId]).sort((a, b) => String(a).localeCompare(String(b))),
+    [
+      ["cut-done", "task-done"],
+      ["cut-live", "task-live"],
+    ],
+    "Closed carries each promoted item's task id for the board's live-task check",
+  );
+});
+
+void test("2031 a failed task read keeps dispatched items listed, offers retry, and stamps them on recovery", async (t) => {
+  const fake = engine();
+  let recovered = false;
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url) === "/api/engine/tasks") {
+      if (!recovered)
+        return new Response(JSON.stringify({ error: { message: "unavailable" } }), {
+          status: 500,
+        });
+      return Response.json([
+        { ...rustTaskCard("finished", "working", "finished", "example/lantern"), number: 2019 },
+      ]);
+    }
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  useNativeStubs();
+  const { MainSurface } = await import("../client/queue");
+  const { bindBoardShell } = await import("../client/shell");
+  const web = await import("../client/web/shell");
+  bindBoardShell({ ...web, Icon: () => null });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const h = React.createElement;
+  const ui = mount(
+    h(QueryClientProvider, {
+      client,
+      children: h(web.WebContext.Provider, {
+        value: { transport: adapter, settings: false },
+        children: h((props) => props.children, {
+          children: h(MainSurface, {
+            theme: { colors: testColors },
+            layout: { compact: false },
+            rustBoard: createRustInvalidator(client),
+            boardTransport: createRustBoardTransport(fetcher),
+          }),
+        }),
+      }),
+    }),
+  );
+  t.after(() => {
+    ui.update(h(React.Fragment));
+    client.clear();
+    useNativeStubs();
+  });
+  const press = async (label: string | RegExp) => {
+    await waitFor(() => Boolean(ui.query(label)), 4000, String(label)).catch(() => {
+      throw new Error(`timed out for ${String(label)}; board text: ${ui.text()}`);
+    });
+    ui.press(label);
+  };
+  await press(/^Papercuts, /);
+  await waitFor(
+    () => Boolean(ui.query(/^Papercut: Fixed, Status: Promoted$/)),
+    4000,
+    "the dispatched row is retained while the task read fails",
+  );
+  await press(/^Filter papercuts by state, /);
+  await press("Filter papercuts by state: Closed");
+  await waitFor(
+    () => ui.text().includes("Nothing here."),
+    4000,
+    "Closed stays empty while unknown",
+  );
+  assert.equal(
+    ui.query(/^Papercut: Fixed,/),
+    undefined,
+    "an unknown task is not presented as closed",
+  );
+  recovered = true;
+  await press("Retry loading engine tasks");
+  await press(/^Filter papercuts by state, /);
+  await press("Filter papercuts by state: All");
+  await waitFor(
+    () => Boolean(ui.query(/^Papercut: Fixed, Status: #2019 · Working$/)),
+    4000,
+    "the recovered task list stamps the dispatched row",
   );
 });
 
@@ -4714,7 +4951,7 @@ test("a project refusal settles lists until the paired session changes, and a na
   const leads = await adapter.rpc(contract_leadBoard, {});
   assert.deepEqual(
     leads.cards.map((card) => card.id),
-    ["i-Orbit_Main"],
+    ["i-Orbit_Main", "promoted"],
   );
   assert.deepEqual(
     leads.activity?.map(({ id, at, taskIds }) => [id, at, taskIds]),

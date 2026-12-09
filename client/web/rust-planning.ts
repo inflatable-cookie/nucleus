@@ -136,7 +136,7 @@ function boardPlan(
 }
 
 function boardItem(item: RustItem, project: RustProject, projectKey: string): api.BoardLead | null {
-  if (item.state !== "open" && item.state !== "parked") return null;
+  if (item.state !== "open" && item.state !== "parked" && item.state !== "promoted") return null;
   return {
     id: item.id,
     projectKey,
@@ -147,7 +147,7 @@ function boardItem(item: RustItem, project: RustProject, projectKey: string): ap
     // The board tells papercuts from leads by tag (Spec 070: one surface, a type).
     tags: item.kind === "papercut" ? ["papercut"] : [],
     papercutArea: null,
-    state: "open",
+    state: item.state === "promoted" ? "promoted" : "open",
     version: item.version ?? 1,
     check: null,
     approved: false,
@@ -159,6 +159,9 @@ function boardItem(item: RustItem, project: RustProject, projectKey: string): ap
         ? { reason: item.reason ?? "", revisitAt: item.revisitAt ?? null }
         : null,
     recheck: null,
+    // Nucleus#2031: the board joins the promoted task's live facts by id.
+    promotedTaskId: item.state === "promoted" ? (item.taskId ?? item.taskLinks?.[0] ?? null) : null,
+    dispatchedTask: null,
   };
 }
 
@@ -980,6 +983,8 @@ export function createRustPlanning(
                   disposition:
                     record.state === "dropped" ? (record.disposition ?? "deprecated") : null,
                   atMs: record.updatedAtMs ?? record.createdAtMs ?? null,
+                  // Nucleus#2031: the board drops a live dispatched item from Closed by id.
+                  taskId: record.taskId ?? record.taskLinks?.[0] ?? null,
                 },
               ]
             : [],

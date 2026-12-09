@@ -1,0 +1,1 @@
+Dispatched leads and papercuts now read muted on the board, with a Play tile and a status line naming their live task (for example `#2019 · Working`), sorted after open and parked items until the task finishes.

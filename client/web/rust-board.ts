@@ -883,3 +883,24 @@ export function rustQuestionText(question: RustQuestion): string {
 export function rustTaskLabel(task: RustTask): string {
   return task.reference || task.identity.reference || task.identity.id;
 }
+
+/**
+ * Nucleus#2031: card facts for dispatched leads, joined by task id from the loaded
+ * task list. Null while the list is unavailable (loading or failed), so callers
+ * retain dispatched cards instead of treating unknown facts as a finished task.
+ */
+export function rustTaskFactsById(
+  tasks: readonly RustTask[] | undefined,
+): Map<string, { reference: string; phaseLabel: string; finished: boolean }> | null {
+  if (!tasks) return null;
+  return new Map(
+    tasks.map((task) => [
+      task.identity.id,
+      {
+        reference: typeof task.number === "number" ? `#${task.number}` : rustTaskLabel(task),
+        phaseLabel: rustPhaseLabels[task.phase],
+        finished: task.phase === "done" || task.phase === "cancelled",
+      },
+    ]),
+  );
+}

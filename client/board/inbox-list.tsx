@@ -12,6 +12,7 @@ import {
   pipelineBoard,
   triageKind,
   triagePageSize,
+  withDispatchedTask,
   type PipelineCard,
 } from "../../shared/pipeline-board";
 import {
@@ -41,6 +42,7 @@ import {
   rustCardAgeAt,
   rustQuestionText,
   rustTaskColumn,
+  rustTaskFactsById,
   rustTaskLabel,
   rustWaitDetail,
   type RustBoardView,
@@ -76,6 +78,8 @@ export type InboxBoardInput = {
   leadLinks: readonly BoardLeadLink[];
   decisions: DecisionView[] | undefined;
   triageTag: string | null;
+  /** Nucleus#2031: the loaded task list dispatched cards join their live task from. */
+  rustTasks?: readonly RustTask[];
 };
 
 /**
@@ -92,20 +96,30 @@ export function useInboxBoard({
   leadLinks,
   decisions,
   triageTag,
+  rustTasks,
 }: InboxBoardInput) {
   const selectionKey = selection.join("\n");
+  // Nucleus#2031: dispatched cards join their live task here, so a finished task
+  // leaves the lists and counts with the same projection that stamps the card.
+  const dispatchedLeads = useMemo(() => {
+    const facts = rustTaskFactsById(rustTasks);
+    return boardLeads.flatMap((lead) => {
+      const joined = withDispatchedTask(lead, facts);
+      return joined ? [joined] : [];
+    });
+  }, [boardLeads, rustTasks]);
   const columns = useMemo(
     () =>
       pipelineBoard({
         projects: projects ?? [],
         selection,
-        leads: boardLeads,
+        leads: dispatchedLeads,
         linkedLeads: leadLinks,
         // Rust tasks are grouped separately; this projection owns planning cards.
         decisions: decisions ?? [],
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [projects, lanes, selectionKey, boardLeads, leadLinks, decisions],
+    [projects, lanes, selectionKey, dispatchedLeads, leadLinks, decisions],
   );
   // The tag filter narrows Leads only: papercuts are their own list with no filter (Tom, 2026-11-21).
   const board = {
@@ -184,6 +198,11 @@ export type InboxListProps = {
     busy?: boolean;
     onCommand?: (id: string, command: RustCommand) => void;
   };
+  /** Nucleus#2031: every loaded task, so Closed can leave live dispatched items to the default lists. */
+  rustTasks?: readonly RustTask[];
+  /** Nucleus#2031: a failed task-list read, retried from the Leads and Papercuts lists. */
+  rustTasksError?: unknown;
+  onRetryRustTasks?: () => void;
   leadsLoading: boolean;
   decisions: DecisionView[] | undefined;
   decisionsError?: unknown;
@@ -238,6 +257,9 @@ export function InboxList({
   scope = [],
   view,
   rust,
+  rustTasks,
+  rustTasksError,
+  onRetryRustTasks,
   leadsLoading,
   decisions,
   decisionsError,
@@ -270,10 +292,20 @@ export function InboxList({
     queryFn: () => readClosed({ kind: closedKind }),
     enabled: closedFilter,
   });
-  const closedItems = useMemo(
-    () => closedQuery.data?.filter((item) => scope.length === 0 || scope.includes(item.projectKey)),
-    [closedQuery.data, scope],
-  );
+  const closedItems = useMemo(() => {
+    const facts = rustTaskFactsById(rustTasks);
+    return closedQuery.data?.filter((item) => {
+      if (scope.length !== 0 && !scope.includes(item.projectKey)) return false;
+      // Nucleus#2031: a promoted item reads as a dispatched card in the default
+      // lists until a terminal phase is observed, so Closed keeps it only then.
+      // Unknown facts (null, or a loaded list that does not carry the task yet)
+      // are not evidence of completion: keep it out here too.
+      if (item.state !== "promoted" || !item.taskId) return true;
+      if (!facts) return false;
+      const task = facts.get(item.taskId);
+      return Boolean(task?.finished);
+    });
+  }, [closedQuery.data, scope, rustTasks]);
   const sections = legacyView
     ? inboxSections(board, legacyView, triageView ? triageFilters[triageView] : undefined)
     : [];
@@ -512,6 +544,16 @@ export function InboxList({
               ) : null}
             </View>
           )}
+          {isTriageList && rustTasksError ? (
+            <BoardCard
+              c={c}
+              selected={false}
+              title="Could not load engine tasks"
+              label="Retry loading engine tasks"
+              onPress={() => onRetryRustTasks?.()}
+              status={{ state: "Retry", tone: "warning" }}
+            />
+          ) : null}
           {sections.map((section) => {
             const visible =
               isTriageList && section.cards.length > shown

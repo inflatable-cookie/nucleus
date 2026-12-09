@@ -67,8 +67,29 @@ export type TriageStatus = {
   state: string;
   detail: string | null;
 };
+/**
+ * Nucleus#2031: whether a lead reads as dispatched. Live facts name the task; while
+ * the task facts are unknown (list loading or failed) a promoted item with a task
+ * id still reads dispatched, without naming a task it cannot verify.
+ */
+export function isDispatchedLead(lead: BoardLead): boolean {
+  return (
+    Boolean(lead.dispatchedTask) || (lead.state === "promoted" && Boolean(lead.promotedTaskId))
+  );
+}
+
 export function triageStatus(lead: BoardLead): TriageStatus {
-  if (lead.state === "promoted") return { tone: "success", state: "Promoted", detail: null };
+  // Nucleus#2031: a dispatched item names its live task instead of the Promoted state.
+  if (lead.dispatchedTask)
+    return {
+      tone: "muted",
+      state: `${lead.dispatchedTask.reference} · ${lead.dispatchedTask.phaseLabel}`,
+      detail: null,
+    };
+  if (lead.state === "promoted")
+    return isDispatchedLead(lead)
+      ? { tone: "muted", state: "Promoted", detail: null }
+      : { tone: "success", state: "Promoted", detail: null };
   // A parked card keeps its reason in the status hint and detail.
   if (lead.parked)
     return {
@@ -96,12 +117,39 @@ export function triageStatus(lead: BoardLead): TriageStatus {
     : { tone: "accent", state: "Checked", detail: "awaiting approval" };
 }
 
+/** A task's card facts, joined by id from the board's task list (nucleus#2031). */
+export type LiveTaskFacts = {
+  reference: string;
+  phaseLabel: string;
+  finished: boolean;
+};
+
+/**
+ * Nucleus#2031: join a promoted lead's live task onto its card facts. The lead is
+ * retained unchanged, reading as dispatched without a task name, whenever its
+ * task is not observed live: the facts are null (list loading or failed), or the
+ * loaded list does not carry the task yet (the queries refresh independently).
+ * Only an observed terminal phase drops the lead from the default lists (null).
+ */
+export function withDispatchedTask(
+  lead: BoardLead,
+  tasksById: ReadonlyMap<string, LiveTaskFacts> | null,
+): BoardLead | null {
+  if (!lead.promotedTaskId || !tasksById) return lead;
+  const task = tasksById.get(lead.promotedTaskId);
+  if (!task) return lead;
+  if (task.finished) return null;
+  return { ...lead, dispatchedTask: { reference: task.reference, phaseLabel: task.phaseLabel } };
+}
+
 /**
  * Operator order for Triage (Tom, 2026-11-07): checked leads awaiting approval first, then
  * other leads awaiting approval, then approved leads waiting on promotion, then papercuts.
  * The sort is stable, so the board's newest-first order holds within a rank.
  */
 function triageRank(lead: BoardLead): number {
+  // Nucleus#2031: dispatched items follow open and parked ones in each list.
+  if (isDispatchedLead(lead)) return 4;
   if (triageKind(lead) === "papercut") return 3;
   if (lead.approved) return 2;
   return lead.check?.ok ? 0 : 1;
@@ -180,6 +228,8 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
     .filter(
       (lead) =>
         (lead.state === "open" ||
+          // Nucleus#2031: a promoted item whose task has not finished stays as a dispatched card.
+          isDispatchedLead(lead) ||
           lead.targets.some((target) => target.kind === "draft" || target.kind === "task")) &&
         lead.repositories.some(
           (repo) =>

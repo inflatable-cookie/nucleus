@@ -365,6 +365,8 @@ const closedItemSchema = z.object({
   state: z.enum(["promoted", "dropped"]),
   disposition: itemDisposition.nullable(),
   atMs: z.number().int().nullable(),
+  /** Nucleus#2031: a promoted item's task, so the board can keep a live dispatched item out of Closed. */
+  taskId: z.string().nullable(),
 });
 export type ClosedItem = z.infer<typeof closedItemSchema>;
 
