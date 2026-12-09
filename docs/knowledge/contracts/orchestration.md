@@ -536,9 +536,12 @@ and [Spec 070 rulings 26 and 27](../specs/070-small-engine.md#rulings).
 An observed external merge supplies forge evidence. The task may close under
 its existing exact-head approval, or after the authorized acceptance above.
 Observation alone supplies no authorization to close an unreviewed task.
-After a verified merge, a revoked run can settle when the checkout and all of
-its T3 participants are confirmed absent or deleted. This permits acceptance
-to proceed without a local process census of the removed checkout.
+When a revoked run's recorded checkout or scratch folder is already absent,
+the local process census still checks live process working directories against
+the recorded paths (including deleted working directories). If no process
+matches, custody settles and the run is released across every terminal or
+stopping phase, including cancelled and externally merged tasks; if a process
+matches, the task keeps waiting.
 
 ## Durable effects and unknown delivery
 

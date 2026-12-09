@@ -36,7 +36,10 @@ pub(super) async fn cwd_within(
             pids.into_iter()
                 .filter(|pid| {
                     fs::read_link(Path::new("/proc").join(pid.to_string()).join("cwd")).is_ok_and(
-                        |cwd| cwd.is_absolute() && roots.iter().any(|root| cwd.starts_with(root)),
+                        |cwd| {
+                            cwd.is_absolute()
+                                && roots.iter().any(|root| super::path_under(&cwd, root))
+                        },
                     )
                 })
                 .collect()

@@ -514,6 +514,53 @@ pub struct PassOutcome {
     pub result: Result<Action, ServiceError>,
 }
 
+/// Deduplicates repeated unchanged scheduler pass errors per task so a wait
+/// that cannot progress logs once per state change rather than on every pass.
+#[derive(Debug, Default)]
+pub struct PassErrorLog {
+    tasks: BTreeMap<String, String>,
+    pass_error: Option<String>,
+}
+
+impl PassErrorLog {
+    /// Record one scheduler pass result and return the lines that represent a
+    /// new or changed failure.
+    pub fn record(&mut self, pass: &Result<Vec<PassOutcome>, ServiceError>) -> Vec<String> {
+        let mut lines = Vec::new();
+        match pass {
+            Ok(outcomes) => {
+                self.pass_error = None;
+                for outcome in outcomes {
+                    match &outcome.result {
+                        Err(error) if !error.is_held_call() => {
+                            let message = error.to_string();
+                            if self
+                                .tasks
+                                .get(&outcome.task)
+                                .is_none_or(|previous| previous != &message)
+                            {
+                                lines.push(format!("{}: {message}", outcome.task));
+                                self.tasks.insert(outcome.task.clone(), message);
+                            }
+                        }
+                        Ok(_) | Err(_) => {
+                            self.tasks.remove(&outcome.task);
+                        }
+                    }
+                }
+            }
+            Err(error) => {
+                let message = error.to_string();
+                if self.pass_error.as_deref() != Some(message.as_str()) {
+                    lines.push(message.clone());
+                    self.pass_error = Some(message);
+                }
+            }
+        }
+        lines
+    }
+}
+
 impl Service {
     /// Use the daemon's activity tracker for work the service starts.
     #[must_use]

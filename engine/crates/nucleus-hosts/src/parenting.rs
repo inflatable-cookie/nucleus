@@ -8,7 +8,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Binding, ControlDispatch, HostError, RowChildren, SendOutcome, T3,
-    launch::{Method, Wire},
+    launch::Method,
     message_id,
     projection::Projection,
     rpc::{CallError, Read, Reply, Rpc, ThreadFence, closed_row},
@@ -446,30 +446,7 @@ pub struct QuietCheckout {
     missing: Vec<String>,
     epoch: u64,
     archive_seq: u64,
-    requirement: CheckoutThreads,
-}
-
-enum CheckoutThreads {
-    Quiet(Vec<RoleStop>),
-    Absent,
-}
-
-impl CheckoutThreads {
-    fn check(
-        &self,
-        binding: &Binding,
-        legacy_role_binding: Option<&Binding>,
-        is_parent: bool,
-        row: &Value,
-    ) -> Result<(), HostError> {
-        match self {
-            Self::Absent if !row["deletedAt"].is_string() => Err(HostError::RowChildBusy),
-            Self::Absent => check_quiet_thread(binding, legacy_role_binding, is_parent, row, &[]),
-            Self::Quiet(stopped) => {
-                check_quiet_thread(binding, legacy_role_binding, is_parent, row, stopped)
-            }
-        }
-    }
+    stopped: Vec<RoleStop>,
 }
 
 impl QuietCheckout {
@@ -486,7 +463,7 @@ impl QuietCheckout {
                 self.legacy_role_binding.as_ref(),
                 &self.parent,
                 &self.threads,
-                &self.requirement,
+                &self.stopped,
             )?;
             if self.rpc.shell_revision(Some(shell)).0 != self.epoch
                 || shell.removed_since(&self.parent, &self.threads, self.archive_seq)
@@ -539,7 +516,7 @@ fn check_live_threads(
     legacy_role_binding: Option<&Binding>,
     parent: &str,
     threads: &[impl AsRef<str>],
-    requirement: &CheckoutThreads,
+    stopped: &[RoleStop],
 ) -> Result<(), HostError> {
     for id in threads
         .iter()
@@ -547,7 +524,7 @@ fn check_live_threads(
         .chain(shell.children(parent))
     {
         if let Some(row) = shell.marker(id) {
-            requirement.check(binding, legacy_role_binding, id == parent, &row)?;
+            check_quiet_thread(binding, legacy_role_binding, id == parent, &row, stopped)?;
         }
     }
     Ok(())
@@ -711,38 +688,7 @@ impl T3 {
         task: &Task,
         stopped: &[RoleStop],
     ) -> Result<QuietCheckout, HostError> {
-        self.prepare_checkout_threads(
-            binding,
-            legacy_role_binding,
-            task,
-            CheckoutThreads::Quiet(stopped.to_vec()),
-        )
-        .await
-    }
-
-    /// Prove that a sent, revoked run and all of its checkout's T3 participants
-    /// have been deleted or are absent. The caller verifies the merge and checkout.
-    ///
-    /// # Errors
-    /// Returns an error if the frozen binding disagrees or any thread survives
-    /// or cannot be accounted for.
-    pub async fn prepare_absent_run(
-        &self,
-        binding: &Binding,
-        task: &Task,
-    ) -> Result<QuietCheckout, HostError> {
-        let run = task
-            .run()
-            .filter(|run| run.revoked() && run.last_send_at_ms().is_some())
-            .ok_or(HostError::binding())?;
-        let wire = Wire::read(run)?;
-        if wire.binding != *binding
-            || wire.parent_binding() != binding
-            || task.threads().get(run.launch().role) != Some(run.launch().thread.as_str())
-        {
-            return Err(HostError::binding());
-        }
-        self.prepare_checkout_threads(binding, None, task, CheckoutThreads::Absent)
+        self.prepare_checkout_threads(binding, legacy_role_binding, task, stopped.to_vec())
             .await
     }
 
@@ -751,7 +697,7 @@ impl T3 {
         binding: &Binding,
         legacy_role_binding: Option<&Binding>,
         task: &Task,
-        requirement: CheckoutThreads,
+        stopped: Vec<RoleStop>,
     ) -> Result<QuietCheckout, HostError> {
         let parent = parent_thread(Path::new(&binding.worktree_path));
         let threads: Vec<_> = [Role::Reviewer, Role::Worker]
@@ -769,7 +715,7 @@ impl T3 {
                 legacy_role_binding,
                 &parent,
                 &threads,
-                &requirement,
+                &stopped,
             )?;
             let missing = threads
                 .iter()
@@ -793,11 +739,12 @@ impl T3 {
             if row["archivedAt"].is_null() && row["deletedAt"].is_null() {
                 return Err(HostError::Protocol);
             }
-            requirement.check(
+            check_quiet_thread(
                 binding,
                 legacy_role_binding,
                 row["id"] == parent.as_str(),
                 row,
+                &stopped,
             )?;
         }
         for id in &missing {
@@ -820,7 +767,7 @@ impl T3 {
             missing,
             epoch: revision.0,
             archive_seq: seq,
-            requirement,
+            stopped,
         };
         guard.with_quiet_shell(|| ())?;
         Ok(guard)

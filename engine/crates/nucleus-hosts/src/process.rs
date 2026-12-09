@@ -10,13 +10,11 @@ use std::{
     collections::{HashMap, HashSet},
     ffi::OsStr,
     io,
-    path::{Path, PathBuf},
+    os::unix::ffi::OsStrExt,
+    path::{Component, Path, PathBuf},
     process::Stdio,
     time::Duration,
 };
-
-#[cfg(any(not(target_os = "linux"), test))]
-use std::os::unix::ffi::OsStrExt;
 
 use futures_util::future::try_join3;
 use rustix::{
@@ -341,13 +339,10 @@ impl Inventory {
                 processes.get(pid).is_some_and(|process| {
                     process.shape == RuntimeShape::Helper
                         && process.thread.as_deref() == Some(thread)
-                }) && self.processes.get(pid).is_some_and(|paths| {
-                    !paths.ambiguous_path
-                        && paths
-                            .cwd
-                            .as_ref()
-                            .is_some_and(|cwd| cwd.starts_with(checkout))
-                })
+                }) && self
+                    .processes
+                    .get(pid)
+                    .is_some_and(|paths| !paths.ambiguous_path && paths.under(checkout))
             })
             .collect()
     }
@@ -371,37 +366,113 @@ impl ProcessPaths {
     }
 
     fn under(&self, root: &Path) -> bool {
-        self.cwd.as_ref().is_some_and(|cwd| cwd.starts_with(root))
+        self.cwd.as_ref().is_some_and(|cwd| path_under(cwd, root))
     }
+}
+
+pub(super) fn path_under(cwd: &Path, root: &Path) -> bool {
+    cwd.starts_with(root)
+        || strip_deleted_suffix(cwd).is_some_and(|stripped| stripped.starts_with(root))
+}
+
+fn strip_deleted_suffix(path: &Path) -> Option<PathBuf> {
+    let stripped = path.as_os_str().as_bytes().strip_suffix(b" (deleted)")?;
+    Some(PathBuf::from(OsStr::from_bytes(stripped)))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RootPresence {
+    RequirePresent,
+    AllowAbsent,
 }
 
 /// Verify that census roots are private directories of this user. They can sit on
 /// the work volume, so the read runs off the async worker under the probe deadline.
 pub(crate) async fn verify_roots(roots: &[Option<&Path>]) -> Result<(), HostError> {
+    verify_roots_with(roots, RootPresence::RequirePresent).await
+}
+
+/// Verify custody roots for a revoked run. A recorded checkout or scratch folder
+/// that is already absent still allows the census to run against its recorded path,
+/// provided the nearest existing ancestor is a canonical directory owned by this user.
+pub(crate) async fn verify_custody_roots(roots: &[Option<&Path>]) -> Result<(), HostError> {
+    verify_roots_with(roots, RootPresence::AllowAbsent).await
+}
+
+async fn verify_roots_with(
+    roots: &[Option<&Path>],
+    presence: RootPresence,
+) -> Result<(), HostError> {
     let roots: Vec<PathBuf> = roots.iter().flatten().map(|&root| root.into()).collect();
-    let check =
-        tokio::task::spawn_blocking(move || roots.iter().try_for_each(|root| verify_root(root)));
+    let check = tokio::task::spawn_blocking(move || {
+        roots
+            .iter()
+            .try_for_each(|root| verify_root(root, presence))
+    });
     time::timeout(DEADLINE, check)
         .await
         .map_err(|_| HostError::Timeout)?
         .map_err(|_| HostError::Uncertain)?
 }
 
-fn verify_root(path: &Path) -> Result<(), HostError> {
+fn is_private_dir(path: &Path, user: u32) -> bool {
+    stat(path).is_ok_and(|metadata| {
+        FileType::from_raw_mode(metadata.st_mode) == FileType::Directory
+            && metadata.st_uid == user
+            && !Mode::from_raw_mode(metadata.st_mode).intersects(Mode::RWXG | Mode::RWXO)
+    })
+}
+
+fn verify_root(path: &Path, presence: RootPresence) -> Result<(), HostError> {
     let user = geteuid().as_raw();
     if !path.is_absolute()
-        || path.canonicalize().ok().as_deref() != Some(path)
-        || !path.ancestors().take(2).any(|directory| {
-            stat(directory).is_ok_and(|metadata| {
-                FileType::from_raw_mode(metadata.st_mode) == FileType::Directory
-                    && metadata.st_uid == user
-                    && !Mode::from_raw_mode(metadata.st_mode).intersects(Mode::RWXG | Mode::RWXO)
-            })
-        })
+        || path
+            .components()
+            .any(|component| matches!(component, Component::CurDir | Component::ParentDir))
     {
         return Err(HostError::binding());
     }
-    Ok(())
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => {
+            if path.canonicalize().ok().as_deref() != Some(path)
+                || !path
+                    .ancestors()
+                    .take(2)
+                    .any(|directory| is_private_dir(directory, user))
+            {
+                return Err(HostError::binding());
+            }
+            Ok(())
+        }
+        Err(error)
+            if error.kind() == io::ErrorKind::NotFound && presence == RootPresence::AllowAbsent =>
+        {
+            verify_absent_root(path, user)
+        }
+        Err(_) => Err(HostError::binding()),
+    }
+}
+
+fn verify_absent_root(path: &Path, user: u32) -> Result<(), HostError> {
+    for ancestor in path.ancestors().skip(1) {
+        match std::fs::symlink_metadata(ancestor) {
+            Ok(_) => {
+                if ancestor.parent().is_none()
+                    || ancestor.canonicalize().ok().as_deref() != Some(ancestor)
+                    || !stat(ancestor).is_ok_and(|metadata| {
+                        FileType::from_raw_mode(metadata.st_mode) == FileType::Directory
+                            && metadata.st_uid == user
+                    })
+                {
+                    return Err(HostError::binding());
+                }
+                return Ok(());
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(_) => return Err(HostError::binding()),
+        }
+    }
+    Err(HostError::binding())
 }
 
 fn gone(pid: u32) -> bool {
@@ -887,5 +958,91 @@ mod tests {
                 }))
             ));
         }
+    }
+
+    #[tokio::test]
+    async fn missing_custody_roots_verify_canonical_user_ancestors_and_reject_unsafe_paths() {
+        let base = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("base");
+        let root = base.path().canonicalize().expect("canonical base");
+        let absent_checkout = root.join("repo-bucket").join("ns-t-absent");
+        let absent_scratch = root.join("scratch").join("r").join("abcdef123456");
+
+        verify_custody_roots(&[Some(&absent_checkout), Some(&absent_scratch)])
+            .await
+            .expect("absent paths under canonical user-owned ancestor verify");
+        assert!(
+            verify_roots(&[Some(&absent_checkout)]).await.is_err(),
+            "present-only root verification still rejects absent directories"
+        );
+
+        let symlink = root.join("alias");
+        std::os::unix::fs::symlink(&root, &symlink).expect("symlink");
+        for bad in [
+            PathBuf::from("relative/checkout"),
+            root.join("..").join("escaped"),
+            symlink.join("ns-t-absent"),
+            PathBuf::from("/nonexistent-volume-custody-fixture/ns-t-absent"),
+        ] {
+            assert!(
+                verify_custody_roots(&[Some(&bad)]).await.is_err(),
+                "must reject unsafe absent root {}",
+                bad.display()
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn deleted_cwd_matches_live_process_and_linux_deleted_suffix() {
+        let base = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("base");
+        let scratch = base.path().canonicalize().expect("canonical base");
+        let checkout = scratch.join("deleted-checkout");
+        std::fs::create_dir(&checkout).expect("create checkout");
+        let mut child = Command::new("/bin/sleep")
+            .arg("60")
+            .current_dir(&checkout)
+            .kill_on_drop(true)
+            .spawn()
+            .expect("fixture child");
+        let pid = child.id().expect("fixture PID");
+        std::fs::remove_dir(&checkout).expect("remove checkout while child holds cwd");
+        assert!(!checkout.exists());
+
+        verify_custody_roots(&[Some(&checkout)])
+            .await
+            .expect("absent checkout verifies");
+        let inventory = Inventory::capture(None, &scratch)
+            .await
+            .expect("live inventory");
+        assert!(matches!(
+            inventory.writer(&[Some(&checkout)], &HashSet::new()),
+            Ok(Some(writer)) if writer == pid
+        ));
+        child.kill().await.expect("stop fixture child");
+        let _ = child.wait().await;
+
+        let inventory = Inventory::capture(None, &scratch)
+            .await
+            .expect("quiet inventory after child exit");
+        assert!(matches!(
+            inventory.writer(&[Some(&checkout)], &HashSet::new()),
+            Ok(None)
+        ));
+
+        // Linux `/proc/<pid>/cwd` appends " (deleted)" when the directory is unlinked.
+        let synthetic = Inventory::cwd_fixture(Path::new("/fixture/checkout (deleted)"));
+        assert!(matches!(
+            synthetic.writer(&[Some(Path::new("/fixture/checkout"))], &HashSet::new()),
+            Ok(Some(2))
+        ));
+        assert!(matches!(
+            synthetic.writer(&[Some(Path::new("/fixture/checkout2"))], &HashSet::new()),
+            Ok(None)
+        ));
     }
 }
