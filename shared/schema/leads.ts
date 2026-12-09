@@ -2,7 +2,7 @@ import { z } from "zod";
 import { laneKeyListSchema } from "./lane-keys";
 import { papercutRepositorySchema } from "./repository-identity";
 import { briefDigestSchema, draftApprovalSchema, gitBranchNameSchema } from "./briefs";
-import { leadParkSchema, leadRecheckSchema } from "./parking";
+import { leadParkSchema } from "./parking";
 
 /** Spec 026: a triage lead body is long-form Markdown, up to 1 MB. */
 const LEAD_BODY_MAX = 1_000_000;
@@ -90,7 +90,6 @@ const leadSchema = z
     reopens: z.array(leadReopenSchema).default([]),
     // Optional, not defaulted: an unparked lead's stored record keeps its exact bytes, so its digests do not move.
     parked: leadParkSchema.nullable().optional(),
-    recheck: leadRecheckSchema.nullable().optional(),
     targets: z.array(leadTargetSchema),
     source: z.object({ file: z.string(), contentKey: z.string() }).strict().nullable(),
     createdAt: z.string(),
@@ -110,9 +109,9 @@ export type LeadListFacts = Pick<Lead, "id" | "title" | "state" | "lanes" | "rep
 
 /**
  * Spec 026 board read: one narrow card per planning-list row — list metadata, a bounded body
- * preview, and the target/approval/tag facts the Triage card shows. Opening a record still
- * reads the complete body, approval and history through lead.get; this projection never carries
- * bodies, approval notes, versions, reopens or history, so its size does not grow with them.
+ * preview, and the tag, park and dispatch facts the Triage card shows. Opening a record still
+ * reads the complete body and history through item.get; this projection never carries bodies,
+ * versions or history, so its size does not grow with them.
  */
 const LEAD_PREVIEW_MAX = 400;
 
@@ -126,31 +125,17 @@ export const boardLeadSchema = z
     repositories: z.array(papercutRepositorySchema),
     lanes: laneKeyListSchema.default([]),
     tags: leadTagsSchema.default([]),
-    papercutArea: z.string().nullable(),
     state: z.enum(["open", "promoted"]),
     version: z.number().int().positive(),
-    /** Approval presence for the card chip; the full approval comes from lead.get. */
-    approved: z.boolean(),
-    /** Only the draft/task targets the board projection reads; question and knowledge targets stay in lead.get. */
-    targets: z.array(
-      z
-        .object({
-          kind: z.enum(["draft", "task"]),
-          repository: z.string().nullable(),
-        })
-        .strict(),
-    ),
     /** Recorded timestamps for the card's age. */
     createdAt: z.string().optional(),
     updatedAt: z.string().optional(),
-    /** Nucleus#1543: parked leads leave the to-do list; the card shows the reason and the recheck date. */
+    /** Nucleus#1543: parked leads leave the to-do list; the card shows the reason and the revisit date. */
     parked: z
       .object({ reason: z.string(), revisitAt: z.string().nullable() })
       .strict()
       .nullable()
       .default(null),
-    /** Nucleus#1543: a due recheck the planner has not acted on yet. */
-    recheck: z.object({ reason: z.string() }).strict().nullable().default(null),
     /** Nucleus#2031: the task a promoted item was dispatched to; the board joins its live facts by id. */
     promotedTaskId: z.string().nullable().default(null),
     /**

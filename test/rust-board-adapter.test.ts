@@ -4482,6 +4482,12 @@ test("the mounted Rust board counts parked leads and papercuts like their All li
     },
     {
       ...openLead,
+      id: "open-papercut",
+      kind: "papercut",
+      title: "Open papercut",
+    },
+    {
+      ...openLead,
       id: "parked-papercut",
       kind: "papercut",
       title: "Parked papercut",
@@ -4536,11 +4542,17 @@ test("the mounted Rust board counts parked leads and papercuts like their All li
     "All leads and matching menu count",
   );
   assert.ok(ui.query(/^Lead: Open lead,/));
-  await press(/^Papercuts, 1$/);
+  await press(/^Papercuts, 2$/);
   await waitFor(
-    () => ui.text().includes("1 item") && Boolean(ui.query(/^Papercut: Parked papercut,/)),
+    () => ui.text().includes("2 items") && Boolean(ui.query(/^Papercut: Parked papercut,/)),
     4000,
     "All papercuts and matching menu count",
+  );
+  // A papercut has no area line on the Rust wire: an open one reads Open, a parked one its reason.
+  assert.ok(ui.query(/^Papercut: Open papercut, Status: Open$/), "the open papercut's status");
+  assert.ok(
+    ui.query(/^Papercut: Parked papercut, Status: Parked · Later$/),
+    "the parked papercut's status and reason",
   );
 });
 

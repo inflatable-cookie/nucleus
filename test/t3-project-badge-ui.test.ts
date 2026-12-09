@@ -137,11 +137,8 @@ const leadCard = (
   repositories,
   lanes: [],
   tags,
-  papercutArea: tags.includes("papercut") ? "board" : null,
   state: "open" as const,
   version: 1,
-  approved: false,
-  targets: [],
 });
 
 test("lead and papercut cards share the project line's badge rendering in dark and light surfaces and keep opening actions", async () => {
@@ -203,7 +200,7 @@ test("lead and papercut cards share the project line's badge rendering in dark a
       assert.match(leadUi.text(), /Lead/);
       assert.match(cutUi.text(), /Papercut/);
       leadUi.press(/^Lead: Lead card, Status: Open$/);
-      cutUi.press(/^Papercut: Papercut card, Status: Open · board$/);
+      cutUi.press(/^Papercut: Papercut card, Status: Open$/);
       assert.deepEqual(opened, ["lead:lead-1", "papercut:cut-1"]);
     } finally {
       projectUi.update(h("View", null));

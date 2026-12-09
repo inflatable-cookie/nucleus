@@ -46,19 +46,13 @@ const latest = version(
 );
 const earlier = version(2, "# Alpha\n\nAn earlier wording.");
 
-const lead = (
-  id: string,
-  title: string,
-  tags: string[] = [],
-  papercutArea: string | null = null,
-): BoardLead =>
+const lead = (id: string, title: string, tags: string[] = []): BoardLead =>
   ({
     id,
     title,
     preview: `${title} body`,
     lanes: ["alpha-lane"],
     tags,
-    papercutArea,
     repositories: [],
     state: "open",
   }) as unknown as BoardLead;
@@ -409,7 +403,7 @@ test("engine work loading, failure and empty states remain distinct", async () =
 test("leads and papercuts split the lane's open records, and each opens its record", async () => {
   const records = [
     lead("l1", "Triage the plan"),
-    lead("p1", "Board overflow", ["papercut"], "board"),
+    lead("p1", "Board overflow", ["papercut"]),
     lead("l2", "Second lead"),
   ];
   const { ui, log } = await mountLane({ leads: { items: records } });
@@ -447,7 +441,7 @@ test("lead lists page eight at a time from the complete read, so a first page is
   assert.equal(ui.query("Show 2 more leads"), undefined);
 
   const cuts = Array.from({ length: 9 }, (_, index) =>
-    lead(`p${index}`, `Papercut ${index}`, ["papercut"], "board"),
+    lead(`p${index}`, `Papercut ${index}`, ["papercut"]),
   );
   const paged = await mountLane({ leads: { items: cuts } });
   assert.ok(paged.ui.get("Papercuts waiting: 9"));

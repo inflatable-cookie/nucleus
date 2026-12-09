@@ -189,11 +189,8 @@ const boardRow = (row: {
   repositories: { origin: string; path: string }[];
   lanes: string[];
   tags: string[];
-  papercut: { area: string | null } | null;
   state: string;
   version: number;
-  approval: unknown;
-  targets: Array<{ kind: string; repository: string | null }>;
 }) => ({
   id: row.id,
   title: row.title,
@@ -201,13 +198,8 @@ const boardRow = (row: {
   repositories: row.repositories,
   lanes: row.lanes,
   tags: row.tags,
-  papercutArea: row.papercut?.area ?? null,
   state: row.state,
   version: row.version,
-  approved: Boolean(row.approval),
-  targets: row.targets
-    .filter((target) => target.kind === "draft" || target.kind === "task")
-    .map((target) => ({ kind: target.kind, repository: target.repository })),
 });
 /** The server-side card filter of lead.board (store.listBoardLeads): open leads, plus promoted
  * leads holding a draft/task target and still a repository without one. Dropped and fully

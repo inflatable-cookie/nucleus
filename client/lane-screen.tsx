@@ -464,7 +464,7 @@ export function LaneScreen({
                 kind="papercut"
                 label="papercuts"
                 empty=""
-                describe={(lead) => lead.papercutArea ?? "Papercut"}
+                describe={() => "Papercut"}
                 shown={listShown.papercuts}
                 onShowMore={() =>
                   setListShown((value) => ({

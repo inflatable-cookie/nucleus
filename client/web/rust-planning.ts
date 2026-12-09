@@ -146,18 +146,14 @@ function boardItem(item: RustItem, project: RustProject, projectKey: string): ap
     lanes: item.lanes,
     // The board tells papercuts from leads by tag (Spec 070: one surface, a type).
     tags: item.kind === "papercut" ? ["papercut"] : [],
-    papercutArea: null,
     state: item.state === "promoted" ? "promoted" : "open",
     version: item.version ?? 1,
-    approved: false,
-    targets: [],
     createdAt: item.createdAtMs == null ? undefined : iso(item.createdAtMs),
     updatedAt: item.updatedAtMs == null ? undefined : iso(item.updatedAtMs),
     parked:
       item.state === "parked"
         ? { reason: item.reason ?? "", revisitAt: item.revisitAt ?? null }
         : null,
-    recheck: null,
     // Nucleus#2031: the board joins the promoted task's live facts by id.
     promotedTaskId: item.state === "promoted" ? (item.taskId ?? item.taskLinks?.[0] ?? null) : null,
     dispatchedTask: null,

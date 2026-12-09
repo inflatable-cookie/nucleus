@@ -12,10 +12,3 @@ export const leadParkSchema = z
     at: z.string(),
   })
   .strict();
-
-/**
- * Nucleus#1543: set when a parked lead's recheck came due. Nucleus unparked it and told the
- * planner once; the lead shows "Due for a recheck" until its next park, unpark, edit,
- * promotion or drop clears it.
- */
-export const leadRecheckSchema = z.object({ reason: z.string().min(1), at: z.string() }).strict();

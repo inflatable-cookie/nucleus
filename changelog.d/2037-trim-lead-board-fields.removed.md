@@ -1,0 +1,1 @@
+The board's lead and papercut cards no longer carry approval, target, papercut-area or recheck fields, which the Rust board never filled. Leads and papercuts list, sort, filter and open as they did before.

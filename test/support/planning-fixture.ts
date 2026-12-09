@@ -275,15 +275,11 @@ export function planningFixture() {
     repositories: [roadmap],
     lanes: [lane],
     tags: [],
-    papercutArea: null,
     state: "open",
     version: 1,
-    approved: false,
-    targets: [],
     createdAt: at,
     updatedAt: at,
     parked: null,
-    recheck: null,
   });
   const leadReplies = leadBoard.output.parse({
     cards: [

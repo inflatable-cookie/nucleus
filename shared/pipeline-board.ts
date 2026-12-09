@@ -51,8 +51,8 @@ export function triageKind(lead: Pick<BoardLead, "tags">): "papercut" | "lead" {
 
 /**
  * A lead's or papercut's row status (nucleus#1515): a tone, the state in words and one
- * detail. An open lead reads plainly as Open (nucleus#2033); approval and a live
- * dispatched task are the states the card still names. A papercut names its area.
+ * detail. An open lead or papercut reads plainly as Open (nucleus#2033); a parked item names
+ * its reason and a live dispatched task names its task.
  */
 type TriageStatus = {
   tone: "accent" | "success" | "warning" | "muted";
@@ -89,17 +89,7 @@ export function triageStatus(lead: BoardLead): TriageStatus {
       state: "Parked",
       detail: lead.parked.reason,
     };
-  if (lead.recheck)
-    return {
-      tone: "accent",
-      state: "Due for a recheck",
-      detail: lead.recheck.reason,
-    };
-  if (triageKind(lead) === "papercut")
-    return { tone: "muted", state: "Open", detail: lead.papercutArea };
-  return lead.approved
-    ? { tone: "accent", state: "Approved", detail: "awaiting promotion" }
-    : { tone: "muted", state: "Open", detail: null };
+  return { tone: "muted", state: "Open", detail: null };
 }
 
 /** A task's card facts, joined by id from the board's task list (nucleus#2031). */
@@ -142,15 +132,13 @@ function recentlyPromoted(lead: BoardLead, now: number): boolean {
 }
 
 /**
- * Operator order for Triage (Tom, 2026-11-07): leads awaiting approval first, then
- * approved leads waiting on promotion, then papercuts. The sort is stable, so the
- * board's newest-first order holds within a rank.
+ * Operator order for Triage (Tom, 2026-11-07): leads first, then papercuts. Dispatched
+ * items follow both (nucleus#2031). The sort is stable, so the board's newest-first order
+ * holds within a rank.
  */
 function triageRank(lead: BoardLead): number {
-  // Nucleus#2031: dispatched items follow open and parked ones in each list.
-  if (isDispatchedLead(lead)) return 3;
-  if (triageKind(lead) === "papercut") return 2;
-  if (lead.approved) return 1;
+  if (isDispatchedLead(lead)) return 2;
+  if (triageKind(lead) === "papercut") return 1;
   return 0;
 }
 const byTriageRank = (a: PipelineCard, b: PipelineCard) =>
@@ -188,17 +176,8 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
       (lead) =>
         (lead.state === "open" ||
           // Nucleus#2031: a promoted item whose task has not finished stays as a dispatched card.
-          isDispatchedLead(lead) ||
-          lead.targets.some((target) => target.kind === "draft" || target.kind === "task")) &&
-        lead.repositories.some(
-          (repo) =>
-            inScope(repo.origin, repo.path) &&
-            !lead.targets.some(
-              (target) =>
-                target.repository === repo.origin &&
-                (target.kind === "draft" || target.kind === "task"),
-            ),
-        ),
+          isDispatchedLead(lead)) &&
+        lead.repositories.some((repo) => inScope(repo.origin, repo.path)),
     )
     .map((value) => ({
       kind: "lead" as const,
