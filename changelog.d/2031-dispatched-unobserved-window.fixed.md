@@ -1,0 +1,1 @@
+Leads and Papercuts no longer list long-finished promoted items as dispatched when their task predates the engine store; an item whose task the board cannot see stays dispatched only for ten minutes after promotion.

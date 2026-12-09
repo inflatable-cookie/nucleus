@@ -125,21 +125,35 @@ export type LiveTaskFacts = {
 };
 
 /**
- * Nucleus#2031: join a promoted lead's live task onto its card facts. The lead is
- * retained unchanged, reading as dispatched without a task name, whenever its
- * task is not observed live: the facts are null (list loading or failed), or the
- * loaded list does not carry the task yet (the queries refresh independently).
- * Only an observed terminal phase drops the lead from the default lists (null).
+ * How long a promoted item whose task the board has not observed still reads as
+ * dispatched. It covers the gap between a promotion and the task list carrying
+ * the task; older unobserved items (the task list failed, or the task predates
+ * this store) leave the lists, as promoted items did before nucleus#2031.
+ */
+export const UNOBSERVED_DISPATCH_MS = 10 * 60_000;
+
+/**
+ * Nucleus#2031: join a promoted lead's live task onto its card facts. A live
+ * task stamps the card and an observed terminal phase drops it (null). A task
+ * not observed (facts null while the list loads or fails, or missing from the
+ * loaded list) keeps the lead unstamped only within UNOBSERVED_DISPATCH_MS of
+ * its promotion.
  */
 export function withDispatchedTask(
   lead: BoardLead,
   tasksById: ReadonlyMap<string, LiveTaskFacts> | null,
+  now: number = Date.now(),
 ): BoardLead | null {
-  if (!lead.promotedTaskId || !tasksById) return lead;
-  const task = tasksById.get(lead.promotedTaskId);
-  if (!task) return lead;
+  if (!lead.promotedTaskId) return lead;
+  const task = tasksById?.get(lead.promotedTaskId);
+  if (!task) return recentlyPromoted(lead, now) ? lead : null;
   if (task.finished) return null;
   return { ...lead, dispatchedTask: { reference: task.reference, phaseLabel: task.phaseLabel } };
+}
+
+function recentlyPromoted(lead: BoardLead, now: number): boolean {
+  const at = Date.parse(lead.updatedAt ?? lead.createdAt ?? "");
+  return Number.isFinite(at) && now - at < UNOBSERVED_DISPATCH_MS;
 }
 
 /**
