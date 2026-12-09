@@ -993,6 +993,152 @@ async fn a_windowed_parent_snapshot_cannot_authorize_a_replacement() {
 }
 
 #[tokio::test]
+async fn a_busy_parent_thread_stays_observing_and_recovers_when_quiet() {
+    let (fixture, row) = reviewing_parent_fixture().await;
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    due_frozen_delivery(&store, &row);
+    {
+        let mut native = fixture.native.lock().unwrap();
+        native.live_holds = true;
+        native.parent_runs.push(json!({
+            "id": "prior-worker-run",
+            "status": "running",
+            "userMessageId": "prior-worker-message",
+            "rootNodeId": "root-prior",
+            "startedAt": native_timestamp(now_ms().saturating_sub(1_000)),
+        }));
+    }
+    fixture.publish_shell();
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentRetry {
+            source: nucleus_hosts::HostError::ParentThreadBusy,
+            until,
+        }) if until > tokio::time::Instant::now()
+    ));
+    let next: Value = fixture.task_view("/v1/tasks/row/next").await;
+    assert_eq!(next["attention"], "waiting");
+    assert_eq!(next["wait"], "host_unknown");
+    assert_eq!(
+        next["waitDetail"],
+        "Waiting for the T3 task thread to become idle."
+    );
+    assert!(next["nextCheckAt"].as_u64().is_some());
+    let pending = fixture.parent_record(&row).await;
+    let wire: Value = serde_json::from_str(&pending.wire).unwrap();
+    assert_eq!(wire["stage"], "observing");
+    let events = fixture.service.history(ID, None, 100).await.unwrap();
+    assert!(
+        !events
+            .iter()
+            .any(|entry| entry.content.kind == "parent_delivery_blocked")
+    );
+    assert_eq!(fixture.commands(), ["message.dispatch"]);
+
+    fixture.native.lock().unwrap().finish_live_hold();
+    fixture.publish_shell();
+    prepare_reviewer_parent(&fixture, &row).await.unwrap();
+    assert_eq!(fixture.commands(), ["message.dispatch"; 2]);
+    assert_eq!(
+        fixture.parent_record(&row).await.result,
+        nucleus_store::ParentResult::Accepted
+    );
+}
+
+#[tokio::test]
+async fn a_parent_shell_behind_snapshot_stays_observing_and_recovers() {
+    let (fixture, row) = reviewing_parent_fixture().await;
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    due_frozen_delivery(&store, &row);
+    fixture.publish_shell_at(Some(1));
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentRetry {
+            source: nucleus_hosts::HostError::ParentShellBehind,
+            until,
+        }) if until > tokio::time::Instant::now()
+    ));
+    let next: Value = fixture.task_view("/v1/tasks/row/next").await;
+    assert_eq!(next["attention"], "waiting");
+    assert_eq!(next["wait"], "host_unknown");
+    assert_eq!(
+        next["waitDetail"],
+        "Waiting for the T3 shell to catch up with the task thread."
+    );
+    assert!(next["nextCheckAt"].as_u64().is_some());
+    let pending = fixture.parent_record(&row).await;
+    let wire: Value = serde_json::from_str(&pending.wire).unwrap();
+    assert_eq!(wire["stage"], "observing");
+    assert_eq!(fixture.commands(), ["message.dispatch"]);
+
+    fixture.publish_shell();
+    prepare_reviewer_parent(&fixture, &row).await.unwrap();
+    assert_eq!(fixture.commands(), ["message.dispatch"; 2]);
+    assert_eq!(
+        fixture.parent_record(&row).await.result,
+        nucleus_store::ParentResult::Accepted
+    );
+}
+
+#[tokio::test]
+async fn archived_and_missing_parent_rows_still_block_for_recheck() {
+    let (fixture, row) = reviewing_parent_fixture().await;
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    due_frozen_delivery(&store, &row);
+    fixture.native.lock().unwrap().archived_at = json!("2030-01-01T00:05:00Z");
+    fixture.publish_shell();
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentDeliveryBlocked(reason)) if reason.contains("archived or deleted")
+    ));
+    let next: Value = fixture.task_view("/v1/tasks/row/next").await;
+    assert_eq!(next["attention"], "attention");
+    assert_eq!(next["wait"], "host_observation_blocked");
+    assert!(next["nextCheckAt"].is_null());
+
+    let (fixture, row) = reviewing_parent_fixture().await;
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    let store = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+    due_frozen_delivery(&store, &row);
+    let empty_shell = json!({
+        "projects": [{"id": fixture.binding.project_id, "workspaceRoot": fixture.service.fixture().checkout}],
+        "threads": [],
+        "snapshotSequence": 2,
+    });
+    fixture
+        .service
+        .host
+        .fixture_project_shell(&empty_shell, PROVIDER);
+    assert!(matches!(
+        prepare_reviewer_parent(&fixture, &row).await,
+        Err(ServiceError::ParentDeliveryBlocked(reason)) if reason.contains("no row for the task thread")
+    ));
+    let next: Value = fixture.task_view("/v1/tasks/row/next").await;
+    assert_eq!(next["attention"], "attention");
+    assert_eq!(next["wait"], "host_observation_blocked");
+    assert!(next["nextCheckAt"].is_null());
+}
+
+#[tokio::test]
 async fn a_rejected_hold_persists_its_replacement_before_retrying() {
     let task = pending_task();
     let mut fixture = Fixture::new(&task).await;

@@ -336,6 +336,10 @@ impl Service {
             Ok(ParentDeliveryEvidence::Replace(write)) => {
                 return Ok(ParentRecovery::Replace(write));
             }
+            Err(error @ (HostError::ParentThreadBusy | HostError::ParentShellBehind)) => {
+                let retry_at = if expired { retry_ms() } else { deadline };
+                return Err(parent_delivery_retry(error, retry_at));
+            }
             Err(error) if !expired && !matches!(error, HostError::ParentBinding(_)) => {
                 return Err(parent_delivery_retry(error, deadline));
             }

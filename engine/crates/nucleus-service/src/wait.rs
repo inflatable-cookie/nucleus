@@ -71,13 +71,16 @@ pub(super) fn task_wait(
         ),
         Err(ServiceError::ParentRetry { source, .. }) => (
             Some(Wait::HostUnknown),
-            Some(WaitDetail::Observation(
-                if matches!(source, HostError::ParentHoldRejected) {
+            Some(WaitDetail::Observation(match source {
+                HostError::ParentHoldRejected => {
                     "T3 rejected the task turn. A new attempt is scheduled."
-                } else {
-                    "Waiting for T3 task-turn confirmation."
-                },
-            )),
+                }
+                HostError::ParentThreadBusy => "Waiting for the T3 task thread to become idle.",
+                HostError::ParentShellBehind => {
+                    "Waiting for the T3 shell to catch up with the task thread."
+                }
+                _ => "Waiting for T3 task-turn confirmation.",
+            })),
         ),
         Err(ServiceError::Host(error)) => host_wait(row, error),
         Ok(Action::Wait(Wait::HostUnknown)) if row.task.run().is_some_and(unsent) => pre_wire(None),

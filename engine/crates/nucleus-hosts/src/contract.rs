@@ -56,6 +56,12 @@ pub enum HostError {
     ParentBinding(&'static str),
     #[error("T3 could not confirm the task turn ({0})")]
     ParentObservation(&'static str),
+    #[error(
+        "T3 could not confirm the task turn (the held shell does not show an idle task thread)"
+    )]
+    ParentThreadBusy,
+    #[error("T3 could not confirm the task turn (the held shell is behind the thread snapshot)")]
+    ParentShellBehind,
     #[error("the current task state no longer authorizes the parent send")]
     ParentNotAuthorized,
     #[error("T3 cannot confirm report completion: {0}")]

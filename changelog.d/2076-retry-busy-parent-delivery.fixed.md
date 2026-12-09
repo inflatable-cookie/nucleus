@@ -1,0 +1,1 @@
+Parent delivery recovery now stays observing and retries automatically when the held T3 shell shows the task thread is still busy or behind the thread snapshot, instead of parking the task in a manual Recheck wait. Missing, archived and deleted task threads still require manual Recheck.
