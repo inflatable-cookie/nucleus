@@ -89,6 +89,18 @@ jobs:
         run: |
           npm ci
           cargo fetch --locked --manifest-path engine/Cargo.toml
+      - name: Load publication denylist
+        env:
+          DENYLIST: ${{ secrets.NUCLEUS_PUBLICATION_DENYLIST }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DENYLIST" ]; then
+            echo 'Set the NUCLEUS_PUBLICATION_DENYLIST repository secret to the private-name denylist' >&2
+            exit 1
+          fi
+          file="$NUCLEUS_SCRATCH_ROOT/publication-denylist"
+          (umask 077 && printf '%s\n' "$DENYLIST" > "$file")
+          printf 'NUCLEUS_PUBLICATION_DENYLIST=%s\n' "$file" >> "$GITHUB_ENV"
       - name: Run QA and dependency gate
         env:
           CARGO_NET_OFFLINE: 'true'
