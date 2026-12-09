@@ -71,6 +71,8 @@ const lead = (id: string, lanes: string[]): Input["leads"][number] => ({
   approved: false,
   parked: null,
   recheck: null,
+  promotedTaskId: null,
+  dispatchedTask: null,
   version: 1,
 });
 function boardInput(extra: Partial<Input> = {}): Input {
