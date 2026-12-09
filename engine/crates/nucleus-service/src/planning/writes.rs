@@ -92,10 +92,16 @@ impl Service {
         }
         let mut content = input.content;
         if input.preserve_lanes {
-            content.lanes = state.store.item(&resolved, id)?
-                .ok_or(nucleus_store::StoreError::PlanningMissing)?.content.lanes;
+            content.lanes = state
+                .store
+                .item(&resolved, id)?
+                .ok_or(nucleus_store::StoreError::PlanningMissing)?
+                .content
+                .lanes;
         }
-        let item = state.store.edit_item(&resolved, id, content, input.version, stamp(caller))?;
+        let item = state
+            .store
+            .edit_item(&resolved, id, content, input.version, stamp(caller))?;
         let author_label = item_author_label_for(
             self,
             state.settings.projects.as_ref(),
