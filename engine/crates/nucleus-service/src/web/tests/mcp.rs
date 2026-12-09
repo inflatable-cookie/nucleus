@@ -2133,3 +2133,128 @@ async fn mcp_lane_put_sets_plan_fields_and_item_promote_takes_lane_and_complexit
             .contains("complexity: medium")
     );
 }
+
+#[tokio::test]
+async fn mcp_item_writes_share_http_versions_and_readback() {
+    const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let api = router(
+        Arc::new(service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "operator".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "item-client").await;
+    let created = call_tool(
+        &api,
+        &token,
+        "item_add",
+        json!({
+            "project": PROJECT, "kind": "papercut", "title": "Original", "body": "Original body"
+        }),
+    )
+    .await;
+    assert_eq!(created["isError"], false, "{created}");
+    let id = created["structuredContent"]["id"].as_str().unwrap();
+    let list = call_tool(&api, &token, "items_list", json!({"project": PROJECT})).await;
+    assert_eq!(list["isError"], false, "{list}");
+    let item = &list["structuredContent"]["items"][0];
+    assert_eq!(item["id"], id);
+    let version = item["version"].as_i64().unwrap();
+    let edit = json!({"project": PROJECT, "id": id, "title": "Edited", "body": "New body", "version": version});
+    let edited = call_tool(&api, &token, "item_edit", edit.clone()).await;
+    assert_eq!(edited["isError"], false, "{edited}");
+    let new_version = edited["structuredContent"]["version"].as_i64().unwrap();
+    assert!(new_version > version);
+    let stale_edit = call_tool(&api, &token, "item_edit", edit).await;
+    assert_eq!(stale_edit["isError"], true, "{stale_edit}");
+    let stale_drop = call_tool(
+        &api,
+        &token,
+        "item_drop",
+        json!({"project": PROJECT, "id": id, "version": version}),
+    )
+    .await;
+    assert_eq!(stale_drop["isError"], true, "{stale_drop}");
+    let dropped = call_tool(&api, &token, "item_drop", json!({"project": PROJECT, "id": id, "version": new_version, "disposition": "completed", "reason": "fixed"})).await;
+    assert_eq!(dropped["isError"], false, "{dropped}");
+    assert_eq!(dropped["structuredContent"]["state"], "dropped");
+    let response = get_as(&api, &format!("/v1/planning/{PROJECT}/items"), &BOARD_KEY).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let readback = json_body(response).await;
+    assert!(readback.to_string().contains("Edited"), "{readback}");
+    assert!(readback.to_string().contains("completed"), "{readback}");
+}
+
+#[tokio::test]
+async fn mcp_task_list_dependencies_and_done_use_stored_state_and_guards() {
+    const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "operator".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "task-client").await;
+    let projects = call_tool(&api, &token, "projects_list", json!({})).await;
+    let origin = projects["structuredContent"]["projects"][0]["repositories"][0]["origin"]
+        .as_str()
+        .unwrap();
+    let added = call_tool(
+        &api,
+        &token,
+        "task_add",
+        json!({"project": PROJECT, "repository": origin, "brief": SAMPLE_BRIEF}),
+    )
+    .await;
+    assert_eq!(added["isError"], false, "{added}");
+    let id = added["structuredContent"]["identity"]["id"]
+        .as_str()
+        .unwrap();
+    let list = call_tool(
+        &api,
+        &token,
+        "tasks_list",
+        json!({"project": PROJECT, "phase": "queued"}),
+    )
+    .await;
+    assert_eq!(list["isError"], false, "{list}");
+    assert!(
+        list["structuredContent"]["tasks"].to_string().contains(id),
+        "{list}"
+    );
+    let row = service.task(id).await.unwrap();
+    let changed = call_tool(
+        &api,
+        &token,
+        "task_set_dependencies",
+        json!({"task": id, "version": row.version, "dependsOn": []}),
+    )
+    .await;
+    assert_eq!(changed["isError"], false, "{changed}");
+    let stale = call_tool(
+        &api,
+        &token,
+        "task_set_dependencies",
+        json!({"task": id, "version": 0, "dependsOn": []}),
+    )
+    .await;
+    assert_eq!(stale["isError"], true, "{stale}");
+    let done = call_tool(
+        &api,
+        &token,
+        "task_done",
+        json!({"task": id, "reason": "not yet complete"}),
+    )
+    .await;
+    assert_eq!(done["isError"], true, "{done}");
+    assert_eq!(service.task(id).await.unwrap().task.phase(), Phase::Queued);
+}

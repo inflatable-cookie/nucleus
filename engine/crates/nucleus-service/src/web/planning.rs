@@ -30,7 +30,7 @@ use super::{Api, ApiError, ControllerScope, Summary, body, credential, run_api_e
 use crate::{
     Service, ServiceError,
     diagnostics::StateGuard,
-    planning::{ItemPromotion, LaneWrite, RunwayAction, TaskAdmission, new_id, stamp},
+    planning::{ItemEditInput, ItemPromotion, LaneWrite, RunwayAction, TaskAdmission, stamp},
     project_archive::ProjectArchived,
 };
 
@@ -421,10 +421,10 @@ async fn set_plan(
     Extension(caller): Extension<Authority>,
     input: Result<Json<Plan>, JsonRejection>,
 ) -> Result<Json<Plan>, ApiError> {
-    let input = body(input)?;
-    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.set_plan(&project, input, stamp(&caller))?;
-    api.service.planning_changes.send_replace(());
+    let saved = api
+        .service
+        .set_planning_plan(project.as_deref(), body(input)?, &scope, &caller)
+        .await?;
     Ok(Json(saved))
 }
 
@@ -552,12 +552,10 @@ async fn lane_status(
     Extension(caller): Extension<Authority>,
     input: Result<Json<LaneDisposition>, JsonRejection>,
 ) -> Result<Json<Lane>, ApiError> {
-    let input = body(input)?;
-    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state
-        .store
-        .set_lane_status(&project, &key, input, stamp(&caller))?;
-    api.service.milestone_changed();
+    let saved = api
+        .service
+        .set_planning_lane_status(project.as_deref(), &key, body(input)?, &scope, &caller)
+        .await?;
     Ok(Json(saved))
 }
 
@@ -609,30 +607,17 @@ async fn add_item(
     input: Result<Json<ItemInput>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let input = body(input)?;
-    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let actor = stamp(&caller).actor;
-    let author_project_id = state
-        .settings
-        .projects
-        .as_ref()
-        .and_then(|projects| projects.projects.get(&project))
-        .filter(|project_settings| is_claimed_planner(project_settings, actor))
-        .map(|_| project.clone());
-    let item = state.store.add_item_with_author_project(
-        &project,
-        new_id("i")?,
-        input.kind,
-        input.content,
-        author_project_id,
-        stamp(&caller),
-    )?;
-    let author_label = item_author_label(&api, state.settings.projects.as_ref(), &project, &item);
-    api.service.lane_changed();
-    Ok((
-        StatusCode::CREATED,
-        Json(LabeledItem { item, author_label }),
-    )
-        .into_response())
+    let saved = api
+        .service
+        .add_planning_item(
+            project.as_deref(),
+            input.kind,
+            input.content,
+            &scope,
+            &caller,
+        )
+        .await?;
+    Ok((StatusCode::CREATED, Json(saved)).into_response())
 }
 
 /// A board item with the complexity its brief declares, read by the same brief
@@ -679,7 +664,7 @@ struct BoardHistory {
     recipient_label: Option<String>,
 }
 
-fn is_claimed_planner(project: &nucleus_store::ProjectSettings, actor: &str) -> bool {
+pub(crate) fn is_claimed_planner(project: &nucleus_store::ProjectSettings, actor: &str) -> bool {
     project
         .claimed_planner_threads
         .iter()
@@ -801,27 +786,28 @@ async fn edit_item(
     if session.is_some() && input.version.is_none_or(|version| version <= 0) {
         return Err(ApiError::Invalid);
     }
-    let (mut state, resolved) = planning_in(&api, project.as_deref(), &scope).await?;
-    if session.is_some() && project.as_deref() != Some(resolved.as_str()) {
-        return Err(ServiceError::Project.into());
-    }
-    let saved =
-        state
-            .store
-            .edit_item(&resolved, &id, input.content, input.version, stamp(&caller))?;
-    api.service.lane_changed();
-    let projects = state.settings.projects.as_ref();
-    let author_label = item_author_label(&api, projects, &resolved, &saved.item);
-    Ok(if input.version.is_some() {
-        Json(LabeledItem {
-            item: saved,
-            author_label,
-        })
-        .into_response()
+    let version = input.version;
+    let saved = api
+        .service
+        .edit_planning_item(
+            project.as_deref(),
+            &id,
+            ItemEditInput {
+                content: input.content,
+                preserve_lanes: false,
+                version,
+                exact_project: session.is_some(),
+            },
+            &scope,
+            &caller,
+        )
+        .await?;
+    Ok(if version.is_some() {
+        Json(saved).into_response()
     } else {
         Json(LabeledItem {
-            item: saved.item,
-            author_label,
+            item: saved.item.item,
+            author_label: saved.author_label,
         })
         .into_response()
     })
@@ -843,15 +829,18 @@ async fn park_item(
     input: Result<Json<Park>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let Park { reason, revisit_at } = body(input)?;
-    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.set_item_state(
-        &project,
-        &id,
-        ItemState::Parked { reason, revisit_at },
-        stamp(&caller),
-    )?;
-    let author_label = item_author_label(&api, state.settings.projects.as_ref(), &project, &saved);
-    Ok(changed_item(&api, saved, author_label))
+    let saved = api
+        .service
+        .set_planning_item_state(
+            project.as_deref(),
+            &id,
+            ItemState::Parked { reason, revisit_at },
+            None,
+            &scope,
+            &caller,
+        )
+        .await?;
+    Ok(Json(saved).into_response())
 }
 
 #[derive(Deserialize)]
@@ -876,19 +865,21 @@ async fn drop_item(
         disposition,
         version,
     } = body(input)?;
-    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.set_item_state_at_version(
-        &project,
-        &id,
-        ItemState::Dropped {
-            reason,
-            disposition,
-        },
-        version,
-        stamp(&caller),
-    )?;
-    let author_label = item_author_label(&api, state.settings.projects.as_ref(), &project, &saved);
-    Ok(changed_item(&api, saved, author_label))
+    let saved = api
+        .service
+        .set_planning_item_state(
+            project.as_deref(),
+            &id,
+            ItemState::Dropped {
+                reason,
+                disposition,
+            },
+            version,
+            &scope,
+            &caller,
+        )
+        .await?;
+    Ok(Json(saved).into_response())
 }
 
 #[derive(Default, Deserialize)]
@@ -907,21 +898,18 @@ async fn reopen_item(
     input: Result<Json<ReopenItem>, JsonRejection>,
 ) -> Result<Response, ApiError> {
     let input = body(input)?;
-    let (mut state, project) = planning_in(&api, project.as_deref(), &scope).await?;
-    let saved = state.store.reopen_item(
-        &project,
-        &id,
-        input.version,
-        input.note.as_deref(),
-        stamp(&caller),
-    )?;
-    let author_label = item_author_label(
-        &api,
-        state.settings.projects.as_ref(),
-        &project,
-        &saved.item,
-    );
-    Ok(changed_item(&api, saved, author_label))
+    let saved = api
+        .service
+        .reopen_planning_item(
+            project.as_deref(),
+            &id,
+            input.version,
+            input.note.as_deref(),
+            &scope,
+            &caller,
+        )
+        .await?;
+    Ok(Json(saved).into_response())
 }
 
 #[derive(Default, Deserialize)]

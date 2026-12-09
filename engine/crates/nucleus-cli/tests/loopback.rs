@@ -1828,3 +1828,95 @@ fn report_help_documents_each_accepted_body() {
         );
     }
 }
+
+#[tokio::test]
+async fn item_cli_versions_reach_the_real_optimistic_guard() {
+    let (_home, server, address, key) = planning_cli_server().await;
+    let run = |args: Vec<String>, stdin: Option<&str>| {
+        planning_cli(address, key, args, stdin.map(str::to_owned))
+    };
+    let added = run(
+        vec![
+            "item.add".into(),
+            "fixture".into(),
+            "papercut".into(),
+            "Original".into(),
+        ],
+        Some("Original body"),
+    )
+    .await;
+    assert!(
+        added.status.success(),
+        "{}",
+        String::from_utf8_lossy(&added.stderr)
+    );
+    let item: serde_json::Value = serde_json::from_slice(&added.stdout).unwrap();
+    let id = item["id"].as_str().unwrap();
+    let history: serde_json::Value = reqwest::Client::builder()
+        .no_proxy()
+        .build()
+        .unwrap()
+        .get(format!(
+            "http://{address}/v1/planning/fixture/history/item/{id}"
+        ))
+        .bearer_auth(hex::encode(key))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let version = history.as_array().unwrap().last().unwrap()["sequence"]
+        .as_i64()
+        .unwrap();
+    let edit = |v: i64| {
+        vec![
+            "item.edit".into(),
+            "fixture".into(),
+            id.into(),
+            "Updated".into(),
+            "--version".into(),
+            v.to_string(),
+        ]
+    };
+    let saved = run(edit(version), Some("Updated body")).await;
+    assert!(
+        saved.status.success(),
+        "{}",
+        String::from_utf8_lossy(&saved.stderr)
+    );
+    let saved: serde_json::Value = serde_json::from_slice(&saved.stdout).unwrap();
+    let new_version = saved["version"].as_i64().unwrap();
+    assert!(new_version > version);
+    let stale = run(edit(version), Some("Stale body")).await;
+    assert!(!stale.status.success());
+    let stale_drop = run(
+        vec![
+            "item.drop".into(),
+            "fixture".into(),
+            id.into(),
+            "--version".into(),
+            version.to_string(),
+        ],
+        None,
+    )
+    .await;
+    assert!(!stale_drop.status.success());
+    let drop = run(
+        vec![
+            "item.drop".into(),
+            "fixture".into(),
+            id.into(),
+            "--version".into(),
+            new_version.to_string(),
+        ],
+        None,
+    )
+    .await;
+    assert!(
+        drop.status.success(),
+        "{}",
+        String::from_utf8_lossy(&drop.stderr)
+    );
+    server.abort();
+}

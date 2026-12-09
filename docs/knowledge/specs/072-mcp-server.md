@@ -28,7 +28,9 @@ It does not enable a network-facing bind or broaden the local HTTP boundary.
 
 The `nucleus mcp` stdio subcommand forwards MCP messages to the same server
 handlers and policy. It is an alternate transport, not a separate command
-surface. Both transports require a dedicated MCP client token; board sessions,
+surface. The bridge forwards JSON-RPC responses and reports other HTTP responses
+with their status and cause; read an uncertain outcome before retrying a write.
+Both transports require a dedicated MCP client token; board sessions,
 controller credentials and run tickets are not MCP credentials.
 
 ## Named client tokens

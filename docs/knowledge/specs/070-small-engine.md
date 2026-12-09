@@ -1302,8 +1302,9 @@ Planning is plain record-keeping in the Rust service. It never calls a host (rul
 | Decision | an operator question with options and the answer, shown in the Inbox |
 
 The board and `item.drop --disposition completed|deprecated` preserve the closing
-disposition and the separate reason. Older dropped records and calls that omit
-the disposition default to deprecated.
+disposition and the separate reason. The CLI accepts an optional expected
+`--version` for item edit, drop, reopen and promote. Older dropped records and
+calls that omit the disposition default to deprecated.
 
 A promoted item drops only while its own linked task is Cancelled with no run.
 The phase is read in the drop's write transaction. The drop keeps the task, its

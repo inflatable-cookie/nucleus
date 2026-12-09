@@ -24,7 +24,9 @@ use crate::{
 };
 
 mod runway;
+mod writes;
 pub(crate) use runway::{LaneWrite, RunwayAction};
+pub(crate) use writes::ItemEditInput;
 
 fn is_mcp_authority(caller: &Authority) -> bool {
     matches!(
