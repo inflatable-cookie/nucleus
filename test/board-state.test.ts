@@ -17,7 +17,7 @@ import { build } from "esbuild";
 import { createRequire } from "node:module";
 
 import { BOARD_STATE_KEY } from "../client/board-state";
-import { createRustBoardTransport } from "../client/web/rust-board";
+import { rustSurfaceProps } from "./support/rust-surface";
 
 installNativeStubs();
 
@@ -115,14 +115,13 @@ const invoke = async (method: string, _input: unknown) => {
   return {};
 };
 
-const surfaceProps = {
+/** The surface props for one mount: the web app's theme and layout, plus its Rust props for this client. */
+const surfacePropsFor = (client: QueryClient) => ({
   theme: { colors: c },
   host: { id: "host", label: "Host" },
   layout: { compact: false, platform: "ios" as const },
-  // The web app always passes the Rust invalidator; Planning reads the Rust projects and tasks.
-  rustBoard: () => {},
-  boardTransport: createRustBoardTransport(async () => Response.json([])),
-};
+  ...rustSurfaceProps(client),
+});
 
 /** One Queue surface; `client` is shared across surfaces so they observe one query. */
 function surfaceTree(client: QueryClient) {
@@ -130,7 +129,7 @@ function surfaceTree(client: QueryClient) {
     client,
     children: h(PluginRpcProvider, {
       invoke,
-      children: h(queue.MainSurface as never, surfaceProps),
+      children: h(queue.MainSurface as never, surfacePropsFor(client)),
     }),
   });
 }
@@ -192,7 +191,7 @@ void test("026 rendered bundle in dark theme lists leads and papercuts as separa
       children: h(PluginRpcProvider, {
         invoke,
         children: h(queue.MainSurface as never, {
-          ...surfaceProps,
+          ...surfacePropsFor(client),
           theme: { colors: dark },
         }),
       }),
@@ -312,8 +311,8 @@ function mountDomainBoard(
       children: h(PluginRpcProvider, {
         invoke: rpc,
         children: h(queue.MainSurface as never, {
-          ...surfaceProps,
-          layout: { ...surfaceProps.layout, compact },
+          ...surfacePropsFor(client),
+          layout: { compact, platform: "ios" as const },
         }),
       }),
     }),
@@ -352,7 +351,7 @@ void test("an unavailable decision read stays visible on the board", async () =>
       client,
       children: h(PluginRpcProvider, {
         invoke: rpc,
-        children: h(queue.MainSurface as never, surfaceProps),
+        children: h(queue.MainSurface as never, surfacePropsFor(client)),
       }),
     }),
   );
@@ -392,7 +391,7 @@ void test("a board read keeps newer projections and a replacement can restart it
       client,
       children: h(PluginRpcProvider, {
         invoke: rpc,
-        children: h(queue.MainSurface as never, surfaceProps),
+        children: h(queue.MainSurface as never, surfacePropsFor(client)),
       }),
     }),
   );

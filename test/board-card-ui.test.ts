@@ -6,7 +6,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, required, installNativeStubs, type HostNode } from "./support/render";
-import { createRustBoardTransport } from "../client/web/rust-board";
+import { rustSurfaceProps } from "./support/rust-surface";
 import { observeIntersections } from "./support/intersection";
 import { acrossViews, openPlanning, openView, planningEntry } from "./support/inbox";
 
@@ -88,14 +88,15 @@ const serviceState = {
 
 /** Mounts the board at a narrow (compact) or wide layout. Queries do not retry, so an error settles at once. */
 function mountBoard(invoke: (method: string, input: unknown) => Promise<unknown>, compact = false) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
   const surfaceProps = {
     theme: { colors: c },
     host: { id: "host", label: "Host" },
     layout: { compact, platform: "ios" as const },
+    ...rustSurfaceProps(client),
   };
-  const client = new QueryClient({
-    defaultOptions: { queries: { retry: false } },
-  });
   // The cards span the inbox's list views; reads reach every view (support/inbox.ts).
   return acrossViews(
     mount(
@@ -128,8 +129,7 @@ function mountRustBoard(
             theme: { colors: c },
             host: { id: "host", label: "Host" },
             layout: { compact: false, platform: "ios" as const },
-            rustBoard: () => undefined,
-            boardTransport: createRustBoardTransport(async () => Response.json(tasks)),
+            ...rustSurfaceProps(client, async () => Response.json(tasks)),
           }),
         }),
       }),

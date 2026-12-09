@@ -5,6 +5,7 @@ import { leadActionHints } from "./support/lead-actions";
 import assert from "node:assert/strict";
 import React from "react";
 import { createRustBoardTransport, type RustTask } from "../client/web/rust-board";
+import { rustSurfaceProps } from "./support/rust-surface";
 import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/project-badge";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
@@ -487,19 +488,18 @@ function tree(
   rustRows?: RustTask[],
   taskFetch: typeof fetch = async () => Response.json(rustRows ?? []),
 ) {
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: failFast ? false : 3 } },
+  });
   return h(QueryClientProvider, {
-    client: new QueryClient({
-      defaultOptions: { queries: { retry: failFast ? false : 3 } },
-    }),
+    client,
     children: h(PluginRpcProvider, {
       invoke: rpc,
       children: h(MainSurface as never, {
         theme: { colors: c },
         layout: { compact, platform: "ios" as const },
         navigation: {},
-        // The web app always passes the Rust invalidator and a task transport.
-        rustBoard: () => {},
-        boardTransport: createRustBoardTransport(taskFetch),
+        ...rustSurfaceProps(client, taskFetch),
       }),
     }),
   });

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { createRustBoardTransport } from "../client/web/rust-board";
+import { rustSurfaceProps } from "./support/rust-surface";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
 import { mount, required, installNativeStubs, type HostNode } from "./support/render";
@@ -102,8 +103,7 @@ async function mountBoard(
         children: h(MainSurface, {
           theme: { colors },
           layout: { compact },
-          rustBoard: () => {},
-          boardTransport,
+          ...rustSurfaceProps(client, boardTransport),
         }),
       }),
     }),
