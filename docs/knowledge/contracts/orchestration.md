@@ -443,6 +443,19 @@ final read, before GitHub handles the PUT, isn't atomic with the PUT, and
 Nucleus promises no guarantee beyond the observations GitHub exposes. The
 readback verifies the base branch afterwards.
 
+Reviewer verdicts and batch approvals read GitHub with the project lock
+released. At POST admission, Nucleus checks the task, project route and planner
+authority under that lock and records the durable intent before releasing the
+lock to send. Merge and review admission already hold a GitHub account turn,
+so both try the project lock without waiting and return stale if a writer has
+queued.
+
+Review receipts settle their recorded intent even if settings changed during
+the request. Nucleus rechecks the task, route and planner authority before
+applying the verdict under the project lock. An uncertain send keeps its
+intent, and another attempt first checks GitHub for the original review at the
+same head. See [formal PR reviews](../specs/033-formal-pr-reviews.md).
+
 Dispatch Stop withholds the merge PUT and the review POST
 ([Spec 070 ruling 60](../specs/070-small-engine.md#rulings)). Nucleus reads the
 mode after its preflight reads, account wait and write pacing, immediately before

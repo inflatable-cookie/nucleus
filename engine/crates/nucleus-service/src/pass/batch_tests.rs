@@ -482,7 +482,15 @@ async fn skipped_only_shard_queues_a_planner_notice_and_closes_without_a_commit(
     checkout.allocate(&project.start).unwrap();
 
     let run = reserve_wave(&service, id, &checkout, true).await;
-    complete_wave_with_skip(&service, id, &run, &project.start, None, "item-0").await;
+    Box::pin(complete_wave_with_skip(
+        &service,
+        id,
+        &run,
+        &project.start,
+        None,
+        "item-0",
+    ))
+    .await;
     let row = service.task(id).await.unwrap();
     assert_eq!(
         service.advance(&row, &host(RunState::Ended)).await.unwrap(),
@@ -765,6 +773,13 @@ struct PullFixture {
     graph: serde_json::Value,
     approval: Option<serde_json::Value>,
     merges: usize,
+    review_post: Option<std::sync::Arc<ReviewPost>>,
+}
+
+#[derive(Default)]
+struct ReviewPost {
+    arrived: tokio::sync::Notify,
+    release: tokio::sync::Notify,
 }
 
 async fn batch_forge(
@@ -811,6 +826,11 @@ async fn batch_forge(
             }
         ).post(
             |State(pulls): State<Pulls>, RoutePath(number): RoutePath<usize>, Json(request): Json<serde_json::Value>| async move {
+                let paused = pulls.lock().unwrap()[number-1].review_post.take();
+                if let Some(paused) = paused {
+                    paused.arrived.notify_one();
+                    paused.release.notified().await;
+                }
                 let mut pulls = pulls.lock().unwrap();
                 let pull = &mut pulls[number-1];
                 assert_eq!(request["commit_id"],pull.wire["head"]["sha"]);
@@ -911,6 +931,7 @@ async fn final_mode_closes_after_each_shard_publishes_and_merges_its_own_reviewe
             graph: crate::tests::forge_checks(&head),
             approval: None,
             merges: 0,
+            review_post: None,
         });
         ready.push(nucleus_core::PullRequest { head, url });
     }
@@ -1320,7 +1341,15 @@ async fn wave_approval_publishes_only_at_the_unchanged_head() {
         let mut items = item_ids(&page.2);
         if index == 0 {
             let skipped = items.pop().unwrap();
-            complete_wave_with_skip(&service, id, &page, &head, items.pop(), &skipped).await;
+            Box::pin(complete_wave_with_skip(
+                &service,
+                id,
+                &page,
+                &head,
+                items.pop(),
+                &skipped,
+            ))
+            .await;
         } else {
             complete_wave(&service, id, &page, &head, items, vec![]).await;
         }
@@ -1356,6 +1385,7 @@ async fn wave_approval_publishes_only_at_the_unchanged_head() {
             graph: crate::tests::forge_checks(&published),
             approval: None,
             merges: 0,
+            review_post: None,
         });
         requests.push(nucleus_core::PullRequest {
             head: published,
@@ -1425,7 +1455,41 @@ async fn wave_approval_publishes_only_at_the_unchanged_head() {
         )
         .unwrap();
     pulls.lock().unwrap()[0].wire["user"]["id"] = json!(11);
+    let review_post = std::sync::Arc::new(ReviewPost::default());
+    pulls.lock().unwrap()[0].review_post = Some(review_post.clone());
     let row = service.task(&ids[0]).await.unwrap();
+    let ended = host(RunState::Ended);
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        tokio::join!(Box::pin(service.advance(&row, &ended)), async {
+            review_post.arrived.notified().await;
+            let _projects = service.project_writes.write().await;
+            let mut state = service.state.lock().await;
+            let before = service.settings.read::<nucleus_store::Projects>().unwrap();
+            service
+                .publish_projects(
+                    &mut state,
+                    &before.revision,
+                    "fixture",
+                    "Require up-to-date base",
+                    |registry| {
+                        let project = registry.projects.values_mut().next().unwrap();
+                        project.require_up_to_date_base = true;
+                        Ok(())
+                    },
+                )
+                .unwrap();
+            review_post.release.notify_one();
+        })
+    })
+    .await
+    .expect("project settings can change while GitHub is accepting a batch approval");
+    assert!(matches!(
+        result,
+        Err(ServiceError::Store(StoreError::StaleTask))
+    ));
+    assert!(pulls.lock().unwrap()[0].approval.is_some());
+    assert_eq!(service.task(&ids[0]).await.unwrap(), row);
+    // The next pass reads back the same review. The forge fixture refuses a duplicate.
     assert_eq!(
         service.advance(&row, &host(RunState::Ended)).await.unwrap(),
         Action::Advance(Phase::Merging)
