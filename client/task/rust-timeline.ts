@@ -2,8 +2,8 @@
  * The task timeline (Spec 071, "Timeline bar"), derived from the engine's lifecycle:
  * equal steps, one segment per round on Working and Review, durations as values and
  * clock times only in tooltips. A parent attempt's liveness comes from the engine's
- * active-run fact (`activeSinceMs`); a parallel shard attempt is live from its own
- * card while it has not ended or reported. Times the engine did not record stay
+ * active-run fact (`activeSinceMs`); a parallel shard attempt is live only while
+ * its card carries the engine's active fact. Times the engine did not record stay
  * unknown, and a cancelled task's timeline stops where it was cancelled.
  */
 import { formatSpan } from "../../shared/date-time";
@@ -239,12 +239,14 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
     for (const round of rounds) {
       const latest = round.cards.at(-1);
       const unreportedAttempt = latest !== undefined && !latest.ended && latest.outcome === null;
-      // A shard attempt runs beside its siblings under the parent, so its own
-      // card start is its liveness evidence; the parent attempt keeps the
-      // engine's active-run fact, on the final round only.
+      // A shard attempt runs beside its siblings under the parent, so the
+      // card's own active fact is its liveness evidence (a started, unended
+      // card alone proves nothing: a revoked run stays bound while the engine
+      // awaits quiescence); the parent attempt keeps the step's active-run
+      // fact, on the final round only.
       const live =
         round.batchLabel !== null
-          ? !stopped && unreportedAttempt && (latest?.startedAtMs ?? null) !== null
+          ? !stopped && unreportedAttempt && latest?.active === true
           : active && round === lastRound && unreportedAttempt && step.activeSinceMs !== null;
       const attempt = live
         ? Math.max(

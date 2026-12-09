@@ -213,6 +213,10 @@ pub struct RoleCard {
     pub purpose: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch_label: Option<String>,
+    /// Whether this card is its task's current active run: bound, not revoked,
+    /// and not yet reported. A started, unended card does not prove this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active: bool,
     pub thread_url: Option<String>,
     pub provider: Option<Provider>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

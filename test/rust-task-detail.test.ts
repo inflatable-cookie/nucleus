@@ -1746,6 +1746,9 @@ void test("parallel shard rounds run live from their own cards while the parent 
     cards: [
       card("reviewer", 1, {
         batchLabel: "Shard 0 · Wave 1",
+        // The engine sends `active` only while the shard run is bound,
+        // unrevoked and unreported.
+        active: true,
         startedAtMs: now - 10 * MINUTE,
         ended: false,
         outcome: null,
@@ -1775,6 +1778,52 @@ void test("parallel shard rounds run live from their own cards while the parent 
     reviewSegments.map(({ look }) => look),
     ["solid accent", "solid success"],
   );
+});
+
+void test("a revoked shard round is not reported, not running, even started and unended", async () => {
+  const { ui } = await open("batch-rounds-revoked", {
+    phase: "reviewing",
+    stateLabel: "Reviewing",
+    attention: "attention",
+    wait: "preparing_stalled",
+    steps: steps(
+      done("queued", now - 3 * HOUR, now - 2 * HOUR),
+      { key: "working", state: "done", elapsedMs: HOUR },
+      { key: "review", state: "current", tone: "warning" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
+    ),
+    cards: [
+      card("reviewer", 1, {
+        batchLabel: "Shard 0 · Wave 1",
+        // Revoked while preparing: the run stays bound and the card unended,
+        // but the engine sends no `active` fact for it.
+        startedAtMs: now - 10 * MINUTE,
+        ended: false,
+        outcome: null,
+      }),
+      card("reviewer", 1, {
+        batchLabel: "Shard 1 · Wave 1",
+        startedAtMs: now - HOUR,
+        endedAtMs: now - 50 * MINUTE,
+        elapsedMs: 10 * MINUTE,
+        outcome: review("approve", "Shard one is clean."),
+      }),
+    ],
+    commands: baseCommands,
+  });
+  assert.deepEqual(
+    segments(ui).filter((label) => label.startsWith("Review round 1")),
+    [
+      "Review round 1 · Shard 0 · Wave 1 · not reported",
+      "Review round 1 · Shard 1 · Wave 1 · approved",
+    ],
+  );
+  const reviewLooks = segments(ui)
+    .map((label, index) => ({ label, look: looks(ui)[index] }))
+    .filter(({ label }) => label.startsWith("Review round 1"))
+    .map(({ look }) => look);
+  assert.deepEqual(reviewLooks, ["solid muted", "solid success"]);
 });
 
 void test("the answerer comes from the entry kind, not from the state label", async () => {

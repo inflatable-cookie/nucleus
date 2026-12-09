@@ -192,12 +192,24 @@ Both bugs are briefed as their own fix ahead of the rebuild.
 
 The Rust board's task view follows this layout. Elements still marked
 **engine** below render only once the engine serves them: the task thread
-button, the checks list, the forge's blocking reason and the explicit
-answerer. Until then the eyebrow reads the answerer from the state label
-("· Tom", "· planner", "· declined"), and a step or round time the journal
+button, the checks list and the forge's blocking reason. The eyebrow's
+answerer comes from typed facts, never from the state label's wording: a
+review entry's accept question and a lost-merge repair are the operator's
+("Your decision", form open); every other open question is the planner's,
+the declined panel keys on the typed `operator_declined` wait, and the
+answer form itself follows the next read's `answerForm`, falling back to
+the question kind only until a fresh next read lands. There is no explicit
+engine `answerer` field; this reconstructs core's `operator_question()`
+from `identity.entry` and the question kind, so an ordinary brief's accept
+stays the planner's. A step or round time the journal
 never recorded shows as "—" rather than a partial sum. The PR pill states only
 the committed verdict; reported review rounds stay evidence beneath it. The
-timeline ticks only while the engine reports an active run, and a cancelled
+timeline ticks only while the engine reports an active run: the parent
+attempt from the step's `activeSinceMs`, and each parallel shard round only
+while its transcript card carries the engine's `active` fact (bound,
+unrevoked, unreported). A started, unended shard card without that fact —
+a revoked run still bound while quiescence is awaited — reads as
+"not reported", never as running. A cancelled
 task's timeline stops at the step it was cancelled from. The wait line names the
 engine's wait when it sends no sentence, and Recheck shows wherever preflight
 offers it. A round whose earlier attempt has no recorded time keeps its total
@@ -220,13 +232,13 @@ schema needs to read it. "Engine" means it needs engine data.
 | Open task thread | the task's ACP thread link | **engine** |
 | Attention shown | `attention == "attention"`, `question`, blocking `hold`, `wait` | exists |
 | Question text, options | `next.question` (`rustQuestionText`) | exists |
-| Who answers | parsed from the label cause ("· Tom", "· planner") | **engine** (explicit `answerer`; core has `operator_question()`) |
+| Who answers | typed facts: `identity.entry` plus the `question` kind (`operator_question()`), `wait` for a decline | exists (derived client-side; no explicit `answerer` field) |
 | Waiting since | `stateSinceMs` (fixed by question or hold facts) | exists |
 | Answer, Recheck, Release | `next.commands[].preflight`, `version` | exists |
 | Block cause | `waitDetail` (suppressed while a question is open) | partly; **engine** for the forge's blocking reason |
 | Hold reason; who held it | `hold.reason`; holder from the label | **engine** for `hold.by` and `hold.at` |
 | Steps, state, tone | `lifecycle.steps[]` | exists |
-| Working/Review elapsed, live | `elapsedMs`, `activeSinceMs` | exists |
+| Working/Review elapsed, live | `elapsedMs`, `activeSinceMs`; shard rounds also transcript card `active` | exists |
 | Queued, Merge, Close durations | none (only role steps carry elapsed) | **engine** (per-step `startedAtMs` / `endedAtMs`) |
 | Round count | `lifecycle.reviewRound`, history `run_started.round` | exists |
 | Per-round segments, verdicts, durations | `lifecycle.transcript.cards` (served only to task-session readers) | **engine** (serve the transcript to the board) |

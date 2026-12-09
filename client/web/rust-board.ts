@@ -160,6 +160,8 @@ const transcriptCard = z.object({
   round: revision.nullish(),
   purpose: z.string(),
   batchLabel: z.string().nullish(),
+  // Sent only when true: this card is its task's bound, unrevoked, unreported run.
+  active: z.boolean().optional(),
   threadUrl: z.string().nullable(),
   provider: z.string().nullable(),
   providerInstance: z.string().nullish(),
