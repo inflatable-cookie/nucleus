@@ -1,6 +1,6 @@
 use std::{
     borrow::Cow,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::Path,
     time::Duration,
 };
@@ -382,6 +382,7 @@ impl Service {
         state.settings.projects = Some(saved.0.value);
         if saved.1 {
             self.settings_changes.send_replace(());
+            self.project_settings_changed(&mut state);
             self.tell_wake.notify_one();
         }
         self.record_claim_notice(&mut state, &project)
@@ -438,17 +439,25 @@ impl Service {
     }
 
     pub(super) async fn watch_tells(&self) {
+        let mut errors = TellErrorLog::default();
         loop {
             match self.wait_tell().await {
-                Ok(row) => {
-                    if self.advance_tell(&row).await.is_err()
-                        && let Err(error) =
+                Ok(row) => match self.advance_tell(&row).await {
+                    Ok(()) => errors.clear(&row.id),
+                    Err(error) => {
+                        // The Defer below records the retry. Log the delivery
+                        // error once per tell state so a retry loop stays readable.
+                        if errors.record(&row.id, &row.state, &error.to_string()) {
+                            service_log!("project tell {}: {error}", row.id);
+                        }
+                        if let Err(error) =
                             self.save_tell(tell_rows(&row), TellDispatch::Defer).await
-                    {
-                        service_log!("project tell {}: {error}", row.id);
-                        tokio::time::sleep(Duration::from_secs(5)).await;
+                        {
+                            service_log!("project tell {}: {error}", row.id);
+                            tokio::time::sleep(Duration::from_secs(5)).await;
+                        }
                     }
-                }
+                },
                 Err(error) => {
                     service_log!("project tell queue: {error}");
                     tokio::time::sleep(Duration::from_secs(5)).await;
@@ -933,6 +942,39 @@ fn missing_tell_planners(
         .collect()
 }
 
+/// Delivery errors already logged by the watch loop, keyed by tell and state.
+#[derive(Default)]
+struct TellErrorLog {
+    seen: HashMap<(String, &'static str), String>,
+}
+
+impl TellErrorLog {
+    /// Record an error and report whether it is new for this tell state.
+    fn record(&mut self, id: &str, state: &TellState, error: &str) -> bool {
+        let key = (id.to_owned(), tell_state_name(state));
+        if self.seen.get(&key).is_some_and(|seen| seen == error) {
+            return false;
+        }
+        self.seen.insert(key, error.to_owned());
+        true
+    }
+
+    fn clear(&mut self, id: &str) {
+        self.seen.retain(|(seen, _), _| seen != id);
+    }
+}
+
+const fn tell_state_name(state: &TellState) -> &'static str {
+    match state {
+        TellState::Pending => "pending",
+        TellState::Refused => "refused",
+        TellState::Superseded => "superseded",
+        TellState::InFlight(_) => "in_flight",
+        TellState::Accepted(_) => "accepted",
+        TellState::Delivered { .. } => "delivered",
+    }
+}
+
 pub(super) fn tell_rows(row: &TellDelivery) -> TellRows<'_> {
     row.state
         .attempt()
@@ -1124,7 +1166,29 @@ fn tell_clock() -> i64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{group_by_thread, notice_text};
+    use nucleus_store::TellState;
+
+    use super::{TellErrorLog, group_by_thread, notice_text};
+
+    #[test]
+    fn a_delivery_error_logs_once_per_tell_state() {
+        let mut log = TellErrorLog::default();
+        assert!(log.record("tell-1", &TellState::Pending, "host down"));
+        assert!(!log.record("tell-1", &TellState::Pending, "host down"));
+        assert!(log.record("tell-1", &TellState::Pending, "host changed"));
+        assert!(log.record("tell-2", &TellState::Pending, "host down"));
+        assert!(log.record(
+            "tell-1",
+            &TellState::Delivered {
+                at_ms: 1,
+                thread: "thread".into(),
+            },
+            "host down"
+        ));
+        log.clear("tell-1");
+        assert!(log.record("tell-1", &TellState::Pending, "host down"));
+        assert!(!log.record("tell-2", &TellState::Pending, "host down"));
+    }
 
     #[test]
     fn one_project_notice_names_the_sender_and_gives_the_short_reply_command() {

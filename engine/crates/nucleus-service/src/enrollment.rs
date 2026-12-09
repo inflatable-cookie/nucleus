@@ -859,10 +859,7 @@ impl EnrollmentAttempt {
                 "The T3 project snapshot has not synchronized. Retry shortly.",
             ));
         }
-        let planner = self.host.planner_identity(actor).await.map_err(|error| {
-            if binding.is_some() {
-                return ServiceError::Host(error);
-            }
+        let planner = self.host.planner_identity(actor).await.map_err(|_| {
             ServiceError::PlannerEnrollmentUnavailable(
                 "T3 could not prove the exact calling thread. Retry shortly.",
             )
