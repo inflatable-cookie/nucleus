@@ -2,27 +2,7 @@ import type { BoardLead, BoardLeadLink } from "./schema/leads";
 import type { DecisionView } from "./schema/decisions";
 import type { Project } from "./schema/projects";
 import { effectiveSelection } from "./project-scope";
-import { taskAttention, type AttentionFence } from "./task-attention";
-import type { HoldKind, TaskPhase } from "./task-state";
-
-type PipelineTask = {
-  id: string;
-  phase: TaskPhase;
-  repoPath: string;
-  repository?: string | null;
-  lanes: string[];
-  held?: boolean;
-  hold?: { since: string | null };
-  holdKind?: HoldKind;
-  holds?: { dispatch?: AttentionFence; merge?: AttentionFence };
-  holdEscalated?: boolean;
-  originError?: string;
-  originLookupError?: string;
-  waitState?: { state: string; owner: string };
-  waitingOn?: string | null;
-  reason?: string;
-  resolution?: { attention?: boolean };
-};
+import type { TaskPhase } from "./task-state";
 
 /** Spec 026 Board columns as of 87555f7: Attention sits before Queued so it is
  * visible without scrolling when the view opens. Spec 032 adds the Decisions
@@ -39,10 +19,7 @@ export const pipelineColumns = [
 export type PipelineColumn = (typeof pipelineColumns)[number];
 export type PipelineCard =
   | { kind: "lead"; id: string; lanes: string[]; value: BoardLead }
-  | { kind: "decision"; id: string; lanes: string[]; value: DecisionView }
-  | { kind: "raised"; id: string; lanes: string[]; value: PipelineTask }
-  /** Tom, 2026-11-01: a milestone QA run is its own card, not a task. It carries no lanes. */
-  | { kind: "task"; id: string; lanes: string[]; value: PipelineTask };
+  | { kind: "decision"; id: string; lanes: string[]; value: DecisionView };
 
 /** Spec 032: a decision card's age, coarse on purpose — the board never
  * re-renders on the minute, so the label avoids minutes-level precision. */
@@ -138,8 +115,7 @@ const byTriageRank = (a: PipelineCard, b: PipelineCard) =>
  * requested" chip); Attention is `blocked`, `error` and `needs_attention`;
  * Review is `awaiting_review` and `reviewing`; Closing is `verifying`,
  * `merging`, `syncing` and `closing`. Every task phase is listed so a new
- * phase cannot fall through silently; `done` and `cancelled` leave the board
- * through the row filter below and never reach a bucket.
+ * phase cannot fall through silently.
  */
 export function pipelinePhaseColumn(phase: TaskPhase): PipelineColumn {
   switch (phase) {
@@ -173,48 +149,15 @@ export function phaseNeedsAttention(phase: TaskPhase): boolean {
   return pipelinePhaseColumn(phase) === "Attention";
 }
 
-/**
- * The column a task card belongs to, from the one attention projection
- * (nucleus#1366): a task that waits with a named cause is open work, not
- * attention, so it sits with the work rather than in the Attention column. Its
- * own phase column is kept when that column already says the same thing or the
- * task is further along the lane.
- */
-function taskCardColumn(task: PipelineTask): PipelineColumn {
-  const column = pipelinePhaseColumn(task.phase);
-  if (column !== "Attention") return column;
-  const projection = taskAttention({
-    phase: task.phase,
-    held: Boolean(task.held),
-    holds: task.holds,
-    holdKind: task.holdKind,
-    attention: task.resolution?.attention,
-    originFault: Boolean(task.originError || task.originLookupError),
-    prerequisiteWait:
-      task.waitState?.state === "waiting_prerequisite" && task.waitState.owner !== "operator",
-    prerequisiteOperator:
-      task.waitState?.state === "waiting_prerequisite" && task.waitState.owner === "operator",
-    waitingOn: task.waitingOn,
-    reason: task.reason,
-  });
-  return projection.state === "attention" ? "Attention" : "Working";
-}
-
 export function pipelineColumn(card: PipelineCard): PipelineColumn {
-  if (card.kind === "lead") return "Triage";
-  // Spec 032: the Decisions column holds agent decisions and Queue-raised work.
-  if (card.kind === "decision" || card.kind === "raised") return "Decisions";
-  // A plain task card sits where the one attention projection says it does.
-  if (card.kind === "task") return taskCardColumn(card.value);
-  // Untyped fixtures may omit the phase; live summaries always carry one.
-  return pipelinePhaseColumn((card as { value: { phase?: TaskPhase } }).value.phase ?? "working");
+  // Spec 032: the Decisions column holds agent decisions.
+  return card.kind === "lead" ? "Triage" : "Decisions";
 }
 
 export type PipelineScope = {
   projects: Project[];
   selection: readonly string[];
   leads: readonly BoardLead[];
-  tasks: PipelineTask[];
   /** Spec 032: open decisions; the caller filters by status. */
   decisions?: readonly DecisionView[];
   /** Promoted leads outside the card set, carried so an open decision they link keeps its lanes and scoping. */
@@ -255,12 +198,11 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
       value,
     }));
   // Spec 032: open decisions join the board through their links. A decision's
-  // lanes are the lanes of its linked tasks, leads and papercuts, so it surfaces
+  // lanes are the lanes of its linked leads and papercuts, so it surfaces
   // where its work lives; an unresolvable-link decision scopes by the asker's
   // project. A General decision follows every project filter even when its
-  // linked work belongs elsewhere. They precede Queue-raised cards.
+  // linked work belongs elsewhere.
   if (input.decisions?.length) {
-    const taskById = new Map(input.tasks.map((task) => [task.id, task]));
     const leadById = new Map(
       [...input.leads, ...(input.linkedLeads ?? [])].map((lead) => [lead.id, lead]),
     );
@@ -269,13 +211,6 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
       const lanes = new Set<string>();
       let linked = false,
         linkedInScope = false;
-      for (const id of decision.links.tasks) {
-        const task = taskById.get(id);
-        if (!task) continue;
-        linked = true;
-        for (const lane of task.lanes) lanes.add(lane);
-        if (inScope(task.repository ?? "", task.repoPath)) linkedInScope = true;
-      }
       for (const id of [...decision.links.leads, ...decision.links.papercuts]) {
         const lead = leadById.get(id);
         if (!lead) continue;
@@ -299,28 +234,6 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
         });
     }
   }
-  // Finished work leaves the board (Tom, 2026-09-27): there is no Done column.
-  // Queue-raised work stays in Attention; the decisions column holds agent
-  // decisions only (Tom, 2026-09-29). The one exception is Spec 040: a merge hold that
-  // has waited past the escalation time is the operator's to release or keep.
-  cards.push(
-    ...input.tasks
-      .filter(
-        (task) =>
-          task.phase !== "done" &&
-          task.phase !== "cancelled" &&
-          inScope(task.repository ?? "", task.repoPath),
-      )
-      .flatMap((value) => {
-        const card: PipelineCard = {
-          kind: value.holdEscalated ? "raised" : "task",
-          id: value.id,
-          lanes: value.lanes,
-          value,
-        };
-        return [card];
-      }),
-  );
   return cards;
 }
 

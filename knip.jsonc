@@ -17,15 +17,6 @@
     "shared/**/*.{mts,ts}",
     "test/**/*.{mts,ts,tsx}",
   ],
-  // nucleus#2020 deleted the retired task card chain, which held the last in-repo readers
-  // of these facts and modules. They stay for slice F1b, which disposes of them with the
-  // board projection they belong to, so their unused exports are not findings here.
-  "ignore": ["shared/agent-identity.ts", "shared/wait-state.ts"],
-  "ignoreIssues": {
-    "shared/board-contracts.ts": ["exports", "types"],
-    "shared/task-state.ts": ["exports", "types"],
-    "shared/task-stop.ts": ["exports", "types"],
-  },
   // Provided by the toolchain and the Effigy task runner, not by npm.
   "ignoreBinaries": ["effigy", "oxide"],
 }

@@ -53,7 +53,6 @@
   "project-selector-actions.test.ts": 0.4,
   "projects-overview-ui.test.ts": 1,
   "publication.test.ts": 23.2,
-  "pull-request-badge.test.ts": 0.4,
   "queue-navigation.test.ts": 0.3,
   "queued-more.test.ts": 0.2,
   "rust-board-adapter.test.ts": 24.5,

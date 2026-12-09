@@ -1,0 +1,1 @@
+Removed the shared facts the retired task card chain left behind: the agent identity, wait state, pull-request badge, repository label, SSH auth and task attention modules, the unused stop-kind and card state labels, and the pipeline board's task cards. The board projection now carries only leads, papercuts and decisions.

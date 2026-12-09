@@ -560,7 +560,6 @@ export const saveWorkStorage = defineRpc({
 });
 
 export type { HostKind } from "./host-kind";
-export { HOST_KIND_LABELS, hostKindOf } from "./host-kind";
 export { BACKUP_STALE_AFTER_MS } from "./schema/backup";
 export type { DecisionView } from "./schema/decisions";
 export { decisionViewSchema } from "./schema/decisions";
@@ -606,4 +605,3 @@ export { MAX_GLOBAL_SLOTS } from "./schema/settings/capacity";
 export type { PoolEntry, Profile } from "./schema/settings/pool";
 export { poolSchema, profileSchema } from "./schema/settings/pool";
 export type { AssignmentRole, UiBoard, UiQueueState } from "./schema/state";
-export { taskNumberLabel } from "./task-state";

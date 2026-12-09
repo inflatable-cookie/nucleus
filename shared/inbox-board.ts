@@ -67,7 +67,6 @@ export function projectTriageCards(
     projects,
     selection: [project],
     leads,
-    tasks: [],
   });
   const values = (cards: PipelineCard[]) =>
     cards.flatMap((card) => (card.kind === "lead" ? [card.value] : []));
@@ -78,22 +77,14 @@ export function projectTriageCards(
 }
 
 /**
- * When a Needs you card began to need the operator: a decision's ask, a drained
- * lane's escalation (or its drain start), a task's hold. A task summary carries no
- * general change time, so an attention task with no hold start sorts after the dated
- * cards (0). Milliseconds, so the sources sort together.
+ * When a Needs you card began to need the operator: a decision's ask. An
+ * undated card sorts after the dated cards (0).
  */
 function needsActionAt(card: PipelineCard): number {
-  const at =
-    card.kind === "decision"
-      ? card.value.createdAt
-      : card.kind === "task" || card.kind === "raised"
-        ? card.value.hold?.since
-        : undefined;
-  return Date.parse(at ?? "") || 0;
+  return card.kind === "decision" ? Date.parse(card.value.createdAt) || 0 : 0;
 }
 
-/** Needs you: decisions, Nucleus-raised holds, drained-lane prompts and attention tasks in one list, newest needing action first. */
+/** Needs you: decisions and attention cards in one list, newest needing action first. */
 export function needsCards(board: PipelineBoard): PipelineCard[] {
   return [...board.cards.Decisions, ...board.cards.Attention].sort(
     (a, b) => needsActionAt(b) - needsActionAt(a),

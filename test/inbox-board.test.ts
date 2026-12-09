@@ -40,20 +40,6 @@ const decision = (id: string, createdAt: string): PipelineCard =>
     lanes: [],
     value: { id, createdAt },
   }) as unknown as PipelineCard;
-const raised = (id: string, since: string | null): PipelineCard =>
-  ({
-    kind: "raised",
-    id,
-    lanes: [],
-    value: { id, hold: { since } },
-  }) as unknown as PipelineCard;
-const task = (id: string, since: string | null): PipelineCard =>
-  ({
-    kind: "task",
-    id,
-    lanes: [],
-    value: { id, hold: since === null ? undefined : { since } },
-  }) as unknown as PipelineCard;
 
 test("the menu lists Planning, Needs you, Leads, Papercuts, Queue, Working, In review and Closing, with no Active entry", () => {
   assert.deepEqual(
@@ -69,9 +55,9 @@ test("the menu lists Planning, Needs you, Leads, Papercuts, Queue, Working, In r
 
 test("Working, In review and Closing each list their own column, with their own counts", () => {
   const cards = board({
-    Working: [task("working", null)],
-    Review: [task("review", null)],
-    Closing: [task("closing", null)],
+    Working: [decision("working", "2026-11-01T00:00:00.000Z")],
+    Review: [decision("review", "2026-11-01T00:00:00.000Z")],
+    Closing: [decision("closing", "2026-11-01T00:00:00.000Z")],
   });
   assert.deepEqual(
     inboxSections(cards, "working").map((section) => section.id),
@@ -120,21 +106,21 @@ test("Leads and Papercuts split the Triage column by tag, each with its own tota
   );
 });
 
-test("Needs you is one list, newest needing action first, across decisions, holds and tasks", () => {
+test("Needs you is one list, newest needing action first, across decisions", () => {
   const cards = board({
     Decisions: [
       decision("old-decision", "2026-11-01T00:00:00.000Z"),
-      raised("hold", "2026-11-15T00:00:00.000Z"),
+      decision("new-decision", "2026-11-15T00:00:00.000Z"),
+      decision("undated", ""),
     ],
-    Attention: [task("undated", null), task("attention", "2026-11-10T00:00:00.000Z")],
   });
   assert.deepEqual(
     needsCards(cards).map((card) => card.id),
-    ["hold", "attention", "old-decision", "undated"],
+    ["new-decision", "old-decision", "undated"],
   );
   const [needs] = inboxSections(cards, "needs");
   assert.ok(needs);
   assert.equal(inboxSections(cards, "needs").length, 1, "one section, so no section headers");
   assert.equal(needs.label, "Needs you");
-  assert.equal(inboxCounts(cards).needs, 4);
+  assert.equal(inboxCounts(cards).needs, 3);
 });

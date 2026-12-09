@@ -54,23 +54,20 @@ const lane = (key: string) => ({
   repositories: [repo],
   recentOutcomes: [],
 });
-const task = (id: string, lanes: string[], phase = "queued") => ({
+const lead = (id: string, lanes: string[]): Input["leads"][number] => ({
   id,
   title: id,
-  lanes,
-  phase,
-  repository: repo.origin,
-  repoPath: repo.path,
-});
-const lead = (id: string, lanes: string[]) => ({
-  id,
-  title: id,
+  preview: "Body",
   state: "open",
   lanes,
   repositories: [repo],
   tags: [],
+  papercutArea: null,
   targets: [],
-  body: "Body",
+  check: null,
+  approved: false,
+  parked: null,
+  recheck: null,
   version: 1,
 });
 function boardInput(extra: Partial<Input> = {}): Input {
@@ -78,7 +75,6 @@ function boardInput(extra: Partial<Input> = {}): Input {
     projects: [project],
     selection: ["app"],
     leads: [],
-    tasks: [],
     ...extra,
   };
 }
@@ -95,7 +91,7 @@ test("026 columns fold papercuts into Triage; Spec 032 puts Decisions ahead of A
   );
 });
 
-test("026-13 every task phase lands in its mapped column; done and cancelled leave the board", () => {
+test("026-13 every task phase lands in its mapped column", () => {
   // Enumerate the phase enum so a new phase cannot fall through silently.
   const phases = [...taskPhaseSchema.options].sort();
   assert.deepEqual(phases, [
@@ -138,40 +134,10 @@ test("026-13 every task phase lands in its mapped column; done and cancelled lea
     pipelineColumn({ kind: "lead", id: "lead", lanes: [], value: {} as never }),
     "Triage",
   );
-  const live = phases.filter((phase) => phase !== "done" && phase !== "cancelled");
-  const single = board({
-    tasks: live.map((phase) => task(phase, [], phase)) as Input["tasks"],
-  }).cards;
-  assert.deepEqual(single.Attention.map((card) => card.id).sort(), [
-    "blocked",
-    "error",
-    "needs_attention",
-  ]);
-  assert.deepEqual(
-    single.Queued.map((card) => card.id),
-    ["queued"],
+  assert.equal(
+    pipelineColumn({ kind: "decision", id: "d", lanes: [], value: {} as never }),
+    "Decisions",
   );
-  assert.deepEqual(single.Working.map((card) => card.id).sort(), [
-    "changes_requested",
-    "dispatching",
-    "working",
-  ]);
-  assert.deepEqual(single.Review.map((card) => card.id).sort(), [
-    "awaiting_review",
-    "report_ready",
-    "reviewing",
-  ]);
-  assert.deepEqual(single.Closing.map((card) => card.id).sort(), [
-    "closing",
-    "merging",
-    "syncing",
-    "verifying",
-  ]);
-  const finished = board({
-    tasks: [task("finished", [], "done"), task("dropped", [], "cancelled")] as Input["tasks"],
-  });
-  assert.deepEqual(all(finished), [], "finished and cancelled tasks leave the board");
-  assert.deepEqual(Object.values(finished.counts), [0, 0, 0, 0, 0, 0, 0]);
 });
 
 test("the board is one set of columns: each card once whatever its lane count, lanes kept on the card", () => {
@@ -180,67 +146,17 @@ test("the board is one set of columns: each card once whatever its lane count, l
     leads: [
       lead("lead", ["first", "second"]),
       { ...lead("cut", ["first", "second"]), tags: ["papercut"] },
-    ] as unknown as Input["leads"],
-    tasks: [task("shared", ["first", "second"]), task("unlaned", [])] as Input["tasks"],
+      lead("unlaned", []),
+    ],
   });
-  assert.deepEqual(all(view).sort(), ["cut", "lead", "shared", "unlaned"]);
-  assert.equal(view.cards.Triage.length, 2);
-  assert.equal(view.counts.Queued, 2, "a task in two lanes counts once");
-  assert.deepEqual(view.cards.Queued.find((card) => card.id === "shared")!.lanes, [
+  assert.deepEqual(all(view).sort(), ["cut", "lead", "unlaned"]);
+  assert.equal(view.cards.Triage.length, 3);
+  assert.equal(view.counts.Triage, 3, "a lead in two lanes counts once");
+  assert.deepEqual(view.cards.Triage.find((card) => card.id === "lead")!.lanes, [
     "first",
     "second",
   ]);
   assert.deepEqual(Object.keys(view.counts), [...pipelineColumns]);
-});
-
-test("Spec 027 #11 retired 2026-11-22: All projects shows every project's work, with no parked exclusion", () => {
-  const tasks = [
-    task("running", ["first"], "working"),
-    {
-      ...task("blocked", ["first"], "blocked"),
-      held: false,
-      resolution: { attention: false },
-    },
-    {
-      ...task("held", ["first"], "queued"),
-      held: true,
-      resolution: { attention: false },
-    },
-  ] as Input["tasks"];
-  const everyone = board({ projects: [project], selection: [], tasks });
-  assert.deepEqual(
-    everyone.cards.Working.map((card) => card.id),
-    ["running"],
-  );
-  assert.deepEqual(
-    everyone.cards.Attention.map((card) => card.id),
-    ["blocked"],
-  );
-  assert.deepEqual(
-    everyone.cards.Queued.map((card) => card.id),
-    ["held"],
-  );
-  const selected = board({ projects: [project], selection: ["app"], tasks });
-  assert.deepEqual(
-    selected.cards.Working.map((card) => card.id),
-    ["running"],
-  );
-  assert.deepEqual(
-    selected.cards.Attention.map((card) => card.id),
-    ["blocked"],
-  );
-});
-test("026-12 the pipeline has no Done column, and finished or cancelled tasks leave it", () => {
-  // Tom, 2026-09-27: "We don't need the Done column in Pipeline view".
-  const view = board({
-    tasks: [
-      task("live", ["first"], "queued"),
-      task("finished", ["first"], "done"),
-      task("dropped", ["first"], "cancelled"),
-    ] as Input["tasks"],
-  });
-  assert.ok(!(view.counts as Record<string, number>).Done);
-  assert.deepEqual(all(view), ["live"]);
 });
 
 test("026-14b two selected projects share one pipeline; none means all", () => {
@@ -264,50 +180,47 @@ test("026-14b two selected projects share one pipeline; none means all", () => {
     primary: thirdRepo,
     drain: null,
   };
-  const tasks = [
-    task("app-task", ["first"]),
-    {
-      ...task("other-task", ["third"]),
-      repository: otherRepo.origin,
-      repoPath: otherRepo.path,
-    },
-    {
-      ...task("third-task", ["fourth"]),
-      repository: thirdRepo.origin,
-      repoPath: thirdRepo.path,
-    },
-  ] as Input["tasks"];
+  const leads = [
+    lead("app-lead", ["first"]),
+    { ...lead("other-lead", ["third"]), repositories: [otherRepo] },
+    { ...lead("third-lead", ["fourth"]), repositories: [thirdRepo] },
+  ];
   const input = {
     projects: [project, otherProject, thirdProject],
-    tasks,
+    leads,
   };
   assert.deepEqual(
-    board({ ...input, selection: ["app", "other"] }).cards.Queued.map((card) => card.id),
-    ["app-task", "other-task"],
+    board({ ...input, selection: ["app", "other"] })
+      .cards.Triage.map((card) => card.id)
+      .sort(),
+    ["app-lead", "other-lead"],
   );
   assert.deepEqual(
-    board({ ...input, selection: ["app"] }).cards.Queued.map((card) => card.id),
-    ["app-task"],
+    board({ ...input, selection: ["app"] }).cards.Triage.map((card) => card.id),
+    ["app-lead"],
   );
   assert.deepEqual(
-    board({ ...input, selection: [] }).cards.Queued.map((card) => card.id),
-    ["app-task", "other-task", "third-task"],
+    board({ ...input, selection: [] })
+      .cards.Triage.map((card) => card.id)
+      .sort(),
+    ["app-lead", "other-lead", "third-lead"],
   );
 });
 
 test("026-14b a saved selection naming a removed project shows all, as the other views do", () => {
+  const leads = [lead("live", ["first"])];
   assert.deepEqual(
     board({
       selection: ["removed"],
-      tasks: [task("live", ["first"])] as Input["tasks"],
-    }).cards.Queued.map((card) => card.id),
+      leads,
+    }).cards.Triage.map((card) => card.id),
     ["live"],
   );
   assert.deepEqual(
     board({
       selection: ["removed", "app"],
-      tasks: [task("live", ["first"])] as Input["tasks"],
-    }).cards.Queued.map((card) => card.id),
+      leads,
+    }).cards.Triage.map((card) => card.id),
     ["live"],
   );
 });
@@ -368,17 +281,9 @@ const decision = (
 
 test("032 the decisions view sits ahead of Attention and holds agent decisions only", () => {
   const view = board({
-    tasks: [
-      task("live", ["first"]),
-      { ...task("stuck", ["second"]), phase: "needs_attention" },
-      {
-        ...task("escalated", ["first"], "blocked"),
-        resolution: { attention: true, mergedCommit: null, escalated: true },
-      },
-    ] as Input["tasks"],
-    decisions: [decision("d1", { tasks: ["live"] }), decision("d2", {})] as Input["decisions"],
+    leads: [lead("live", ["first"])],
+    decisions: [decision("d1", { leads: ["live"] }), decision("d2", {})] as Input["decisions"],
   });
-  // Tom, 2026-09-29: Queue-raised work belongs in Attention, not the decisions column.
   assert.deepEqual(
     view.cards.Decisions.map((card) => card.id),
     ["d1", "d2"],
@@ -388,23 +293,15 @@ test("032 the decisions view sits ahead of Attention and holds agent decisions o
     view.cards.Decisions.map((card) => card.kind),
     ["decision", "decision"],
   );
-  assert.equal(
-    view.cards.Attention.map((card) => card.id).filter((id) => id === "stuck").length,
-    1,
-    "the raised task keeps its Attention card",
-  );
+  assert.deepEqual(view.cards.Attention, [], "no task cards reach the Attention column");
   assert.equal(view.counts.Decisions, 2);
 });
 
-test("032 a decision carries the lanes of its linked tasks, leads and papercuts; an unlinked decision has none", () => {
+test("032 a decision carries the lanes of its linked leads and papercuts; an unlinked decision has none", () => {
   const view = board({
-    leads: [
-      lead("lead-1", ["first"]),
-      { ...lead("cut-1", ["second"]), tags: ["papercut"] },
-    ] as unknown as Input["leads"],
-    tasks: [task("live", ["second"])] as Input["tasks"],
+    leads: [lead("lead-1", ["first"]), { ...lead("cut-1", ["second"]), tags: ["papercut"] }],
     decisions: [
-      decision("d1", { tasks: ["live"], leads: ["lead-1"] }),
+      decision("d1", { leads: ["lead-1"], papercuts: ["cut-1"] }),
       decision("d2", {}),
       decision("d3", { papercuts: ["cut-1"] }),
     ] as Input["decisions"],
@@ -413,7 +310,7 @@ test("032 a decision carries the lanes of its linked tasks, leads and papercuts;
   assert.deepEqual(
     lanesOf("d1"),
     ["first", "second"],
-    "a linked task's and lead's lanes carry the decision",
+    "a linked lead's and papercut's lanes carry the decision",
   );
   assert.deepEqual(lanesOf("d3"), ["second"], "a linked papercut's lanes carry the decision too");
   assert.deepEqual(lanesOf("d2"), [], "an unlinked decision has no lanes");
@@ -468,12 +365,12 @@ test("032 decisions scope by their links, then by the asker's project, and answe
     primary: other,
     drain: null,
   };
-  const inApp = decision("in-app", { tasks: ["live"] });
+  const inApp = decision("in-app", { leads: ["live"] });
   const byAsker = decision("by-asker", {}, {});
-  const answered = decision("answered", { tasks: ["live"] }, { status: "answered" });
+  const answered = decision("answered", { leads: ["live"] }, { status: "answered" });
   const rows = board({
     selection: ["app"],
-    tasks: [task("live", ["first"])] as Input["tasks"],
+    leads: [lead("live", ["first"])],
     decisions: [inApp, byAsker, answered] as Input["decisions"],
   });
   assert.deepEqual(
@@ -484,16 +381,16 @@ test("032 decisions scope by their links, then by the asker's project, and answe
   const stranger = decision("stranger", {}, {}, other);
   const filtered = board({
     selection: ["app"],
-    tasks: [task("live", ["first"])] as Input["tasks"],
+    leads: [lead("live", ["first"])],
     decisions: [stranger] as Input["decisions"],
     projects: [project, otherProject],
   });
   assert.equal(filtered.cards.Decisions.length, 0, "another project's decision stays out");
-  const unknown = decision("unknown", { tasks: ["missing"] });
+  const unknown = decision("unknown", { leads: ["missing"] });
   (unknown.askedBy as { project: unknown }).project = null;
   const unclaimed = board({
     selection: ["app"],
-    tasks: [task("live", ["first"])] as Input["tasks"],
+    leads: [lead("live", ["first"])],
     decisions: [unknown] as Input["decisions"],
   });
   assert.deepEqual(
@@ -503,7 +400,7 @@ test("032 decisions scope by their links, then by the asker's project, and answe
   );
 });
 
-test("032 General decisions stay visible under a project filter when linked tasks belong elsewhere", () => {
+test("032 General decisions stay visible under a project filter when linked leads belong elsewhere", () => {
   const other = { origin: "owner/project-d", path: "/project-d" };
   const otherProject = {
     key: "project-d",
@@ -514,18 +411,12 @@ test("032 General decisions stay visible under a project filter when linked task
     primary: other,
     drain: null,
   };
-  const general = decision("general", { tasks: ["project-d-task"] });
+  const general = decision("general", { leads: ["project-d-lead"] });
   (general.askedBy as { project: unknown }).project = null;
   const rows = board({
     selection: ["app"],
     projects: [project, otherProject],
-    tasks: [
-      {
-        ...task("project-d-task", []),
-        repository: other.origin,
-        repoPath: other.path,
-      },
-    ] as Input["tasks"],
+    linkedLeads: [{ id: "project-d-lead", lanes: [], repositories: [other] }],
     decisions: [general] as Input["decisions"],
   });
   assert.deepEqual(
@@ -541,8 +432,8 @@ test("032 General decisions stay visible under a project filter when linked task
 
 test("032 a stale decision stays on the board, and the age label stays coarse", async () => {
   const rows = board({
-    tasks: [task("live", ["first"])] as Input["tasks"],
-    decisions: [decision("d1", { tasks: ["live"] }, { stale: true })] as Input["decisions"],
+    leads: [lead("live", ["first"])],
+    decisions: [decision("d1", { leads: ["live"] }, { stale: true })] as Input["decisions"],
   });
   assert.equal(
     (required(rows.cards.Decisions[0], "the decision card").value as { stale: boolean }).stale,
@@ -573,12 +464,10 @@ test("032 a stale decision stays on the board, and the age label stays coarse", 
 
 test("long columns hold every card and the header counts them all", () => {
   const view = board({
-    tasks: Array.from({ length: 300 }, (_, index) =>
-      task(`bulk-${index}`, ["first"]),
-    ) as Input["tasks"],
+    leads: Array.from({ length: 300 }, (_, index) => lead(`bulk-${index}`, ["first"])),
   });
-  assert.equal(view.counts.Queued, 300);
-  assert.equal(view.cards.Queued.length, 300, "no five-card cell: the column scrolls instead");
+  assert.equal(view.counts.Triage, 300);
+  assert.equal(view.cards.Triage.length, 300, "no five-card cell: the column scrolls instead");
 });
 
 // 026-12a (one shared card and one list scroll) and 026-13 (no Lanes or QA destination) are
@@ -653,67 +542,10 @@ void test("2005 mounted Rust-wire regression: RustListRows renders BoardCard and
   assert.deepEqual(picked, ["captured-needs"]);
 });
 
-void test("2005 mounted Rust-wire regression: pipelineBoard consumes Rust-wire projections", async (t) => {
-  await load();
-  const { readFileSync } = await import("node:fs");
-  const { createRustBoardTransport } = await import("../client/web/rust-board");
-  const raw: unknown = JSON.parse(
-    readFileSync(new URL("./fixtures/rust-task-order-rows.json", import.meta.url), "utf8"),
-  );
-  const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
-    new AbortController().signal,
-  );
-  type PipelineTaskArg = NonNullable<Parameters<typeof pipelineBoard>[0]["tasks"]>[number];
-  const pipelineTasks: PipelineTaskArg[] = rows.map((task) => ({
-    id: task.identity.id,
-    phase: task.phase,
-    repoPath: "/board-fixture",
-    repository: task.identity.repository,
-    lanes: task.lanes ?? [],
-    held: Boolean(task.hold),
-    hold: task.hold ? { since: null } : undefined,
-    holdKind: task.hold ? (task.phase === "queued" ? "dispatch" : "merge") : undefined,
-    reason: task.hold?.reason ?? task.stateLabel,
-    resolution: { attention: task.attention === "attention" },
-  }));
-  const fixtureRepo = { origin: "example/board-fixture", path: "/board-fixture" };
-  const projectedBoard = pipelineBoard({
-    projects: [
-      {
-        ...project,
-        key: "board-fixture",
-        name: "Board fixture",
-        repositories: [fixtureRepo],
-        primary: fixtureRepo,
-      },
-    ],
-    selection: [],
-    leads: [],
-    tasks: pipelineTasks,
-    decisions: [],
-  });
-  assert.deepEqual(
-    projectedBoard.cards.Queued.map((card) => card.id),
-    ["captured-needs", "captured-queue", "captured-heldQueue"],
-  );
-  assert.deepEqual(
-    projectedBoard.cards.Working.map((card) => card.id),
-    ["captured-working"],
-  );
-  assert.deepEqual(
-    projectedBoard.cards.Review.map((card) => card.id),
-    ["captured-review"],
-  );
-  assert.deepEqual(
-    projectedBoard.cards.Closing.map((card) => card.id),
-    ["captured-merging", "captured-closing"],
-  );
-});
-
 test("032 a linked promoted lead outside the card set places its decision through link facts alone", () => {
   const promoted = { id: "promoted-1", lanes: ["first"], repositories: [repo] };
   const view = board({
-    leads: [lead("lead-1", ["second"])] as unknown as Input["leads"],
+    leads: [lead("lead-1", ["second"])],
     linkedLeads: [promoted] as Input["linkedLeads"],
     decisions: [
       decision("d1", { leads: ["promoted-1"] }),
