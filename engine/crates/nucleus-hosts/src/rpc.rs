@@ -10,7 +10,7 @@ use std::{
 
 use futures_util::{SinkExt, StreamExt};
 use longhorn_redact::{RedactionRules, Redactor};
-use reqwest::{Client, Url, header::HeaderValue};
+use reqwest::{Client, StatusCode, Url, header::HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{
@@ -20,7 +20,7 @@ use tokio::{
 };
 use tokio_tungstenite::{
     MaybeTlsStream, WebSocketStream, connect_async_with_config,
-    tungstenite::{Message, protocol::WebSocketConfig},
+    tungstenite::{Error as WebSocketError, Message, protocol::WebSocketConfig},
 };
 
 use crate::{
@@ -507,14 +507,12 @@ impl Rpc {
             .await
             .inspect_err(|error| self.record_timeout(method, target, *error))
             .map_err(CallError::NotSent)?;
-        match self.check_retry().and_then(|()| check()) {
-            Ok(true) => {}
-            outcome => {
-                *self.socket.lock().expect("request socket") = Some(socket);
-                return outcome
-                    .map(|_| Reply::Value(Value::Null))
-                    .map_err(CallError::NotSent);
-            }
+        let admission = self.check_retry().and_then(|()| check());
+        if !matches!(admission, Ok(true)) {
+            *self.socket.lock().expect("request socket") = Some(socket);
+            return Err(CallError::NotSent(
+                admission.err().unwrap_or(HostError::Withheld),
+            ));
         }
         let encoded = match socket.encode_request(method, payload) {
             Ok(encoded) => encoded,
@@ -1000,7 +998,10 @@ impl Rpc {
             .unwrap_or(Err(HostError::Timeout));
         if matches!(
             result,
-            Err(HostError::Unavailable | HostError::Timeout | HostError::Protocol)
+            Err(HostError::Authentication
+                | HostError::Unavailable
+                | HostError::Timeout
+                | HostError::Protocol)
         ) {
             self.defer();
         }
@@ -1024,7 +1025,10 @@ impl Rpc {
             .send()
             .await
             .and_then(reqwest::Response::error_for_status)
-            .map_err(|_| HostError::Unavailable)?;
+            .map_err(|error| match error.status() {
+                Some(StatusCode::UNAUTHORIZED) => HostError::Authentication,
+                _ => HostError::Unavailable,
+            })?;
         let mut data = Vec::new();
         while let Some(bytes) = response.chunk().await.map_err(|_| HostError::Unavailable)? {
             if data.len() + bytes.len() > MAX_TICKET {
@@ -1049,7 +1053,12 @@ impl Rpc {
         self.traffic.record("websocket.upgrade");
         let (socket, _) = connect_async_with_config(url.as_str(), Some(config), false)
             .await
-            .map_err(|_| HostError::Unavailable)?;
+            .map_err(|error| match error {
+                WebSocketError::Http(response) if response.status() == StatusCode::UNAUTHORIZED => {
+                    HostError::Authentication
+                }
+                _ => HostError::Unavailable,
+            })?;
         Ok(socket)
     }
 }

@@ -795,12 +795,7 @@ impl GitHub {
         self.exchange(account, request, NOT_A_WRITE, |status, bytes, deadline| {
             require_success(status)?;
             let graph: GraphReply = decode_json(bytes)?;
-            if graph.secondary_limited() {
-                return Err(ForgeError::Deferred {
-                    until: deadline.max(SystemTime::now() + Duration::from_mins(1)),
-                });
-            }
-            if graph.rate_limited() {
+            if graph.secondary_limited() || graph.rate_limited() {
                 return Err(ForgeError::Deferred { until: deadline });
             }
             Ok(graph)
@@ -1151,7 +1146,7 @@ fn classify_write(reply: Result<(StatusCode, Vec<u8>), ForgeError>) -> MergeWrit
     }
 }
 
-fn deadline_hint(headers: &HeaderMap, now: SystemTime) -> Option<SystemTime> {
+fn deadline_hint(headers: &HeaderMap, now: SystemTime, exhausted: bool) -> Option<SystemTime> {
     let after = headers
         .get(RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
@@ -1164,6 +1159,7 @@ fn deadline_hint(headers: &HeaderMap, now: SystemTime) -> Option<SystemTime> {
         });
     let reset = headers
         .get("x-ratelimit-reset")
+        .filter(|_| exhausted)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| value.parse::<u64>().ok())
         .and_then(|seconds| UNIX_EPOCH.checked_add(Duration::from_secs(seconds)));
@@ -1327,11 +1323,11 @@ impl Account {
         let status = response.status();
         let headers = response.headers();
         let now = SystemTime::now();
-        let minute = now + Duration::from_mins(1);
-        let hint = deadline_hint(headers, now).unwrap_or(minute);
         let exhausted = headers
             .get("x-ratelimit-remaining")
             .is_some_and(|value| value == "0");
+        let deadline =
+            deadline_hint(headers, now, exhausted).unwrap_or_else(|| now + Duration::from_mins(1));
         let retry = headers.contains_key(RETRY_AFTER);
         let quota_status = matches!(
             status,
@@ -1339,18 +1335,14 @@ impl Account {
         );
         let limited =
             status == StatusCode::TOO_MANY_REQUESTS || (quota_status && (exhausted || retry));
-        let deadline = if exhausted { hint } else { hint.max(minute) };
         if exhausted || retry || limited {
-            self.until = Some(if limited { deadline } else { hint });
+            self.until = Some(deadline);
         }
         let tag = headers.get(ETAG).cloned();
         let received = response_bytes(response).await;
-        if quota_status && received.as_ref().is_ok_and(|bytes| secondary_limit(bytes)) {
-            let until = hint.max(minute);
-            self.until = Some(until);
-            return Err(ForgeError::Deferred { until });
-        }
-        if limited {
+        if limited || (quota_status && received.as_ref().is_ok_and(|bytes| secondary_limit(bytes)))
+        {
+            self.until = Some(deadline);
             return Err(ForgeError::Deferred { until: deadline });
         }
         // A rejected request still has an HTTP status if its body is unreadable.
@@ -1363,7 +1355,7 @@ impl Account {
             status,
             tag,
             bytes,
-            deadline: hint,
+            deadline,
         })
     }
 }

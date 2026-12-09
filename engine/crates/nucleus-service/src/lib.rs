@@ -3385,6 +3385,7 @@ fn host_wait(row: &TaskRow, error: &HostError) -> (Option<WaitReason>, Option<Wa
         );
     }
     let cause = match error {
+        HostError::Authentication => Some("T3 rejected the configured credential."),
         HostError::Unavailable => Some("Couldn’t reach T3. Checking again."),
         HostError::Timeout => Some("T3 didn’t respond in time. Checking again."),
         HostError::ProcessCoverage(failure) => Some(process_check_detail(*failure)),

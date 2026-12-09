@@ -149,6 +149,7 @@ impl T3 {
                     match error {
                         HostError::Timeout => "timeout",
                         HostError::Deferred { .. } => "connection backoff",
+                        HostError::Authentication => "authentication failed",
                         HostError::Unavailable => "host unavailable",
                         HostError::Protocol => "unexpected reply",
                         _ => "host failure",

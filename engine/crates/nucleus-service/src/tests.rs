@@ -1151,6 +1151,59 @@ async fn proven_unsent_preflights_replan_without_fencing_the_task_version() {
 }
 
 #[tokio::test]
+async fn a_rejected_t3_credential_surfaces_as_the_task_wait_cause() {
+    let (_home, service) = fixture(GitHub::new("fixture").unwrap());
+    let (task, _, _) = reservation("auth", Entry::Brief, &service.fixture().start);
+    let row = {
+        let mut state = service.state.lock().await;
+        state
+            .store
+            .create_with_facts(
+                &task,
+                &event("fixture"),
+                nucleus_store::TaskAdmissionFacts::default(),
+            )
+            .unwrap();
+        service.lookup(&state, "auth").unwrap()
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let host = T3::new(
+        &format!("http://{}", listener.local_addr().unwrap()),
+        "fixture",
+    )
+    .unwrap();
+    let router = Router::new().route(
+        "/api/auth/websocket-ticket/rpc",
+        post(|| async { axum::http::StatusCode::UNAUTHORIZED }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+    let result: Result<Action, ServiceError> = host
+        .check_project("fixture", "/synthetic/fixture")
+        .await
+        .map(|()| Action::Wait(WaitReason::HostUnknown))
+        .map_err(ServiceError::from);
+    assert!(matches!(
+        result,
+        Err(ServiceError::Host(HostError::Authentication))
+    ));
+    service
+        .schedule_result(&row, &result, Priority::Decision)
+        .await
+        .unwrap();
+    let state = service.state.lock().await;
+    assert_eq!(state.wait_reason("auth"), Some(WaitReason::HostUnknown));
+    assert!(matches!(
+        state.wait_detail("auth"),
+        Some(WaitDetail::BeforeSend(Some(
+            "T3 rejected the configured credential."
+        )))
+    ));
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
+#[tokio::test]
 async fn a_generic_runless_check_cannot_replace_a_proven_refusal_with_a_fence() {
     let (_home, service) = fixture(GitHub::new("fixture").unwrap());
     let (reserved, _, _) = reservation("runless", Entry::Brief, &service.fixture().start);
