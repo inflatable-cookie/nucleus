@@ -802,7 +802,7 @@ Later decisions carry their own attribution.
 57. **One re-sendable parent hold per task.** (Recovery amended by ruling 92.) Tom approved Z1 on 2026-11-27 (nucleus#1638). A live task wants its read-only hold during admitted delegated launch preparation, while a role reservation is unsent or awaits its reply, or while a bound role thread has an active turn or background work in the held shell. Entering Closing ends the hold even if T3 still reports role activity. A task hold, operator decline or stopped Dispatch also ends it. The hold is desired state and the database stores nothing about it. On each pass, a task that wants a hold sends one if the held shell shows no open turn on the task thread. The command ID is derived from the thread's latest run, the prompt and the attempt, so T3 delivers a repeated command once. An ACP turn stays open while the task wants the hold and its prompt exactly matches the one Nucleus sent, or the task's role start line after a restart. The task detail also carries `activeChild` when it reports a hold and the shell shows an active role, for clients that predate the exact-prompt match.
     - A failed or unconfirmed hold is sent again by a later pass, with backoff from 15 seconds up to five minutes. A lost reply keeps the command ID. A rejection, or an accepted command with no visible run after 30 seconds, gets a new one. A hold never waits for Recheck or parks the task in Needs attention.
     - Turns shorter than one second delay the next hold by three seconds, doubling for repeated short turns up to five minutes. The task card shows the cause and the retry is automatic. A longer turn resets the delay.
-    - The task thread's first message carries real content and keeps full custody. An unconfirmed send keeps its frozen identity while Nucleus looks for the thread it creates. A rejected first message gets fresh command and message IDs; if T3 created the thread without it, the same text goes to that thread as its own command. After three minutes, proof that the thread, or the message on a quiet and fully read thread, is absent authorizes one replacement. A replacement that T3 rejects, or that is also unconfirmed after its own window, parks the task in Needs attention with Recheck.
+    - The task thread's first message carries real content and keeps full custody. An unconfirmed send keeps its frozen identity while Nucleus looks for the thread it creates. A rejected first message is retried once under fresh command and message IDs; if T3 created the thread without it, the same text goes to that thread as its own command. After three minutes, proof that the thread, or the message on a quiet and fully read thread, is absent authorizes one replacement, and the earlier message ID is still looked for. A second rejection, a rejected replacement or a replacement that is also unconfirmed after its own window parks the task in Needs attention with Recheck.
     - If the frozen T3 project ID differs from the registered route, the same thread, checkout, branch and provider must agree in both the current shell and thread snapshot before recovery can use the registered project. A conflicting binding gets a named wait.
     - The native parent read for delegation still proves the exact live run and root node. Role launch custody is unchanged.
 
@@ -1148,8 +1148,9 @@ Profile selection has its own waits for an unavailable required profile and an e
 ### Parent delivery storage and upgrade
 
 The database records only a task thread's first message: its command, frozen
-wire payload, recovery state and due time. The observation deadline and
-replacement allowance survive reconnects and restarts. The store commits an
+wire payload, recovery state and due time. The observation deadline,
+retry and replacement allowances and earlier message IDs survive reconnects and
+restarts. The store commits an
 exhausted delivery and its history event together. Parent holds are not stored
 (ruling 92). Schema 35 deletes stored hold rows, including pending and blocked
 ones, and drops the unused refresh table.

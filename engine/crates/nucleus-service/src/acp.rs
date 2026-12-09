@@ -105,6 +105,12 @@ pub(super) struct StoredParent {
     stage: ParentStage,
     #[serde(default)]
     replaced: bool,
+    /// T3 refused a send, and this is the message's one retry.
+    #[serde(default)]
+    refused: bool,
+    /// Message IDs of unconfirmed sends this one replaced.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    earlier: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     block: Option<ParentBlock>,
 }
@@ -177,6 +183,7 @@ pub(super) fn recheck_parent_delivery(state: &mut State, row: &TaskRow) -> Resul
         if stored.stage == ParentStage::Blocked {
             stored.stage = ParentStage::Observing;
             stored.replaced = false;
+            stored.refused = false;
             stored.block = None;
             let next = stored.delivery(record.version, record.command.clone(), 0)?;
             state
@@ -304,6 +311,7 @@ impl Service {
             self.host
                 .observe_parent_delivery(
                     &stored.write,
+                    &stored.earlier,
                     binding,
                     self.acp_provider(),
                     expired && !stored.replaced,
@@ -413,8 +421,9 @@ impl Service {
                 .block_parent_delivery(row, &record, &record, stored, error)
                 .await?),
             Err(error @ (ParentSendError::Rejected | ParentSendError::InitialMessageRejected))
-                if !replaced =>
+                if !replaced && !stored.refused =>
             {
+                stored.refused = true;
                 let command = stored
                     .write
                     .replace_command(matches!(error, ParentSendError::InitialMessageRejected))
@@ -550,10 +559,20 @@ impl Service {
         prior: Option<&ParentDelivery>,
         replaced: bool,
     ) -> Result<(ParentDelivery, StoredParent), ServiceError> {
+        let before = prior.map(StoredParent::read).transpose()?;
+        let (refused, earlier) = before.map_or_else(Default::default, |before| {
+            let mut earlier = before.earlier;
+            if replaced {
+                earlier.extend(before.write.message_id().map(str::to_owned));
+            }
+            (before.refused, earlier)
+        });
         let stored = StoredParent {
             write: write.freeze().clone(),
             stage: ParentStage::Observing,
             replaced,
+            refused,
+            earlier,
             block: None,
         };
         let record = stored.delivery(

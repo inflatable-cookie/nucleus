@@ -68,6 +68,8 @@ enum NextReply {
     Lost,
     Dropped,
     Rejected,
+    /// T3 refuses to create the thread.
+    Refused,
 }
 
 #[derive(Default)]
@@ -209,6 +211,17 @@ impl Fixture {
                         "exit":{"_tag":"Failure","cause":cause}});
                     if reply == NextReply::Dropped {
                         return failure(json!([]));
+                    }
+                    if reply == NextReply::Refused {
+                        let id = payload["commandId"].as_str().unwrap();
+                        return failure(json!([{"_tag":"Fail","error":{
+                            "_tag":"OrchestrationV2ThreadLaunchError", "commandId":id,
+                            "projectId":payload["projectId"], "message":"Failed to launch thread",
+                            "cause":{"name":"ThreadLaunchError",
+                                "message":format!("Thread launch {id} failed during create-thread."),
+                                "cause":{"name":"OrchestratorCommandPreviouslyRejectedError",
+                                    "message":format!("Command {id} was previously rejected: fixture.")}}
+                        }}]));
                     }
                     row.missing = false;
                     match reply {

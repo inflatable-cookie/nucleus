@@ -74,6 +74,14 @@ impl FrozenParentWrite {
             && self.provider == provider
     }
 
+    /// The ID the message has on its thread.
+    #[must_use]
+    pub fn message_id(&self) -> Option<&str> {
+        self.payload["messageId"]
+            .as_str()
+            .or_else(|| self.payload["initialMessage"]["messageId"].as_str())
+    }
+
     #[must_use]
     pub fn prompt(&self) -> Option<&str> {
         if self.method == Method::Create {
@@ -266,13 +274,14 @@ impl T3 {
     }
 
     /// Check a frozen first message against its thread and require a fresh read
-    /// before replacing it.
+    /// before replacing it. `earlier` names replaced sends that can still land.
     ///
     /// # Errors
     /// Returns an error when the observation or the frozen binding cannot be verified.
     pub async fn observe_parent_delivery(
         &self,
         frozen: &FrozenParentWrite,
+        earlier: &[String],
         binding: &Binding,
         provider: &str,
         replace: bool,
@@ -324,11 +333,12 @@ impl T3 {
                 })?;
                 // Creating the thread delivers a launch. A message sent to an
                 // existing thread has to show there.
-                let message = &frozen.payload["messageId"];
+                let mut messages = frozen
+                    .message_id()
+                    .into_iter()
+                    .chain(earlier.iter().map(String::as_str));
                 if frozen.creates_thread()
-                    || message
-                        .as_str()
-                        .is_some_and(|message| projection.has_delivery(message))
+                    || messages.any(|message| projection.has_delivery(message))
                 {
                     return Ok(Delivered(ParentRun::observe(&projection, thread)));
                 }
@@ -403,10 +413,7 @@ impl T3 {
                 })
             })
             .flatten();
-        let delivered_message = write.wire.payload["messageId"]
-            .as_str()
-            .or_else(|| write.wire.payload["initialMessage"]["messageId"].as_str())
-            .map(str::to_owned);
+        let delivered_message = write.wire.message_id().map(str::to_owned);
         let reply = self
             .rpc
             .write_guarded(

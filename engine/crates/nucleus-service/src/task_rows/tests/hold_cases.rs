@@ -522,6 +522,97 @@ async fn a_rejected_replacement_of_the_first_message_needs_attention() {
 }
 
 #[tokio::test]
+async fn a_message_refused_twice_on_its_thread_needs_attention() {
+    let (mut fixture, row, _) = rejected_first_message_fixture().await;
+    make_due(&fixture, &row);
+    fixture.native.lock().unwrap().next_reply = NextReply::Rejected;
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentDeliveryBlocked(_))
+    ));
+    assert_eq!(next(&fixture).await["wait"], "host_observation_blocked");
+
+    fixture.restart();
+    fixture.publish_shell();
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentDeliveryBlocked(_))
+    ));
+    assert_eq!(fixture.commands(), ["thread.launch", "message.dispatch"]);
+
+    // Recheck allows one more command.
+    recheck(&fixture, &row).await;
+    prepare(&fixture, &row).await.unwrap();
+    assert_eq!(
+        fixture.commands(),
+        ["thread.launch", "message.dispatch", "message.dispatch"]
+    );
+    assert_eq!(
+        fixture.parent_record(&row).await.result,
+        nucleus_store::ParentResult::Accepted
+    );
+}
+
+#[tokio::test]
+async fn a_thread_refused_twice_needs_attention() {
+    let (fixture, row) = first_launch_fixture().await;
+    fixture.native.lock().unwrap().next_reply = NextReply::Refused;
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    make_due(&fixture, &row);
+    fixture.native.lock().unwrap().next_reply = NextReply::Refused;
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentDeliveryBlocked(_))
+    ));
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentDeliveryBlocked(_))
+    ));
+    assert_eq!(fixture.commands(), ["thread.launch"; 2]);
+}
+
+#[tokio::test]
+async fn a_replaced_message_that_lands_late_is_still_recognised() {
+    let (fixture, row, record) = rejected_first_message_fixture().await;
+    let original: Value = serde_json::from_str(&record.wire).unwrap();
+    make_due(&fixture, &row);
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    make_due(&fixture, &row);
+    fixture.publish_shell();
+    fixture.native.lock().unwrap().next_reply = NextReply::Dropped;
+    assert!(matches!(
+        prepare(&fixture, &row).await,
+        Err(ServiceError::ParentRetry { .. })
+    ));
+    assert_ne!(fixture.parent_record(&row).await.command, record.command);
+
+    fixture
+        .native
+        .lock()
+        .unwrap()
+        .delivered_messages
+        .push(json!({"id":original["payload"]["messageId"]}));
+    make_due(&fixture, &row);
+    fixture.publish_shell();
+    prepare(&fixture, &row).await.unwrap();
+    assert_eq!(
+        fixture.parent_record(&row).await.result,
+        nucleus_store::ParentResult::Accepted
+    );
+    assert_eq!(
+        fixture.commands(),
+        ["thread.launch", "message.dispatch", "message.dispatch"]
+    );
+}
+
+#[tokio::test]
 async fn a_hold_ends_with_closeout_and_is_not_sent_again() {
     let (fixture, row) = reviewing_parent_fixture().await;
     fixture.native.lock().unwrap().live_holds = true;
