@@ -10,10 +10,16 @@ use std::{
 };
 
 use nucleus_store::{StorageDirectory, StoreError};
-use rustix::fs::{AtFlags, Dir, FileType, Mode, OFlags, openat, statat, unlinkat};
 use serde::{Deserialize, Serialize};
 
-use super::{RUN_CLAIM_MARKER, TestTemp, claim, relative_path, write_owned};
+use super::{
+    RUN_CLAIM_MARKER, TestTemp, claim,
+    dir_tree::{
+        FailureLog, RemoveOutcome, evict_barge_with_repair, remove_dir_with_marker,
+        repair_dir_permissions,
+    },
+    relative_path, write_owned,
+};
 use crate::ServiceError;
 
 pub(super) const LEASES: &str = "run-scratch-leases";
@@ -55,6 +61,19 @@ pub(crate) struct ReclaimReport {
 pub(crate) struct RunScratchCursor {
     barge_after: Option<OsString>,
     legacy_after: Option<OsString>,
+    barge_failures: FailureLog,
+    legacy_failures: FailureLog,
+}
+
+fn record_failure(
+    failures: &mut FailureLog,
+    key: &std::ffi::OsStr,
+    error: &str,
+    report: &mut ReclaimReport,
+) {
+    if let Some(line) = failures.record(key, error) {
+        report.failures.push(line);
+    }
 }
 
 pub(crate) fn task_id_from_instance(instance: &str) -> Option<&str> {
@@ -315,6 +334,27 @@ fn ensure_pinned_pending(
     }
 }
 
+fn pending_after_failed_evict(
+    area: &barge::Area,
+    root_id: &str,
+    failure: Option<String>,
+    pin: &mut impl FnMut(&barge::Area, &str) -> Result<(), String>,
+) -> EvictionOutcome {
+    match pin(area, root_id) {
+        Ok(()) => EvictionOutcome::Pending {
+            pin_restored: true,
+            failure,
+        },
+        Err(pin_error) => EvictionOutcome::Pending {
+            pin_restored: false,
+            failure: Some(match failure {
+                Some(failure) => format!("{failure}; failed to restore pin: {pin_error}"),
+                None => format!("failed to restore pin: {pin_error}"),
+            }),
+        },
+    }
+}
+
 fn evict_barge_run_root(
     barge: &barge::Barge,
     root: &BargeRunRoot,
@@ -373,7 +413,7 @@ fn evict_barge_run_root(
         };
     }
     drop(probe);
-    match area.evict(&root.id) {
+    match evict_barge_with_repair(&area, &root.id, &root.path) {
         Ok(eviction)
             if eviction.deleted
                 && eviction.area == root.area_key
@@ -382,16 +422,16 @@ fn evict_barge_run_root(
         {
             EvictionOutcome::Evicted(eviction.bytes)
         }
-        _ => match pin(&area, &root.id) {
-            Ok(()) => EvictionOutcome::Pending {
-                pin_restored: true,
-                failure: None,
-            },
-            Err(error) => EvictionOutcome::Pending {
-                pin_restored: false,
-                failure: Some(format!("failed to restore pin: {error}")),
-            },
-        },
+        Ok(eviction) => {
+            let reason = eviction
+                .kept_reason
+                .unwrap_or_else(|| "eviction left root in place".into());
+            pending_after_failed_evict(&area, &root.id, Some(reason), pin)
+        }
+        Err(error) => {
+            let failure = (error.kind() == barge::ErrorKind::Io).then(|| error.to_string());
+            pending_after_failed_evict(&area, &root.id, failure, pin)
+        }
     }
 }
 
@@ -530,6 +570,7 @@ fn sweep_run_scratch_with_hooks(
         custody,
         now_ms,
         &mut cursor.barge_after,
+        &mut cursor.barge_failures,
         budget,
         max_entries_per_phase,
         barge,
@@ -543,6 +584,7 @@ fn sweep_run_scratch_with_hooks(
         custody,
         now_ms,
         &mut cursor.legacy_after,
+        &mut cursor.legacy_failures,
         budget,
         max_entries_per_phase,
         &mut reclaimable_since,
@@ -590,6 +632,7 @@ fn recover_evicting_lease(
     lease: &mut RunLease,
     active_barge: &barge::Barge,
     restore_pin: &mut impl FnMut(&barge::Area, &str) -> Result<(), String>,
+    failures: &mut FailureLog,
     report: &mut ReclaimReport,
 ) -> Result<(), ServiceError> {
     root.verify().map_err(nucleus_work::WorkError::from)?;
@@ -598,12 +641,20 @@ fn recover_evicting_lease(
         RestoreOutcome::Restored => {
             lease.evicting = false;
             record_lease(entry_path, lease)?;
+            failures.clear(key);
         }
-        RestoreOutcome::AlreadyRemoved => remove_lease_file(leases, entry_path)?,
-        RestoreOutcome::Failed(error) => report.failures.push(format!(
-            "{}: failed to restore pin: {error}",
-            key.to_string_lossy()
-        )),
+        RestoreOutcome::AlreadyRemoved => {
+            remove_lease_file(leases, entry_path)?;
+            failures.clear(key);
+        }
+        RestoreOutcome::Failed(error) => {
+            record_failure(
+                failures,
+                key,
+                &format!("failed to restore pin: {error}"),
+                report,
+            );
+        }
     }
     Ok(())
 }
@@ -614,6 +665,7 @@ fn lease_clear_for_eviction(
     now_ms: u64,
     reclaimable_since: &mut impl FnMut(&str) -> Option<u64>,
     can_remove: &mut impl FnMut(&Path) -> bool,
+    failures: &mut FailureLog,
     report: &mut ReclaimReport,
 ) -> bool {
     let eligible = task_id_from_instance(&lease.instance)
@@ -626,17 +678,13 @@ fn lease_clear_for_eviction(
         Ok(true) => match run_dir_clear(&lease.root.path, can_remove) {
             Ok(clear) => clear,
             Err(error) => {
-                report
-                    .failures
-                    .push(format!("{}: {error}", key.to_string_lossy()));
+                record_failure(failures, key, &error.to_string(), report);
                 false
             }
         },
         Ok(false) => true,
         Err(error) => {
-            report
-                .failures
-                .push(format!("{}: {error}", key.to_string_lossy()));
+            record_failure(failures, key, &error.to_string(), report);
             false
         }
     }
@@ -651,6 +699,7 @@ fn sweep_barge_leases(
     custody: &nucleus_work::Custody,
     now_ms: u64,
     after: &mut Option<OsString>,
+    failures: &mut FailureLog,
     budget: Duration,
     max_entries: Option<usize>,
     barge: Option<&barge::Barge>,
@@ -665,6 +714,7 @@ fn sweep_barge_leases(
         Ok(_) => return Err(ServiceError::Ticket),
         Err(error) if error.kind() == ErrorKind::NotFound => {
             *after = None;
+            failures.clear_all();
             return Ok(());
         }
         Err(error) => return Err(error.into()),
@@ -692,7 +742,15 @@ fn sweep_barge_leases(
         if relative_path(&lease.instance).file_name() != Some(key.as_os_str()) {
             continue;
         }
-        if !lease_clear_for_eviction(&lease, key, now_ms, reclaimable_since, can_remove, report) {
+        if !lease_clear_for_eviction(
+            &lease,
+            key,
+            now_ms,
+            reclaimable_since,
+            can_remove,
+            failures,
+            report,
+        ) {
             if lease.evicting
                 && let Some(active_barge) = open_barge_for_sweep(barge, &mut opened_barge)
             {
@@ -705,6 +763,7 @@ fn sweep_barge_leases(
                     &mut lease,
                     active_barge,
                     restore_pin,
+                    failures,
                     report,
                 )?;
             }
@@ -716,38 +775,70 @@ fn sweep_barge_leases(
             }
             continue;
         };
-        root.verify().map_err(nucleus_work::WorkError::from)?;
-        let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-        if !lease.evicting {
-            lease.evicting = true;
-            record_lease(&entry_path, &lease)?;
-        }
-        match evict_barge_run_root(active_barge, &lease.root, restore_pin) {
-            EvictionOutcome::Pending {
-                pin_restored,
-                failure,
-            } => {
-                if pin_restored {
-                    lease.evicting = false;
-                    record_lease(&entry_path, &lease)?;
-                }
-                if let Some(error) = failure {
-                    report
-                        .failures
-                        .push(format!("{}: {error}", key.to_string_lossy()));
-                }
-                continue;
-            }
-            EvictionOutcome::AlreadyRemoved => {}
-            EvictionOutcome::Evicted(bytes) => {
-                report.removed_directories += 1;
-                report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(bytes);
-            }
-        }
-        remove_lease_file(&leases, &entry_path)?;
+        evict_ready_barge_lease(
+            root,
+            custody,
+            &leases,
+            &entry_path,
+            key,
+            &mut lease,
+            active_barge,
+            restore_pin,
+            failures,
+            report,
+        )?;
     }
     *after = None;
+    failures.retain_keys(&keys);
     Ok(())
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "lease eviction shares custody, recovery, and deduplicated reporting state"
+)]
+fn evict_ready_barge_lease(
+    root: &StorageDirectory,
+    custody: &nucleus_work::Custody,
+    leases: &Path,
+    entry_path: &Path,
+    key: &std::ffi::OsStr,
+    lease: &mut RunLease,
+    active_barge: &barge::Barge,
+    restore_pin: &mut impl FnMut(&barge::Area, &str) -> Result<(), String>,
+    failures: &mut FailureLog,
+    report: &mut ReclaimReport,
+) -> Result<(), ServiceError> {
+    root.verify().map_err(nucleus_work::WorkError::from)?;
+    let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
+    if !lease.evicting {
+        lease.evicting = true;
+        record_lease(entry_path, lease)?;
+    }
+    match evict_barge_run_root(active_barge, &lease.root, restore_pin) {
+        EvictionOutcome::Pending {
+            pin_restored,
+            failure,
+        } => {
+            if pin_restored {
+                lease.evicting = false;
+                record_lease(entry_path, lease)?;
+            }
+            if let Some(error) = failure {
+                record_failure(failures, key, &error, report);
+            }
+            return Ok(());
+        }
+        EvictionOutcome::AlreadyRemoved => {
+            failures.clear(key);
+        }
+        EvictionOutcome::Evicted(bytes) => {
+            failures.clear(key);
+            report.removed_directories += 1;
+            report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(bytes);
+        }
+    }
+    remove_lease_file(leases, entry_path)
 }
 
 #[expect(
@@ -759,6 +850,7 @@ fn sweep_legacy_directories(
     custody: &nucleus_work::Custody,
     now_ms: u64,
     after: &mut Option<OsString>,
+    failures: &mut FailureLog,
     budget: Duration,
     max_entries: Option<usize>,
     reclaimable_since: &mut impl FnMut(&str) -> Option<u64>,
@@ -771,6 +863,7 @@ fn sweep_legacy_directories(
         Ok(_) => return Err(ServiceError::Ticket),
         Err(error) if error.kind() == ErrorKind::NotFound => {
             *after = None;
+            failures.clear_all();
             return Ok(());
         }
         Err(error) => return Err(error.into()),
@@ -819,9 +912,7 @@ fn sweep_legacy_directories(
                 continue;
             }
             Err(error) => {
-                report
-                    .failures
-                    .push(format!("{}: {error}", key.to_string_lossy()));
+                record_failure(failures, key, &error.to_string(), report);
                 *after = Some(key.clone());
                 continue;
             }
@@ -831,33 +922,41 @@ fn sweep_legacy_directories(
         // A slow census capture must not prevent removal of the selected entry.
         let remove_deadline = deadline.max(Instant::now() + Duration::from_millis(50));
         let mut reclaimed = 0;
-        match remove_legacy_directory(&dir_path, root_device, remove_deadline, &mut reclaimed) {
-            Ok(LegacyRemoveOutcome::Completed) => {
+        let mut outcome =
+            remove_legacy_directory(&dir_path, root_device, remove_deadline, &mut reclaimed);
+        if let Err(ref error) = outcome
+            && error.kind() == ErrorKind::PermissionDenied
+            && repair_dir_permissions(&dir_path, Some(root_device)).is_ok()
+        {
+            let retry_deadline = deadline.max(Instant::now() + Duration::from_millis(50));
+            outcome =
+                remove_legacy_directory(&dir_path, root_device, retry_deadline, &mut reclaimed);
+        }
+        match outcome {
+            Ok(RemoveOutcome::Completed) => {
+                failures.clear(key);
                 report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(reclaimed);
                 report.removed_directories += 1;
                 *after = Some(key.clone());
             }
-            Ok(LegacyRemoveOutcome::BudgetExhausted) => {
+            Ok(RemoveOutcome::BudgetExhausted) => {
                 report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(reclaimed);
                 // Stop with cursor before this entry so the next pass finishes it.
                 return Ok(());
             }
-            Ok(LegacyRemoveOutcome::Skipped(reason)) => {
-                report
-                    .failures
-                    .push(format!("{}: {reason}", key.to_string_lossy()));
+            Ok(RemoveOutcome::WrongDevice) => {
+                record_failure(failures, key, "different device", report);
                 *after = Some(key.clone());
             }
             Err(error) => {
                 report.reclaimed_bytes = report.reclaimed_bytes.saturating_add(reclaimed);
-                report
-                    .failures
-                    .push(format!("{}: {error}", key.to_string_lossy()));
+                record_failure(failures, key, &error.to_string(), report);
                 *after = Some(key.clone());
             }
         }
     }
     *after = None;
+    failures.retain_keys(&keys);
     Ok(())
 }
 
@@ -865,87 +964,19 @@ fn is_run_key(name: &std::ffi::OsStr) -> bool {
     name.len() == 12 && name.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit)
 }
 
-enum LegacyRemoveOutcome {
-    Completed,
-    BudgetExhausted,
-    Skipped(&'static str),
-}
-
 fn remove_legacy_directory(
     path: &Path,
     expected_device: u64,
     deadline: Instant,
     reclaimed_bytes: &mut u64,
-) -> std::io::Result<LegacyRemoveOutcome> {
-    let dir = fs::File::open(path)?;
-    if dir.metadata()?.dev() != expected_device {
-        return Ok(LegacyRemoveOutcome::Skipped("different device"));
-    }
-    // Keep the claim marker until all other contents are removed so a partial
-    // sweep can still identify and finish this directory on the next pass.
-    if !remove_tree(&dir, expected_device, deadline, reclaimed_bytes, true)? {
-        return Ok(LegacyRemoveOutcome::BudgetExhausted);
-    }
-    let marker_name =
-        std::ffi::CString::new(RUN_CLAIM_MARKER).expect("run claim marker contains no NUL bytes");
-    if let Ok(info) = statat(&dir, &marker_name, AtFlags::SYMLINK_NOFOLLOW) {
-        unlinkat(&dir, &marker_name, AtFlags::empty())?;
-        if FileType::from_raw_mode(info.st_mode) == FileType::RegularFile {
-            *reclaimed_bytes =
-                reclaimed_bytes.saturating_add(u64::try_from(info.st_size).unwrap_or_default());
-        }
-    }
-    drop(dir);
-    fs::remove_dir(path)?;
-    Ok(LegacyRemoveOutcome::Completed)
-}
-
-fn remove_tree(
-    directory: &fs::File,
-    device: u64,
-    deadline: Instant,
-    reclaimed_bytes: &mut u64,
-    skip_claim_marker: bool,
-) -> std::io::Result<bool> {
-    for child in Dir::read_from(directory)? {
-        if Instant::now() >= deadline {
-            return Ok(false);
-        }
-        let child = child?;
-        let name = child.file_name();
-        let bytes = name.to_bytes();
-        if bytes == b"."
-            || bytes == b".."
-            || (skip_claim_marker && bytes == RUN_CLAIM_MARKER.as_bytes())
-        {
-            continue;
-        }
-        let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
-        match openat(directory, name, flags, Mode::empty()) {
-            Ok(fd) => {
-                let child_dir = fs::File::from(fd);
-                if child_dir.metadata()?.dev() != device {
-                    return Err(std::io::Error::other(
-                        "run scratch contains a mounted directory",
-                    ));
-                }
-                if !remove_tree(&child_dir, device, deadline, reclaimed_bytes, false)? {
-                    return Ok(false);
-                }
-                unlinkat(directory, name, AtFlags::REMOVEDIR)?;
-            }
-            Err(rustix::io::Errno::NOTDIR | rustix::io::Errno::LOOP) => {
-                let info = statat(directory, name, AtFlags::SYMLINK_NOFOLLOW)?;
-                unlinkat(directory, name, AtFlags::empty())?;
-                if FileType::from_raw_mode(info.st_mode) == FileType::RegularFile {
-                    *reclaimed_bytes = reclaimed_bytes
-                        .saturating_add(u64::try_from(info.st_size).unwrap_or_default());
-                }
-            }
-            Err(error) => return Err(error.into()),
-        }
-    }
-    Ok(true)
+) -> std::io::Result<RemoveOutcome> {
+    remove_dir_with_marker(
+        path,
+        RUN_CLAIM_MARKER,
+        Some(expected_device),
+        Some(deadline),
+        reclaimed_bytes,
+    )
 }
 
 #[cfg(test)]
@@ -1815,5 +1846,235 @@ mod tests {
         assert_eq!(recovered.removed_directories, 0);
         assert!(recovered.failures.is_empty());
         assert!(read_lease(root, &instance).unwrap().is_none());
+    }
+
+    struct RestoreModeGuard {
+        path: PathBuf,
+        mode: u32,
+    }
+
+    impl Drop for RestoreModeGuard {
+        fn drop(&mut self) {
+            let _ = fs::set_permissions(&self.path, fs::Permissions::from_mode(self.mode));
+        }
+    }
+
+    #[test]
+    fn expired_run_root_with_readonly_nested_directories_is_removed_in_one_pass() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let closed_at = 9_000_000_u64;
+        let (_state, barge) = barge_for_root(root.path(), closed_at);
+
+        let legacy_task = "t-readonly-legacy";
+        let legacy_dir = seed_legacy_run(root, legacy_task, b"evidence");
+        let legacy_pkg = legacy_dir.join("praxis-viewer/sha/node_modules/pkg");
+        let legacy_src = legacy_dir.join("praxis-viewer/sha/src");
+        let legacy_locked = legacy_dir.join("praxis-viewer/sha/locked");
+        fs::create_dir_all(&legacy_pkg).unwrap();
+        fs::create_dir_all(&legacy_src).unwrap();
+        fs::create_dir_all(&legacy_locked).unwrap();
+        fs::write(legacy_pkg.join("index.js"), vec![b'a'; 1024]).unwrap();
+        fs::write(legacy_src.join("main.ts"), vec![b'b'; 512]).unwrap();
+        fs::write(legacy_locked.join("secret.txt"), vec![b'c'; 256]).unwrap();
+        fs::set_permissions(&legacy_pkg, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(
+            legacy_dir.join("praxis-viewer/sha/node_modules"),
+            fs::Permissions::from_mode(0o555),
+        )
+        .unwrap();
+        fs::set_permissions(&legacy_src, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(&legacy_locked, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let barge_task = "t-readonly-barge";
+        let barge_instance = format!("task-{barge_task}-run-1");
+        let allocated = prepare_run_scratch_with_barge(root, &barge_instance, &barge).unwrap();
+        let barge_nested = allocated.path.join("praxis-viewer/sha/node_modules");
+        fs::create_dir_all(&barge_nested).unwrap();
+        fs::write(barge_nested.join("bundle.js"), vec![b'd'; 512]).unwrap();
+        fs::set_permissions(&barge_nested, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(&allocated.path, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let custody = nucleus_work::Custody::default();
+        let mut cursor = RunScratchCursor::default();
+        let report = sweep_run_scratch(
+            root,
+            &custody,
+            closed_at + RETENTION_MS,
+            &mut cursor,
+            Some(&barge),
+            |id| (id == legacy_task || id == barge_task).then_some(closed_at),
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(report.removed_directories, 2, "{report:?}");
+        assert!(report.failures.is_empty(), "{report:?}");
+        assert!(report.reclaimed_bytes >= 1792, "{report:?}");
+        assert!(!legacy_dir.exists());
+        assert!(!allocated.path.exists());
+        assert!(read_lease(root, &barge_instance).unwrap().is_none());
+    }
+
+    #[test]
+    fn expired_run_root_permission_repair_leaves_external_symlink_target_permissions_unchanged() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let closed_at = 9_500_000_u64;
+        let (_state, barge) = barge_for_root(root.path(), closed_at);
+
+        let external = tempfile::tempdir().unwrap();
+        let outside_dir = external.path().join("outside-dir");
+        let outside_file = external.path().join("outside-file");
+        fs::create_dir(&outside_dir).unwrap();
+        fs::write(&outside_file, b"untouched").unwrap();
+        fs::set_permissions(&outside_dir, fs::Permissions::from_mode(0o500)).unwrap();
+        fs::set_permissions(&outside_file, fs::Permissions::from_mode(0o400)).unwrap();
+        let _guard = RestoreModeGuard {
+            path: outside_dir.clone(),
+            mode: 0o700,
+        };
+
+        let legacy_task = "t-symlink-ext-legacy";
+        let legacy_dir = seed_legacy_run(root, legacy_task, b"legacy");
+        let readonly_dir = legacy_dir.join("readonly");
+        fs::create_dir(&readonly_dir).unwrap();
+        fs::write(readonly_dir.join("inner.txt"), b"data").unwrap();
+        symlink(&outside_dir, legacy_dir.join("ext-dir")).unwrap();
+        symlink(&outside_file, readonly_dir.join("ext-file")).unwrap();
+        fs::set_permissions(&readonly_dir, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let barge_task = "t-symlink-ext-barge";
+        let barge_instance = format!("task-{barge_task}-run-1");
+        let allocated = prepare_run_scratch_with_barge(root, &barge_instance, &barge).unwrap();
+        let barge_readonly = allocated.path.join("readonly");
+        fs::create_dir(&barge_readonly).unwrap();
+        fs::write(barge_readonly.join("inner.txt"), b"data").unwrap();
+        symlink(&outside_dir, allocated.path.join("ext-dir")).unwrap();
+        fs::set_permissions(&barge_readonly, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(&allocated.path, fs::Permissions::from_mode(0o555)).unwrap();
+
+        let custody = nucleus_work::Custody::default();
+        let mut cursor = RunScratchCursor::default();
+        let report = sweep_run_scratch(
+            root,
+            &custody,
+            closed_at + RETENTION_MS,
+            &mut cursor,
+            Some(&barge),
+            |id| (id == legacy_task || id == barge_task).then_some(closed_at),
+            |_| true,
+        )
+        .unwrap();
+        assert_eq!(report.removed_directories, 2, "{report:?}");
+        assert!(report.failures.is_empty(), "{report:?}");
+        assert!(!legacy_dir.exists());
+        assert!(!allocated.path.exists());
+        assert_eq!(
+            fs::symlink_metadata(&outside_dir)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o500
+        );
+        assert_eq!(
+            fs::symlink_metadata(&outside_file)
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777,
+            0o400
+        );
+    }
+
+    #[tokio::test]
+    async fn persistent_permission_failure_leaves_root_in_place_and_reports_once() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch().clone();
+        let closed_at = 10_000_000_u64;
+        let task_id = "t-perm-persist";
+        {
+            let mut state = service.state.lock().await;
+            insert_closed_task(&mut state.store, task_id, Phase::Done, closed_at);
+        }
+        let dir = seed_legacy_run(&root, task_id, b"payload");
+        let key = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let legacy_parent = root.path().join("r");
+        let nested = dir.join("readonly");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("item"), b"stuck").unwrap();
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).unwrap();
+        fs::set_permissions(&legacy_parent, fs::Permissions::from_mode(0o555)).unwrap();
+        let parent_guard = RestoreModeGuard {
+            path: legacy_parent.clone(),
+            mode: 0o700,
+        };
+
+        let cursor = Arc::new(std::sync::Mutex::new(RunScratchCursor::default()));
+        let first = service
+            .sweep_run_scratch_with(
+                closed_at + RETENTION_MS,
+                Arc::clone(&cursor),
+                None,
+                real_census(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(first.removed_directories, 0);
+        assert_eq!(first.failures.len(), 1, "{first:?}");
+        assert!(first.failures[0].starts_with(&key), "{first:?}");
+        assert!(dir.is_dir(), "failing root must stay in place");
+        assert!(
+            dir.join(RUN_CLAIM_MARKER).is_file(),
+            "claim marker preserved"
+        );
+
+        let second = service
+            .sweep_run_scratch_with(
+                closed_at + RETENTION_MS,
+                Arc::clone(&cursor),
+                None,
+                real_census(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(second.removed_directories, 0);
+        assert!(second.failures.is_empty(), "{second:?}");
+        assert!(dir.is_dir());
+
+        let third = service
+            .sweep_run_scratch_with(
+                closed_at + RETENTION_MS,
+                Arc::clone(&cursor),
+                None,
+                real_census(),
+            )
+            .await
+            .unwrap();
+        assert!(third.failures.is_empty(), "{third:?}");
+        assert!(dir.is_dir());
+
+        let matching_logs = crate::diagnostics::TEST_LINES
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.contains(&key))
+            .count();
+        assert_eq!(matching_logs, 1, "failure must be logged exactly once");
+
+        drop(parent_guard);
+        let recovered = service
+            .sweep_run_scratch_with(closed_at + RETENTION_MS, cursor, None, real_census())
+            .await
+            .unwrap();
+        assert_eq!(recovered.removed_directories, 1);
+        assert!(recovered.failures.is_empty());
+        assert!(!dir.exists());
     }
 }

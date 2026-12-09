@@ -363,6 +363,7 @@ pub struct Service {
     #[cfg(test)]
     prune_busy: Notify,
     trash_wake: Notify,
+    test_temp_failures: Arc<std::sync::Mutex<scratch::FailureLog>>,
     #[cfg(test)]
     trash_now: AtomicU64,
     #[cfg(test)]
@@ -649,6 +650,7 @@ impl Service {
             #[cfg(test)]
             prune_busy: Notify::new(),
             trash_wake: Notify::new(),
+            test_temp_failures: Arc::new(std::sync::Mutex::new(scratch::FailureLog::default())),
             #[cfg(test)]
             trash_now: AtomicU64::new(0),
             #[cfg(test)]
@@ -1512,6 +1514,7 @@ impl Service {
         let runtime = tokio::runtime::Handle::current();
         let root = self.storage.scratch().clone();
         let state = Arc::clone(&self.state);
+        let failure_log = Arc::clone(&self.test_temp_failures);
         let result = self
             .volume
             .run(
@@ -1522,9 +1525,13 @@ impl Service {
                     root.verify().map_err(WorkError::from)?;
                     let mut census = None;
                     let mut capture = Some(capture);
-                    scratch::collect_released_test_temp(
+                    let mut failure_log = failure_log
+                        .lock()
+                        .expect("test temp failure log lock poisoned");
+                    scratch::collect_released_test_temp_with_failures(
                         &root,
                         &custody,
+                        &mut failure_log,
                         |instance| {
                             let Some(task) = scratch::task_id_from_instance(instance) else {
                                 return false;
@@ -1553,13 +1560,21 @@ impl Service {
                                 Some(Ok(evidence)) if runtime.block_on(evidence.can_remove(path))
                             )
                         },
-                        |lease| scratch::release_test_temp_with(&root, lease, barge.as_ref()),
+                        |lease| scratch::release_test_temp_attempt(&root, lease, barge.as_ref()),
                     )
                 },
             )
             .await;
-        if let Ok(Err(error)) = result {
-            service_log!("run test scratch housekeeping: {error}");
+        match result {
+            Ok(Ok(failures)) => {
+                if !failures.is_empty() {
+                    service_log!("run test scratch housekeeping: {}", failures.join(", "));
+                }
+            }
+            Ok(Err(error)) => {
+                service_log!("run test scratch housekeeping: {error}");
+            }
+            Err(_) => {}
         }
     }
 
