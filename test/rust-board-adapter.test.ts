@@ -2988,21 +2988,21 @@ test("Rust board loads scoped collections on entry and shares them across views"
   const push = createPushInvalidator(client);
   push({ queryKey: ["nucleus", "decisions"] });
   await waitFor(
-    () => fake.planningReads().length === 5,
+    () => fake.planningReads().length === 6,
     HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
     "decisions refresh outside Needs you",
   );
-  assert.deepEqual(fake.planningReads().slice(4), [
+  assert.deepEqual(fake.planningReads().slice(5), [
     "GET /planning/Orbit_Main/decisions?pending=true",
   ]);
   assert.equal(await adapter.refreshSession(), false);
   push({ queryKey: ["nucleus"] });
   await waitFor(
-    () => fake.planningReads().length === 9,
+    () => fake.planningReads().length === 11,
     HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
     "reconnect refresh",
   );
-  assert.deepEqual(fake.planningReads().slice(5).sort(), scopedReads);
+  assert.deepEqual(fake.planningReads().slice(6).sort(), scopedReads);
 });
 
 test("a stored Rust plan note survives the aggregate board read in full", async () => {
