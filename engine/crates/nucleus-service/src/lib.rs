@@ -1737,38 +1737,12 @@ impl Service {
             let outcome = self
                 .host
                 .prune_thread(&write, || {
-                    let Ok(state) = self.state.try_lock() else {
-                        #[cfg(test)]
-                        self.prune_busy.notify_one();
-                        return Ok(nucleus_hosts::PruneOutcome::Busy);
-                    };
-                    if state.settings.dispatch.as_ref().is_some_and(|s| {
-                        s.mode != DispatchMode::Running
-                            || u64::try_from(write.archived_ms).unwrap_or(u64::MAX)
-                                >= now_ms()
-                                    .saturating_sub(u64::from(s.thread_retention_days) * 86_400_000)
-                    }) {
-                        return Ok(nucleus_hosts::PruneOutcome::Refused);
-                    }
-                    let row = self
-                        .lookup(&state, task)
-                        .map_err(|_| HostError::Uncertain)?;
-                    if !row.task.phase().is_terminal() || row.task.run().is_some() {
-                        return Ok(nucleus_hosts::PruneOutcome::Refused);
-                    }
-                    state
-                        .store
-                        .claim_thread_prune(&write.thread, write.archived_ms)
-                        .map(|claimed| {
-                            if claimed {
-                                nucleus_hosts::PruneOutcome::Pruned
-                            } else {
-                                nucleus_hosts::PruneOutcome::Refused
-                            }
-                        })
-                        .map_err(|_| HostError::Uncertain)
+                    self.claim_archived_prune(task, &write.thread, write.archived_ms)
                 })
                 .await?;
+            if outcome == nucleus_hosts::PruneOutcome::Deferred {
+                return Ok(());
+            }
             let previous = refusals
                 .get(&(write.thread.clone(), write.archived_ms))
                 .copied()
@@ -1787,6 +1761,50 @@ impl Service {
         Ok(())
     }
 
+    fn claim_archived_prune(
+        &self,
+        task: &str,
+        thread: &str,
+        archived_ms: i64,
+    ) -> Result<nucleus_hosts::PruneOutcome, HostError> {
+        let Ok(state) = self.state.try_lock() else {
+            #[cfg(test)]
+            self.prune_busy.notify_one();
+            return Ok(nucleus_hosts::PruneOutcome::Busy);
+        };
+        if state
+            .settings
+            .dispatch
+            .as_ref()
+            .is_some_and(|s| s.mode != DispatchMode::Running)
+        {
+            return Ok(nucleus_hosts::PruneOutcome::Deferred);
+        }
+        if state.settings.dispatch.as_ref().is_some_and(|s| {
+            u64::try_from(archived_ms).unwrap_or(u64::MAX)
+                >= now_ms().saturating_sub(u64::from(s.thread_retention_days) * 86_400_000)
+        }) {
+            return Ok(nucleus_hosts::PruneOutcome::Refused);
+        }
+        let row = self
+            .lookup(&state, task)
+            .map_err(|_| HostError::Uncertain)?;
+        if !row.task.phase().is_terminal() || row.task.run().is_some() {
+            return Ok(nucleus_hosts::PruneOutcome::Refused);
+        }
+        state
+            .store
+            .claim_thread_prune(thread, archived_ms)
+            .map(|claimed| {
+                if claimed {
+                    nucleus_hosts::PruneOutcome::Pruned
+                } else {
+                    nucleus_hosts::PruneOutcome::Refused
+                }
+            })
+            .map_err(|_| HostError::Uncertain)
+    }
+
     #[cfg(test)]
     async fn wait_prune_test_gate(&self) {
         if self.prune_test_gate.load(Ordering::Relaxed) {
@@ -1803,13 +1821,20 @@ impl Service {
         previous: i64,
     ) -> Result<bool, ServiceError> {
         let state = self.state.lock().await;
-        if outcome == nucleus_hosts::PruneOutcome::Pruned {
-            state.store.confirm_thread_prune(thread, stamp)?;
-            Ok(false)
-        } else {
-            let busy = outcome == nucleus_hosts::PruneOutcome::Busy;
-            state.store.record_prune_refusal(thread, stamp, busy)?;
-            Ok(busy && previous + 1 < 3)
+        match outcome {
+            nucleus_hosts::PruneOutcome::Pruned => {
+                state.store.confirm_thread_prune(thread, stamp)?;
+                Ok(false)
+            }
+            nucleus_hosts::PruneOutcome::Busy => {
+                state.store.record_prune_refusal(thread, stamp, true)?;
+                Ok(previous + 1 < 3)
+            }
+            nucleus_hosts::PruneOutcome::Refused => {
+                state.store.record_prune_refusal(thread, stamp, false)?;
+                Ok(false)
+            }
+            nucleus_hosts::PruneOutcome::Deferred => Ok(true),
         }
     }
 

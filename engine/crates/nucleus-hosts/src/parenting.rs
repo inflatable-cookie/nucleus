@@ -52,6 +52,7 @@ pub enum PruneOutcome {
     Pruned,
     Refused,
     Busy,
+    Deferred,
 }
 
 pub struct PruneWrite {
@@ -897,7 +898,7 @@ impl T3 {
     /// Whether background retention can request the archive listing now.
     #[must_use]
     pub fn can_prune(&self) -> bool {
-        self.request_retry_at().is_none()
+        self.request_retry_at().is_none() && self.rpc.with_shell(|shell| shell.is_some())
     }
 
     /// Read one native archive listing for the batch.
@@ -945,6 +946,9 @@ impl T3 {
         write: &PruneWrite,
         claim: impl FnOnce() -> Result<PruneOutcome, HostError> + Send,
     ) -> Result<PruneOutcome, HostError> {
+        if !self.rpc.with_shell(|shell| shell.is_some()) {
+            return Ok(PruneOutcome::Deferred);
+        }
         let id = &write.thread;
         let payload = json!({"type":"thread.delete","threadId":id,"commandId":format!("{id}-delete-{}",write.archived_ms)});
         let mut outcome = PruneOutcome::Refused;
@@ -955,10 +959,10 @@ impl T3 {
                 payload,
                 Read::Background,
                 || {
-                    // The batch listing supplies archive evidence. Only changes
-                    // observed for this target can supersede it.
+                    // The batch listing supplies archive evidence. A held shell
+                    // must remain present so any change to this target is visible.
                     let same = self.rpc.with_shell(|shell| {
-                        shell.is_none_or(|shell| match shell.marker(id) {
+                        shell.map(|shell| match shell.marker(id) {
                             Some(row) => {
                                 row.get("deletedAt").is_some_and(Value::is_null)
                                     && row["archivedAt"]
@@ -969,8 +973,10 @@ impl T3 {
                             None => !shell.thread_removed_since(id, write.archive_seq),
                         })
                     });
-                    if same {
-                        outcome = claim()?;
+                    match same {
+                        None => outcome = PruneOutcome::Deferred,
+                        Some(true) => outcome = claim()?,
+                        Some(false) => {}
                     }
                     Ok(outcome == PruneOutcome::Pruned)
                 },
