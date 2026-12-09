@@ -352,8 +352,9 @@ that exact artifact with `done` on the operator's instruction
 the run ticket grants no lane read or write access, the worker reports its
 findings as text with a required `headline` and `summary` and no `artifact`, and
 `report_ready` finishes the task directly as `Done` without entering
-`ReportReady` or requiring `done` acceptance; the completion notice carries that
-report text to the origin planner or project fallback. Ordinary-work `done` uses
+`ReportReady` or requiring `done` acceptance (or records the report while held
+and applies it to `Done` once the hold is released); the completion notice
+carries that report text to the origin planner or project fallback. Ordinary-work `done` uses
 no report version under
 [Spec 070 ruling 71](../specs/070-small-engine.md#rulings). See
 [report-only milestone QA](milestone-qa.md),

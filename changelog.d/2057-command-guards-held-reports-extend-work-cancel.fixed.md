@@ -1,0 +1,1 @@
+Fixed command guards in `nucleus-core` so lane-less `report_ready` reports record without finishing a held task until the hold is released, operator `extend` answers report that only a planner can extend task allowance, blank `work` answers are refused with a reason, and `cancel` refuses already `done` or `cancelled` tasks.

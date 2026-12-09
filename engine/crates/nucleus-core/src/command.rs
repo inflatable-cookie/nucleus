@@ -71,7 +71,10 @@ pub enum CommandError {
     DirtyReviewNeedsMove,
     ExpectedAnswer(&'static str),
     AcceptanceReasonRequired,
+    WorkAnswerRequired,
     OperatorRequired,
+    PlannerRequired,
+    CancelTerminal,
     BriefVersionsExhausted,
     LaunchSequenceExhausted,
     LaunchNoLongerApplies,
@@ -111,11 +114,14 @@ impl fmt::Display for CommandError {
                 );
             }
             Self::AcceptanceReasonRequired => "accept requires a nonblank reason",
+            Self::WorkAnswerRequired => "work answer requires nonblank text",
             Self::DoneUnavailable => "done requires unfinished ordinary brief work",
             Self::DoneRoleRunning => "a task role has not settled",
             Self::DoneMergeInProgress => "the task is merging or closing a merge",
             Self::DoneReasonRequired => "done requires a nonblank reason",
             Self::OperatorRequired => "only the operator can give this answer",
+            Self::PlannerRequired => "only a planner can extend task allowance",
+            Self::CancelTerminal => "cannot cancel a finished or cancelled task",
             Self::BriefVersionsExhausted => "the brief version cannot be incremented",
             Self::LaunchSequenceExhausted => "the launch sequence cannot be incremented",
             Self::LaunchNoLongerApplies => {
@@ -1077,9 +1083,10 @@ impl Task {
             Some(prior) if prior != &report => Err(CommandError::ReportAlreadyReceived),
             Some(_) => Ok(()),
             None => {
-                let finishes_task = matches!(
-                    &report, Report::ReportReady(delivery) if delivery.artifact.is_none()
-                );
+                let finishes_task = self.hold.is_none()
+                    && matches!(
+                        &report, Report::ReportReady(delivery) if delivery.artifact.is_none()
+                    );
                 if let Some(state) = &mut self.report_state {
                     state.receipts.push(ReportReceipt {
                         instance: instance.into(),
@@ -1229,7 +1236,12 @@ impl Task {
                 }
                 self.move_to(Phase::Done);
             }
-            Command::Cancel => self.move_to(Phase::Cancelled),
+            Command::Cancel => {
+                if self.phase.is_terminal() {
+                    return Err(CommandError::CancelTerminal);
+                }
+                self.move_to(Phase::Cancelled);
+            }
             Command::Answer(answer) => self.answer(answer, authority, observation)?,
             Command::Amend(text) => {
                 if let Some(pr) = &self.pr {
@@ -1618,14 +1630,20 @@ impl Task {
                 self.move_work(&instruction)?;
             }
             (Question::Work { .. } | Question::Repair(_), Answer::Work(answer)) => {
+                if answer.trim().is_empty() {
+                    return Err(CommandError::WorkAnswerRequired);
+                }
                 check_question_head()?;
                 self.amend(format!(
                     "{}\n\nPlanner guidance\n\n{answer}",
                     self.brief.text
                 ))?;
             }
-            (Question::Allowance { .. }, Answer::Extend)
-                if matches!(authority, Authority::Planner { .. }) => {}
+            (Question::Allowance { .. }, Answer::Extend) => {
+                if !matches!(authority, Authority::Planner { .. }) {
+                    return Err(CommandError::PlannerRequired);
+                }
+            }
             (Question::Retry { .. }, Answer::Retry) => {
                 check_question_head()?;
                 self.attempts = 0;
@@ -1633,25 +1651,7 @@ impl Task {
             (Question::Accept { head: asked }, Answer::Accept { head, reason })
                 if head == *asked =>
             {
-                if !authority.can_accept(self.identity.entry) {
-                    return Err(CommandError::OperatorRequired);
-                }
-                if !matches!(
-                    forge_at_head(observation, Some(&head))?,
-                    Forge::Merged { .. }
-                ) {
-                    return Err(CommandError::MergedHeadRequired);
-                }
-                if reason.trim().is_empty() {
-                    return Err(CommandError::AcceptanceReasonRequired);
-                }
-                self.verdict = Some(Verdict::Accepted {
-                    head,
-                    acceptance: Acceptance {
-                        authority: authority.clone(),
-                        reason,
-                    },
-                });
+                self.accept_external_merge(head, reason, authority, observation)?;
             }
             _ => {
                 return Err(question.question.answer_form().map_or(
@@ -1661,6 +1661,35 @@ impl Task {
             }
         }
         self.question = None;
+        Ok(())
+    }
+
+    fn accept_external_merge(
+        &mut self,
+        head: Head,
+        reason: String,
+        authority: &Authority,
+        observation: &Observation,
+    ) -> Result<(), CommandError> {
+        if !authority.can_accept(self.identity.entry) {
+            return Err(CommandError::OperatorRequired);
+        }
+        if !matches!(
+            forge_at_head(observation, Some(&head))?,
+            Forge::Merged { .. }
+        ) {
+            return Err(CommandError::MergedHeadRequired);
+        }
+        if reason.trim().is_empty() {
+            return Err(CommandError::AcceptanceReasonRequired);
+        }
+        self.verdict = Some(Verdict::Accepted {
+            head,
+            acceptance: Acceptance {
+                authority: authority.clone(),
+                reason,
+            },
+        });
         Ok(())
     }
 }
