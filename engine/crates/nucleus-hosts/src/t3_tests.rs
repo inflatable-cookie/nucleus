@@ -3217,6 +3217,17 @@ async fn retention_walk_drains_seventy_archives_while_the_active_shell_changes()
             }));
             if sequence == 102 {
                 host.rpc.clear_shell();
+                assert!(!host.can_prune());
+                assert_eq!(
+                    host.prune_thread(&write, || panic!("no claim without a held shell"))
+                        .await
+                        .unwrap(),
+                    PruneOutcome::Deferred
+                );
+                host.rpc.fixture_shell(
+                    &json!({"kind":"snapshot","snapshot":{"snapshotSequence":sequence,"projects":[],"threads":[]}}),
+                );
+                assert!(host.can_prune());
             }
             assert_eq!(
                 host.prune_thread(&write, || Ok(PruneOutcome::Pruned))
@@ -3224,11 +3235,6 @@ async fn retention_walk_drains_seventy_archives_while_the_active_shell_changes()
                     .unwrap(),
                 PruneOutcome::Pruned
             );
-            if sequence == 102 {
-                host.rpc.fixture_shell(
-                    &json!({"kind":"snapshot","snapshot":{"snapshotSequence":sequence,"projects":[],"threads":[]}}),
-                );
-            }
         }
         if !more {
             break;
@@ -3256,6 +3262,33 @@ async fn retention_walk_drains_seventy_archives_while_the_active_shell_changes()
         deleted,
         (0..70).map(|n| format!("t-{n:02}")).collect::<Vec<_>>()
     );
+}
+
+#[tokio::test]
+async fn prune_thread_does_nothing_without_a_held_shell() {
+    let old = "2026-11-20T10:00:00.000Z";
+    let cutoff = crate::task_row::timestamp_ms("2026-11-22T10:00:00Z").unwrap();
+    let inventory = json!({"schemaVersion":2,"snapshotSequence":14,"projects":[],"threads":[
+        {"id":"old","archivedAt":old,"deletedAt":null}
+    ]});
+    let (host, wire) = server(vec![(
+        "orchestration.getArchivedShellSnapshot",
+        Response::Value(inventory),
+    )])
+    .await;
+    assert!(!host.can_prune());
+    let (work, more) = host.prune_candidates(|_, _| true, cutoff).await.unwrap();
+    assert!(!more);
+    assert_eq!(work.len(), 1);
+    assert_eq!(
+        host.prune_thread(&work[0], || panic!("no claim without a held shell"))
+            .await
+            .unwrap(),
+        PruneOutcome::Deferred
+    );
+    let writes = wire.await.unwrap();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].tag, "orchestration.getArchivedShellSnapshot");
 }
 
 #[tokio::test]

@@ -1,0 +1,1 @@
+Fixed archived-thread pruning to skip passes when no T3 shell is held, avoid consuming candidate retries when dispatch pauses mid-batch, and fixed terminal orphan sweeps to skip unsettled young processes instead of aborting the whole sweep.

@@ -83,22 +83,25 @@ impl Inventory {
             .flat_map(|tree| tree.iter().map(|&pid| (pid, tree[0])))
             .collect();
         let mut current = process_identities(&ids, scratch).await?;
-        // Every identity needs matching own-code evidence from the same start time, and that
-        // start must predate this scan by whole seconds. Otherwise the PID may have been reused.
+        // Skip processes that have not settled yet so one young process cannot
+        // cancel the sweep of settled orphans. Remaining identities must still
+        // match their own-code evidence from the same start time.
+        current.retain(|_, identity| settled(&identity.started, observed));
         for (pid, identity) in &current {
             let same = lines
                 .get(pid)
                 .is_some_and(|line| line.started == identity.started);
-            if !same || !settled(&identity.started, observed) {
+            if !same {
                 return Err(HostError::Uncertain);
             }
         }
         let mut scan = OrphanScan::default();
         for tree in &trees {
             let owned = tree.iter().any(|pid| {
-                lines.get(pid).is_some_and(|line| {
-                    runs_checkout_code(&line.executable, &line.arguments, checkout)
-                })
+                current.contains_key(pid)
+                    && lines.get(pid).is_some_and(|line| {
+                        runs_checkout_code(&line.executable, &line.arguments, checkout)
+                    })
             });
             if owned {
                 // Signal children before their parents. Recheck membership at signal time.
@@ -743,24 +746,107 @@ mod tests {
             Some(base + 99),
         );
         let started = "Thu Nov 26 09:56:51 2026";
-        let unsettled = ScanFixture {
-            observed: start_epoch(started).expect("epoch") + 1,
+        let reused_started = "Thu Nov 26 09:56:52 2026";
+        let pid_reuse = ScanFixture {
+            observed: start_epoch(reused_started).expect("epoch") + 10,
             created: 0,
             lines: BTreeMap::from([(
                 root,
                 evidence(started, "/usr/local/bin/node", &checkout.to_string_lossy()),
             )]),
-            identities: BTreeMap::from([(root, identity(root, 1, started, "node"))]),
+            identities: BTreeMap::from([(root, identity(root, 1, reused_started, "node"))]),
         };
         assert!(matches!(
             SCAN_FIXTURE
                 .scope(
-                    unsettled,
+                    pid_reuse,
                     with_runtime.terminal_orphans(&checkout, &checkout),
                 )
                 .await,
             Err(HostError::Uncertain)
         ));
+    }
+
+    #[tokio::test]
+    async fn terminal_orphans_skips_young_process_and_sweeps_the_rest() {
+        let directory = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("checkout");
+        let checkout = directory.path().canonicalize().expect("canonical checkout");
+        let elsewhere = Path::new("/elsewhere");
+        let base = fixture_base_pid();
+        let host = base + 99;
+        let (old_root, old_child) = (base + 10, base + 11);
+        let young_root = base + 20;
+        let (mixed_root, young_child) = (base + 30, base + 31);
+        let retained_root = base + 40;
+
+        let inventory = synthetic_inventory(
+            &[
+                (1, 0, Some(elsewhere)),
+                (old_root, 1, Some(&checkout)),
+                (old_child, old_root, Some(&checkout)),
+                (young_root, 1, Some(&checkout)),
+                (mixed_root, 1, Some(&checkout)),
+                (young_child, mixed_root, Some(&checkout)),
+                (retained_root, 1, Some(&checkout)),
+            ],
+            Some(host),
+        );
+
+        let settled_at = "Thu Nov 26 09:56:51 2026";
+        let young_at = "Thu Nov 26 09:57:00 2026";
+        let observed = start_epoch(young_at).expect("epoch") + 1;
+        let own_args = format!("node {}/node_modules/.bin/vite", checkout.display());
+        let fixture = ScanFixture {
+            observed,
+            created: 0,
+            lines: BTreeMap::from([
+                (old_root, evidence(settled_at, "/bin/sh", "sh -c dev")),
+                (
+                    old_child,
+                    evidence(settled_at, "/usr/local/bin/node", &own_args),
+                ),
+                (
+                    young_root,
+                    evidence(young_at, "/usr/local/bin/node", &own_args),
+                ),
+                (mixed_root, evidence(settled_at, "/bin/sh", "sh -c dev")),
+                (
+                    young_child,
+                    evidence(young_at, "/usr/local/bin/node", &own_args),
+                ),
+                (
+                    retained_root,
+                    evidence(settled_at, "/usr/bin/limactl", "limactl hostagent"),
+                ),
+            ]),
+            identities: BTreeMap::from([
+                (old_root, identity(old_root, 1, settled_at, "sh")),
+                (old_child, identity(old_child, old_root, settled_at, "node")),
+                (young_root, identity(young_root, 1, young_at, "node")),
+                (mixed_root, identity(mixed_root, 1, settled_at, "sh")),
+                (
+                    young_child,
+                    identity(young_child, mixed_root, young_at, "node"),
+                ),
+                (
+                    retained_root,
+                    identity(retained_root, 1, settled_at, "limactl"),
+                ),
+            ]),
+        };
+
+        let scan = SCAN_FIXTURE
+            .scope(fixture, inventory.terminal_orphans(&checkout, &checkout))
+            .await
+            .expect("orphan scan");
+
+        let target_pids: Vec<u32> = scan.targets.iter().map(|p| p.pid).collect();
+        assert_eq!(target_pids, vec![old_child, old_root]);
+        let retained_pids: Vec<u32> = scan.retained.iter().map(|p| p.pid).collect();
+        assert_eq!(retained_pids, vec![mixed_root, retained_root]);
     }
 
     #[tokio::test]
