@@ -1,1 +1,1 @@
-The MCP stdio bridge reports HTTP failures as JSON-RPC errors, and item edit, drop and promote accept an expected version.
+The MCP stdio bridge preserves HTTP error details, planning writes share the HTTP service guards, and item edit, drop and promote accept an expected version.

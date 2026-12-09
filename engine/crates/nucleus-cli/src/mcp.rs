@@ -94,12 +94,12 @@ async fn forward_message(
                     target.jsonrpc_error(
                         INTERNAL_ERROR,
                         "Could not connect to Nucleus MCP service; the request was not sent",
-                        Some(json!({ "outcome": "not_sent", "retryable": true })),
+                        Some(json!({ "outcome": "not_sent", "retryable": true, "cause": detail })),
                     )
                 } else {
                     target.unknown_outcome_error(
                         None,
-                        "Outcome unknown: the Nucleus MCP request may have completed before the connection timed out or closed. Read current state (such as plan_get, items_list, tasks_list, or task_next) before retrying any write.",
+                        format!("Outcome unknown: the Nucleus MCP request may have completed before the connection timed out or closed: {detail}. Read current state (such as plan_get, items_list, tasks_list, or task_next) before retrying any write."),
                     )
                 };
                 write_json_line(stdout, &rpc_error).await?;
@@ -119,27 +119,6 @@ async fn forward_http_response(
     stdout: &mut BufWriter<Stdout>,
 ) -> Result<()> {
     let status = response.status();
-    if status == StatusCode::ACCEPTED {
-        if let Some(target) = error_target {
-            write_empty_response_error(status, target, stdout).await?;
-        }
-        return Ok(());
-    }
-    if status == StatusCode::UNAUTHORIZED {
-        if let Some(target) = error_target {
-            write_json_line(
-                stdout,
-                &target.jsonrpc_error(
-                    AUTHENTICATION_FAILED,
-                    "MCP authentication failed: invalid or revoked token",
-                    None,
-                ),
-            )
-            .await?;
-        }
-        return Err("MCP authentication failed: invalid or revoked token".into());
-    }
-
     let body = match response.bytes().await {
         Ok(body) => body,
         Err(error) => {
@@ -149,7 +128,7 @@ async fn forward_http_response(
                 let rpc_error = target.unknown_outcome_error(
                     Some(status),
                     format!(
-                        "Outcome unknown: the Nucleus MCP response body was lost (HTTP {status}). The operation may have committed; read current state (such as plan_get, items_list, tasks_list, or task_next) before retrying any write."
+                        "Outcome unknown: the Nucleus MCP response body was lost (HTTP {status}): {detail}. The operation may have committed; read current state (such as plan_get, items_list, tasks_list, or task_next) before retrying any write."
                     ),
                 );
                 write_json_line(stdout, &rpc_error).await?;
@@ -157,6 +136,21 @@ async fn forward_http_response(
             return Ok(());
         }
     };
+    if status == StatusCode::UNAUTHORIZED {
+        if let Some(target) = error_target {
+            let cause = redact_token(&String::from_utf8_lossy(&body), token);
+            write_json_line(
+                stdout,
+                &target.jsonrpc_error(
+                    AUTHENTICATION_FAILED,
+                    "MCP authentication failed: invalid or revoked token",
+                    Some(json!({"httpStatus": status.as_u16(), "cause": cause})),
+                ),
+            )
+            .await?;
+        }
+        return Err("MCP authentication failed: invalid or revoked token".into());
+    }
     if body.is_empty() {
         if let Some(target) = error_target {
             write_empty_response_error(status, target, stdout).await?;
@@ -229,7 +223,7 @@ async fn write_empty_response_error(
         target.jsonrpc_error(
             INTERNAL_ERROR,
             format!("Nucleus MCP endpoint returned HTTP {status}"),
-            None,
+            Some(json!({"httpStatus": status.as_u16(), "cause": "empty response body"})),
         )
     };
     write_json_line(stdout, &rpc_error).await?;

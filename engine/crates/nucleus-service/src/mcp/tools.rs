@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 use crate::{
     DependencyCommand, McpActor, Service, ServiceError,
     attention::TaskAttention,
-    planning::{ItemPromotion, LaneWrite, RunwayAction, TaskAdmission, new_id, stamp},
+    planning::{ItemEditInput, ItemPromotion, LaneWrite, RunwayAction, TaskAdmission, stamp},
     presentation::HistoryEvent,
     web::{
         ControllerScope,
@@ -773,20 +773,17 @@ struct PlanSetArgs {
 
 async fn plan_set(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
     let args: PlanSetArgs = parse_args(arguments)?;
-    let scope = ControllerScope::default();
-    let authority = actor.authority();
-    let (mut state, project) = service
-        .planning_state_in_scope(Some(&args.project), &scope)
+    let saved = service
+        .set_planning_plan(
+            Some(&args.project),
+            Plan {
+                version: args.version,
+                lanes: args.lanes,
+            },
+            &ControllerScope::default(),
+            &actor.authority(),
+        )
         .await?;
-    let saved = state.store.set_plan(
-        &project,
-        Plan {
-            version: args.version,
-            lanes: args.lanes,
-        },
-        stamp(&authority),
-    )?;
-    service.planning_changes.send_replace(());
     to_json(&saved)
 }
 
@@ -855,15 +852,15 @@ async fn lane_status(service: &Service, actor: &McpActor, arguments: Value) -> T
             )));
         }
     };
-    let scope = ControllerScope::default();
-    let authority = actor.authority();
-    let (mut state, project) = service
-        .planning_state_in_scope(Some(&args.project), &scope)
+    let saved = service
+        .set_planning_lane_status(
+            Some(&args.project),
+            &args.key,
+            disposition,
+            &ControllerScope::default(),
+            &actor.authority(),
+        )
         .await?;
-    let saved = state
-        .store
-        .set_lane_status(&project, &args.key, disposition, stamp(&authority))?;
-    service.milestone_changed();
     to_json(&saved)
 }
 
@@ -880,27 +877,20 @@ struct ItemAddArgs {
 
 async fn item_add(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
     let args: ItemAddArgs = parse_args(arguments)?;
-    let scope = ControllerScope::default();
-    let authority = actor.authority();
-    let (mut state, project) = service
-        .planning_state_in_scope(Some(&args.project), &scope)
+    let saved = service
+        .add_planning_item(
+            Some(&args.project),
+            args.kind,
+            ItemContent {
+                title: args.title,
+                body: args.body,
+                lanes: args.lanes,
+            },
+            &ControllerScope::default(),
+            &actor.authority(),
+        )
         .await?;
-    let item = state.store.add_item_with_author_project(
-        &project,
-        new_id("i")?,
-        args.kind,
-        ItemContent {
-            title: args.title,
-            body: args.body,
-            lanes: args.lanes,
-        },
-        None,
-        stamp(&authority),
-    )?;
-    let author_label =
-        item_author_label_for(service, state.settings.projects.as_ref(), &project, &item);
-    service.planning_changes.send_replace(());
-    to_json(&LabeledItem { item, author_label })
+    to_json(&saved)
 }
 
 #[derive(Deserialize)]
@@ -916,44 +906,26 @@ struct ItemEditArgs {
 
 async fn item_edit(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
     let args: ItemEditArgs = parse_args(arguments)?;
-    let scope = ControllerScope::default();
-    let authority = actor.authority();
-    let (mut state, project) = service
-        .planning_state_in_scope(Some(&args.project), &scope)
+    let preserve_lanes = args.lanes.is_none();
+    let saved = service
+        .edit_planning_item(
+            Some(&args.project),
+            &args.id,
+            ItemEditInput {
+                content: ItemContent {
+                    title: args.title,
+                    body: args.body,
+                    lanes: args.lanes.unwrap_or_default(),
+                },
+                preserve_lanes,
+                version: args.version,
+                exact_project: false,
+            },
+            &ControllerScope::default(),
+            &actor.authority(),
+        )
         .await?;
-    let lanes = match args.lanes {
-        Some(lanes) => lanes,
-        None => {
-            state
-                .store
-                .item(&project, &args.id)?
-                .ok_or(nucleus_store::StoreError::PlanningMissing)?
-                .content
-                .lanes
-        }
-    };
-    let saved = state.store.edit_item(
-        &project,
-        &args.id,
-        ItemContent {
-            title: args.title,
-            body: args.body,
-            lanes,
-        },
-        args.version,
-        stamp(&authority),
-    )?;
-    let author_label = item_author_label_for(
-        service,
-        state.settings.projects.as_ref(),
-        &project,
-        &saved.item,
-    );
-    service.lane_changed();
-    to_json(&LabeledItem {
-        item: saved,
-        author_label,
-    })
+    to_json(&saved)
 }
 
 #[derive(Deserialize)]
@@ -967,27 +939,20 @@ struct ItemParkArgs {
 
 async fn item_park(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
     let args: ItemParkArgs = parse_args(arguments)?;
-    let scope = ControllerScope::default();
-    let authority = actor.authority();
-    let (mut state, project) = service
-        .planning_state_in_scope(Some(&args.project), &scope)
+    let saved = service
+        .set_planning_item_state(
+            Some(&args.project),
+            &args.id,
+            ItemState::Parked {
+                reason: args.reason,
+                revisit_at: args.revisit_at,
+            },
+            None,
+            &ControllerScope::default(),
+            &actor.authority(),
+        )
         .await?;
-    let saved = state.store.set_item_state(
-        &project,
-        &args.id,
-        ItemState::Parked {
-            reason: args.reason,
-            revisit_at: args.revisit_at,
-        },
-        stamp(&authority),
-    )?;
-    let author_label =
-        item_author_label_for(service, state.settings.projects.as_ref(), &project, &saved);
-    service.planning_changes.send_replace(());
-    to_json(&LabeledItem {
-        item: saved,
-        author_label,
-    })
+    to_json(&saved)
 }
 
 #[derive(Deserialize)]
@@ -1003,28 +968,20 @@ struct ItemDropArgs {
 
 async fn item_drop(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
     let args: ItemDropArgs = parse_args(arguments)?;
-    let scope = ControllerScope::default();
-    let authority = actor.authority();
-    let (mut state, project) = service
-        .planning_state_in_scope(Some(&args.project), &scope)
+    let saved = service
+        .set_planning_item_state(
+            Some(&args.project),
+            &args.id,
+            ItemState::Dropped {
+                reason: args.reason,
+                disposition: args.disposition,
+            },
+            args.version,
+            &ControllerScope::default(),
+            &actor.authority(),
+        )
         .await?;
-    let saved = state.store.set_item_state_at_version(
-        &project,
-        &args.id,
-        ItemState::Dropped {
-            reason: args.reason,
-            disposition: args.disposition,
-        },
-        args.version,
-        stamp(&authority),
-    )?;
-    let author_label =
-        item_author_label_for(service, state.settings.projects.as_ref(), &project, &saved);
-    service.planning_changes.send_replace(());
-    to_json(&LabeledItem {
-        item: saved,
-        author_label,
-    })
+    to_json(&saved)
 }
 
 #[derive(Deserialize)]
@@ -1038,29 +995,17 @@ struct ItemReopenArgs {
 
 async fn item_reopen(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
     let args: ItemReopenArgs = parse_args(arguments)?;
-    let scope = ControllerScope::default();
-    let authority = actor.authority();
-    let (mut state, project) = service
-        .planning_state_in_scope(Some(&args.project), &scope)
+    let saved = service
+        .reopen_planning_item(
+            Some(&args.project),
+            &args.id,
+            args.version,
+            args.note.as_deref(),
+            &ControllerScope::default(),
+            &actor.authority(),
+        )
         .await?;
-    let saved = state.store.reopen_item(
-        &project,
-        &args.id,
-        args.version,
-        args.note.as_deref(),
-        stamp(&authority),
-    )?;
-    let author_label = item_author_label_for(
-        service,
-        state.settings.projects.as_ref(),
-        &project,
-        &saved.item,
-    );
-    service.planning_changes.send_replace(());
-    to_json(&LabeledItem {
-        item: saved,
-        author_label,
-    })
+    to_json(&saved)
 }
 
 #[derive(Deserialize)]

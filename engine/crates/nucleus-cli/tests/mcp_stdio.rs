@@ -862,3 +862,73 @@ async fn nucleus_mcp_distinguishes_connect_failure_from_unknown_outcome() {
         .expect("wait");
     assert!(status.success());
 }
+
+#[tokio::test]
+async fn stdio_bridge_preserves_http_failure_details_and_only_forwards_rpc() {
+    for (status, body, expected_code, outcome) in [
+        (
+            "400 Bad Request",
+            r#"{"error":"invalid host"}"#,
+            -32603,
+            "rejected",
+        ),
+        ("503 Service Unavailable", "backend down", -32002, "unknown"),
+        (
+            "200 OK",
+            r#"{"message":"not an rpc response"}"#,
+            -32002,
+            "unknown",
+        ),
+    ] {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = read_http_request(&mut stream).await;
+            let response = format!(
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        let mut child = Command::new(env!("CARGO_BIN_EXE_nucleus"))
+            .args([
+                "mcp",
+                "--endpoint",
+                &address.to_string(),
+                "--token",
+                "fixture-token",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let result = rpc_round_trip(
+            &mut stdin,
+            &mut lines,
+            &json!({"jsonrpc":"2.0", "id": 17, "method":"ping"}),
+        )
+        .await;
+        assert_eq!(result["jsonrpc"], "2.0");
+        assert_eq!(result["id"], 17);
+        assert_eq!(result["error"]["code"], expected_code);
+        assert_eq!(
+            result["error"]["data"]["httpStatus"],
+            status[..3].parse::<u16>().unwrap()
+        );
+        assert_eq!(result["error"]["data"]["outcome"], outcome);
+        assert!(
+            !result["error"]["data"]["cause"]
+                .as_str()
+                .unwrap()
+                .is_empty()
+        );
+        drop(stdin);
+        assert!(child.wait().await.unwrap().success());
+        server.await.unwrap();
+    }
+}
