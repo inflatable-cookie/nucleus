@@ -42,6 +42,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   const inset = compact ? 16 : 24;
   const { stateQuery, state } = useBoardState();
   const canManageGitHub = state?.canEditSettings === true;
+  const canManageSettings = state?.canEditSettings !== false;
   const fetchProjectSettings = useRpc(api.projectSettings),
     upsertProject = useRpc(api.projectUpsert);
   const setProjectPlanner = useRpc(api.projectSetPlanner);
@@ -55,6 +56,10 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   const mergeProject = useRpc(api.projectMerge);
   const queryClient = useQueryClient();
   const [settingsTab, setSettingsTab] = useSettingsSection("capacity");
+  useEffect(() => {
+    if (state?.canEditSettings === false && settingsTab !== "profiles" && settingsTab !== "hosts")
+      setSettingsTab("profiles");
+  }, [state, settingsTab, setSettingsTab]);
   const fetchProfileUsage = useRpc(rustProfileUsage);
   const profileUsageQuery = useQuery({
     queryKey: RUST_PROFILE_USAGE_KEY,
@@ -128,7 +133,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
   const rustBackups = storageQuery.data?.backups;
   const newestBackupAt = rustBackups?.newestAt ?? null;
   const backupAgeMs = newestBackupAt ? Date.now() - Date.parse(newestBackupAt) : Infinity;
-  const backupStale = backupAgeMs > BACKUP_STALE_AFTER_MS;
+  const backupStale = Boolean(storageQuery.data) && backupAgeMs > BACKUP_STALE_AFTER_MS;
   const backupError = (rustBackups?.issues ?? 0) > 0 ? "Some backups could not be verified." : null;
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false);
@@ -255,7 +260,12 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               label: view.label,
             }))
             .filter(
-              (tab) => (tab.id !== "github-accounts" && tab.id !== "mcp-tokens") || canManageGitHub,
+              (tab) =>
+                (canManageSettings &&
+                  (canManageGitHub || (tab.id !== "github-accounts" && tab.id !== "mcp-tokens"))) ||
+                tab.id === "profiles" ||
+                tab.id === "hosts" ||
+                (!state && tab.id !== "github-accounts" && tab.id !== "mcp-tokens"),
             )}
           value={settingsTab}
           onChange={setSettingsTab}
@@ -277,7 +287,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
                     : "No verified backup yet"}
                 </Text>
               )}
-              <Button c={c} small text="Open Storage" onPress={() => setSettingsTab("storage")} />
+              {canManageSettings && (
+                <Button c={c} small text="Open Storage" onPress={() => setSettingsTab("storage")} />
+              )}
             </View>
           )}
           {settingsTab === "profiles" && (
@@ -322,7 +334,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               saveAvailability={(value) => act(() => setAvailability(value))}
             />
           )}
-          {settingsTab === "capacity" && state && (
+          {settingsTab === "capacity" && state && canManageSettings && (
             <ScrollView
               style={{ flex: 1, minHeight: 0 }}
               contentContainerStyle={{
@@ -373,7 +385,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               />
             </ScrollView>
           )}
-          {settingsTab === "projects" && (
+          {settingsTab === "projects" && canManageSettings && (
             <ProjectsSection
               c={c}
               compact={compact}
@@ -402,7 +414,7 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
               }}
             />
           )}
-          {settingsTab === "storage" && (
+          {settingsTab === "storage" && canManageSettings && (
             <StoragePanel
               c={c}
               inset={inset}
@@ -423,7 +435,9 @@ export function QueueSettingsScreen({ theme }: BoardSurfaceProps) {
           {settingsTab === "mcp-tokens" && canManageGitHub && (
             <McpTokensSettings c={c} inset={inset} />
           )}
-          {settingsTab === "devices" && <DevicesSettings c={c} inset={inset} />}
+          {settingsTab === "devices" && canManageSettings && (
+            <DevicesSettings c={c} inset={inset} />
+          )}
         </View>
       </View>
     </PopoverHost>

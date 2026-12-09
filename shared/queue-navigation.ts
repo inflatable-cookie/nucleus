@@ -23,8 +23,8 @@ export type SettingsSectionId = (typeof settingsViews)[number]["id"];
 
 export type SettingsTarget = SettingsSectionId;
 
-/** `connected` means the engine has answered; host health never disables a control. */
-export function headerControls(paused: boolean, connected: boolean, busy: boolean) {
+/** Queue controls require an available session with authority; host health does not disable them. */
+export function headerControls(paused: boolean, canControl: boolean, busy: boolean) {
   const controls = [
     { id: "settings", icon: "Settings", label: "Settings", disabled: false },
     { id: "refresh", icon: "RefreshCw", label: "Refresh", disabled: busy },
@@ -32,7 +32,7 @@ export function headerControls(paused: boolean, connected: boolean, busy: boolea
       id: "pause",
       icon: paused ? "Play" : "Pause",
       label: paused ? "Resume orchestration" : "Pause and drain",
-      disabled: busy || !connected,
+      disabled: busy || !canControl,
     },
   ] as const;
   return controls;

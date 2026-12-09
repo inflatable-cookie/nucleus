@@ -383,7 +383,7 @@ export function MainSurface({
       return;
     }
     setPlanningLane(key, project);
-    setLaneDraft(null);
+    if (planningLane !== key || planningLaneProject !== project) setLaneDraft(null);
     setPlanningStep("lane");
   };
   /** A menu pick opens that view with nothing selected, so the detail pane never shows a record the list hides. */
@@ -467,12 +467,16 @@ export function MainSurface({
         }}
         onSaved={(saved) => setLaneDraft((current) => draftAfterSave(current, saved))}
         onOpenTask={selectRustTask}
-        onRunwayResume={async (gateId) => {
-          await resumeRunway({ ...planningLaneRef, gateId });
-          void queryClient.invalidateQueries({
-            queryKey: ["nucleus", "plans"],
-          });
-        }}
+        onRunwayResume={
+          projectPermissions
+            ? async (gateId, reason) => {
+                await resumeRunway({ ...planningLaneRef, gateId, reason });
+                void queryClient.invalidateQueries({
+                  queryKey: ["nucleus", "plans"],
+                });
+              }
+            : undefined
+        }
         onRunwayRefresh={async (gateId) => {
           const runway = await readRunway({ ...planningLaneRef });
           void queryClient.invalidateQueries({
@@ -573,6 +577,7 @@ export function MainSurface({
         key={recordKey}
         project={recordProject}
         id={openDecisionId}
+        canAnswer={rustBoard ? projectPermissions === true : projectPermissions !== false}
         compact={compact}
         busy={busy}
         act={act}

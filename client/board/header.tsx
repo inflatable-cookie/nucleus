@@ -225,7 +225,11 @@ export function BoardHeader({
             style={{ ...row, flexWrap: "nowrap", flexShrink: 0 }}
           >
             {filter}
-            {headerControls(Boolean(state?.paused), state !== undefined, busy)
+            {headerControls(
+              Boolean(state?.paused),
+              state !== undefined && state.canEditSettings !== false,
+              busy,
+            )
               .filter((control) => control.id !== "refresh")
               .map((control) =>
                 control.id === "pause" ? (

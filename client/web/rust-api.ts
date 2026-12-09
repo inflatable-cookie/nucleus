@@ -308,6 +308,7 @@ export const decision = z.object({
       answer: z.string().optional(),
       basedOnOptionId: z.string().optional(),
       note: z.string().nullable(),
+      relayed: z.string().nullable().optional(),
       author: z.string(),
       answeredAtMs: integer,
     })
@@ -500,11 +501,11 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
         planning(project, `/lanes/${encodeURIComponent(lane)}/runway`),
         { cache: "no-store" },
       ),
-    resumeRunway: (project: string, lane: string, gateId: string) =>
+    resumeRunway: (project: string, lane: string, gateId: string, reason: string) =>
       board.read(
         laneRunwaySchema.omit({ tasks: true }).passthrough(),
         planning(project, `/lanes/${encodeURIComponent(lane)}/runway/resume`),
-        json("POST", { expectedGateId: gateId }),
+        json("POST", { expectedGateId: gateId, ...(reason.trim() && { relayed: reason }) }),
       ),
     decisions: (project: string) => board.read(z.array(decision), planning(project, "/decisions")),
     answerDecision: (

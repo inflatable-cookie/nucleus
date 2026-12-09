@@ -37,6 +37,7 @@ export function DecisionDialog({
   id: openDecisionId,
   project,
   compact,
+  canAnswer,
   busy,
   act,
   recordNotice,
@@ -55,6 +56,7 @@ export function DecisionDialog({
     id: string,
   ) => string | null;
   compact: boolean;
+  canAnswer: boolean;
   busy: boolean;
   act: BoardAct;
   recordNotice: RecordNoticeValue | null;
@@ -123,7 +125,8 @@ export function DecisionDialog({
     setDecisionAnswerText(choiceText(choice));
   };
   const submitAnswer = () => {
-    if (!answer || busy || !decisionDetail || (gate && !("optionId" in answer))) return;
+    if (!canAnswer || !answer || busy || !decisionDetail || (gate && !("optionId" in answer)))
+      return;
     void act(async () => {
       await answerDecision({
         ...scope,
@@ -221,7 +224,7 @@ export function DecisionDialog({
                       role="radio"
                       label={`Use option: ${choice.displayLabel}${choice.label === recommended ? ", recommended" : ""}${active && edited ? ", edited" : ""}`}
                       selected={active || chosen}
-                      disabled={decisionDetail.status !== "open"}
+                      disabled={!canAnswer || decisionDetail.status !== "open"}
                       onPress={() => {
                         // React Native Web also presses on the Enter keyup.
                         if (enterPressed.current) {
@@ -231,6 +234,7 @@ export function DecisionDialog({
                         selectChoice(index);
                       }}
                       onKeyDown={(event) => {
+                        if (!canAnswer) return;
                         if (
                           ["ArrowDown", "ArrowRight", "ArrowUp", "ArrowLeft"].includes(event.key)
                         ) {
@@ -364,6 +368,9 @@ export function DecisionDialog({
               {recordedAnswer.note ? ` · ${recordedAnswer.note}` : ""}
             </Text>
           )}
+          {recordedAnswer?.relayed && (
+            <Text style={muted(c)}>Relayed: {recordedAnswer.relayed}</Text>
+          )}
           {(decisionDetail.overtakenBy?.length ?? 0) > 0 && (
             <View
               style={{
@@ -468,7 +475,7 @@ export function DecisionDialog({
               {null}
             </DetailSection>
           )}
-          {decisionDetail.status === "open" && (
+          {decisionDetail.status === "open" && canAnswer && (
             <DetailSection title="Answer" c={c}>
               <TextInput
                 accessibilityLabel="Operator answer"

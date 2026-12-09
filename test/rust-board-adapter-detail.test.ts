@@ -39,6 +39,41 @@ void test("long Rust decision questions retain their full detail and their healt
   }
 });
 
+void test("relayed decision quotes survive the engine wire and adapter", async () => {
+  const fake = engine();
+  const quote = "Approved in chat.\n" + "Details ".repeat(80);
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).endsWith("/planning/lantern/decisions")) {
+      return Response.json([
+        {
+          id: "d-lantern",
+          projectId: "lantern",
+          author: "planner",
+          question: "Which path?",
+          createdAtMs: 1000,
+          options: [
+            { id: "first", label: "First" },
+            { id: "second", label: "Second" },
+          ],
+          answer: {
+            optionId: "first",
+            author: "planner",
+            answeredAtMs: 2000,
+            note: null,
+            relayed: quote,
+          },
+        },
+      ]);
+    }
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  assert.equal(
+    (await adapter.rpc(contract_decisionGet, { id: "d-lantern" }))?.answer?.relayed,
+    quote,
+  );
+});
+
 void test("lane detail reads the full stored Markdown and edits use the native byte limit", async () => {
   const key = "delivery";
   const project = "lantern";

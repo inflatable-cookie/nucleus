@@ -41,7 +41,9 @@ export const RUST_PROFILE_USAGE_KEY = ["nucleus", "rust-profile-usage"] as const
 
 export const rustLaneRunwayResume = defineRpc({
   name: "rust.lane-runway.resume",
-  input: z.object({ project: z.string(), key: z.string(), gateId: z.string().min(1) }).strict(),
+  input: z
+    .object({ project: z.string(), key: z.string(), gateId: z.string().min(1), reason: z.string() })
+    .strict(),
   output: z.object({ ok: z.literal(true) }).strict(),
 });
 

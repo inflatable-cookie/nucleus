@@ -214,6 +214,14 @@ void test("the built dark Board shows runways and resumes operator gates", async
     );
     assert.match(control("Lane runway")?.textContent ?? "", /Planner.*Changed the plan/);
     assert.ok(control("Lane runway")?.textContent?.includes("Next 4"));
+    const reason = control("Reason for resuming");
+    assert.ok(reason);
+    const setValue = Object.getOwnPropertyDescriptor(
+      dom.window.HTMLInputElement.prototype,
+      "value",
+    )?.set;
+    setValue?.call(reason, "Approved after review");
+    reason.dispatchEvent(new dom.window.Event("input", { bubbles: true }));
     await clickArmed("Resume lane at gate");
     await eventually(() => runwayReads === 1, "failed direct runway read");
     await eventually(
@@ -228,7 +236,7 @@ void test("the built dark Board shows runways and resumes operator gates", async
     await eventually(() => writes.length === 2, "resume rearmed after direct read");
     assert.deepEqual(writes[0], {
       path: "/planning/nucleus/lanes/gate/runway/resume",
-      body: { expectedGateId: "current" },
+      body: { expectedGateId: "current", relayed: "Approved after review" },
     });
     assert.deepEqual(writes[1], writes[0]);
   } finally {

@@ -29,7 +29,7 @@ const decisionAnswerSchema = z
     text: z.string().trim().min(1).max(48000),
     answeredBy: z.string().min(1).max(240),
     answeredAt: z.string(),
-    relayed: z.string().min(1).max(240).nullable().default(null),
+    relayed: z.string().min(1).max(48000).nullable().default(null),
     note: z.string().max(4000).default(""),
     overtakes: z.array(z.string().min(1).max(160)).max(100).optional(),
   })
