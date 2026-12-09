@@ -57,6 +57,7 @@ impl ProjectRoute {
             project_id: self.host_project.clone(),
             worktree_path: path.to_str().ok_or(ServiceError::Project)?.into(),
             branch: branch.into(),
+            unprepared: None,
         })
     }
 }
@@ -739,6 +740,7 @@ mod tests {
             project_id: service.fixture().host_project.clone(),
             worktree_path: checkout.path().to_str().expect("checkout path").into(),
             branch: checkout.branch().into(),
+            unprepared: None,
         };
         let gate = || {
             service.dispatch_gate(

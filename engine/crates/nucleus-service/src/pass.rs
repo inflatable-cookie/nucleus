@@ -19,11 +19,13 @@ use nucleus_hosts::{
     Binding, ControlDispatch, DoneArchive, FrozenParentWrite, HoldCheckpoint, HostError,
     LaunchRequest, NoticeAuthorization, ParentRun, ParentShell, ParentTurn, QuietCheckout,
     RoleLeftover, RoleStop, SendOutcome, StopMode, StopProgress, T3, TaskHost, launch_diagnostic,
+    unprepared_child,
 };
 use nucleus_store::{
     CheckRerunBinding, CheckRerunBlock, CheckRerunClaim, CheckRerunRecord, CheckoutObject,
     CriticalReviewFallback, DispatchMode, EventDraft, MergeAnswer, MergeBinding, MergeBlock,
     MergeClaim, ParentDelivery, ParentResult, StoreError, TaskRow, TestTempPlacement,
+    UNPREPARED_CHILD_LAUNCH,
 };
 use nucleus_work::{
     Checkout, CheckoutEntry, CommitGraph, Retirement, RetirementStep, TerminalWorkspace, WorkError,
@@ -388,7 +390,10 @@ impl Service {
             let legacy_parent = self
                 .legacy_batch_parent_binding(task, &route.host_project)
                 .await?;
-            match self.prepare_terminal_archive(task, &route, legacy_parent.as_ref())? {
+            match self
+                .prepare_terminal_archive(task, &route, legacy_parent.as_ref())
+                .await?
+            {
                 DoneArchive::Finished => route,
                 DoneArchive::Wait(cause) => return Err(ServiceError::ArchiveEvidence(cause)),
                 DoneArchive::Write(write) => {
@@ -471,6 +476,7 @@ impl Service {
         let task = &row.task;
         let identity = task.identity();
         let binding = self.checkout_binding(identity, route, checkout)?;
+        let binding = Box::pin(self.accept_unprepared_child(task, binding)).await?;
         let workspace = self
             .observe_checkout_for_terminal_retirement(checkout)
             .await?;
@@ -604,10 +610,50 @@ impl Service {
             project_id: project_id.into(),
             worktree_path: path.to_str().ok_or(ServiceError::Project)?.into(),
             branch: format!("ns-{}", shard.task),
+            unprepared: None,
         }))
     }
 
-    pub(super) fn prepare_terminal_archive(
+    /// Record a terminal task's unprepared child before its stop drops the run.
+    /// The archive and retirement checks come after that.
+    async fn keep_unprepared_child(&self, task: &Task) -> Result<(), ServiceError> {
+        if task.phase().is_terminal()
+            && let Some(run) = task.run().filter(|run| run.revoked())
+            && let Some(child) = unprepared_child(run)
+        {
+            let mut record = event(UNPREPARED_CHILD_LAUNCH);
+            record.detail = serde_json::to_string(&child).map_err(StoreError::from)?;
+            self.state
+                .lock()
+                .await
+                .store
+                .claim_task_effect(&task.identity().id, &record, false)?;
+        }
+        Ok(())
+    }
+
+    /// Let a terminal task's binding accept its own child that T3 never prepared.
+    pub(super) async fn accept_unprepared_child(
+        &self,
+        task: &Task,
+        mut binding: Binding,
+    ) -> Result<Binding, ServiceError> {
+        if task.phase().is_terminal() {
+            let record = self
+                .state
+                .lock()
+                .await
+                .store
+                .unprepared_child_launch(&task.identity().id)?;
+            binding.unprepared = record
+                .map(|record| serde_json::from_str(&record))
+                .transpose()
+                .map_err(StoreError::from)?;
+        }
+        Ok(binding)
+    }
+
+    pub(super) async fn prepare_terminal_archive(
         &self,
         task: &Task,
         route: &ProjectRoute,
@@ -621,6 +667,7 @@ impl Service {
         );
         let branch = format!("ns-{}", identity.id);
         let binding = route.thread_binding(&path, &branch)?;
+        let binding = Box::pin(self.accept_unprepared_child(task, binding)).await?;
         Ok(self.host.prepare_archive_with_rotations(
             &binding,
             legacy_parent,
@@ -2867,6 +2914,7 @@ impl Service {
         host: &impl TaskHost,
     ) -> Result<Action, ServiceError> {
         let task = &row.task;
+        Box::pin(self.keep_unprepared_child(task)).await?;
         if task.phase().is_terminal()
             && let Some(run) = task.run().filter(|run| run.revoked())
             && self.batch_execution(&task.identity().id).await?.is_some()
@@ -2918,6 +2966,7 @@ impl Service {
         };
         let stopping = Action::Wait(WaitReason::Stopping);
         let binding = self.project_for(task.identity()).await?.binding(checkout)?;
+        let binding = Box::pin(self.accept_unprepared_child(task, binding)).await?;
         if matches!(observation.forge, Observed::Known(Forge::Merged { .. }))
             && observation.workspace == Observed::Known(Workspace::Absent)
             && !run.rejected_awaiting_archive()

@@ -1462,6 +1462,22 @@ authorizes stop control writes against the run's launch-recorded bindings
 rather than bindings recomputed from the current project layout; live,
 non-terminal stops still enforce the current project and checkout binding.
 
+**A child that never got a checkout** (planner ruling 2026-12-08, nucleus#2030).
+Earlier shard launches did send a `workspaceStrategy`, so T3 holds their
+children with no worktree or branch and never started them. A done or cancelled
+task accepts such a child on every read, quiet, stop, archive and retirement
+check, only when all of these hold:
+
+- the run is revoked, and its delegate launch sent a `workspaceStrategy`;
+- the thread ID derives from that launch instance;
+- the project and parent thread equal the launch record;
+- `worktreePath` and `branch` are both null.
+
+The child never touched a checkout, so there is nothing to protect. Before it
+stops the run, Nucleus records the launch's thread, project and parent as a task
+event, because the archive and retirement checks come after the run is gone. Any
+other mismatch, and any live task, is still refused.
+
 **The turn is held, released and re-entered.** The ACP agent holds the parent's
 turn while the service says to. The adapter releases it when no role child of the
 task is live and no decision needs a person, so it no longer reads as busy forever. Before

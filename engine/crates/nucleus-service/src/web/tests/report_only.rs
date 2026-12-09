@@ -1040,6 +1040,7 @@ impl ReportFixture {
                 project_id: HOST_PROJECT.into(),
                 worktree_path: self.checkout.to_str().unwrap().into(),
                 branch: format!("ns-{TASK}"),
+                unprepared: None,
             },
             task,
         )

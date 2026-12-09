@@ -1768,6 +1768,7 @@ async fn seed_reserved_role_launch(
         project_id: "local-fixture".into(),
         worktree_path: checkout.path().to_str().unwrap().into(),
         branch: checkout.branch().into(),
+        unprepared: None,
     };
     let mut task = Task::new(
         nucleus_core::Identity {

@@ -868,6 +868,7 @@ fn hold_archived_workspace(service: &Service, task: &Task, checkout: &std::path:
         project_id: service.fixture().host_project.clone(),
         branch: checkout.file_name().unwrap().to_str().unwrap().into(),
         worktree_path: checkout.to_str().unwrap().into(),
+        unprepared: None,
     };
     service.host.fixture_project_shell(
         &json!({
