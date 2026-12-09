@@ -4,7 +4,7 @@ use nucleus_core::acp::session_id;
 use serde_json::Value;
 
 use crate::{
-    Binding, HostError, T3, message_id, projection::Projection, task_row::timestamp_ms,
+    Binding, HostError, T3, projection::Projection, task_row::timestamp_ms,
     thread_snapshots::ThreadRead,
 };
 
@@ -17,8 +17,12 @@ pub struct ParentRun {
 }
 
 impl ParentRun {
-    pub(super) fn observe(projection: &Projection, thread: String, message: &str) -> Option<Self> {
-        let (run, node) = projection.live_parent_run(message)?;
+    /// The live run on the task thread that one of Nucleus's messages started.
+    pub(super) fn observe(projection: &Projection, thread: String) -> Option<Self> {
+        let (hold, launch) = (format!("{thread}-hold-"), format!("{thread}-launch"));
+        let (run, node) = projection.live_parent_run(|message| {
+            message.starts_with(&hold) || message.starts_with(&launch)
+        })?;
         Some(Self {
             thread,
             run: run.into(),
@@ -139,7 +143,6 @@ impl T3 {
         &self,
         binding: &Binding,
         provider: &str,
-        command: &str,
     ) -> Result<Option<ParentRun>, HostError> {
         let thread = parent_thread(Path::new(&binding.worktree_path));
         let Some(projection) = self
@@ -149,10 +152,6 @@ impl T3 {
             return Ok(None);
         };
         projection.require_parent_provider(provider)?;
-        Ok(ParentRun::observe(
-            &projection,
-            thread,
-            &message_id(command),
-        ))
+        Ok(ParentRun::observe(&projection, thread))
     }
 }

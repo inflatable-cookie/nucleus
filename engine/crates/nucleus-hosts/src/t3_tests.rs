@@ -1096,7 +1096,9 @@ fn parent_snapshot(binding: &Binding, state: &str, archived: bool) -> Value {
     projection["thread"]["providerInstanceId"] = json!("fixture-acp");
     projection["thread"]["modelSelection"] = json!({"instanceId":"fixture-acp","model":"nucleus"});
     projection["runs"][0]["rootNodeId"] = json!("parent-root");
-    projection["runs"][0]["userMessageId"] = json!("fixture-parent-command-message");
+    let thread = crate::parent_thread(Path::new(&binding.worktree_path));
+    projection["runs"][0]["userMessageId"] =
+        json!(format!("{thread}-hold-acp-0:fixture-acp~fixture-message"));
     projection["subagents"] = json!([{"id":"child-node","childThreadId":THREAD,"origin":"app_owned","status":"completed"}]);
     reply
 }
@@ -1117,7 +1119,7 @@ async fn a_parent_anchors_the_frozen_role_launch_to_its_exact_root_node() {
     )])
     .await;
     let parent = client
-        .live_parent(&binding, "fixture-acp", "fixture-parent-command")
+        .live_parent(&binding, "fixture-acp")
         .await
         .expect("parent read")
         .expect("live parent and root node");
@@ -1150,59 +1152,29 @@ async fn a_parent_anchors_the_frozen_role_launch_to_its_exact_root_node() {
     native.await.expect("native trace");
 }
 
-fn hold_checkpoint() -> crate::HoldCheckpoint {
-    crate::HoldCheckpoint {
-        after_run: None,
-        recorded_at_ms: 0,
-        short_turns: 0,
-        preparing_launch: true,
-    }
-}
-
 #[tokio::test]
-async fn parent_launch_replay_keeps_the_original_wire() {
+async fn a_run_nucleus_did_not_start_is_not_a_delegation_parent() {
     let checkout = checkout_fixture();
     let binding = binding(checkout.path());
-    let thread = crate::parent_thread(checkout.path());
-    let command = format!("{thread}-launch");
-    let launch = "orchestration.launchThread";
-    let (host, native) = server(vec![
-        (launch, Response::Success),
-        (launch, Response::Success),
-    ])
+    let mut running = parent_snapshot(&binding, "running", false);
+    running["projection"]["runs"][0]["userMessageId"] = json!("message:operator");
+    let (host, native) = server(vec![(
+        "orchestration.subscribeThread",
+        Response::ParentSnapshot(running),
+    )])
     .await;
-    let prepare = |title, prompt, prior| {
-        crate::T3::prepare_parent_hold(
-            &binding,
-            "nucleus-rust",
-            title,
-            prompt,
-            crate::ParentShell::Missing,
-            prior,
-            hold_checkpoint(),
-        )
-        .unwrap()
-    };
-    let first = prepare("Original task", "Original prompt", None);
-    let expected = first.freeze().prompt().unwrap().to_owned();
-    let frozen = serde_json::to_string(first.freeze()).unwrap();
-    host.write_parent(first, |_| Ok(())).await.unwrap();
 
-    let mut replay = prepare("Edited task", "Edited prompt", Some((&command, false)));
-    replay
-        .use_frozen(serde_json::from_str(&frozen).unwrap())
-        .unwrap();
-    host.write_parent(replay, |_| Ok(())).await.unwrap();
-    let sent = native.await.unwrap();
-    assert_eq!(sent[0].payload.get(), sent[1].payload.get());
-    let payload: Value = serde_json::from_str(sent[1].payload.get()).unwrap();
-    assert_eq!(payload["commandId"], command);
-    assert_eq!(payload["initialMessage"]["text"], expected);
-    assert!(expected.starts_with("Original prompt ["));
+    assert!(
+        host.live_parent(&binding, "fixture-acp")
+            .await
+            .expect("parent read")
+            .is_none()
+    );
+    native.await.expect("native trace");
 }
 
 #[tokio::test]
-async fn a_rejected_initial_message_retries_as_a_hold_on_the_created_parent() {
+async fn a_rejected_first_message_is_told_apart_from_a_rejected_thread() {
     let checkout = checkout_fixture();
     let binding = binding(checkout.path());
     let thread = crate::parent_thread(checkout.path());
@@ -1223,28 +1195,12 @@ async fn a_rejected_initial_message_retries_as_a_hold_on_the_created_parent() {
         Response::Failure(cause),
     )])
     .await;
-    let write = crate::T3::prepare_parent_hold(
-        &binding,
-        "fixture-acp",
-        "Fixture",
-        "Starting work",
-        crate::ParentShell::Missing,
-        None,
-        hold_checkpoint(),
-    )
-    .unwrap();
-    let mut frozen = write.freeze().clone();
+    let write =
+        crate::T3::prepare_parent_launch(&binding, "fixture-acp", "Fixture", "Starting work", None);
     assert!(matches!(
         host.write_parent(write, |_| Ok(())).await,
         Err(crate::ParentSendError::InitialMessageRejected)
     ));
-    let command = frozen.replace_command(true).unwrap();
-    let wire = serde_json::to_value(frozen).unwrap();
-    assert_ne!(command, id);
-    assert_eq!(wire["method"], "continue");
-    assert_eq!(wire["payload"]["type"], "message.dispatch");
-    assert_eq!(wire["payload"]["threadId"], thread);
-    assert_eq!(wire["payload"]["messageId"], crate::message_id(&command));
     native.await.unwrap();
 }
 
@@ -1264,21 +1220,21 @@ async fn a_hold_uses_the_shell_and_rechecks_binding_and_turn_at_the_wire() {
         .fixture_shell(&json!({"kind":"snapshot","snapshot":{
             "snapshotSequence":16, "threads":[row], "projects":[]
         }}));
-    let prepare = |previous| {
+    let prepare = |attempt| {
+        let crate::ParentShell::Listed(turn) = host.parent_shell(&binding, "fixture-acp").unwrap()
+        else {
+            panic!("expected a listed parent");
+        };
         crate::T3::prepare_parent_hold(
             &binding,
             "fixture-acp",
-            "Fixture",
             "Preparing the task thread.",
-            host.parent_shell(&binding, "fixture-acp").unwrap(),
-            previous,
-            hold_checkpoint(),
+            turn,
+            attempt,
         )
-        .unwrap()
     };
-    let first = prepare(None);
-    let stale = prepare(None);
-    let command = first.command_id().unwrap().to_owned();
+    let first = prepare(0);
+    let stale = prepare(0);
     row["providerInstanceId"] = json!("other-provider");
     host.rpc
         .fixture_shell(&json!({"kind":"thread.updated","sequence":17,"thread":row}));
@@ -1305,15 +1261,14 @@ async fn a_hold_uses_the_shell_and_rechecks_binding_and_turn_at_the_wire() {
     assert_eq!(turn.latest_run.as_deref(), Some("queued-native"));
     assert_eq!(turn.finished_ms, None);
 
-    host.write_parent(prepare(Some((&command, false))), |_| Ok(()))
-        .await
-        .unwrap();
-    host.write_parent(prepare(Some((&command, false))), |_| Ok(()))
-        .await
-        .unwrap();
+    // The same thread state names the same command; another attempt does not.
+    host.write_parent(prepare(0), |_| Ok(())).await.unwrap();
+    host.write_parent(prepare(0), |_| Ok(())).await.unwrap();
+    assert_ne!(prepare(0).command_id(), prepare(1).command_id());
     let sent = native.await.unwrap();
     assert_eq!(sent[0].payload.get(), sent[1].payload.get());
     let payload: Value = serde_json::from_str(sent[0].payload.get()).unwrap();
+    assert_eq!(payload["text"], "Preparing the task thread.");
     assert_eq!(payload["dispatchMode"]["type"], "queue_after_active");
     assert_eq!(
         payload["modelSelection"],

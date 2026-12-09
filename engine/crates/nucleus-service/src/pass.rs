@@ -17,9 +17,8 @@ use nucleus_core::{
 use nucleus_core::{CheckState, CloseWorkspace};
 use nucleus_forge::{Branches, ForgeError, PullTarget};
 use nucleus_hosts::{
-    Binding, DoneArchive, FrozenParentWrite, HoldCheckpoint, HostError, LaunchRequest,
-    NoticeAuthorization, ParentRun, ParentShell, ParentTurn, SendOutcome, T3, TaskHost,
-    launch_diagnostic, unprepared_child,
+    Binding, DoneArchive, HostError, LaunchRequest, NoticeAuthorization, ParentRun, ParentShell,
+    SendOutcome, T3, TaskHost, launch_diagnostic, unprepared_child,
 };
 #[cfg(test)]
 use nucleus_hosts::{ControlDispatch, StopMode, StopProgress};
@@ -40,6 +39,7 @@ use crate::{
     active,
     checkout_cleanup::{DIRTY_CHECKOUT, cleanup_unverified},
     event, now_ms,
+    parent_hold::plan_hold,
     profiles::{LaunchSelection, SelectedLaunch},
     project::ProjectRoute,
     prompt::{
@@ -139,118 +139,6 @@ fn retained_scratch_path(
     };
     // Retention may already have removed the directory. Other errors stay fenced.
     (!matches!(path.try_exists(), Ok(false))).then_some(path)
-}
-
-const SHORT_HOLD_MS: u64 = 1_000;
-const HOLD_BACKOFF_BASE_MS: u64 = 3_000;
-const HOLD_BACKOFF_CAP_MS: u64 = 5 * 60_000;
-
-enum HoldAction {
-    Wait,
-    Replay,
-    Replace(u8),
-}
-
-fn next_parent_hold(
-    turn: &ParentTurn,
-    prior: Option<&ParentDelivery>,
-    checkpoint: Option<&HoldCheckpoint>,
-    now: u64,
-) -> Result<HoldAction, ServiceError> {
-    if turn.busy {
-        return Ok(HoldAction::Wait);
-    }
-    let Some(prior) = prior else {
-        return Ok(if turn.queued {
-            HoldAction::Wait
-        } else {
-            HoldAction::Replace(0)
-        });
-    };
-    if prior.result == ParentResult::Pending {
-        crate::acp::parent_due(prior)?;
-        return Ok(HoldAction::Replay);
-    }
-    if let Some(checkpoint) = checkpoint
-        && turn.latest_run != checkpoint.after_run
-        && let Some(end) = turn
-            .finished_ms
-            .filter(|&end| end >= checkpoint.recorded_at_ms)
-    {
-        if turn
-            .duration_ms
-            .is_none_or(|duration| duration >= SHORT_HOLD_MS)
-        {
-            return Ok(HoldAction::Replace(0));
-        }
-        let count = checkpoint.short_turns.saturating_add(1);
-        let delay =
-            (HOLD_BACKOFF_BASE_MS << count.saturating_sub(1).min(7)).min(HOLD_BACKOFF_CAP_MS);
-        let remaining = end.saturating_add(delay).saturating_sub(now);
-        if remaining > 0 {
-            return Err(ServiceError::ParentHoldBackoff {
-                until: tokio::time::Instant::now() + std::time::Duration::from_millis(remaining),
-            });
-        }
-        return Ok(HoldAction::Replace(count));
-    }
-    if crate::acp::ms(now) < prior.due_ms {
-        return Err(crate::acp::parent_delivery_retry(
-            HostError::Uncertain,
-            prior.due_ms,
-        ));
-    }
-    // A visible queued run can already have a new ID. It has no start time.
-    // Only an accepted command with an expired start deadline can advance here.
-    Ok(HoldAction::Replace(0))
-}
-
-fn parent_hold_write(
-    row: &TaskRow,
-    binding: &Binding,
-    provider: &str,
-    (title, prompt): (&str, &str),
-    shell: ParentShell,
-    prior: Option<&ParentDelivery>,
-    preparing_launch: bool,
-) -> Result<Option<nucleus_hosts::ParentWrite>, ServiceError> {
-    let stored = prior.map(StoredParent::read).transpose()?;
-    let obsolete = prior.zip(stored.as_ref()).is_some_and(|(record, stored)| {
-        record.result == ParentResult::Pending
-            && stored.obsolete_ready_hold(record.version == row.version, prompt, preparing_launch)
-    });
-    let checkpoint = stored
-        .as_ref()
-        .filter(|_| !obsolete)
-        .map(StoredParent::write)
-        .and_then(FrozenParentWrite::checkpoint);
-    let empty = ParentTurn::default();
-    let turn = match &shell {
-        ParentShell::Listed(turn) => turn,
-        _ => &empty,
-    };
-    let now = now_ms();
-    let planned = |short_turns| HoldCheckpoint {
-        after_run: turn.latest_run.clone(),
-        recorded_at_ms: now,
-        short_turns,
-        preparing_launch,
-    };
-    let (replace, checkpoint) =
-        match next_parent_hold(turn, prior.filter(|_| !obsolete), checkpoint, now)? {
-            HoldAction::Wait => return Ok(None),
-            HoldAction::Replay => (false, checkpoint.cloned().unwrap_or_else(|| planned(0))),
-            HoldAction::Replace(short_turns) => (true, planned(short_turns)),
-        };
-    Ok(T3::prepare_parent_hold(
-        binding,
-        provider,
-        title,
-        prompt,
-        shell,
-        prior.map(|record| (record.command.as_str(), replace)),
-        checkpoint,
-    ))
 }
 
 enum SendAttempt {
@@ -2060,15 +1948,20 @@ impl Service {
             &identity.repository,
             &identity.id,
         );
-        if !self.host.projects_synchronized()
-            || !crate::acp::wants_parent_hold(
-                row,
-                self.dispatch_mode().await,
-                false,
-                self.active_parent_role(task, &path),
-                now_ms(),
-            )
-        {
+        if !self.host.projects_synchronized() {
+            return Ok(());
+        }
+        if !crate::acp::wants_parent_hold(
+            row,
+            self.dispatch_mode().await,
+            false,
+            self.active_parent_role(task, &path),
+            now_ms(),
+        ) {
+            // A launch being prepared wants a hold before it has a role.
+            if task.run().is_some() || !matches!(task.phase(), Phase::Working | Phase::Reviewing) {
+                self.state.lock().await.parent_holds.remove(&identity.id);
+            }
             return Ok(());
         }
 
@@ -2131,7 +2024,7 @@ impl Service {
             None => task.identity().reference.clone(),
         };
         Ok(Some((
-            state.store.current_parent_hold(id)?,
+            state.store.current_parent_delivery(id)?,
             title,
             crate::presentation::role_start_line(task, &state.store),
         )))
@@ -2146,7 +2039,7 @@ impl Service {
     ) -> Result<Option<ParentRun>, ServiceError> {
         let provider = self.acp_provider();
         let now = now_ms();
-        let Some((prior, title, prompt)) = self
+        let Some((first, title, prompt)) = self
             .parent_hold_context(row, checkout, preparing_launch, now)
             .await?
         else {
@@ -2154,93 +2047,168 @@ impl Service {
         };
         let shell = self.host.parent_shell(binding, provider);
         let live = preparing_launch && matches!(&shell, Ok(ParentShell::Listed(turn)) if turn.busy);
-        if let Some(prior) = &prior
-            && prior.result == ParentResult::Pending
+        if let Some(first) = &first
+            && first.result == ParentResult::Pending
         {
-            let stored = StoredParent::read(prior)?;
+            let stored = StoredParent::read(first)?;
             if stored.unresolved() {
                 return match self
-                    .reconcile_parent_delivery(row, prior, stored, binding, live, preparing_launch)
+                    .reconcile_parent_delivery(row, first, stored, binding, live)
                     .await?
                 {
                     ParentRecovery::Settled(parent) => Ok(parent),
-                    ParentRecovery::Replace(mut write) => {
-                        write.set_hold_label(&prompt);
-                        self.send_run_parent(row, checkout, *write, Some(prior), true)
+                    ParentRecovery::Replace(write) => {
+                        self.send_run_parent(row, checkout, *write, Some(first), true)
                             .await?;
                         Ok(None)
                     }
                 };
             }
-        } else if let Some(prior) = &prior
-            && live
-        {
-            return Ok(self
-                .host
-                .live_parent(binding, provider, &prior.command)
-                .await?);
+        }
+        if live {
+            return Ok(self.host.live_parent(binding, provider).await?);
         }
         let shell = shell.map_err(|error| self.parent_not_sent(error))?;
-        if matches!(shell, ParentShell::Deleted) {
-            return Ok(None);
-        }
-        let launch = format!("{}-launch", nucleus_hosts::parent_thread(checkout.path()));
-        let missing_dispatch = matches!(shell, ParentShell::Missing)
-            && prior
-                .as_ref()
-                .is_some_and(|record| !record.command.starts_with(&launch));
-        let missing_after_start_deadline = matches!(shell, ParentShell::Missing)
-            && prior.as_ref().is_some_and(|record| {
-                record.result == ParentResult::Accepted && record.due_ms <= crate::acp::ms(now)
-            });
-        if matches!(shell, ParentShell::Archived)
-            || missing_dispatch
-            || missing_after_start_deadline
-        {
-            if let Some(write) = self
-                .host
-                .prepare_parent_unarchive(binding, provider)
-                .await?
-            {
-                self.send_run_parent(row, checkout, write, None, false)
+        let accepted = first
+            .as_ref()
+            .filter(|record| record.result == ParentResult::Accepted);
+        // The thread's creation was accepted and its first turn may not show yet.
+        let early = accepted.filter(|record| record.due_ms > crate::acp::ms(now));
+        let starting = |record: &ParentDelivery| {
+            crate::acp::parent_delivery_retry(HostError::Uncertain, record.due_ms)
+        };
+        match shell {
+            ParentShell::Deleted => {}
+            ParentShell::Archived => {
+                self.unarchive_parent(row, checkout, binding).await?;
+            }
+            ParentShell::Listed(turn) => {
+                // A first message T3 refused or never got is still owed to the thread.
+                if let Some(record) = &first
+                    && record.result == ParentResult::Pending
+                {
+                    let stored = StoredParent::read(record)?;
+                    if !stored.creates_thread() {
+                        crate::acp::parent_due(record)?;
+                        if !turn.busy {
+                            self.send_run_parent(
+                                row,
+                                checkout,
+                                stored.resend(turn),
+                                Some(record),
+                                false,
+                            )
+                            .await?;
+                        }
+                        return Ok(None);
+                    }
+                }
+                if let Some(record) = early
+                    && !turn.busy
+                    && turn.latest_run.is_none()
+                {
+                    return Err(starting(record));
+                }
+                let plan = {
+                    let state = self.state.lock().await;
+                    plan_hold(&turn, state.parent_holds.get(&row.task.identity().id), now)?
+                };
+                if let Some(plan) = plan {
+                    let _permit = self.parent_permit(row, checkout, binding).await?;
+                    self.send_parent_hold(row, binding, turn, &prompt, preparing_launch, plan)
+                        .await?;
+                    self.recheck_effect(row, WaitReason::HostUnknown).await;
+                }
+            }
+            ParentShell::Missing => {
+                if let Some(record) = early {
+                    return Err(starting(record));
+                }
+                self.create_parent_thread(row, checkout, binding, first.as_ref(), &title, &prompt)
                     .await?;
-                return Ok(None);
             }
-            if !missing_after_start_deadline || missing_dispatch {
-                return Ok(None);
-            }
-        }
-        if let Some(write) = parent_hold_write(
-            row,
-            binding,
-            provider,
-            (&title, &prompt),
-            shell,
-            prior.as_ref(),
-            preparing_launch,
-        )? {
-            if write.creates_thread() {
-                self.host.check_parent_provider(provider).await?;
-            }
-            self.send_run_parent(row, checkout, write, prior.as_ref(), false)
-                .await?;
         }
         Ok(None)
     }
 
-    async fn send_run_parent(
+    /// Open a task thread the shell does not show: restore an archived one, or
+    /// create it with the task's first message.
+    async fn create_parent_thread(
         &self,
         row: &TaskRow,
         checkout: &Checkout<'_>,
-        write: nucleus_hosts::ParentWrite,
-        prior: Option<&ParentDelivery>,
-        replaced: bool,
+        binding: &Binding,
+        first: Option<&ParentDelivery>,
+        title: &str,
+        prompt: &str,
     ) -> Result<(), ServiceError> {
-        let Some(_permit) = self
+        let provider = self.acp_provider();
+        let held = self
+            .state
+            .lock()
+            .await
+            .parent_holds
+            .contains_key(&row.task.identity().id);
+        let existed = held || first.is_some_and(|record| record.result == ParentResult::Accepted);
+        if existed && self.unarchive_parent(row, checkout, binding).await? {
+            return Ok(());
+        }
+        // A hold reached this thread, or a message is owed to it, so there is
+        // nothing to create.
+        let owed = match first {
+            Some(record) => !StoredParent::read(record)?.creates_thread(),
+            None => held,
+        };
+        if owed {
+            return Ok(());
+        }
+        let write = T3::prepare_parent_launch(
+            binding,
+            provider,
+            title,
+            prompt,
+            first.map(|record| {
+                (
+                    record.command.as_str(),
+                    record.result == ParentResult::Accepted,
+                )
+            }),
+        );
+        self.host.check_parent_provider(provider).await?;
+        self.send_run_parent(row, checkout, write, first, false)
+            .await
+    }
+
+    async fn unarchive_parent(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        binding: &Binding,
+    ) -> Result<bool, ServiceError> {
+        let Some(write) = self
+            .host
+            .prepare_parent_unarchive(binding, self.acp_provider())
+            .await?
+        else {
+            return Ok(false);
+        };
+        self.send_run_parent(row, checkout, write, None, false)
+            .await?;
+        Ok(true)
+    }
+
+    /// Check the destination and bind the ACP reader before any parent send.
+    async fn parent_permit(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        binding: &Binding,
+    ) -> Result<DispatchPermit<'_>, ServiceError> {
+        let Some(permit) = self
             .dispatch_gate(
                 &row.task,
                 DispatchTarget::Run {
-                    frozen: write.binding(),
+                    frozen: binding,
                     checkout,
                     launch: false,
                 },
@@ -2251,6 +2219,18 @@ impl Service {
         };
         self.ensure_parent_reader(&row.task.identity().id, checkout.path())
             .await?;
+        Ok(permit)
+    }
+
+    async fn send_run_parent(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        write: nucleus_hosts::ParentWrite,
+        prior: Option<&ParentDelivery>,
+        replaced: bool,
+    ) -> Result<(), ServiceError> {
+        let _permit = self.parent_permit(row, checkout, write.binding()).await?;
         if replaced {
             self.send_parent_attempt(row, write, prior, true).await?;
         } else {

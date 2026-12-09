@@ -914,11 +914,13 @@ async fn detail(
         transcript,
     )?;
     let run = RunView::read(&row, activity, summary.card.lifecycle.review_round);
-    let (parent_hold, active_child) = if credential.is_some() {
+    let parent_hold = if credential.is_some() {
         api.service.acp_turn_view(&state, &row)?
     } else {
-        (None, false)
+        None
     };
+    // Clients that predate the exact-prompt match read this hint instead.
+    let active_child = parent_hold.is_some() && api.service.shows_active_role(&row.task);
     // The native host supports a plan that is updated across role turns.
     let plan_scope_id = credential.is_some().then_some("task-lifecycle");
     Ok(Json(Detail {

@@ -1,7 +1,7 @@
 use super::*;
 
 #[tokio::test]
-async fn only_a_shell_active_role_gets_the_legacy_hint_without_a_hold() {
+async fn only_a_shell_active_role_gets_the_legacy_hint() {
     let (_home, service) = registry_fixture(GitHub::new("fixture").expect("client"));
     let (mut task, _, _) = crate::tests::reservation_at(
         "worker",
@@ -22,8 +22,13 @@ async fn only_a_shell_active_role_gets_the_legacy_hint_without_a_hold() {
     );
     let binding = mint_binding(&api, "/v1/tasks/worker/acp", &BOARD_KEY).await;
     let detail = || get_as(&api, "/v1/tasks/worker", &binding.credential);
+    let line = {
+        let state = service.state.lock().await;
+        let row = service.lookup(&state, "worker").unwrap();
+        crate::presentation::role_start_line(&row.task, &state.store)
+    };
     let unsent = json_body(detail().await).await;
-    assert!(unsent.get("parentHold").is_none());
+    assert_eq!(unsent["parentHold"], line);
     assert!(unsent.get("activeChild").is_none());
 
     let launch = task.run().unwrap().launch().clone();
@@ -46,52 +51,8 @@ async fn only_a_shell_active_role_gets_the_legacy_hint_without_a_hold() {
         "fixture-acp",
     );
     let active = json_body(detail().await).await;
-    assert!(active.get("parentHold").is_none());
+    assert!(active.get("parentHold").is_some());
     assert_eq!(active["activeChild"], true);
-
-    let write = T3::prepare_parent_hold(
-        &Binding {
-            project_id: "local-fixture".into(),
-            worktree_path: checkout.to_str().unwrap().into(),
-            branch: "fixture".into(),
-            unprepared: None,
-        },
-        "fixture-acp",
-        "Fixture",
-        "Starting worker",
-        nucleus_hosts::ParentShell::Missing,
-        None,
-        nucleus_hosts::HoldCheckpoint {
-            after_run: None,
-            recorded_at_ms: crate::now_ms(),
-            short_turns: 0,
-            preparing_launch: false,
-        },
-    )
-    .unwrap();
-    let frozen = write.freeze();
-    {
-        let state = service.state.lock().await;
-        let row = service.lookup(&state, "worker").unwrap();
-        assert!(
-            state
-                .store
-                .freeze_parent_delivery(
-                    "worker",
-                    &nucleus_store::ParentDelivery {
-                        version: row.version,
-                        command: write.command_id().unwrap().into(),
-                        wire: serde_json::to_string(frozen).unwrap(),
-                        due_ms: 0,
-                        result: nucleus_store::ParentResult::Pending,
-                    }
-                )
-                .unwrap()
-        );
-    }
-    let held = json_body(detail().await).await;
-    assert_eq!(held["parentHold"].as_str(), frozen.prompt());
-    assert!(held.get("activeChild").is_none());
 
     service.state.lock().await.settings.dispatch = Some(nucleus_store::DispatchSettings {
         mode: nucleus_store::DispatchMode::Stopped,
@@ -111,11 +72,11 @@ async fn shell_startup_does_not_invent_a_hold_for_a_bound_role() {
     seed_task(&service, &task).await;
     let row = service.task("worker").await.unwrap();
     let state = service.state.lock().await;
-    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), (None, false));
+    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), None);
     service
         .host
         .fixture_project_shell(&json!({"projects":[],"threads":[]}), "fixture-acp");
-    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), (None, false));
+    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), None);
     assert!(service.host.host_calls().is_empty());
 }
 

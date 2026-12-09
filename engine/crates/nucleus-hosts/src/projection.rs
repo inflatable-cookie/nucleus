@@ -346,7 +346,10 @@ impl Projection {
             })
     }
 
-    pub(crate) fn live_parent_run(&self, message_id: &str) -> Option<(&str, &str)> {
+    pub(crate) fn live_parent_run(
+        &self,
+        started_by: impl Fn(&str) -> bool,
+    ) -> Option<(&str, &str)> {
         if self.archived() || self.thread.deleted_at.is_some() {
             return None;
         }
@@ -355,7 +358,7 @@ impl Projection {
             .iter()
             .filter(|run| matches!(run.status, Status::Running | Status::Waiting));
         let run = live.next()?;
-        if live.next().is_some() || run.user_message_id.as_deref() != Some(message_id) {
+        if live.next().is_some() || !run.user_message_id.as_deref().is_some_and(started_by) {
             return None;
         }
         Some((

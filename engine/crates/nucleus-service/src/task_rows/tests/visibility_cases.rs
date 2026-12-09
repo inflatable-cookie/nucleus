@@ -177,8 +177,7 @@ async fn a_planner_question_snoozes_once_idle_and_a_person_question_stays_visibl
 
     // A Nucleus send wakes the snoozed planner-question row; it snoozes again once idle.
     let row = service.task(ID).await.unwrap();
-    let write = fixture.prepare_hold("Waiting on planner", None);
-    assert!(service.deliver_parent(&row, write, None).await.unwrap());
+    fixture.hold(&row, "Waiting on planner").await.unwrap();
     fixture.elapse_visibility_ms(2_000);
     let calls = fixture.sync().await;
     assert_eq!(calls, [("orchestration.dispatchCommand", 1)].into());
@@ -309,16 +308,11 @@ async fn pre_delivery_wakes_owned_and_settled_rows_and_preserves_operator_snooze
     };
     publish_shell();
     let fence = service.effect(&row).await.unwrap();
-    let prepare = |label: &str| {
-        let command = format!("{}-hold-acp-0:{PROVIDER}~{label}", fixture.thread);
-        fixture.prepare_hold(label, Some(&command))
-    };
-    let write = prepare("owned");
     fixture
         .service
         .visibility_time
         .store(1_893_456_002_000, std::sync::atomic::Ordering::Relaxed);
-    assert!(service.deliver_parent(&row, write, None).await.unwrap());
+    fixture.hold(&row, "owned").await.unwrap();
     assert!(
         service
             .state
@@ -341,13 +335,7 @@ async fn pre_delivery_wakes_owned_and_settled_rows_and_preserves_operator_snooze
         native.settled_at = json!("2026-11-23T18:10:00Z");
     }
     publish_shell();
-    let snoozed_hold = prepare("snoozed");
-    assert!(
-        service
-            .deliver_parent(&row, snoozed_hold, None)
-            .await
-            .unwrap()
-    );
+    fixture.hold(&row, "snoozed").await.unwrap();
     publish_shell();
     service.reconcile_delivery_snoozes().await.unwrap();
     assert_eq!(
@@ -359,79 +347,15 @@ async fn pre_delivery_wakes_owned_and_settled_rows_and_preserves_operator_snooze
 
     fixture.native.lock().unwrap().until = Value::Null;
     publish_shell();
-    let write = prepare("awake");
     let (sent, calls) =
-        nucleus_hosts::T3::count_pass_calls(Box::pin(service.host.write_parent(write, |_| Ok(()))))
-            .await;
+        nucleus_hosts::T3::count_pass_calls(Box::pin(fixture.hold(&row, "awake"))).await;
     sent.unwrap();
-    service
-        .schedule_result(&row, &Ok(Action::Nothing), Priority::Effect)
-        .await
-        .unwrap();
     assert!(!calls.contains_key("orchestration.subscribeThread"));
     assert_eq!(calls.get("orchestration.dispatchCommand"), Some(&1));
     assert_eq!(fixture.commands()[5..], ["message.dispatch"]);
     drop(fence);
 
     assert_terminal_forgets_snooze(&fixture).await;
-}
-
-#[tokio::test]
-async fn a_pass_leaves_a_stored_pending_row_refresh_unsent() {
-    let task = pending_task();
-    let fixture = Fixture::new(&task).await;
-    let service = &fixture.service;
-    service
-        .state
-        .lock()
-        .await
-        .store
-        .create_with_facts(
-            &task,
-            &event("fixture"),
-            nucleus_store::TaskAdmissionFacts::default(),
-        )
-        .unwrap();
-    // A held task prepares no launch, so any message here would be the refresh.
-    let operator = Authority::Operator {
-        actor: "fixture".into(),
-    };
-    let row = service
-        .command(ID, &operator, Command::Hold("Wait".into()))
-        .await
-        .unwrap();
-    // The row an earlier engine froze before it could confirm the send.
-    let command = format!("{}-refresh-1", fixture.thread);
-    let text = "Nucleus refreshes the current task row.";
-    let wire = json!({
-        "binding":fixture.binding, "method":"continue", "provider":PROVIDER,
-        "payload":{"type":"message.dispatch","commandId":command,"threadId":fixture.thread,
-            "messageId":"fixture-refresh-message","text":text,"attachments":[],
-            "createdBy":"user","creationSource":"server",
-            "dispatchMode":{"type":"queue_after_active"}},
-    })
-    .to_string();
-    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
-        .unwrap();
-    db.execute(
-        "INSERT INTO parent_refresh_deliveries (task_id,version,command,wire,due_ms,result)
-         VALUES (?1,?2,?3,?4,0,'pending')",
-        rusqlite::params![ID, row.version, command, wire],
-    )
-    .unwrap();
-    fixture.publish_shell_at(Some(1));
-
-    let result = Box::pin(service.advance_due_task(&row, &service.host.fixture_pass())).await;
-
-    assert!(fixture.commands().is_empty(), "{result:?}");
-    let stored: (String, String) = db
-        .query_row(
-            "SELECT command, result FROM parent_refresh_deliveries WHERE task_id=?1",
-            [ID],
-            |stored| Ok((stored.get(0)?, stored.get(1)?)),
-        )
-        .unwrap();
-    assert_eq!(stored, (command, "pending".into()));
 }
 
 #[tokio::test]
@@ -530,14 +454,14 @@ async fn launch_preparation_can_unarchive_before_recording_a_hold() {
             .lock()
             .await
             .store
-            .current_parent_hold(ID)
+            .current_parent_delivery(ID)
             .unwrap()
             .is_none()
     );
 }
 
 #[tokio::test]
-async fn an_active_role_publishes_its_frozen_parent_prompt() {
+async fn an_active_role_publishes_the_prompt_of_its_hold() {
     let head: nucleus_core::Head = "1".repeat(40).parse().unwrap();
     let (mut task, _, _) = reservation(ID, Entry::Brief, &head);
     let launch = task.run().unwrap().launch().clone();
@@ -563,32 +487,30 @@ async fn an_active_role_publishes_its_frozen_parent_prompt() {
 
     let mut changes = service.changes();
     let prompt = "Continue the active worker.";
-    let write = fixture.prepare_hold(prompt, None);
-    let frozen = write.freeze().prompt().unwrap().to_owned();
     let _fence = service.effect(&row).await.unwrap();
-    assert!(service.deliver_parent(&row, write, None).await.unwrap());
+    fixture.hold(&row, prompt).await.unwrap();
     let change = changes.try_recv().unwrap();
     assert_eq!(change.task_id, ID);
     assert_eq!(change.version, row.version);
     assert!(change.detail_only);
     let mut state = service.state.lock().await;
     assert_eq!(
-        service.acp_turn_view(&state, &row).unwrap(),
-        (Some(frozen.clone()), false)
+        service.acp_turn_view(&state, &row).unwrap().as_deref(),
+        Some(prompt)
     );
     state.settings.dispatch = Some(nucleus_store::DispatchSettings {
         mode: nucleus_store::DispatchMode::Stopped,
         ..Default::default()
     });
-    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), (None, false));
+    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), None);
     state.settings.dispatch = None;
     assert_eq!(
-        service.acp_turn_view(&state, &row).unwrap(),
-        (Some(frozen), false)
+        service.acp_turn_view(&state, &row).unwrap().as_deref(),
+        Some(prompt)
     );
     fixture.child(&launch.thread, false);
     fixture.publish_shell();
-    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), (None, false));
+    assert_eq!(service.acp_turn_view(&state, &row).unwrap(), None);
 }
 
 #[tokio::test]
@@ -618,9 +540,11 @@ async fn the_held_parent_follows_the_child_across_an_authenticated_report() {
         service.lookup(&state, ID).unwrap()
     };
     service.reconcile_live_parent(&row).await.unwrap();
-    let record = fixture.parent_record(&row).await;
-    let frozen = crate::acp::frozen_parent(&record).unwrap();
-    let expected = (frozen.prompt().map(str::to_owned), false);
+    let expected = {
+        let state = service.state.lock().await;
+        service.acp_turn_view(&state, &row).unwrap()
+    };
+    assert_eq!(expected.as_deref(), Some("Starting work"));
     let mut changes = service.changes();
     let pr = PullRequest {
         url: "https://github.com/inflatable-cookie/nucleus-fixture/pull/1".into(),
@@ -658,22 +582,12 @@ async fn the_held_parent_follows_the_child_across_an_authenticated_report() {
     assert_eq!(change.version, next.version);
     assert_eq!(service.acp_turn_view(&state, &next).unwrap(), expected);
     assert_eq!(fixture.commands(), ["message.dispatch"]);
-    assert_eq!(
-        state
-            .store
-            .current_parent_hold(ID)
-            .unwrap()
-            .unwrap()
-            .command,
-        record.command
-    );
 }
 
 #[tokio::test]
 async fn a_retained_role_waiting_on_background_work_keeps_one_hold_after_restart() {
     let (mut fixture, row) = instant_parent_fixture().await;
     fixture.service.reconcile_live_parent(&row).await.unwrap();
-    let first = fixture.parent_record(&row).await;
     {
         let mut native = fixture.native.lock().unwrap();
         let run = native.parent_runs.last_mut().unwrap();
@@ -681,18 +595,14 @@ async fn a_retained_role_waiting_on_background_work_keeps_one_hold_after_restart
         run["completedAt"] = Value::Null;
     }
     fixture.restart();
+    let expected = Some("Starting work");
     {
         let service = &fixture.service;
         let state = service.state.lock().await;
         assert_eq!(
-            service.acp_turn_view(&state, &row).unwrap(),
-            (
-                crate::acp::frozen_parent(&first)
-                    .unwrap()
-                    .prompt()
-                    .map(str::to_owned),
-                false,
-            )
+            service.acp_turn_view(&state, &row).unwrap().as_deref(),
+            expected,
+            "the attached turn stays open until the shell arrives"
         );
     }
     fixture.publish_shell();
@@ -708,8 +618,8 @@ async fn a_retained_role_waiting_on_background_work_keeps_one_hold_after_restart
     let service = &fixture.service;
     let state = service.state.lock().await;
     assert_eq!(
-        service.acp_turn_view(&state, &row).unwrap().0.as_deref(),
-        crate::acp::frozen_parent(&first).unwrap().prompt()
+        service.acp_turn_view(&state, &row).unwrap().as_deref(),
+        expected
     );
     assert_eq!(fixture.commands(), ["message.dispatch"]);
 }
@@ -751,16 +661,8 @@ async fn short_holds_back_off_to_a_cap_and_resume_without_a_role_change() {
                 .unwrap()
                 .contains("under a second")
         );
-        let record = fixture.parent_record(&row).await;
         let completed = now_ms().saturating_sub(delay + 1_000);
-        let db =
-            rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
-                .unwrap();
-        assert_eq!(db.execute(
-            "UPDATE parent_deliveries SET wire=json_set(wire, '$.checkpoint.recorded_at_ms', ?2)
-             WHERE command=?1",
-            rusqlite::params![record.command, crate::acp::ms(completed - 500)],
-        ).unwrap(), 1);
+        fixture.age_hold(delay + 10_000).await;
         {
             let mut native = fixture.native.lock().unwrap();
             let finished = native.parent_runs.last_mut().unwrap();
@@ -769,37 +671,20 @@ async fn short_holds_back_off_to_a_cap_and_resume_without_a_role_change() {
         }
         fixture.publish_shell();
         service.reconcile_live_parent(&row).await.unwrap();
-        let next = fixture.parent_record(&row).await;
-        assert_ne!(next.command, record.command);
-        assert_eq!(
-            crate::acp::frozen_parent(&next)
-                .unwrap()
-                .checkpoint()
-                .unwrap()
-                .short_turns,
-            count
-        );
-        assert_eq!(fixture.commands().len(), usize::from(count) + 1);
+        assert_eq!(fixture.commands().len(), count + 1);
     }
+    // A longer turn resets the delay.
     fixture.native.lock().unwrap().finish_live_hold();
     fixture.publish_shell();
     service.reconcile_live_parent(&row).await.unwrap();
-    let record = fixture.parent_record(&row).await;
-    assert_eq!(
-        crate::acp::frozen_parent(&record)
-            .unwrap()
-            .checkpoint()
-            .unwrap()
-            .short_turns,
-        0
-    );
+    assert_eq!(fixture.commands().len(), 11);
 }
 
 #[tokio::test]
-async fn a_queued_run_waits_for_the_start_deadline_without_replacing_the_hold_after_restart() {
-    let (mut fixture, row) = instant_parent_fixture().await;
-    fixture.service.reconcile_live_parent(&row).await.unwrap();
-    let first = fixture.parent_record(&row).await;
+async fn a_queued_run_waits_for_the_start_deadline_before_another_hold() {
+    let (fixture, row) = instant_parent_fixture().await;
+    let service = &fixture.service;
+    service.reconcile_live_parent(&row).await.unwrap();
     {
         let mut native = fixture.native.lock().unwrap();
         let queued = native.parent_runs.last_mut().unwrap();
@@ -807,34 +692,14 @@ async fn a_queued_run_waits_for_the_start_deadline_without_replacing_the_hold_af
         queued["startedAt"] = Value::Null;
         queued["completedAt"] = Value::Null;
     }
-    fixture.restart();
     fixture.publish_shell();
-    let service = &fixture.service;
     let (result, calls) =
         nucleus_hosts::T3::count_pass_calls(Box::pin(service.reconcile_live_parent(&row))).await;
     assert!(matches!(result, Err(ServiceError::ParentRetry { .. })));
     assert!(calls.is_empty());
-    {
-        let state = service.state.lock().await;
-        state
-            .store
-            .finish_parent_delivery(
-                ID,
-                row.version,
-                &first,
-                nucleus_store::ParentResult::Accepted,
-                0,
-            )
-            .unwrap();
-    }
+
+    fixture.age_hold(31_000).await;
     service.reconcile_live_parent(&row).await.unwrap();
-    let second = fixture.parent_record(&row).await;
-    assert_ne!(first.command, second.command);
-    let frozen = crate::acp::frozen_parent(&second).unwrap();
-    assert_eq!(
-        frozen.checkpoint().unwrap().after_run.as_deref(),
-        Some("parent-run-0")
-    );
     assert_eq!(fixture.commands(), ["message.dispatch"; 2]);
 }
 
@@ -1397,8 +1262,7 @@ async fn a_send_followed_by_a_planner_hold_snoozes_immediately_when_no_child_is_
     assert_eq!(fixture.commands(), ["thread.snooze"]);
     fixture.publish_shell();
     // A Nucleus send wakes the snoozed row, then the planner holds the task right away.
-    let write = fixture.prepare_hold("Starting task", None);
-    assert!(service.deliver_parent(&row, write, None).await.unwrap());
+    fixture.hold(&row, "Starting task").await.unwrap();
     assert!(
         service
             .state
@@ -1464,8 +1328,7 @@ async fn prerequisite_wait_snoozes_immediately_after_a_send_when_no_child_is_run
     assert_eq!(fixture.commands(), ["thread.snooze"]);
     fixture.publish_shell();
 
-    let write = fixture.prepare_hold("Waiting on prerequisite", None);
-    assert!(service.deliver_parent(&row, write, None).await.unwrap());
+    fixture.hold(&row, "Waiting on prerequisite").await.unwrap();
     fixture.child("worker", false);
     {
         let mut native = fixture.native.lock().unwrap();

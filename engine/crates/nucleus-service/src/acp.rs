@@ -11,8 +11,8 @@ use nucleus_core::{
     acp::{Binding, InboxBinding, session_id},
 };
 use nucleus_hosts::{
-    FrozenParentWrite, HostError, ParentDeliveryEvidence, ParentRun, ParentSendError, ParentWrite,
-    T3_RETRY_DELAY,
+    FrozenParentWrite, HostError, ParentDeliveryEvidence, ParentRun, ParentSendError, ParentTurn,
+    ParentWrite, T3_RETRY_DELAY,
 };
 use nucleus_store::{AcpSession, DispatchMode, ParentDelivery, ParentResult, StoreError, TaskRow};
 use rustix::fs::{Mode, OFlags, open};
@@ -76,7 +76,7 @@ fn retry_ms() -> i64 {
         .saturating_add(u64::try_from(T3_RETRY_DELAY.as_millis()).unwrap_or(u64::MAX)))
 }
 
-const PARENT_START_TIMEOUT_MS: u64 = 30_000;
+pub(super) const PARENT_START_TIMEOUT_MS: u64 = 30_000;
 const PARENT_OBSERVATION_MS: u64 = 3 * 60_000;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -96,7 +96,7 @@ enum ParentBlock {
     Observation(String),
 }
 
-// The store keeps the recovery state with the frozen wire on the same task row.
+// The store keeps the recovery state with the first message's frozen wire.
 #[derive(Deserialize, Serialize)]
 pub(super) struct StoredParent {
     #[serde(flatten)]
@@ -105,8 +105,12 @@ pub(super) struct StoredParent {
     stage: ParentStage,
     #[serde(default)]
     replaced: bool,
+    /// T3 refused a send, and this is the message's one retry.
+    #[serde(default)]
+    refused: bool,
+    /// Message IDs of unconfirmed sends this one replaced.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    predecessors: Vec<FrozenParentWrite>,
+    earlier: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     block: Option<ParentBlock>,
 }
@@ -116,28 +120,18 @@ impl StoredParent {
         Ok(serde_json::from_str(&record.wire)?)
     }
 
-    pub(super) const fn write(&self) -> &FrozenParentWrite {
-        &self.write
+    /// Whether the first message still has to create the task's thread.
+    pub(super) fn creates_thread(&self) -> bool {
+        self.write.creates_thread()
+    }
+
+    /// Send the recorded message to its thread again.
+    pub(super) fn resend(self, turn: ParentTurn) -> ParentWrite {
+        self.write.resend(turn)
     }
 
     pub(super) fn unresolved(&self) -> bool {
         self.stage != ParentStage::Ready
-    }
-
-    pub(super) fn obsolete_ready_hold(
-        &self,
-        current_version: bool,
-        label: &str,
-        preparing: bool,
-    ) -> bool {
-        self.stage == ParentStage::Ready
-            && (!current_version
-                || self.write.hold_label() != Some(label)
-                || preparing
-                    && !self
-                        .write
-                        .checkpoint()
-                        .is_some_and(|checkpoint| checkpoint.preparing_launch))
     }
 
     fn blocked_error(&self) -> ServiceError {
@@ -182,13 +176,14 @@ pub(super) enum ParentRecovery {
 
 pub(super) fn recheck_parent_delivery(state: &mut State, row: &TaskRow) -> Result<(), StoreError> {
     let id = &row.task.identity().id;
-    if let Some(record) = state.store.current_parent_hold(id)?
+    if let Some(record) = state.store.current_parent_delivery(id)?
         && record.result == ParentResult::Pending
     {
         let mut stored = StoredParent::read(&record)?;
         if stored.stage == ParentStage::Blocked {
             stored.stage = ParentStage::Observing;
             stored.replaced = false;
+            stored.refused = false;
             stored.block = None;
             let next = stored.delivery(record.version, record.command.clone(), 0)?;
             state
@@ -197,11 +192,6 @@ pub(super) fn recheck_parent_delivery(state: &mut State, row: &TaskRow) -> Resul
         }
     }
     Ok(())
-}
-
-#[cfg(test)]
-pub(super) fn frozen_parent(record: &ParentDelivery) -> Result<FrozenParentWrite, StoreError> {
-    Ok(StoredParent::read(record)?.write)
 }
 
 pub(super) fn wants_parent_hold(
@@ -235,11 +225,23 @@ impl Service {
             .any(|thread| self.host.parent_role_active(thread, checkout))
     }
 
+    /// Whether the held shell shows a role of this task at work.
+    pub(super) fn shows_active_role(&self, task: &Task) -> bool {
+        let identity = task.identity();
+        let checkout = nucleus_work::checkout_path(
+            self.storage.work().path(),
+            &identity.repository,
+            &identity.id,
+        );
+        self.active_parent_role(task, &checkout)
+    }
+
+    /// The prompt the task's ACP turn stays open on, if it wants one.
     pub(super) fn acp_turn_view(
         &self,
         state: &State,
         row: &TaskRow,
-    ) -> Result<(Option<String>, bool), ServiceError> {
+    ) -> Result<Option<String>, ServiceError> {
         let task = &row.task;
         let id = &task.identity().id;
         let checkout = nucleus_work::checkout_path(
@@ -247,46 +249,44 @@ impl Service {
             &task.identity().repository,
             id,
         );
-        let delivery = state.store.current_parent_hold(id)?;
-        let stored = delivery.as_ref().map(StoredParent::read).transpose()?;
-        let frozen = stored.as_ref().map(|stored| &stored.write);
-        let blocked = stored
+        let first = state
+            .store
+            .current_parent_delivery(id)?
+            .filter(|record| record.result == ParentResult::Pending);
+        let first = first.as_ref().map(StoredParent::read).transpose()?;
+        if first
             .as_ref()
-            .is_some_and(|stored| stored.stage == ParentStage::Blocked);
+            .is_some_and(|stored| stored.stage == ParentStage::Blocked)
+        {
+            return Ok(None);
+        }
+        let hold = state.parent_holds.get(id);
         // Delegation needs a live run and node before its role reservation can be frozen.
-        let launch_allowed = state
-            .dispatch_mode()
-            .allows_launch(state.first_launch(task)?);
-        let preparing = delivery.as_ref().is_some_and(|record| {
-            record.version == row.version
-                && task.run().is_none()
-                && matches!(task.phase(), Phase::Working | Phase::Reviewing)
-                && frozen.and_then(FrozenParentWrite::checkpoint).map_or_else(
-                    || state.wait_reason(id) == Some(WaitReason::Starting),
-                    |checkpoint| checkpoint.preparing_launch,
-                )
-                && launch_allowed
-        });
-        let active_role = self.active_parent_role(task, &checkout);
+        let preparing = task.run().is_none()
+            && matches!(task.phase(), Phase::Working | Phase::Reviewing)
+            && state
+                .dispatch_mode()
+                .allows_launch(state.first_launch(task)?)
+            && (hold.is_some_and(|hold| hold.preparing && hold.version == row.version)
+                || state.wait_reason(id) == Some(WaitReason::Starting));
         // Keep an attached turn through shell startup. New writes still require
-        // the synchronized shell, and a stored prompt keeps its exact identity.
-        let restoring = delivery.is_some()
-            && !self.host.projects_synchronized()
+        // the synchronized shell.
+        let restoring = !self.host.projects_synchronized()
             && !crate::task_rows::visibility_roles(task).is_empty();
-        let wanted = !blocked
-            && wants_parent_hold(
-                row,
-                state.dispatch_mode(),
-                preparing,
-                active_role || restoring,
-                crate::now_ms(),
-            );
-        let active_child = wanted && delivery.is_none() && active_role;
-        let prompt = frozen
-            .filter(|_| wanted)
-            .and_then(FrozenParentWrite::prompt)
-            .map(str::to_owned);
-        Ok((prompt, active_child))
+        if !wants_parent_hold(
+            row,
+            state.dispatch_mode(),
+            preparing,
+            self.active_parent_role(task, &checkout) || restoring,
+            crate::now_ms(),
+        ) {
+            return Ok(None);
+        }
+        Ok(Some(
+            hold.map(|hold| hold.prompt.clone())
+                .or_else(|| first.and_then(|stored| stored.write.prompt().map(str::to_owned)))
+                .unwrap_or_else(|| crate::presentation::role_start_line(task, &state.store)),
+        ))
     }
 
     pub(super) async fn reconcile_parent_delivery(
@@ -296,7 +296,6 @@ impl Service {
         stored: StoredParent,
         binding: &nucleus_hosts::Binding,
         live: bool,
-        preparing_launch: bool,
     ) -> Result<ParentRecovery, ServiceError> {
         if stored.stage == ParentStage::Blocked {
             return Err(stored.blocked_error());
@@ -312,11 +311,10 @@ impl Service {
             self.host
                 .observe_parent_delivery(
                     &stored.write,
-                    &stored.predecessors,
+                    &stored.earlier,
                     binding,
                     self.acp_provider(),
-                    (expired && !stored.replaced).then_some(now),
-                    preparing_launch,
+                    expired && !stored.replaced,
                 )
                 .await
         } else {
@@ -325,12 +323,8 @@ impl Service {
             ))
         };
         let cause = match evidence {
-            Ok(ParentDeliveryEvidence::Delivered {
-                parent,
-                predecessor,
-            }) => {
-                self.accept_parent_delivery(row, record, stored, predecessor)
-                    .await?;
+            Ok(ParentDeliveryEvidence::Delivered(parent)) => {
+                self.accept_parent_delivery(row, record, stored).await?;
                 return Ok(ParentRecovery::Settled(parent));
             }
             Ok(ParentDeliveryEvidence::Replace(write)) => {
@@ -354,10 +348,11 @@ impl Service {
             .await?)
     }
 
+    /// Send the task's first message, or restore its archived thread.
     pub(super) async fn deliver_parent(
         &self,
         row: &TaskRow,
-        mut write: ParentWrite,
+        write: ParentWrite,
         prior: Option<&ParentDelivery>,
     ) -> Result<bool, ServiceError> {
         let existing = prior.filter(|record| Some(record.command.as_str()) == write.command_id());
@@ -373,10 +368,6 @@ impl Service {
                 ));
             }
             parent_due(record)?;
-            write.use_frozen(stored.write)?;
-            if write.command_id() != Some(&record.command) {
-                return Err(HostError::binding().into());
-            }
         }
         let prior = prior.filter(|record| record.result == ParentResult::Pending);
         self.send_parent_attempt(row, write, prior, false).await
@@ -389,10 +380,8 @@ impl Service {
         prior: Option<&ParentDelivery>,
         replaced: bool,
     ) -> Result<bool, ServiceError> {
-        let frozen = write.freeze();
-        let preparing = frozen
-            .checkpoint()
-            .is_some_and(|value| value.preparing_launch);
+        // Both writes come from a launch preparation or from a live run.
+        let preparing = row.task.run().is_none();
         if !write.starts_turn() {
             return self
                 .write_parent(row, write, preparing)
@@ -408,8 +397,7 @@ impl Service {
             .await?;
         match self.write_parent(row, write, preparing).await {
             Ok(()) => {
-                self.accept_parent_delivery(row, &record, stored, None)
-                    .await?;
+                self.accept_parent_delivery(row, &record, stored).await?;
                 Ok(true)
             }
             Err(ParentSendError::Unknown(error)) => {
@@ -433,8 +421,9 @@ impl Service {
                 .block_parent_delivery(row, &record, &record, stored, error)
                 .await?),
             Err(error @ (ParentSendError::Rejected | ParentSendError::InitialMessageRejected))
-                if !replaced =>
+                if !replaced && !stored.refused =>
             {
+                stored.refused = true;
                 let command = stored
                     .write
                     .replace_command(matches!(error, ParentSendError::InitialMessageRejected))
@@ -511,7 +500,7 @@ impl Service {
         Ok(stored.blocked_error())
     }
 
-    async fn write_parent(
+    pub(super) async fn write_parent(
         &self,
         row: &TaskRow,
         write: ParentWrite,
@@ -570,17 +559,20 @@ impl Service {
         prior: Option<&ParentDelivery>,
         replaced: bool,
     ) -> Result<(ParentDelivery, StoredParent), ServiceError> {
-        let mut predecessors = Vec::new();
-        if replaced {
-            let original = StoredParent::read(prior.ok_or(ServiceError::Input)?)?;
-            predecessors = original.predecessors;
-            predecessors.push(original.write);
-        }
+        let before = prior.map(StoredParent::read).transpose()?;
+        let (refused, earlier) = before.map_or_else(Default::default, |before| {
+            let mut earlier = before.earlier;
+            if replaced {
+                earlier.extend(before.write.message_id().map(str::to_owned));
+            }
+            (before.refused, earlier)
+        });
         let stored = StoredParent {
             write: write.freeze().clone(),
             stage: ParentStage::Observing,
             replaced,
-            predecessors,
+            refused,
+            earlier,
             block: None,
         };
         let record = stored.delivery(
@@ -592,32 +584,15 @@ impl Service {
         let mut state = self.state.lock().await;
         // Recovery still needs the original if the process stops before the send guard.
         if let Some(prior) = prior {
-            let superseded = if replaced {
-                stored
-                    .predecessors
-                    .last()
-                    .and_then(FrozenParentWrite::hold_label)
-                    != stored.write.hold_label()
-            } else if prior.command != record.command {
-                if StoredParent::read(prior)?.unresolved() {
-                    return Err(StoreError::StaleTask.into());
-                }
-                true
-            } else {
-                false
-            };
-            let audit = superseded.then(|| {
-                let mut audit = crate::event("parent_delivery_superseded");
-                audit.detail = serde_json::json!({
-                    "command": prior.command, "replacement": record.command,
-                    "version": prior.version, "currentVersion": row.version,
-                })
-                .to_string();
-                audit
-            });
+            if !replaced
+                && prior.command != record.command
+                && StoredParent::read(prior)?.unresolved()
+            {
+                return Err(StoreError::StaleTask.into());
+            }
             state
                 .store
-                .update_parent_delivery(id, row.version, prior, &record, audit.as_ref())?;
+                .update_parent_delivery(id, row.version, prior, &record, None)?;
         } else if !state.store.freeze_parent_delivery(id, &record)? {
             return Err(StoreError::StaleTask.into());
         }
@@ -630,27 +605,15 @@ impl Service {
         Ok((record, stored))
     }
 
+    /// Settle the first message and give its turn time to show.
     async fn accept_parent_delivery(
         &self,
         row: &TaskRow,
         record: &ParentDelivery,
-        mut stored: StoredParent,
-        predecessor: Option<usize>,
+        stored: StoredParent,
     ) -> Result<(), ServiceError> {
-        let predecessors = std::mem::take(&mut stored.predecessors);
-        if let Some(index) = predecessor {
-            stored.write = predecessors
-                .into_iter()
-                .nth(index)
-                .ok_or(ServiceError::Input)?;
-        }
-        let deadline = crate::now_ms().saturating_add(PARENT_START_TIMEOUT_MS);
-        let command = stored
-            .write
-            .command_id()
-            .ok_or(ServiceError::Input)?
-            .to_owned();
-        let mut accepted = stored.delivery(row.version, command, ms(deadline))?;
+        let due = ms(crate::now_ms().saturating_add(PARENT_START_TIMEOUT_MS));
+        let mut accepted = stored.delivery(row.version, record.command.clone(), due)?;
         accepted.result = ParentResult::Accepted;
         self.state.lock().await.store.update_parent_delivery(
             &row.task.identity().id,
