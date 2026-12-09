@@ -485,6 +485,8 @@ pub(super) enum ItemAction {
         override_usage = "nucleus item.edit [OPTIONS] [PROJECT] <ID> <TITLE>"
     )]
     ItemEdit {
+        #[arg(long)]
+        version: Option<i64>,
         #[arg(required = true, num_args = 1..=3, hide = true)]
         args: Vec<String>,
         #[arg(long = "lane")]
@@ -507,6 +509,8 @@ pub(super) enum ItemAction {
         override_usage = "nucleus item.drop [OPTIONS] [PROJECT] <ID>"
     )]
     ItemDrop {
+        #[arg(long)]
+        version: Option<i64>,
         #[arg(required = true, num_args = 1..=2, hide = true)]
         args: Vec<String>,
         #[arg(long)]
@@ -533,6 +537,8 @@ pub(super) enum ItemAction {
         override_usage = "nucleus item.promote [OPTIONS] [PROJECT] <ID>"
     )]
     ItemPromote {
+        #[arg(long)]
+        version: Option<i64>,
         #[arg(required = true, num_args = 1..=2, hide = true)]
         args: Vec<String>,
         /// Task complexity level (sets or overrides complexity for leads and papercuts).
@@ -1221,13 +1227,19 @@ impl ItemAction {
                     ),
                 )
             }
-            Self::ItemEdit { args, lanes } => {
+            Self::ItemEdit {
+                args,
+                lanes,
+                version,
+            } => {
                 let (project, [id, title]) = project_and_args(args)?;
                 (
                     Method::PUT,
                     project,
                     format!("items/{}", segment(&id)?),
-                    Some(json!({ "title": title, "body": stdin_text()?, "lanes": lanes })),
+                    Some(
+                        json!({ "title": title, "body": stdin_text()?, "lanes": lanes, "version": version }),
+                    ),
                 )
             }
             Self::ItemPark { args, revisit_at } => {
@@ -1243,13 +1255,16 @@ impl ItemAction {
                 args,
                 reason,
                 disposition,
+                version,
             } => {
                 let (project, [id]) = project_and_args(args)?;
                 (
                     Method::POST,
                     project,
                     format!("items/{}/drop", segment(&id)?),
-                    Some(json!({ "reason": reason, "disposition": disposition })),
+                    Some(
+                        json!({ "reason": reason, "disposition": disposition, "version": version }),
+                    ),
                 )
             }
             Self::ItemReopen {
@@ -1270,9 +1285,13 @@ impl ItemAction {
                 complexity,
                 repository,
                 lane,
+                version,
             } => {
                 let (project, [id]) = project_and_args(args)?;
                 let mut body = json!({ "complexity": complexity, "repository": repository });
+                if let Some(version) = version {
+                    body["version"] = json!(version);
+                }
                 if let Some(lane) = lane {
                     body["lane"] = json!(lane);
                 }
@@ -2265,6 +2284,39 @@ mod tests {
             let (_, path, _) = action.request().expect("planning request");
             assert_eq!(path, expected);
         }
+    }
+
+    #[test]
+    fn item_versions_reach_supported_routes() {
+        for args in [
+            vec!["item.drop", "product", "item-id", "--version", "4"],
+            vec!["item.reopen", "product", "item-id", "--version", "4"],
+            vec!["item.promote", "product", "item-id", "--version", "4"],
+        ] {
+            let parsed = Cli::try_parse_from(["nucleus"].into_iter().chain(args)).unwrap();
+            let Action::Planning(action) = parsed.action else {
+                panic!("expected a planning command");
+            };
+            let (_, _, body) = action.request().unwrap();
+            assert_eq!(body.unwrap()["version"], 4);
+        }
+        let parsed = Cli::try_parse_from([
+            "nucleus",
+            "item.edit",
+            "product",
+            "item-id",
+            "Title",
+            "--version",
+            "4",
+        ])
+        .unwrap();
+        let Action::Planning(action) = parsed.action else {
+            panic!("expected a planning command");
+        };
+        let Planning::Item(ItemAction::ItemEdit { version, .. }) = action else {
+            panic!("expected item edit");
+        };
+        assert_eq!(version, Some(4));
     }
 
     #[test]
