@@ -578,18 +578,23 @@ fn require_parent_absence(projection: &Projection, fence: &ThreadFence) -> Resul
     let row = fence.row.as_deref().ok_or(HostError::ParentObservation(
         "the held shell has no row for the task thread",
     ))?;
-    let reason = if closed_row(row) {
-        "the task thread is archived or deleted"
-    } else if row_activity(row) != RowChildren::Quiet {
-        "the held shell does not show an idle task thread"
-    } else if !fence.at_or_after(projection.sequence()) && !projection.matches_update(row) {
-        "the held shell is behind the thread snapshot"
-    } else if !projection.covers_parent_absence() {
-        "the thread snapshot does not cover the full message history"
-    } else {
-        return Ok(());
-    };
-    Err(HostError::ParentObservation(reason))
+    if closed_row(row) {
+        return Err(HostError::ParentObservation(
+            "the task thread is archived or deleted",
+        ));
+    }
+    if row_activity(row) != RowChildren::Quiet {
+        return Err(HostError::ParentThreadBusy);
+    }
+    if !fence.at_or_after(projection.sequence()) && !projection.matches_update(row) {
+        return Err(HostError::ParentShellBehind);
+    }
+    if !projection.covers_parent_absence() {
+        return Err(HostError::ParentObservation(
+            "the thread snapshot does not cover the full message history",
+        ));
+    }
+    Ok(())
 }
 
 fn hold_command(base: String, previous: Option<(&str, bool)>) -> String {
