@@ -1962,8 +1962,14 @@ async fn parent_transcript_aggregates_shard_role_cards() {
     assert_eq!(cards[0]["batchLabel"], "Shard 0 · Wave 1");
     assert_eq!(cards[1]["batchLabel"], "Shard 1 · Wave 1");
     assert_ne!(cards[0]["instance"], cards[1]["instance"]);
-    assert_eq!(cards[0]["active"], true, "a sent, unreported shard run is active");
-    assert_eq!(cards[1]["active"], true, "a sent, unreported shard run is active");
+    assert_eq!(
+        cards[0]["active"], true,
+        "a sent, unreported shard run is active"
+    );
+    assert_eq!(
+        cards[1]["active"], true,
+        "a sent, unreported shard run is active"
+    );
 }
 
 #[tokio::test]
