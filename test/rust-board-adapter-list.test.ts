@@ -94,6 +94,7 @@ void test("a saved filter keeps its owner across a registry collision and a fres
             children: h(MainSurface, {
               theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
               layout: { compact: false },
+              rustBoard: createRustInvalidator(client),
             }),
           }),
         }),
@@ -185,7 +186,6 @@ void test("Rust board loads scoped collections on entry and shares them across v
       state,
       selection: [],
       boardLeads: records.boardLeads,
-      leadLinks: records.leadLinks,
       decisions: records.decisionsQuery.data,
       triageTag: null,
     });
@@ -719,6 +719,7 @@ void test("the mounted Rust board counts parked leads and papercuts like their A
           children: h(MainSurface, {
             theme: { colors: new Proxy({}, { get: () => "#123" }) as never },
             layout: { compact: false },
+            rustBoard: createRustInvalidator(client),
           }),
         }),
       }),

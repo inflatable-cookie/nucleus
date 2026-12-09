@@ -618,11 +618,10 @@ export function rustSelectorCounts(
 
 export type RustBoardTransport = ReturnType<typeof createRustBoardTransport>;
 
-export function useRustTasks(enabled: boolean, boardTransport: RustBoardTransport = transport) {
+export function useRustTasks(boardTransport: RustBoardTransport = transport) {
   return useQuery({
     ...pushQuery,
     queryKey: rustTaskListKey,
-    enabled,
     queryFn: ({ signal }) => boardTransport.list(signal),
   });
 }

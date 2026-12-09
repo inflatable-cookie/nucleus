@@ -272,8 +272,7 @@ const invoke = async (method: string, input: unknown): Promise<unknown> => {
   if (method === "papercut.list") return [papercut];
   if (method === "papercut.get") return papercut;
   if (method === "decision.list") return [];
-  if (method === "lead.board")
-    return { cards: boardCards([lead, taggedLead()]).map(boardRow), links: [] };
+  if (method === "lead.board") return { cards: boardCards([lead, taggedLead()]).map(boardRow) };
   if (method === "lead.get") {
     const detail = {
       ...lead,
@@ -495,6 +494,7 @@ function tree(
   rpc: typeof invoke = invoke,
   failFast = false,
   rustRows?: RustTask[],
+  taskFetch: typeof fetch = async () => Response.json(rustRows ?? []),
 ) {
   return h(QueryClientProvider, {
     client: new QueryClient({
@@ -506,12 +506,9 @@ function tree(
         theme: { colors: c },
         layout: { compact, platform: "ios" as const },
         navigation: {},
-        ...(rustRows
-          ? {
-              rustBoard: () => {},
-              boardTransport: createRustBoardTransport(async () => Response.json(rustRows)),
-            }
-          : {}),
+        // The web app always passes the Rust invalidator and a task transport.
+        rustBoard: () => {},
+        boardTransport: createRustBoardTransport(taskFetch),
       }),
     }),
   });
@@ -824,7 +821,11 @@ for (const compact of [false, true]) {
     const pending = async (method: string, input: unknown) =>
       method === "queue.ui-snapshot" ? new Promise(() => {}) : invoke(method, input);
     const MainSurface = await bundleMainSurface();
-    const ui = mount(tree(MainSurface, compact, pending));
+    const ui = mount(
+      tree(MainSurface, compact, pending, false, undefined, () => new Promise(() => {})),
+    );
+    // The board opens on Projects; the list under test is Needs you.
+    openView(ui, "Needs you");
     try {
       await settleUntil(
         ui,
@@ -840,7 +841,19 @@ for (const compact of [false, true]) {
       assert.equal(ui.text().includes("0 items"), false, "the list count is not a zero total");
       assert.deepEqual(
         navigationLabels(ui),
-        ["Planning", "Needs you", "Leads", "Papercuts", "Queue", "Working", "In review", "Closing"],
+        [
+          "Projects",
+          "Planning",
+          "Needs you",
+          "Leads",
+          "Papercuts",
+          "Queue",
+          "Working",
+          "In review",
+          "Merging",
+          "Closing",
+          "History",
+        ],
         "menu counts stay hidden until the board loads",
       );
       for (const button of navigationButtons(ui))
@@ -857,11 +870,16 @@ for (const compact of [false, true]) {
       return invoke(method, input);
     };
     const MainSurface = await bundleMainSurface();
-    const ui = mount(tree(MainSurface, compact, failing, true));
+    const ui = mount(
+      tree(MainSurface, compact, failing, true, undefined, async () => {
+        throw new Error("Snapshot read refused");
+      }),
+    );
+    openView(ui, "Needs you");
     try {
       await settleUntil(
         ui,
-        () => ui.text().includes("The board could not be read; see the error above."),
+        () => ui.text().includes("Not loaded"),
         "the failed list did not render",
       );
       assert.ok(ui.text().includes("Not loaded"), "the list count says not loaded");
@@ -896,7 +914,7 @@ void test("the narrow drawer lists Working, In review and Closing top-level with
         qaRuns: [],
       };
     if (method === "papercut.list") return [];
-    if (method === "lead.board") return { cards: [], links: [] };
+    if (method === "lead.board") return { cards: [] };
     return invoke(method, input);
   };
   const MainSurface = await bundleMainSurface();

@@ -1,6 +1,6 @@
 import React, { createContext, useCallback, useContext } from "react";
 import * as icons from "lucide-react";
-import type { BoardIconProps, BoardRpc, BoardWorkspace } from "../shell/types";
+import type { BoardIconProps, BoardRpc } from "../shell/types";
 import type { BoardTransport } from "./transport";
 
 export const WebContext = createContext<{ transport: BoardTransport; settings: boolean } | null>(
@@ -15,12 +15,6 @@ export const useRpc: BoardRpc = (contract) => {
     [context, contract],
   );
 };
-export function useWorkspace<Selection>(
-  _id: string,
-  _selector: (workspace: BoardWorkspace) => Selection,
-): Selection | null {
-  return null;
-}
 function isIcon(value: unknown): value is React.ComponentType<{ size?: number; color?: string }> {
   return (
     value !== null &&

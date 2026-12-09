@@ -1,8 +1,3 @@
-/** The full Rust board opens on Projects; a board without the Rust read opens on Needs you. */
-export function initialBoardView(projectsAvailable: boolean): "projects" | "needs" {
-  return projectsAvailable ? "projects" : "needs";
-}
-
 export const settingsViews = [
   { id: "capacity", label: "Dispatch limits", short: "Limits" },
   // Spec 052 / nucleus#934: one Profiles page holds the stored records and their dispatch settings;
@@ -27,7 +22,6 @@ export type SettingsTarget = SettingsSectionId;
 export function headerControls(paused: boolean, canControl: boolean, busy: boolean) {
   const controls = [
     { id: "settings", icon: "Settings", label: "Settings", disabled: false },
-    { id: "refresh", icon: "RefreshCw", label: "Refresh", disabled: busy },
     {
       id: "pause",
       icon: paused ? "Play" : "Pause",

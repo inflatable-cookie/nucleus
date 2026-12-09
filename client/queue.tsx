@@ -18,7 +18,7 @@ import {
   matchesRepository,
   scopeContains,
 } from "../shared/project-scope";
-import { initialBoardView, type SettingsTarget } from "../shared/queue-navigation";
+import type { SettingsTarget } from "../shared/queue-navigation";
 import { inboxLayout, inboxListWidth, inboxMenuWidth } from "../shared/inbox-board";
 import { normalizeRepositoryOrigin } from "../shared/lanes";
 import { laneProjects } from "../shared/lane-finder";
@@ -100,7 +100,7 @@ export function MainSurface({
   boardTransport,
 }: BoardSurfaceProps & {
   now?: number;
-  rustBoard?: RustInvalidation;
+  rustBoard: RustInvalidation;
   planningIssues?: string;
   failedPlans?: Record<string, string>;
   boardTransport?: RustBoardTransport;
@@ -121,25 +121,26 @@ export function MainSurface({
   const changeLaneStatus = useRpc(api.laneStatus);
   const readPlan = useRpc(api.planGet);
   const queryClient = useQueryClient();
-  const [view, setView] = useState<BoardView>(() => initialBoardView(Boolean(rustBoard)));
+  // The full board opens on Projects.
+  const [view, setView] = useState<BoardView>("projects");
   const [menuOpen, setMenuOpen] = useState(false);
   // The reads still key on the two data shapes: Planning's, and the card lists'.
   const tab: BoardTab = view === "planning" ? "planning" : "queue";
   // The revisioned board read (Contract 007) lives in the shared board-state
   // hook, so every surface hydrates from one projection and panel mounts never
   // wait for their own poll.
-  const { stateQuery, state } = useBoardState(!(rustBoard && view === "planning"));
+  const { stateQuery, state } = useBoardState(view !== "planning");
   const fetchProjects = useRpc(rustPlanningProjects);
   const resumeRunway = useRpc(rustLaneRunwayResume);
   const readRunway = useRpc(rustLaneRunwayRead);
   const planningProjectQuery = useQuery({
     queryKey: ["nucleus", "planning-projects"],
     queryFn: () => fetchProjects({}),
-    enabled: Boolean(rustBoard && view === "planning"),
+    enabled: view === "planning",
     staleTime: Infinity,
   });
-  const planningProjectRows = rustBoard ? planningProjectQuery.data?.projects : state?.projects;
-  const planningActive = Boolean(rustBoard && view === "planning");
+  const planningProjectRows = planningProjectQuery.data?.projects;
+  const planningActive = view === "planning";
   const projectPermissions = planningActive
     ? planningProjectQuery.data?.canEditSettings
     : state?.canEditSettings;
@@ -177,7 +178,7 @@ export function MainSurface({
   // The open lane's unsaved document text. Leaving the lane or Planning keeps it until it is saved or discarded.
   const [laneDraft, setLaneDraft] = useState<LaneDraft | null>(null);
   const [recordNotice, setRecordNotice] = useState<RecordNoticeValue | null>(null);
-  const rustTasks = useRustTasks(Boolean(rustBoard), boardTransport);
+  const rustTasks = useRustTasks(boardTransport);
   const rustColumns = useMemo(() => {
     if (!rustTasks.data) return undefined;
     const contains = scopeContains(state?.projects ?? [], scope.projects);
@@ -187,11 +188,7 @@ export function MainSurface({
     );
   }, [rustTasks.data, state?.projects, scope.projects]);
   const rustView =
-    Boolean(rustBoard) &&
-    view !== "planning" &&
-    view !== "projects" &&
-    view !== "leads" &&
-    view !== "papercuts"
+    view !== "planning" && view !== "projects" && view !== "leads" && view !== "papercuts"
       ? view
       : null;
   // On the Rust engine every task is a Rust task. The project selector counts
@@ -213,7 +210,7 @@ export function MainSurface({
   );
   const [removingProject, setRemovingProject] = useState<api.Project | null>(null);
   const records = useRecordQueries();
-  const { leadsQuery, decisionsQuery, planQuery, staleRead, boardLeads, leadLinks } = records;
+  const { leadsQuery, decisionsQuery, planQuery, staleRead, boardLeads } = records;
   const projectActivity = useMemo(
     () =>
       rustTasks.data
@@ -322,20 +319,18 @@ export function MainSurface({
     selected: rustTaskId,
     onSelect: selectRustTask,
     busy: rustBusy,
-    onCommand: rustBoard
-      ? (id: string, command: RustCommand) => {
-          setRustBusy(true);
-          setError("");
-          void postRustCommand(id, command)
-            .then(
-              () => {
-                rustBoard(id);
-              },
-              (error_: unknown) => setError(errorText(error_)),
-            )
-            .finally(() => setRustBusy(false));
-        }
-      : undefined,
+    onCommand: (id: string, command: RustCommand) => {
+      setRustBusy(true);
+      setError("");
+      void postRustCommand(id, command)
+        .then(
+          () => {
+            rustBoard(id);
+          },
+          (error_: unknown) => setError(errorText(error_)),
+        )
+        .finally(() => setRustBusy(false));
+    },
     project: ({ identity }: RustTask) => {
       const origin = normalizeRepositoryOrigin(identity.repository);
       const project = projectForRepository(identity.repository, identity.repository);
@@ -355,7 +350,6 @@ export function MainSurface({
     selection,
     lanes,
     boardLeads,
-    leadLinks,
     decisions: decisionsQuery.data,
     triageTag: pipeline.triageTag,
     rustTasks: rustTasks.data,
@@ -409,8 +403,8 @@ export function MainSurface({
   // A raw schema dump never reaches the header (nucleus#1141).
   const failedRead = (
     [
-      ["Board state", rustBoard && view === "planning" ? null : stateQuery.error],
-      ["Projects", rustBoard && view === "planning" ? planningProjectQuery.error : null],
+      ["Board state", view === "planning" ? null : stateQuery.error],
+      ["Projects", view === "planning" ? planningProjectQuery.error : null],
       ["Leads", leadsQuery.error],
       ["Decisions", decisionsQuery.error],
       ["Plans", planQuery.error],
@@ -488,9 +482,9 @@ export function MainSurface({
         tasks={{
           total: rustLaneTasks?.length,
           error: Boolean(rustTasks.error),
-          rows: rustBoard ? (
+          rows: (
             <RustListRows c={c} view="working" rust={{ ...rustListProps, tasks: rustLaneTasks }} />
-          ) : undefined,
+          ),
         }}
         leads={{
           items: leadsQuery.data ? boardLeads.filter((lead) => laneCards.has(lead)) : undefined,
@@ -531,67 +525,66 @@ export function MainSurface({
         <Text style={muted(c)}>Select a lane from the plan.</Text>
       </View>
     );
-  const detail =
-    rustTaskId && rustBoard ? (
-      <RustTaskDialog
-        key={`rust:${rustTaskId}`}
-        id={rustTaskId}
-        summary={rustTasks.data?.find(({ identity }) => identity.id === rustTaskId)}
-        project={rustListProps.project}
-        onOpenTask={selectRustTask}
-        inline={inlineDetail}
-        compact={compact}
-        c={c}
-        onClose={() => setRustTaskId(null)}
-        invalidate={rustBoard}
-      />
-    ) : (selectedLeadId || openPapercutId) && recordId !== null ? (
-      // The Rust engine keeps leads and papercuts as one item (Spec 071).
-      <RustItemDialog
-        key={recordKey}
-        id={recordId}
-        project={recordProject}
-        kind={selectedLeadId ? "lead" : "papercut"}
-        inline={inlineDetail}
-        compact={compact}
-        c={c}
-        laneName={laneName}
-        badge={itemBadge}
-        task={(id) => rustTasks.data?.find(({ identity }) => identity.id === id)}
-        onOpenTask={selectRustTask}
-        onClose={() => {
-          setLeadLane(null);
-          setSelectedLeadId(null);
-          setOpenPapercutId(null);
-        }}
-      />
-    ) : openDecisionId ? (
-      <DecisionDialog
-        key={recordKey}
-        project={recordProject}
-        id={openDecisionId}
-        canAnswer={rustBoard ? projectPermissions === true : projectPermissions !== false}
-        compact={compact}
-        busy={busy}
-        act={act}
-        recordNotice={recordNotice}
-        setRecordNotice={setRecordNotice}
-        onOpenDecision={(id) => selectDecision(id, recordProject)}
-        taskLinkLabel={(id) => {
-          const task = rustTasks.data?.find(({ identity }) => identity.id === id);
-          if (!task) return null;
-          const project = projectForRepository(task.identity.repository, task.identity.repository);
-          return [rustTaskLabel(task), task.title, project?.name].filter(Boolean).join(" · ");
-        }}
-        onOpenTask={(id) => {
-          setOpenDecisionId(null);
-          selectRustTask(id);
-        }}
-        inline={inlineDetail}
-        onClose={() => setOpenDecisionId(null)}
-        c={c}
-      />
-    ) : null;
+  const detail = rustTaskId ? (
+    <RustTaskDialog
+      key={`rust:${rustTaskId}`}
+      id={rustTaskId}
+      summary={rustTasks.data?.find(({ identity }) => identity.id === rustTaskId)}
+      project={rustListProps.project}
+      onOpenTask={selectRustTask}
+      inline={inlineDetail}
+      compact={compact}
+      c={c}
+      onClose={() => setRustTaskId(null)}
+      invalidate={rustBoard}
+    />
+  ) : (selectedLeadId || openPapercutId) && recordId !== null ? (
+    // The Rust engine keeps leads and papercuts as one item (Spec 071).
+    <RustItemDialog
+      key={recordKey}
+      id={recordId}
+      project={recordProject}
+      kind={selectedLeadId ? "lead" : "papercut"}
+      inline={inlineDetail}
+      compact={compact}
+      c={c}
+      laneName={laneName}
+      badge={itemBadge}
+      task={(id) => rustTasks.data?.find(({ identity }) => identity.id === id)}
+      onOpenTask={selectRustTask}
+      onClose={() => {
+        setLeadLane(null);
+        setSelectedLeadId(null);
+        setOpenPapercutId(null);
+      }}
+    />
+  ) : openDecisionId ? (
+    <DecisionDialog
+      key={recordKey}
+      project={recordProject}
+      id={openDecisionId}
+      canAnswer={projectPermissions === true}
+      compact={compact}
+      busy={busy}
+      act={act}
+      recordNotice={recordNotice}
+      setRecordNotice={setRecordNotice}
+      onOpenDecision={(id) => selectDecision(id, recordProject)}
+      taskLinkLabel={(id) => {
+        const task = rustTasks.data?.find(({ identity }) => identity.id === id);
+        if (!task) return null;
+        const project = projectForRepository(task.identity.repository, task.identity.repository);
+        return [rustTaskLabel(task), task.title, project?.name].filter(Boolean).join(" · ");
+      }}
+      onOpenTask={(id) => {
+        setOpenDecisionId(null);
+        selectRustTask(id);
+      }}
+      inline={inlineDetail}
+      onClose={() => setOpenDecisionId(null)}
+      c={c}
+    />
+  ) : null;
   const detailPane = (
     <View
       accessibilityLabel="Detail"
@@ -630,15 +623,11 @@ export function MainSurface({
         ...(!planQuery.data ? ["planning" as const] : []),
         ...(!leadsQuery.data ? ["leads" as const, "papercuts" as const] : []),
       ]}
-      rust={
-        rustBoard
-          ? {
-              totals: Object.fromEntries(
-                Object.entries(rustColumns ?? {}).map(([column, tasks]) => [column, tasks.length]),
-              ),
-            }
-          : undefined
-      }
+      rust={{
+        totals: Object.fromEntries(
+          Object.entries(rustColumns ?? {}).map(([column, tasks]) => [column, tasks.length]),
+        ),
+      }}
       onSelect={openView}
     />
   );
@@ -742,18 +731,14 @@ export function MainSurface({
                 plans={planQuery.data ?? []}
                 plansError={planMessage(planQuery.error ?? planQuery.stale)}
                 lanesLoading={
-                  planQuery.isLoading ||
-                  (rustBoard ? planningProjectQuery.isLoading : !state && !stateQuery.error) ||
-                  Boolean(rustBoard && rustTasks.isLoading)
+                  planQuery.isLoading || planningProjectQuery.isLoading || rustTasks.isLoading
                 }
                 lanesError={planMessage(
-                  (rustBoard ? planningProjectQuery.error : stateQuery.error) ??
-                    (rustBoard && !rustTasks.data ? rustTasks.error : null),
+                  planningProjectQuery.error ?? (!rustTasks.data ? rustTasks.error : null),
                 )}
                 onRetryLanes={() => {
-                  if (rustBoard && !rustTasks.data) void rustTasks.refetch();
-                  if (rustBoard) void planningProjectQuery.refetch();
-                  else void stateQuery.refetch();
+                  if (!rustTasks.data) void rustTasks.refetch();
+                  void planningProjectQuery.refetch();
                   void planQuery.refetch();
                 }}
                 onOpenTask={selectRustTask}
@@ -775,8 +760,7 @@ export function MainSurface({
                 savedVersions={planSavedVersions}
                 onRetryPlans={() => {
                   void planQuery.refetch();
-                  if (rustBoard) void planningProjectQuery.refetch();
-                  else void stateQuery.refetch();
+                  void planningProjectQuery.refetch();
                 }}
                 onEdit={(project, edit) => setPlanEdits((edits) => ({ ...edits, [project]: edit }))}
                 onSave={(project, edit) => {

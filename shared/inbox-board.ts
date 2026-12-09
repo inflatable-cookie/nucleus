@@ -1,6 +1,6 @@
 import type { BoardLead } from "./schema/leads";
 import type { Project } from "./schema/projects";
-import type { PipelineBoard, PipelineCard, PipelineColumn } from "./pipeline-board";
+import type { PipelineBoard, PipelineCard } from "./pipeline-board";
 import { pipelineBoard, triageKind } from "./pipeline-board";
 
 /**
@@ -16,9 +16,9 @@ export const inboxViews = [
   { id: "leads", label: "Leads", icon: "Lightbulb" },
   { id: "papercuts", label: "Papercuts", icon: "Scissors" },
   { id: "queue", label: "Queue", icon: "ListOrdered" },
-  { id: "working", label: "Working", icon: "Hammer", column: "Working" },
-  { id: "review", label: "In review", icon: "Eye", column: "Review" },
-  { id: "closing", label: "Closing", icon: "Check", column: "Closing" },
+  { id: "working", label: "Working", icon: "Hammer" },
+  { id: "review", label: "In review", icon: "Eye" },
+  { id: "closing", label: "Closing", icon: "Check" },
 ] as const;
 export type InboxView = (typeof inboxViews)[number]["id"];
 
@@ -84,11 +84,9 @@ function needsActionAt(card: PipelineCard): number {
   return card.kind === "decision" ? Date.parse(card.value.createdAt) || 0 : 0;
 }
 
-/** Needs you: decisions and attention cards in one list, newest needing action first. */
+/** Needs you: decisions in one list, newest needing action first. */
 function needsCards(board: PipelineBoard): PipelineCard[] {
-  return [...board.cards.Decisions, ...board.cards.Attention].sort(
-    (a, b) => needsActionAt(b) - needsActionAt(a),
-  );
+  return [...board.cards.Decisions].sort((a, b) => needsActionAt(b) - needsActionAt(a));
 }
 
 /** The sections a menu view lists, in order. Planning has its own panes and lists none. */
@@ -97,11 +95,6 @@ export function inboxSections(
   view: InboxView,
   triageFilter: TriageFilter = "All",
 ): InboxSection[] {
-  const column = (id: string, label: string, name: PipelineColumn): InboxSection => ({
-    id,
-    label,
-    cards: board.cards[name],
-  });
   switch (view) {
     case "needs":
       return [{ id: "needs", label: "Needs you", cards: needsCards(board) }];
@@ -121,33 +114,25 @@ export function inboxSections(
           cards: triageCards(board, view, triageFilter),
         },
       ];
+    // Queue, Working, In review and Closing list Rust tasks, not projection cards.
     case "queue":
-      return [column("queued", "Queued", "Queued")];
     case "working":
-      return [column("working", "Working", "Working")];
     case "review":
-      return [column("review", "In review", "Review")];
     case "closing":
-      return [column("closing", "Closing", "Closing")];
     case "planning":
       return [];
   }
 }
 
 /**
- * The menu counts. Queue adds the queued tasks the board holds back, so the count is
- * the real total, never the pages the list has read.
+ * The projection's menu counts. Queue, Working, In review and Closing counts come from
+ * the Rust task totals, so they are not in this set.
  */
-export function inboxCounts(board: PipelineBoard, hiddenQueued = 0) {
-  const n = (name: PipelineColumn) => board.cards[name].length;
+export function inboxCounts(board: PipelineBoard) {
   return {
     needs: needsCards(board).length,
     leads: leadsCards(board).length,
     papercuts: papercutCards(board).length,
-    queue: n("Queued") + hiddenQueued,
-    working: n("Working"),
-    review: n("Review"),
-    closing: n("Closing"),
   };
 }
 

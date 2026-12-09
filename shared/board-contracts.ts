@@ -10,7 +10,7 @@ import {
   laneSchema,
   laneStatusInputSchema,
 } from "./schema/lanes";
-import { boardLeadLinkSchema, boardLeadSchema } from "./schema/leads";
+import { boardLeadSchema } from "./schema/leads";
 import { planEntriesSchema, planningPlanSnapshotSchema, projectPlanSchema } from "./schema/plans";
 import {
   projectManageInputSchema,
@@ -70,7 +70,6 @@ export const leadBoard = defineRpc({
   output: z
     .object({
       cards: z.array(boardLeadSchema),
-      links: z.array(boardLeadLinkSchema),
       activity: z
         .array(
           z.object({
@@ -556,7 +555,7 @@ export type { DecisionView } from "./schema/decisions";
 export { decisionViewSchema } from "./schema/decisions";
 export type { LaneDocumentVersion, LaneView } from "./schema/lanes";
 export { laneViewSchema } from "./schema/lanes";
-export type { BoardLead, BoardLeadLink, LeadListFacts } from "./schema/leads";
+export type { BoardLead, LeadListFacts } from "./schema/leads";
 export { RESERVED_LEAD_TAGS, boardLeadSchema } from "./schema/leads";
 export type { Milestone } from "./schema/milestones";
 export { milestoneSchema } from "./schema/milestones";

@@ -2,9 +2,7 @@ import * as rustContracts from "../rust-contracts";
 import { route } from "./rpc-handler";
 import { z } from "zod";
 import * as api from "../../shared/board-contracts";
-import { DEFAULT_HOST_KIND } from "../../shared/host-kind";
 import type { RpcContract } from "../../shared/board-contracts";
-import { capacityBounds } from "../../shared/schema/settings/capacity";
 import {
   createRustApi,
   dispatchSnapshot,
@@ -93,17 +91,9 @@ const modeFlags = (mode: RustDispatchMode) => ({
 
 /** The values the shared Limits section edits, from the Dispatch domain. */
 function capacityValues(dispatch: RustDispatch): api.CapacityAuthorityValues {
-  const fallback = {
-    hostCallLimit: capacityBounds.hostCallLimit.fallback,
-    threadRetentionDays: capacityBounds.threadRetentionDays.fallback,
-    threadRetentionIntervalHours: capacityBounds.threadRetentionIntervalHours.fallback,
-  };
   return {
-    ...fallback,
     globalLimit: dispatch.totalSlots,
     projectLimit: dispatch.projectDefaultSlots,
-    hostCallLimit: 1,
-    operatorDefaultHostKind: DEFAULT_HOST_KIND,
   };
 }
 
@@ -607,14 +597,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         if (!target) throw new Error("The engine did not keep the destination project.");
         const remaining = after[sourceId] && boardProject(keys.key(sourceId), after[sourceId]);
         return { project: target, source: remaining ?? null, tombstone: null };
-      },
-    ),
-    "project.reassign": route(
-      z.object({ origin: z.string(), project: z.string() }),
-      async (input: { origin: string; project: string }) => {
-        const current = await rust.domain(projectsView, "projects");
-        await rust.reassign(current.settings.revision, input.origin, keys.id(input.project));
-        return { ok: true };
       },
     ),
     "host.list": route(api.hostList.input, async () => {

@@ -779,7 +779,7 @@ void test("task 1158: a profile shows one quiet icon naming the hosts it cannot 
   const hosts = [
     {
       hostId: "paseo:1",
-      kind: "paseo",
+      kind: "t3code",
       label: "Paseo",
       online: true,
       readAt: null,

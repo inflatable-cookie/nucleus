@@ -73,14 +73,3 @@ export const boardLeadSchema = z
   .strict();
 
 export type BoardLead = z.infer<typeof boardLeadSchema>;
-
-/** Link facts for a lead outside the card set that an open decision links: enough to place the decision, never a body. */
-export const boardLeadLinkSchema = z
-  .object({
-    id: z.string(),
-    lanes: laneKeyListSchema.default([]),
-    repositories: z.array(papercutRepositorySchema),
-  })
-  .strict();
-
-export type BoardLeadLink = z.infer<typeof boardLeadLinkSchema>;

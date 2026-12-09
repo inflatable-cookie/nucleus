@@ -13,20 +13,19 @@ void test("the menu is Planning, Needs you, Leads, Papercuts, Queue, Working, In
   );
 });
 
-void test("header controls expose icon-only Settings, Refresh and Pause or Resume in order", () => {
+void test("header controls expose icon-only Settings, then Pause or Resume", () => {
   const running = headerControls(false, true, false);
   assert.deepEqual(
     running.map((control) => [control.icon, control.label]),
     [
       ["Settings", "Settings"],
-      ["RefreshCw", "Refresh"],
       ["Pause", "Pause and drain"],
     ],
   );
-  assert.equal(running[2].disabled, false);
+  assert.equal(running[1].disabled, false);
   const paused = headerControls(true, true, false);
-  assert.deepEqual([paused[2].icon, paused[2].label], ["Play", "Resume orchestration"]);
-  assert.equal(headerControls(false, false, false)[2].disabled, true);
+  assert.deepEqual([paused[1].icon, paused[1].label], ["Play", "Resume orchestration"]);
+  assert.equal(headerControls(false, false, false)[1].disabled, true);
   assert.equal(headerControls(false, true, true)[1].disabled, true);
 });
 
@@ -68,10 +67,4 @@ void test("Backups and Telemetry are not Settings sections", () => {
   const sectionIds: ReadonlySet<string> = new Set(settingsViews.map((view) => view.id));
   assert.equal(sectionIds.has("backups"), false);
   assert.equal(sectionIds.has("telemetry"), false);
-});
-
-void test("the board starts on Projects only when that view is available on the full board", async () => {
-  const { initialBoardView } = await import("../shared/queue-navigation");
-  assert.equal(initialBoardView(true), "projects");
-  assert.equal(initialBoardView(false), "needs");
 });

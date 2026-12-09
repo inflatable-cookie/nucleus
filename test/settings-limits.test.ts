@@ -22,10 +22,6 @@ const c = dark as never;
 const CAPACITY: CapacityAuthorityValues = {
   globalLimit: 32,
   projectLimit: 5,
-  hostCallLimit: 6,
-  operatorDefaultHostKind: "paseo",
-  threadRetentionDays: 3,
-  threadRetentionIntervalHours: 12,
 };
 const SLOTS = { heavySlots: 5, totalSlots: 32 };
 const HEAVY = "Heavy dispatch limit (slots, 0–32)";

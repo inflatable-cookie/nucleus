@@ -17,6 +17,7 @@ import { build } from "esbuild";
 import { createRequire } from "node:module";
 
 import { BOARD_STATE_KEY } from "../client/board-state";
+import { createRustBoardTransport } from "../client/web/rust-board";
 
 installNativeStubs();
 
@@ -97,7 +98,13 @@ const invoke = async (method: string, input: unknown) => {
       paused: false,
       hostId: "host",
     };
-  if (method === "lead.board") return { cards: leadRows, links: [] };
+  if (method === "rust.planning-projects")
+    return {
+      projects: board.projects,
+      canEditSettings: true,
+      repositoryBadges: {},
+    };
+  if (method === "lead.board") return { cards: leadRows };
   if (
     method === "queue.plans" ||
     method === "papercut.list" ||
@@ -112,6 +119,9 @@ const surfaceProps = {
   theme: { colors: c },
   host: { id: "host", label: "Host" },
   layout: { compact: false, platform: "ios" as const },
+  // The web app always passes the Rust invalidator; Planning reads the Rust projects and tasks.
+  rustBoard: () => {},
+  boardTransport: createRustBoardTransport(async () => Response.json([])),
 };
 
 /** One Queue surface; `client` is shared across surfaces so they observe one query. */
@@ -142,14 +152,16 @@ void test("two board surfaces hydrate one board projection: a surface mounting a
     client.getQueryData<UiBoard>(BOARD_STATE_KEY)?.revision === 1,
     "the second surface renders the board without waiting for its own poll",
   );
+  // A board refresh re-reads the shared snapshot on the Queue view; Planning reads its own projection.
+  await client.refetchQueries({ queryKey: ["nucleus", "state"] });
+  assert.ok(fullFetches >= 2, "the refresh re-read the board snapshot");
   // Both surfaces reach the planning projection: sections and plan reads work on each.
   second.press(planningEntry);
   await settle(() => Boolean(second.raw.query("Plan for App")));
   first.press(planningEntry);
   await settle(() => Boolean(first.raw.query("Plan for App")));
-  // A board refresh preserves the shared projection on both surfaces.
-  await client.refetchQueries({ queryKey: ["nucleus", "state"] });
-  assert.ok(fullFetches >= 2, "the refresh re-read the board snapshot");
+  // A refresh of the planning projection keeps it on both surfaces.
+  await client.refetchQueries({ queryKey: ["nucleus", "planning-projects"] });
   assert.ok(Boolean(second.raw.query("Plan for App")), "planning survives the board refresh");
   assert.ok(
     Boolean(first.raw.query("Plan for App")) && Boolean(second.raw.query("Plan for App")),
@@ -261,7 +273,7 @@ function domainBoard() {
       return { ...board, revision, planning: { ...planning } };
     }
     if (method === "lead.board" && leadRead) return leadRead();
-    if (method === "lead.board") return { cards: rows, links: [] };
+    if (method === "lead.board") return { cards: rows };
     return invoke(method, input);
   };
   const reads = () =>

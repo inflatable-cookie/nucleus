@@ -1,11 +1,11 @@
 import { z } from "zod";
-import { hostKindSchema } from "../../host-kind";
 
 /**
- * The dispatch and timing limits: one bound and one default per field, read here
- * once. The settings write shape, its applied-change record and the board state
- * that shows them all take their numbers from this catalogue, so a limit cannot
- * be bounded differently in two places.
+ * The dispatch limits Settings edits: the slot counts and the per-project limit the
+ * engine's Dispatch domain holds. The write shape and the board state that shows
+ * them take their bounds from here, so a limit cannot be bounded differently in two
+ * places. Host-call, thread-retention and default-host settings are not engine
+ * settings and have no field here.
  */
 
 /** Host-local dispatch limit overrides, indexed by Queue project key. */
@@ -13,74 +13,6 @@ export const projectDispatchLimitOverridesSchema = z.record(
   z.string().min(1),
   z.number().int().min(0).max(64),
 );
-
-// The host-call bound is an operator setting beside the dispatch limits (Spec 012):
-// the concurrent calls Queue makes to each host (Paseo, T3 Code, BB). It is a
-// ceiling per host, not a total across hosts, and there is no global lane cap.
-// Saved as `hostCallLimit`; the Paseo-era `paseoCallLimit` is a legacy alias read
-// only at the write boundary and as a mirror for older readers (see the
-// service-boundary contract, "Host-call limit").
-const DEFAULT_HOST_CALL_LIMIT = 6;
-
-const MAX_HOST_CALL_LIMIT = 32;
-
-// Orchestration contract, "Archived thread retention": how long a finished task's
-// archived threads stay on the host before the service's retention pass removes
-// them (Tom, 2026-11-19: "Maybe three days?").
-const DEFAULT_THREAD_RETENTION_DAYS = 3;
-
-const MAX_THREAD_RETENTION_DAYS = 90;
-
-// How often the archived-thread retention pass runs (Tom, 2026-11-22: "Pruning can
-// read archived threads - it needs to know what's there, but that shouldn't be
-// running regularly? Once or twice a day?"). Spec 069 batch 5.
-const DEFAULT_THREAD_RETENTION_INTERVAL_HOURS = 12;
-
-const MAX_THREAD_RETENTION_INTERVAL_HOURS = 168;
-
-/** One bounded settings-only limit: its bounds and the default an absent field keeps. */
-interface CapacityBound {
-  min: number;
-  max: number;
-  fallback: number;
-}
-
-/** Spec 006/040/041: every limit Settings owns, bounded and defaulted once. */
-export const capacityBounds = {
-  hostCallLimit: {
-    min: 1,
-    max: MAX_HOST_CALL_LIMIT,
-    fallback: DEFAULT_HOST_CALL_LIMIT,
-  },
-  threadRetentionDays: {
-    min: 1,
-    max: MAX_THREAD_RETENTION_DAYS,
-    fallback: DEFAULT_THREAD_RETENTION_DAYS,
-  },
-  threadRetentionIntervalHours: {
-    min: 1,
-    max: MAX_THREAD_RETENTION_INTERVAL_HOURS,
-    fallback: DEFAULT_THREAD_RETENTION_INTERVAL_HOURS,
-  },
-} as const satisfies Record<string, CapacityBound>;
-
-type CapacityBoundField = keyof typeof capacityBounds;
-
-/** One limit's value schema, under the bound the catalogue records. */
-const capacityValue = (field: CapacityBoundField) =>
-  z.number().int().min(capacityBounds[field].min).max(capacityBounds[field].max);
-
-const legacyCapacitySchema = z
-  .object({
-    globalLimit: z.number().int().min(1).max(64),
-    projectLimit: z.number().int().min(1).max(32),
-    // Optional so an older caller saving one group never resets the others.
-    hostCallLimit: capacityValue("hostCallLimit").optional(),
-    threadRetentionDays: capacityValue("threadRetentionDays").optional(),
-    threadRetentionIntervalHours: capacityValue("threadRetentionIntervalHours").optional(),
-    operatorDefaultHostKind: hostKindSchema.nullable().optional(),
-  })
-  .strict();
 
 /** The model that starts a planner in a T3 project with no default model. */
 export const plannerModelSchema = z
@@ -96,12 +28,14 @@ export type PlannerModel = z.infer<typeof plannerModelSchema>;
 export const MAX_GLOBAL_SLOTS = 0xffff_ffff;
 const globalSlots = z.number().int().min(1).max(MAX_GLOBAL_SLOTS);
 const heavySlots = z.number().int().min(0).max(MAX_GLOBAL_SLOTS);
+/** A project's slot limit, the only per-project dispatch limit Settings writes. */
+const projectLimit = z.number().int().min(1).max(32);
 const slotPatch = z
   .object({
     revision: z.string().min(1),
     heavySlots: heavySlots.optional(),
     totalSlots: globalSlots.optional(),
-    projectLimit: legacyCapacitySchema.shape.projectLimit.optional(),
+    projectLimit: projectLimit.optional(),
     plannerModel: plannerModelSchema.optional(),
   })
   .strict()
@@ -111,21 +45,20 @@ const slotPatch = z
     "Choose a dispatch limit to change",
   );
 
-export const capacitySchema = z.union([slotPatch, legacyCapacitySchema]);
+export const capacitySchema = slotPatch;
 export type CapacityInput = z.infer<typeof capacitySchema>;
 
 /**
  * Settings-only capacity writes (service-boundary contract, "Settings-only
- * capacity writes"): the whole capacity state one write carries. Every field is
- * required and bounded exactly like `capacitySchema`, because an applied change
+ * capacity writes"): the whole capacity state one write carries. An applied change
  * is recorded as a whole before-and-after state, never as a patch.
  */
-const capacityAuthorityValuesSchema = legacyCapacitySchema.extend({
-  hostCallLimit: capacityValue("hostCallLimit"),
-  threadRetentionDays: capacityValue("threadRetentionDays"),
-  threadRetentionIntervalHours: capacityValue("threadRetentionIntervalHours"),
-  operatorDefaultHostKind: hostKindSchema.nullable(),
-});
+const capacityAuthorityValuesSchema = z
+  .object({
+    globalLimit: globalSlots,
+    projectLimit,
+  })
+  .strict();
 
 export type CapacityAuthorityValues = z.infer<typeof capacityAuthorityValuesSchema>;
 
@@ -137,7 +70,6 @@ export type CapacityAuthorityValues = z.infer<typeof capacityAuthorityValuesSche
 export const capacityAuthorityStateSchema = z
   .object({
     effective: capacityAuthorityValuesSchema.extend({
-      globalLimit: globalSlots,
       heavySlots,
       totalSlots: globalSlots,
     }),

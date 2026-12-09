@@ -1,0 +1,1 @@
+The board drops code paths left over from retired hosts and from the TypeScript read path: the unused Refresh control, the host-call, thread-retention and default-host limit fields, the Paseo and BB host kinds (the engine runs on T3 Code alone), and the lead-link field the Rust board never filled. Every screen renders as before.

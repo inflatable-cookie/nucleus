@@ -7,6 +7,7 @@ import { PluginRpcProvider } from "./support/board-shell";
 import { mount, installNativeStubs } from "./support/render";
 import { planningFixture } from "./support/planning-fixture";
 import { cardTitleColor } from "../client/design";
+import { createRustBoardTransport } from "../client/web/rust-board";
 
 installNativeStubs();
 const h = React.createElement;
@@ -46,6 +47,9 @@ void test("1546 the Planning menu entry counts the open lanes in scope", async (
           theme: { colors: c },
           layout: { compact: false, platform: "ios" as const },
           navigation: {},
+          // The web app always reads Rust tasks; none here, so the Rust totals are zero.
+          rustBoard: () => {},
+          boardTransport: createRustBoardTransport(async () => Response.json([])),
         }),
       }),
     }),

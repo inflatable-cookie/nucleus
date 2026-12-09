@@ -113,10 +113,6 @@ void test("Settings override removal stays locked across tab switches, distingui
           totalSlots: 32,
           globalLimit: 32,
           projectLimit: 4,
-          hostCallLimit: 6,
-          operatorDefaultHostKind: "paseo",
-          threadRetentionDays: 3,
-          threadRetentionIntervalHours: 12,
         },
       };
     }

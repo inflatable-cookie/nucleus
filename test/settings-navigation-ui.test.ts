@@ -41,8 +41,6 @@ const capacity = {
     totalSlots: 32,
     globalLimit: 32,
     projectLimit: 5,
-    hostCallLimit: 6,
-    operatorDefaultHostKind: "paseo",
   },
 };
 

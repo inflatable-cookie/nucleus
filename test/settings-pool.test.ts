@@ -71,13 +71,9 @@ const entry = (profileId: string, group = "subscription"): PoolEntry =>
 const CAPACITY_LIMITS = {
   globalLimit: 32,
   projectLimit: 5,
-  hostCallLimit: 6,
-  threadRetentionDays: 3,
-  threadRetentionIntervalHours: 12,
 };
 const CAPACITY_VALUES = {
   ...CAPACITY_LIMITS,
-  operatorDefaultHostKind: "paseo" as const,
 };
 interface CapacityView {
   effective: typeof CAPACITY_VALUES;

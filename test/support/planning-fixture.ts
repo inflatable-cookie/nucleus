@@ -278,7 +278,6 @@ export function planningFixture() {
         "reliability",
       ),
     ],
-    links: [],
   });
   return {
     projectNames,

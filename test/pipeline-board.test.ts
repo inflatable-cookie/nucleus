@@ -2,7 +2,7 @@ import { rustOrderRows } from "./support/rust-order-fixture";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, required, installNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 import { rustTaskCard } from "./support/rust-task-card";
 import {
   pipelineBoard,
@@ -89,15 +89,7 @@ function boardInput(extra: Partial<Input> = {}): Input {
 function board(extra: Partial<Input> = {}) {
   return pipelineBoard(boardInput(extra));
 }
-const pipelineColumns = [
-  "Triage",
-  "Decisions",
-  "Attention",
-  "Queued",
-  "Working",
-  "Review",
-  "Closing",
-] as const;
+const pipelineColumns = ["Triage", "Decisions"] as const;
 const all = (view: ReturnType<typeof board>) =>
   pipelineColumns.flatMap((name) => view.cards[name]).map((card) => card.id);
 
@@ -219,7 +211,7 @@ const decision = (
   ...extra,
 });
 
-void test("032 the decisions view sits ahead of Attention and holds agent decisions only", () => {
+void test("032 the decisions column holds agent decisions only", () => {
   const view = board({
     leads: [lead("live", ["first"])],
     decisions: [decision("d1", { leads: ["live"] }), decision("d2", {})] as Input["decisions"],
@@ -233,7 +225,6 @@ void test("032 the decisions view sits ahead of Attention and holds agent decisi
     view.cards.Decisions.map((card) => card.kind),
     ["decision", "decision"],
   );
-  assert.deepEqual(view.cards.Attention, [], "no task cards reach the Attention column");
   assert.equal(view.counts.Decisions, 2);
 });
 
@@ -254,43 +245,6 @@ void test("032 a decision carries the lanes of its linked leads and papercuts; a
   );
   assert.deepEqual(lanesOf("d3"), ["second"], "a linked papercut's lanes carry the decision too");
   assert.deepEqual(lanesOf("d2"), [], "an unlinked decision has no lanes");
-});
-
-void test("papercut decision links scope through tagged lead facts", () => {
-  const other = { origin: "owner/other", path: "/other" };
-  const otherProject = {
-    key: "other",
-    name: "Other",
-    version: 1,
-
-    repositories: [other],
-    primary: other,
-  };
-  const linked = {
-    ...lead("cut-1", ["second"]),
-    repositories: [other],
-    tags: ["papercut"],
-  };
-  const view = board({
-    projects: [project, otherProject],
-    selection: ["other"],
-    leads: [],
-    linkedLeads: [linked] as Input["linkedLeads"],
-    decisions: [decision("d", { papercuts: ["cut-1"] })] as Input["decisions"],
-  });
-  assert.deepEqual(
-    view.cards.Decisions.map((card) => card.id),
-    ["d"],
-  );
-  assert.deepEqual(required(view.cards.Decisions[0], "the decision card").lanes, ["second"]);
-  const outside = board({
-    projects: [project, otherProject],
-    selection: ["app"],
-    leads: [],
-    linkedLeads: [linked] as Input["linkedLeads"],
-    decisions: [decision("d", { papercuts: ["cut-1"] })] as Input["decisions"],
-  });
-  assert.equal(outside.cards.Decisions.length, 0);
 });
 
 void test("032 decisions scope by their links, then by the asker's project, and answered ones leave the board", () => {
@@ -353,7 +307,6 @@ void test("032 General decisions stay visible under a project filter when linked
   const rows = board({
     selection: ["app"],
     projects: [project, otherProject],
-    linkedLeads: [{ id: "project-d-lead", lanes: [], repositories: [other] }],
     decisions: [general] as Input["decisions"],
   });
   assert.deepEqual(
@@ -465,31 +418,6 @@ void test("2005 mounted Rust-wire regression: RustListRows renders BoardCard and
   assert.ok(tree.query(/Progress: Queued/), "ProgressStrip renders Rust lifecycle steps");
   tree.press("#1, Needs task");
   assert.deepEqual(picked, ["captured-needs"]);
-});
-
-void test("032 a linked promoted lead outside the card set places its decision through link facts alone", () => {
-  const promoted = { id: "promoted-1", lanes: ["first"], repositories: [repo] };
-  const view = board({
-    leads: [lead("lead-1", ["second"])],
-    linkedLeads: [promoted] as Input["linkedLeads"],
-    decisions: [
-      decision("d1", { leads: ["promoted-1"] }),
-      decision("d2", { leads: ["lead-1"] }),
-    ] as Input["decisions"],
-  });
-  assert.deepEqual(
-    view.cards.Decisions.map((card) => [card.id, card.lanes]),
-    [
-      ["d1", ["first"]],
-      ["d2", ["second"]],
-    ],
-    "a fully promoted lead's lanes still carry its decision",
-  );
-  assert.deepEqual(
-    view.cards.Triage.map((card) => card.id),
-    ["lead-1"],
-    "link facts never become Triage cards",
-  );
 });
 
 void test("Triage cards: one state line per lead or papercut, operator order, and pages of eight", () => {
