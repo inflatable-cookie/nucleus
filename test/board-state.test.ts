@@ -50,6 +50,18 @@ const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
 
 const repo = { origin: "owner/app", path: "/app" };
+
+/** The board read's narrow card row for a lead; lead.get still serves the full record on selection. */
+const makeLead = (id: string, tags: string[]) => ({
+  id,
+  title: id,
+  preview: `Body of ${id}`,
+  repositories: [repo],
+  lanes: [],
+  tags,
+  state: "open" as const,
+  version: 1,
+});
 const project = {
   key: "app",
   name: "App",
@@ -164,25 +176,11 @@ test("two board surfaces hydrate one board projection: a surface mounting after 
 test("026 rendered bundle in dark theme lists leads and papercuts as separate menu views and filters only leads by tag", async () => {
   await loadBundle();
   // The board read's narrow card rows; lead.get still serves the full record on selection.
-  const makeLead = (id: string, tags: string[]) => ({
-    id,
-    title: id,
-    preview: `Body of ${id}`,
-    repositories: [repo],
-    lanes: [],
-    tags,
-    papercutArea: null,
-    state: "open" as const,
-    version: 1,
-    approved: false,
-    targets: [],
-  });
   // A briefed lead has left Triage through its own projection filter, so its tag must not
   // appear in the filter even though the read still carries it as a card candidate.
   const briefed = {
     ...makeLead("Briefed", ["briefed"]),
     state: "promoted" as const,
-    targets: [{ kind: "task" as const, repository: repo.origin }],
   };
   leadRows = [makeLead("Tagged", ["papercut"]), makeLead("Plain", ["idea"]), briefed];
   const client = new QueryClient();
@@ -267,11 +265,8 @@ function domainBoard() {
     repositories: [repo],
     lanes: [],
     tags: [],
-    papercutArea: null,
     state: "open" as const,
     version: 1,
-    approved: false,
-    targets: [],
   });
   const rows = [lead("Steady lead")];
   const rpc = async (method: string, input: unknown) => {

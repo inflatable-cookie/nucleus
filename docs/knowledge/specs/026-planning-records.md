@@ -156,10 +156,9 @@ papercuts by name. Migrate every existing papercut without losing data.
   also records the task.
 - **Board.** The Papercuts column goes. Triage shows every open lead as a card: its
   title, a kind chip (`Papercut` or `Lead`), the project and one state line
-  (`Open`, or a papercut's area). The body, tags, lanes and
-  decision links stay in the record. Triage orders leads awaiting approval
-  first, then approved leads awaiting promotion,
-  then papercuts, newest first within each (2026-11-07). The list starts with
+  (`Open`, a parked item's reason, or its dispatched task). The body, tags, lanes and
+  decision links stay in the record. Triage orders leads first, then papercuts,
+  newest first within each (2026-11-07; approval ordering retired in nucleus#2037). The list starts with
   twenty-five cards and loads another page automatically when scrolling within
   one viewport of the end. If the pane has room, it keeps loading until the list can scroll or all
   cards are visible. The header shows the real total. The tag filter narrows the
@@ -654,8 +653,8 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
     show it inline. The state word reads at normal weight in its dot's tone (muted
     for a neutral tone); the detail stays muted. The cause is the existing wait,
     stop or report wording, shortened, never a raw ID. A declared wait names its state and next action, its owner in the
-    accessible name (Spec 043). An open lead reads plainly as Open (nucleus#2033);
-    an approved lead reads Approved, awaiting promotion.
+    accessible name (Spec 043). An open lead or papercut reads plainly as Open
+    (nucleus#2033, nucleus#2037).
   - **Flags**, below, only for exceptions: a dispatch or merge hold, a parked task (no slot held),
     interactive, budget reached and the PR as a small flag. A hold flag is dropped only
     when the status line was chosen from that fence (a dispatch hold, a held stop, a
@@ -1237,9 +1236,8 @@ leads and park the same way. The first use is a T3 board lead that waits on the 
 
 - **Record.** A lead carries `parked`: `{reason, revisitAt, by, at}`, where
   `revisitAt` is an ISO time or null. It stays `open`. A park with no date waits
-  until someone unparks it. A due park unparks the lead and sets `recheck`
-  (`{reason, at}`); the lead then reads "Due for a recheck" with that reason until a
-  park, unpark, edit, promotion or drop clears it.
+  until someone unparks it. Once `revisitAt` passes, the lead reads "Parked · revisit due"
+  until its next park or unpark. The board card carries no `recheck` field (nucleus#2037).
 - **Verbs.** `lead.park` takes `id`, `version`, `reason`, an optional `revisitAt` and
   `author`. `lead.unpark` takes `id` and `version`. The version is the one the caller
   read, so a stale call is refused. Parking changes no content: the content version,

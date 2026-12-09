@@ -1,18 +1,19 @@
-type ActionHints = {
+/** The action hints a lead detail carries. A case supplies its own refusals. */
+export type LeadActionHints = {
   check: string | null;
   approve: string | null;
   drop: string | null;
   reopen: string | null;
   park: string | null;
   promoteTo: string | null;
-  promote: Array<{ origin: string; reason: string | null }>;
+  promote: { origin: string; reason: string | null }[];
 };
 
 /** Action hints returned by the lead detail fixture. A case supplies its own refusals. */
 export function leadActionHints(
   repositories: readonly { origin: string }[],
-  overrides: Partial<ActionHints> = {},
-): ActionHints {
+  overrides: Partial<LeadActionHints> = {},
+): LeadActionHints {
   return {
     check: null,
     approve: "Check the brief first",

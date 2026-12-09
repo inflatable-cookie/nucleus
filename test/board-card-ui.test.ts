@@ -282,11 +282,8 @@ const triageLead = (id: string, title: string, patch: Record<string, unknown> = 
   repositories: [repo],
   lanes: [],
   tags: [],
-  papercutArea: null,
   state: "open",
   version: 1,
-  approved: false,
-  targets: [],
   ...patch,
 });
 const fullTriageLead = (patch: Partial<BoardLead>): BoardLead => ({
@@ -296,13 +293,9 @@ const fullTriageLead = (patch: Partial<BoardLead>): BoardLead => ({
   repositories: [repo],
   lanes: [],
   tags: [],
-  papercutArea: null,
   state: "open",
   version: 1,
-  approved: false,
-  targets: [],
   parked: null,
-  recheck: null,
   promotedTaskId: null,
   dispatchedTask: null,
   ...patch,
@@ -337,7 +330,6 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
     const leads = [
       triageLead("long-cut", LONG_CUT, {
         tags: ["papercut"],
-        papercutArea: "board",
       }),
       triageLead("long-lead", LONG_TITLE, {
         tags: ["idea"],
@@ -351,7 +343,7 @@ test("a long papercut and a long lead render as three-line rows with a one-line 
       tree.query(/^Papercut: A papercut whose title runs well past/),
       "the papercut row keeps its full title in its accessible label",
     );
-    assert.ok(tree.query(/Open · board/), "a papercut names its area accessibly");
+    assert.ok(tree.query(/Status: Open$/), "a papercut with no area reads Open");
     assert.ok(!text.includes("What happened"), "the body passage stays in the record");
     // Each row: the project on line 1 (a single-kind view drops the kind word),
     // the title on its own line, then the status line.
@@ -975,7 +967,6 @@ test("lead-only and papercut-only repositories render T3 project badges on the b
       triageLead("lead-only", "Lead without tasks", { tags: ["idea"] }),
       triageLead("cut-only", "Papercut without tasks", {
         tags: ["papercut"],
-        papercutArea: "board",
       }),
     ];
     const rpcFor =
@@ -1182,7 +1173,7 @@ test("Planning lists its projects as inbox rows, grouped, with the selected surf
   }
 });
 
-test("lead and decision rows keep approved leads, project badges, and ages", async () => {
+test("lead and decision rows keep project badges and ages", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
@@ -1200,9 +1191,8 @@ test("lead and decision rows keep approved leads, project badges, and ages", asy
         createdAt: at,
       },
       {
-        ...triageLead("approved", "Approved lead", {
+        ...triageLead("open", "Open lead", {
           tags: ["idea"],
-          approved: true,
         }),
         createdAt: at,
       },
@@ -1254,13 +1244,10 @@ test("lead and decision rows keep approved leads, project badges, and ages", asy
     const tree = mounted;
     await settle(() => Boolean(tree.query(/^Decision: Which repo hosts the badge\?/)));
 
-    // An approved lead keeps its approval state; the row carries its age and full status.
-    const lead = required(tree.query(/^Lead: Approved lead,/), "the approved lead");
-    assert.equal(
-      lead.props.accessibilityLabel,
-      "Lead: Approved lead, Status: Approved · awaiting promotion",
-    );
-    assert.match(nodeText(lead), /^\s*AP\s+App\s+\d+d ago\s+Approved lead\s+Approved\s*$/);
+    // An open lead reads plainly as Open; the row carries its age and status.
+    const lead = required(tree.query(/^Lead: Open lead,/), "the open lead");
+    assert.equal(lead.props.accessibilityLabel, "Lead: Open lead, Status: Open");
+    assert.match(nodeText(lead), /^\s*AP\s+App\s+\d+d ago\s+Open lead\s+Open\s*$/);
 
     // A decision from a T3-matched repository draws that project's badge.
     const asked = required(
