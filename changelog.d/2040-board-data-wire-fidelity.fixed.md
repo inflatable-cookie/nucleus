@@ -1,0 +1,1 @@
+The board now keeps what the engine sends: batch shard rounds stay separate, a lane's last activity is filled from its history, one unreadable task no longer hides the list, and answer decisions use the engine's typed fields.

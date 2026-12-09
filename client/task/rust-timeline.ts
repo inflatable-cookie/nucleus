@@ -12,6 +12,7 @@ import type {
   RustQuestion,
   RustTranscriptCard,
   RustTranscriptOutcome,
+  RustWait,
 } from "../web/rust-board";
 
 export type TimelineTone = "accent" | "danger" | "warning" | "success" | "muted";
@@ -43,7 +44,7 @@ export type TimelineStep = {
 export type TimelineContext = {
   phase: RustPhase;
   attention: "finished" | "attention" | "active" | "waiting";
-  wait: string | null;
+  wait: RustWait | null;
   question: RustQuestion | null;
   held: boolean;
   stateSinceMs: number | null;
@@ -52,6 +53,8 @@ export type TimelineContext = {
 
 type Round = {
   round: number;
+  /** The shard and wave this round belongs to, when the engine sends one. */
+  batchLabel: string | null;
   cards: RustTranscriptCard[];
   startedAtMs: number | null;
   endedAtMs: number | null;
@@ -93,10 +96,14 @@ export function roundsFor(
   for (const card of cards) {
     if (card.role !== role) continue;
     const number = card.round ?? rounds.length + 1;
-    let round = rounds.find((candidate) => candidate.round === number);
+    const batchLabel = card.batchLabel ?? null;
+    let round = rounds.find(
+      (candidate) => candidate.round === number && candidate.batchLabel === batchLabel,
+    );
     if (!round) {
       round = {
         round: number,
+        batchLabel,
         cards: [],
         startedAtMs: null,
         endedAtMs: null,
@@ -225,7 +232,7 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
     /** The live round's whole time; null when an earlier attempt has no recorded time. */
     let liveMs: number | null = null;
     /** Each round's recorded time, null when any attempt that is not live lacks one. */
-    const roundMs = new Map<number, number | null>();
+    const roundMs = new Map<Round, number | null>();
     const lastRound = rounds.at(-1);
     for (const round of rounds) {
       const last = round === lastRound;
@@ -242,7 +249,7 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
       const recorded = counted.some((card) => card.elapsedMs === null)
         ? null
         : counted.reduce((sum, card) => sum + (card.elapsedMs ?? 0), 0);
-      roundMs.set(round.round, recorded);
+      roundMs.set(round, recorded);
       if (live) {
         attemptMs = Math.max(0, now - (step.activeSinceMs ?? now));
         liveMs = recorded === null ? null : recorded + attemptMs;
@@ -266,9 +273,11 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
       segments.push({
         fill: live || resting ? currentFill : "solid",
         tone: live || resting ? tone : unreported ? "muted" : outcomeTone(round.outcome),
-        label: [`${step.label} round ${round.round}`, words].filter(Boolean).join(" · "),
+        label: [`${step.label} round ${round.round}`, round.batchLabel, words]
+          .filter(Boolean)
+          .join(" · "),
         hint: [
-          [`Round ${round.round}`, words].filter(Boolean).join(" · "),
+          [`Round ${round.round}`, round.batchLabel, words].filter(Boolean).join(" · "),
           [round.model, timing].filter(Boolean).join(" · "),
           span(round.startedAtMs, live ? null : round.endedAtMs, now),
         ]
@@ -322,7 +331,7 @@ export function rustTimeline(lifecycle: RustLifecycle, context: TimelineContext)
     let ms: number | null = null;
     let live = false;
     if (role && rounds.length > 0) {
-      const totals = rounds.map((round) => roundMs.get(round.round) ?? null);
+      const totals = rounds.map((round) => roundMs.get(round) ?? null);
       if (!totals.includes(null)) {
         ms = totals.reduce<number>((sum, value) => sum + (value ?? 0), 0) + (attemptMs ?? 0);
       }

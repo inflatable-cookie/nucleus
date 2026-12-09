@@ -21,12 +21,14 @@ import {
   rustQuestionText,
   rustTaskLabel,
   useRustDetail,
+  type RustAnswerForm,
   type RustCommand,
   type RustInvalidation,
   type RustNext,
   type RustQuestion,
   type RustTask,
   type RustTaskDetail,
+  type RustWait,
 } from "../web/rust-board";
 import { Dot, Hint, QuietButton, metaText, toneColor } from "./rust-detail-parts";
 import {
@@ -72,9 +74,15 @@ type Attention = {
 function attentionFor(detail: RustTaskDetail, question: RustQuestion | null): Attention | null {
   // Finished tasks need no one; their evidence stays in the cards.
   if (detail.phase === "done" || detail.phase === "cancelled") return null;
-  // The engine's label names who answers ("· Tom", "· planner", "· declined").
-  const toTom = /·\s*Tom\b/.test(detail.stateLabel);
-  const declined = detail.wait === "operator_declined" || /·\s*declined\b/.test(detail.stateLabel);
+  // The engine asks the operator only for a review entry's accept or a lost
+  // merge answer; every other open question goes to the planner.
+  const toTom =
+    question !== null &&
+    (("accept" in question && detail.identity.entry === "review_entry") ||
+      ("repair" in question &&
+        (question.repair === "merge_unanswered" ||
+          question.repair === "merge_receipt_contradicted")));
+  const declined = detail.wait === "operator_declined";
   if (declined) {
     return {
       eyebrow: "Declined",
@@ -143,9 +151,8 @@ function attentionFor(detail: RustTaskDetail, question: RustQuestion | null): At
 }
 
 /** Plain words for each engine wait, used when the engine sends no sentence of its own. */
-const WAIT_WORDS: Record<string, string> = {
+const WAIT_WORDS: Partial<Record<RustWait, string>> = {
   checks_pending: "Waiting for required checks",
-  checks_unreported: "Waiting for checks to report",
   forge_unknown: "Checking GitHub",
   external_merge_blocked: "Waiting for the external merge",
   review_publication_blocked: "Waiting to publish the review",
@@ -167,12 +174,12 @@ const WAIT_WORDS: Record<string, string> = {
   assignment_too_large: "The assignment exceeds the T3 message limit",
 };
 
-function waitWords(wait: string | null): string | null {
+function waitWords(wait: RustWait | null): string | null {
   return wait ? (WAIT_WORDS[wait] ?? null) : null;
 }
 
 /** Waits the attention panel already explains. */
-const PANEL_WAITS = new Set(["hold", "question", "operator_declined"]);
+const PANEL_WAITS = new Set<RustWait>(["hold", "question", "operator_declined"]);
 
 export function RustTaskDialog({
   id,
@@ -566,6 +573,7 @@ export function RustTaskDialog({
           attention={attention}
           sinceMs={detail.stateSinceMs}
           question={question}
+          answerForm={commands?.answerForm}
           canAnswer={offered("answer")}
           busy={locked}
           panel={panel}
@@ -807,11 +815,28 @@ function TaskAge({ c, detail }: { c: Colors; detail: RustTaskDetail }) {
   );
 }
 
+/** The engine's own form for a question kind, used only until a fresh next read lands. */
+function derivedAnswerForm(question: RustQuestion | null): RustAnswerForm | undefined {
+  if (!question) return undefined;
+  if ("retry" in question) return "retry";
+  if ("allowance" in question) return "extend";
+  if ("repair" in question) {
+    return question.repair === "merge_unanswered" || question.repair === "merge_receipt_contradicted"
+      ? "retry"
+      : "work TEXT";
+  }
+  if ("accept" in question) return "accept HEAD REASON";
+  if ("batch_exceptions" in question) return "accept HEAD REASON | work TEXT";
+  if ("work" in question) return "work TEXT";
+  return undefined;
+}
+
 function AttentionPanel({
   c,
   attention,
   sinceMs,
   question,
+  answerForm,
   canAnswer,
   busy,
   panel,
@@ -823,6 +848,7 @@ function AttentionPanel({
   attention: Attention;
   sinceMs: number | null;
   question: RustQuestion | null;
+  answerForm?: RustAnswerForm;
   canAnswer: boolean;
   busy: boolean;
   panel: Panel;
@@ -833,11 +859,13 @@ function AttentionPanel({
   const r = roles(c);
   const [help, setHelp] = useState(false);
   const color = toneColor(attention.tone, c);
+  const form = answerForm ?? derivedAnswerForm(question);
   const resend =
-    question &&
+    form === "retry" &&
+    question !== null &&
     "repair" in question &&
     (question.repair === "merge_unanswered" || question.repair === "merge_receipt_contradicted");
-  const direct = question && ("retry" in question || "allowance" in question || resend);
+  const direct = form === "retry" || form === "extend";
   const formOpen = attention.answerOpen || panel === "answer";
   return (
     <View
@@ -894,10 +922,10 @@ function AttentionPanel({
             small
             selected
             text={
-              resend ? "Send merge again" : "retry" in question ? "Try again" : "Extend allowance"
+              resend ? "Send merge again" : form === "extend" ? "Extend allowance" : "Try again"
             }
             disabled={busy}
-            onPress={() => onAnswer({ answer: "allowance" in question ? "extend" : "retry" })}
+            onPress={() => onAnswer({ answer: form === "extend" ? "extend" : "retry" })}
           />
         )}
         {question && !("dirty_review" in question) && canAnswer && !direct && !formOpen && (
@@ -937,6 +965,52 @@ function AnswerForm({
   onAnswer: (command: RustCommand) => void;
 }) {
   const [answer, setAnswer] = useState("");
+  const [reason, setReason] = useState("");
+  // Batch exceptions accept either the exact head or new work; guidance wins when both are given.
+  if ("batch_exceptions" in question) {
+    const head = question.batch_exceptions.head;
+    const canSend = Boolean(answer.trim() || reason.trim());
+    return (
+      <View style={{ ...row, gap: space.xs, alignItems: "flex-end" }}>
+        <View style={{ flex: 1, minWidth: 200 }}>
+          <Field
+            c={c}
+            hideLabel
+            label="Guidance"
+            multiline
+            value={answer}
+            onChange={setAnswer}
+            disabled={busy}
+          />
+        </View>
+        <View style={{ flex: 1, minWidth: 200 }}>
+          <Field
+            c={c}
+            hideLabel
+            label="Reason"
+            multiline
+            value={reason}
+            onChange={setReason}
+            disabled={busy}
+          />
+        </View>
+        <Button
+          c={c}
+          small
+          selected
+          text="Answer"
+          disabled={busy || !canSend}
+          onPress={() =>
+            onAnswer(
+              answer.trim()
+                ? { answer: { work: answer.trim() } }
+                : { answer: { accept: { head, reason: reason.trim() } } },
+            )
+          }
+        />
+      </View>
+    );
+  }
   const choices = "work" in question ? question.work.options : [];
   const command: RustCommand =
     "accept" in question

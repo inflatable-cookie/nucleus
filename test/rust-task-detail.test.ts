@@ -1298,6 +1298,8 @@ test("a new question resets the answer form, so an old draft never pairs with a 
   const fixture = (sha: string): Fixture => ({
     phase: "merging",
     stateLabel: "Merging · Tom",
+    entry: "review_entry",
+    answerForm: "accept HEAD REASON",
     attention: "attention",
     wait: "question",
     question: accept(sha),
@@ -1306,7 +1308,7 @@ test("a new question resets the answer form, so an old draft never pairs with a 
     commands: [...baseCommands, { name: "answer", preflight: "ready" }],
   });
   const { ui, client } = await open("accept", fixture(head));
-  assert.deepEqual(panel(ui), ["Your decision"], "the engine's label names Tom as the answerer");
+  assert.deepEqual(panel(ui), ["Your decision"], "a review entry's accept is the operator's");
   ui.type("Reason", "Merged by hand at the first head");
   const { detail, next } = engineTask("accept", fixture(pushed));
   responses.set("/tasks/accept", { ...detail, version: 8 });
@@ -1693,4 +1695,135 @@ test("an open prerequisite draft survives a refresh that empties the list, and t
   );
   ui.press("Close prerequisites");
   assert.equal(ui.query("Prerequisites"), undefined, "closing the draft leaves no empty editor");
+});
+
+test("batch shard review rounds stay separate by the label the engine sends", async () => {
+  const { ui } = await open("batch-rounds", {
+    phase: "reviewing",
+    stateLabel: "Reviewing",
+    attention: "active",
+    steps: steps(
+      done("queued", now - 3 * HOUR, now - 2 * HOUR),
+      { key: "working", state: "done", elapsedMs: HOUR },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
+    ),
+    cards: [
+      card("reviewer", 1, {
+        batchLabel: "Shard 0 · Wave 1",
+        outcome: review("approve", "Shard zero is clean."),
+      }),
+      card("reviewer", 1, {
+        batchLabel: "Shard 1 · Wave 1",
+        outcome: review("changes", "Shard one needs work."),
+      }),
+    ],
+    commands: baseCommands,
+  });
+  assert.deepEqual(
+    segments(ui).filter((label) => label.startsWith("Review round 1")),
+    [
+      "Review round 1 · Shard 0 · Wave 1 · approved",
+      "Review round 1 · Shard 1 · Wave 1 · changes requested",
+    ],
+  );
+});
+
+test("the answerer comes from the entry kind, not from the state label", async () => {
+  for (const [id, entry, expected] of [
+    ["accept-brief", "brief", ["Planner question"]],
+    ["accept-review", "review_entry", ["Your decision"]],
+  ] as const) {
+    const { ui } = await open(id, {
+      phase: "merging",
+      // No actor suffix in the label: only the typed entry kind can decide.
+      stateLabel: "Merging",
+      entry,
+      answerForm: "accept HEAD REASON",
+      attention: "attention",
+      wait: "question",
+      question: { accept: { head } },
+      steps: reviewSteps("current"),
+      pullRequest: { url: prUrl, head },
+      commands: [...baseCommands, { name: "answer", preflight: "ready" }],
+    });
+    assert.deepEqual(panel(ui), expected, `${entry} accept`);
+    assert.equal(
+      Boolean(ui.query("Reason")),
+      entry === "review_entry",
+      "only the operator's form starts open",
+    );
+  }
+});
+
+test("batch exceptions answer as work or as an accept, by the typed form", async () => {
+  const base: Fixture = {
+    phase: "working",
+    stateLabel: "Working",
+    answerForm: "accept HEAD REASON | work TEXT",
+    attention: "attention",
+    wait: "question",
+    question: {
+      batch_exceptions: { head, prompt: "Two shards need a decision." },
+    },
+    steps: steps(
+      done("queued", now - HOUR, now - 50 * MINUTE),
+      { key: "working", state: "current", tone: "warning", elapsedMs: 10 * MINUTE },
+      { key: "review", state: "todo" },
+      { key: "merge", state: "todo" },
+      { key: "close", state: "todo" },
+    ),
+    commands: [...baseCommands, { name: "answer", preflight: "ready" }],
+  };
+  const workRun = await open("batch-exceptions-work", base);
+  assert.match(workRun.ui.text(), /Two shards need a decision\./);
+  workRun.ui.press("Open answer");
+  workRun.ui.type("Guidance", "Retry the failed items");
+  workRun.ui.press("Answer");
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/batch-exceptions-work/commands"),
+    5000,
+    "batch exceptions work answer posted",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/batch-exceptions-work/commands")?.command,
+    { answer: { work: "Retry the failed items" } },
+  );
+
+  const acceptRun = await open("batch-exceptions-accept", base);
+  acceptRun.ui.press("Open answer");
+  acceptRun.ui.type("Reason", "Merged by hand");
+  acceptRun.ui.press("Answer");
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/batch-exceptions-accept/commands"),
+    5000,
+    "batch exceptions accept answer posted",
+  );
+  assert.deepEqual(
+    posts.find(({ path }) => path === "/tasks/batch-exceptions-accept/commands")?.command,
+    { answer: { accept: { head, reason: "Merged by hand" } } },
+  );
+});
+
+test("the task list drops one unreadable row and keeps the rest", async () => {
+  const { createRustBoardTransport } = await import("../client/web/rust-board");
+  const fixture: Fixture = {
+    phase: "working",
+    stateLabel: "Working",
+    attention: "active",
+    steps: steps({ key: "working", state: "current" }),
+    commands: baseCommands,
+  };
+  const good = engineTask("good-one", fixture).detail;
+  const other = engineTask("good-two", fixture).detail;
+  const bad = { ...good, identity: { ...good.identity, id: "bad-one" }, phase: "exploded" };
+  const transport = createRustBoardTransport(async () =>
+    Response.json([good, bad, other]),
+  );
+  const rows = await transport.list(new AbortController().signal);
+  assert.deepEqual(
+    rows.map((row) => row.identity.id),
+    ["good-one", "good-two"],
+  );
 });

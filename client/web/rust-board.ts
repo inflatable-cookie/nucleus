@@ -67,14 +67,50 @@ const question = z.union([
     work: z.object({ prompt: z.string(), options: z.array(z.string()) }),
   }),
   z.object({ retry: z.object({ role }) }),
+  z.object({ batch_exceptions: z.object({ head, prompt: z.string() }) }),
   z.object({ accept: z.object({ head }) }),
   z.object({ allowance: z.object({ used_ms: revision, limit_ms: revision }) }),
   z.object({ repair }),
 ]);
+// The engine's WaitReason variants, snake_case on the wire.
+const waitReason = z.enum([
+  "hold",
+  "merge_hold",
+  "question",
+  "operator_declined",
+  "host_unknown",
+  "host_observation_blocked",
+  "parent_binding_blocked",
+  "starting",
+  "preparing_stalled",
+  "running",
+  "idle_without_terminal_run",
+  "permission",
+  "usage_permission",
+  "input",
+  "stopping",
+  "forge_unknown",
+  "forge_base_changed",
+  "review_publication_blocked",
+  "external_merge_blocked",
+  "workspace_unknown",
+  "workspace_blocked",
+  "checks_pending",
+  "prerequisite",
+  "capacity",
+  "dispatch_paused",
+  "project_archived",
+  "workspace_capacity",
+  "required_profile_unavailable",
+  "no_eligible_profile",
+  "profile_paused",
+  "assignment_too_large",
+  "engine_blocked",
+]);
 const current = z.object({
   version: revision,
   phase,
-  wait: z.string().nullable(),
+  wait: waitReason.nullable(),
   waitDetail: z.string().nullish(),
   attention: z.enum(["finished", "attention", "active", "waiting"]),
   nextCheckAt: timestamp.nullable(),
@@ -123,6 +159,7 @@ const transcriptCard = z.object({
   role,
   round: revision.nullish(),
   purpose: z.string(),
+  batchLabel: z.string().nullish(),
   threadUrl: z.string().nullable(),
   provider: z.string().nullable(),
   providerInstance: z.string().nullish(),
@@ -181,6 +218,8 @@ const summary = current.extend({
     reference: z.string(),
     repository: z.string(),
     base: z.string(),
+    // The engine always sends it; older cached rows may not carry it yet.
+    entry: z.enum(["brief", "review_entry"]).optional(),
   }),
   hold: z
     .object({
@@ -278,15 +317,17 @@ const nextCommand = z.discriminatedUnion("name", [
   z.object({ name: commandName, preflight: readiness }),
 ]);
 const warnedUnknownCommands = new Set<string>();
+function warnOnceUnreadable(warned: Set<string>, label: string, message: string) {
+  if (warned.has(label)) return;
+  warned.add(label);
+  console.warn(message, label);
+}
 const nextCommands = z
   .array(z.looseObject({ name: z.string() }))
   .transform((commands) =>
     commands.filter(({ name }) => {
       if (name === "move" || commandName.safeParse(name).success) return true;
-      if (!warnedUnknownCommands.has(name)) {
-        warnedUnknownCommands.add(name);
-        console.warn("Ignoring unknown Rust board command", name);
-      }
+      warnOnceUnreadable(warnedUnknownCommands, name, "Ignoring unknown Rust board command");
       return false;
     }),
   )
@@ -294,6 +335,10 @@ const nextCommands = z
 const next = current.extend({
   allowance: allowance.optional(),
   commands: nextCommands,
+  // The exact CLI answer form for the open question, when the engine offers one.
+  answerForm: z
+    .enum(["retry", "work TEXT", "extend", "accept HEAD REASON", "accept HEAD REASON | work TEXT"])
+    .optional(),
 });
 // Outcome fields keep the engine's snake_case names; `Milestone` camel-cases only its own fields.
 const runOutcome = z.discriminatedUnion("kind", [
@@ -319,6 +364,7 @@ const historyRecord = z.discriminatedUnion("kind", [
     instance: z.string(),
     role,
     purpose: z.string(),
+    batchLabel: z.string().nullish(),
     reviewHead: head.nullable(),
     thread: z.string().optional(),
     provider: z.string().optional(),
@@ -361,10 +407,7 @@ const historyPresentation = z.array(z.unknown()).transform((records) =>
       typeof record === "object" && record !== null && "kind" in record
         ? String(record.kind)
         : "unknown";
-    if (!warnedUnknownHistoryRecords.has(kind)) {
-      warnedUnknownHistoryRecords.add(kind);
-      console.warn("Ignoring Rust board history record", kind);
-    }
+    warnOnceUnreadable(warnedUnknownHistoryRecords, kind, "Ignoring Rust board history record");
     return [];
   }),
 );
@@ -375,7 +418,23 @@ const history = z.array(
     presentation: historyPresentation,
   }),
 );
-const summaries = z.array(summary);
+const warnedUnparsedTasks = new Set<string>();
+// One row the board cannot read is dropped alone, so the list keeps its other tasks.
+const summaries = z.array(z.unknown()).transform((rows) =>
+  rows.flatMap((row) => {
+    const parsed = summary.safeParse(row);
+    if (parsed.success) return [parsed.data];
+    const identity =
+      typeof row === "object" && row !== null && "identity" in row ? row.identity : undefined;
+    const id =
+      typeof identity === "object" && identity !== null && "id" in identity
+        ? (identity as { id?: unknown }).id
+        : undefined;
+    const label = typeof id === "string" ? id : "unknown";
+    warnOnceUnreadable(warnedUnparsedTasks, label, "Ignoring unreadable Rust board task");
+    return [];
+  }),
+);
 const applied = z.union([summary, z.object({ status: z.literal("pending"), version: revision })]);
 const change = z.object({
   taskId: z.string(),
@@ -387,6 +446,8 @@ type BoardRequest = Omit<RequestInit, "headers"> & {
 };
 
 export type RustPhase = z.infer<typeof phase>;
+export type RustWait = z.infer<typeof waitReason>;
+export type RustAnswerForm = NonNullable<z.infer<typeof next>["answerForm"]>;
 export type RustQuestion = z.infer<typeof question>;
 export type RustLifecycle = z.infer<typeof lifecycle>;
 export type RustTask = z.infer<typeof summary>;
@@ -869,6 +930,7 @@ export function rustQuestionText(question: RustQuestion): string {
   }
   if ("work" in question) return question.work.prompt;
   if ("retry" in question) return `The ${question.retry.role} could not finish. Try again?`;
+  if ("batch_exceptions" in question) return question.batch_exceptions.prompt;
   if ("accept" in question) return "Accept the external merge?";
   if ("allowance" in question) return "The task needs more allowance before its next run.";
   return repairPrompts[question.repair];

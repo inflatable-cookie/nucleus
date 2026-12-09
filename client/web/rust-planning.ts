@@ -77,6 +77,7 @@ function boardLane(
   project: RustProject,
   projectKey: string,
   runway?: LaneRunway,
+  lastActivityAt: string | null = null,
 ): api.LaneView | null {
   const repos = repositories(project);
   if (!lane.title.trim() || !lane.aim.trim()) return null;
@@ -97,7 +98,7 @@ function boardLane(
     liveByPhase: {},
     liveByRepository: {},
     terminalCount: 0,
-    lastActivityAt: null,
+    lastActivityAt,
     recentOutcomes: [],
     ...(runway && { runway }),
   };
@@ -670,12 +671,43 @@ export function createRustPlanning(
               return api.planEntrySchema.parse(boardStep(step));
             });
             if (entries.length !== plan.lanes.length) return [];
-            const laneViews = collectRows(plan.documents, `${row.id} lane`, issues, (value) => {
-              const record = lane.parse(value);
-              return api.laneViewSchema.parse(
-                boardLane(record, row.project, row.board.key, plan.runways?.[record.key]),
-              );
-            });
+            const laneRecords = collectRows(plan.documents, `${row.id} lane`, issues, (value) =>
+              lane.parse(value),
+            );
+            // The lane record carries no activity time; its newest history entry is the engine's.
+            const laneViews = (
+              await Promise.all(
+                laneRecords.map(async (record) => {
+                  let lastActivityAt: string | null = null;
+                  try {
+                    const records = await planningRead(
+                      row,
+                      `history/lane/${encodeURIComponent(record.key)}`,
+                      history,
+                    );
+                    if (records?.length)
+                      lastActivityAt = iso(Math.max(...records.map((entry) => entry.atMs)));
+                  } catch (error) {
+                    if (isRustHttpError(error, 401)) throw error;
+                    // Activity time is supplementary; the lane itself still reads.
+                  }
+                  try {
+                    return api.laneViewSchema.parse(
+                      boardLane(
+                        record,
+                        row.project,
+                        row.board.key,
+                        plan.runways?.[record.key],
+                        lastActivityAt,
+                      ),
+                    );
+                  } catch (error) {
+                    issues.push(`${row.id} lane ${record.key}: ${errorText(error)}`);
+                    return null;
+                  }
+                }),
+              )
+            ).flatMap((view) => (view ? [view] : []));
             const projected = boardPlan(row.board.key, {
               ...plan,
               lanes: entries.map((entry) => ({
