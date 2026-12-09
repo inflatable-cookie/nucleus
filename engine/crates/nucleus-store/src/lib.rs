@@ -95,7 +95,8 @@ pub(crate) use events::append;
 use housekeeping::ARCHIVE_DUE;
 #[cfg(test)]
 use scheduler::{ACTIVE_DUE, SLOT_CANDIDATES};
-pub(crate) use schema::{APPLICATION_ID, DATABASE_FILE, OLDEST_UPGRADABLE_SCHEMA, SCHEMA_VERSION};
+pub(crate) use schema::{APPLICATION_ID, DATABASE_FILE, OLDEST_UPGRADABLE_SCHEMA};
+pub use schema::{SCHEMA_VERSION, database_schema_version};
 
 /// Task ids per `listed_rows` statement, below `SQLite`'s bound-variable limit.
 const LISTED_ROWS_PER_QUERY: usize = 100;

@@ -6,6 +6,7 @@
 mod ensure;
 mod mcp;
 mod planning;
+mod release;
 mod serve_log;
 mod shutdown;
 mod supervise;
@@ -225,9 +226,13 @@ enum TaskControlAction {
     },
     /// Cancel the task and revoke its current run.
     Cancel { id: String },
-    /// Release the task hold.
+    /// Release the task hold, or switch the engine to a staged release.
+    #[command(args_conflicts_with_subcommands = true, subcommand_negates_reqs = true)]
     Release {
-        id: String,
+        #[command(subcommand)]
+        engine: Option<release::Action>,
+        #[arg(required = true)]
+        id: Option<String>,
         #[arg(long, requires_all = ["version", "hold_id", "reason"])]
         relayed: Option<String>,
         #[arg(long, requires = "relayed")]
@@ -518,6 +523,10 @@ async fn run(serve_lock: &mut Option<Arc<OwnedFd>>) -> Result<()> {
             let body = planning::stdin_text()?;
             ticket_post(&path, "papercut", json!({"title": title, "body": body})).await
         }
+        Action::TaskControl(TaskControlAction::Release {
+            engine: Some(engine),
+            ..
+        }) => Box::pin(release::run(named, engine)).await,
         Action::TaskQuery(query) if query.uses_ticket() => ticket_task_query(endpoint, query).await,
         Action::Planning(action) if action.uses_ticket() => action.run_ticket().await,
         other => control(endpoint, other).await,
@@ -1086,22 +1095,26 @@ impl TaskControlAction {
             }
             Self::Cancel { id } => command_path(&id, Command::Cancel),
             Self::Release {
+                engine: _,
                 id,
                 relayed,
                 version,
                 hold_id,
                 reason,
-            } => match (relayed, version, hold_id, reason) {
-                (None, None, None, None) => command_path(&id, Command::Release),
-                (Some(relayed), Some(version), Some(hold_id), Some(reason)) => command_path(
-                    &id,
-                    json!({"release": {"version":version,"holdId":hold_id,"reason":reason,"relayed":relayed}}),
-                ),
-                _ => Err(
-                    "operator merge holds require --relayed, --version, --hold-id and --reason"
-                        .into(),
-                ),
-            },
+            } => {
+                let id = id.ok_or("name the task to release")?;
+                match (relayed, version, hold_id, reason) {
+                    (None, None, None, None) => command_path(&id, Command::Release),
+                    (Some(relayed), Some(version), Some(hold_id), Some(reason)) => command_path(
+                        &id,
+                        json!({"release": {"version":version,"holdId":hold_id,"reason":reason,"relayed":relayed}}),
+                    ),
+                    _ => Err(
+                        "operator merge holds require --relayed, --version, --hold-id and --reason"
+                            .into(),
+                    ),
+                }
+            }
         }
     }
 }
@@ -1763,6 +1776,8 @@ mod tests {
             for args in [
                 vec!["nucleus", "cancel", reference],
                 vec!["nucleus", "answer", reference, "retry"],
+                // The task hold release shares its name with the engine release verbs.
+                vec!["nucleus", "release", reference],
             ] {
                 let Action::TaskControl(command) = Cli::try_parse_from(args).unwrap().action else {
                     panic!("expected a task command");

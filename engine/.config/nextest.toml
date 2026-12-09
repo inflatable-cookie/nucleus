@@ -33,3 +33,12 @@ setup = "managed-test-temp"
 [[profile.default.overrides]]
 filter = 'package(nucleus-service) and (test(trash_watcher_retries_batches_and_yields_to_checkout_allocation) or test(terminal_cleanup_) or test(closeout_stops_a_finished_sessions_provider_helpers) or test(real_process_in_symlinked_test_temp_protects_barge_and_legacy_run_roots))'
 threads-required = 'num-test-threads'
+
+# Each release test stages its own copy of the engine binary in test temp and
+# runs real engines from it.
+[test-groups]
+release-activation = { max-threads = 2 }
+
+[[profile.default.overrides]]
+filter = 'package(nucleus-cli) and binary(release)'
+test-group = 'release-activation'
