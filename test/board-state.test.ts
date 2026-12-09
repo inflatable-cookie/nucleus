@@ -115,7 +115,7 @@ const invoke = async (method: string, _input: unknown) => {
   return {};
 };
 
-/** The surface props for one mount: the web app's theme and layout, plus its Rust props for this client. */
+/** The surface props for one mount: the web app's theme and layout, plus this client's Rust surface props. */
 const surfacePropsFor = (client: QueryClient) => ({
   theme: { colors: c },
   host: { id: "host", label: "Host" },
