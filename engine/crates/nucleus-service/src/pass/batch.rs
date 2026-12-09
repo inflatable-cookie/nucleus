@@ -1,7 +1,12 @@
 //! One wave at a time on each shard's existing checkout.
 
 use std::{
-    collections::BTreeSet, fmt::Write as _, fs::File, io::Read, ops::ControlFlow, path::Path,
+    collections::BTreeSet,
+    fmt::Write as _,
+    fs::File,
+    io::Read,
+    ops::ControlFlow,
+    path::{Path, PathBuf},
 };
 
 use nucleus_core::batch::{ShardPhase, WaveCheckpoint, WaveRecovery, recover_wave, valid_outcomes};
@@ -14,7 +19,7 @@ use nucleus_core::{
 };
 use nucleus_hosts::TaskHost;
 use nucleus_store::{DispatchMode, StoreError, TaskRow};
-use nucleus_work::{Checkout, Retirement};
+use nucleus_work::{Checkout, Retirement, WorkError};
 
 use super::RetireMode;
 use crate::{
@@ -459,25 +464,21 @@ impl Service {
             .filter(|item| item.state == "leased")
             .map(|item| item.id.as_str())
             .collect();
-        let scratch_paths = [
-            run.launch().scratch.as_deref(),
-            task.earlier_run_scratch().next().and_then(|(_, path)| path),
-        ];
-        let mut scratch_checkpoint = None;
-        if receipt.is_none() && &observed.head != checkpoint {
-            for scratch in scratch_paths
-                .into_iter()
-                .flatten()
-                .take(1 + usize::from(run.report_reminder_for().is_some()))
-            {
-                if let Some(saved) = read_checkpoint(scratch).filter(|saved| {
-                    saved.head == observed.head && checkpoint_matches(shard, &saved.checkpoint)
-                }) {
-                    scratch_checkpoint = Some(saved);
-                    break;
-                }
-            }
-        }
+        let scratch_checkpoint = if receipt.is_none() && &observed.head != checkpoint {
+            let candidates = [
+                run.launch().scratch.as_deref(),
+                task.earlier_run_scratch().next().and_then(|(_, path)| path),
+            ]
+            .into_iter()
+            .flatten()
+            .take(1 + usize::from(run.report_reminder_for().is_some()))
+            .map(Path::to_path_buf)
+            .collect();
+            self.read_wave_checkpoint(shard, &observed.head, candidates)
+                .await?
+        } else {
+            None
+        };
         let checkpoints: Vec<_> = observed
             .commits
             .iter()
@@ -611,6 +612,33 @@ impl Service {
         .await?;
         self.clear_ticket(&shard.id, run).await;
         Ok(action)
+    }
+
+    async fn read_wave_checkpoint(
+        &self,
+        shard: &Execution,
+        expected_head: &Head,
+        candidates: Vec<PathBuf>,
+    ) -> Result<Option<ScratchCheckpoint>, ServiceError> {
+        if candidates.is_empty() {
+            return Ok(None);
+        }
+        let owned_shard = shard.clone();
+        let expected_head = expected_head.clone();
+        self.scratch_job(&shard.id, "reading wave checkpoint", move |root, _| {
+            for scratch in candidates {
+                if let Some(saved) = read_checkpoint(&scratch).filter(|saved| {
+                    saved.head == expected_head
+                        && checkpoint_matches(&owned_shard, &saved.checkpoint)
+                }) {
+                    return Ok(Some(saved));
+                }
+            }
+            // Absence or unreadable files only count while the scratch root is still verified.
+            root.verify().map_err(WorkError::from)?;
+            Ok(None)
+        })
+        .await
     }
 
     pub(super) async fn close_empty_batch_shard(

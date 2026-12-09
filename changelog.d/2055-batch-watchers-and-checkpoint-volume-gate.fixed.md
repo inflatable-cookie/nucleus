@@ -1,0 +1,1 @@
+Fixed batch closeout dropping an explicitly registered watcher whose thread matched the batch's origin thread when origin closeout notices were opted out, and routed wave checkpoint reads through the work-volume gate so a slow or missing scratch volume cannot stall a pass.

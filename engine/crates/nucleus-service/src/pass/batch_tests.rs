@@ -4616,3 +4616,199 @@ async fn unprepared_child_rule_refuses_other_threads_and_live_tasks() {
         shard.abort();
     }
 }
+
+async fn prepare_unreported_wave<'a>(
+    service: &'a Service,
+    id: &str,
+) -> (
+    nucleus_work::Worktrees<'a>,
+    TaskRow,
+    nucleus_store::batch::Execution,
+    Observation,
+    Head,
+    std::path::PathBuf,
+) {
+    let project = service.fixture();
+    let work = service.worktrees();
+    let checkout = work.checkout(&project.checkout, REPOSITORY, id).unwrap();
+    checkout.allocate(&project.start).unwrap();
+    let _ = reserve_wave(service, id, &checkout, true).await;
+    std::fs::write(checkout.path().join("wave.txt"), "work\n").unwrap();
+    git(checkout.path(), &["add", "wave.txt"]);
+    git(
+        checkout.path(),
+        &["commit", "-m", "Wave work without trailer"],
+    );
+    let head: Head = git(checkout.path(), &["rev-parse", "HEAD"])
+        .parse()
+        .unwrap();
+    let row = service.task(id).await.unwrap();
+    let scratch = row
+        .task
+        .run()
+        .unwrap()
+        .launch()
+        .scratch
+        .as_deref()
+        .unwrap()
+        .to_path_buf();
+    let mut revoked = row.task.clone();
+    revoked.revoke_run();
+    let revoked_row = service
+        .save(&row, revoked, &event("fixture_wave_stop"))
+        .await
+        .unwrap();
+    let observation = Observation {
+        host: Observed::Known(Host::Current {
+            instance: revoked_row.task.run().unwrap().launch().instance.clone(),
+            state: RunState::Ended,
+        }),
+        forge: Observed::Known(Forge::Absent),
+        workspace: Observed::Unknown,
+    };
+    let shard = service.batch_execution(id).await.unwrap().unwrap();
+    drop(checkout);
+    (work, revoked_row, shard, observation, head, scratch)
+}
+
+#[tokio::test]
+async fn wave_checkpoint_recovery_applies_present_checkpoint() {
+    let (_home, service, ids) = fixture(1, 2, 2, false).await;
+    let id = ids[0].clone();
+    let (work, row, shard, observation, head, scratch) =
+        Box::pin(prepare_unreported_wave(&service, &id)).await;
+    let project = service.fixture();
+    let checkout = work.checkout(&project.checkout, REPOSITORY, &id).unwrap();
+    std::fs::write(
+        scratch.join("wave-checkpoint.json"),
+        serde_json::to_vec(&json!({
+            "head": head.as_str(),
+            "task": PARENT,
+            "shard": 0,
+            "wave": 1,
+            "done": ["item-0", "item-1"],
+            "skipped": [],
+            "failed": [],
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        service
+            .settle_batch_wave(&row, &shard, &checkout, observation, RunState::Ended)
+            .await
+            .unwrap(),
+        Action::Advance(Phase::Working)
+    );
+    let state = service.state.lock().await;
+    let items = state.store.batch_items(PARENT, 0).unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item.state.as_str())
+            .collect::<Vec<_>>(),
+        ["done", "done"]
+    );
+}
+
+#[tokio::test]
+async fn wave_checkpoint_recovery_ignores_missing_and_unreadable_checkpoints() {
+    for case in ["missing", "malformed_json", "directory"] {
+        let (_home, service, ids) = fixture(1, 2, 2, false).await;
+        let id = ids[0].clone();
+        let (work, row, shard, observation, _head, scratch) =
+            Box::pin(prepare_unreported_wave(&service, &id)).await;
+        let project = service.fixture();
+        let checkout = work.checkout(&project.checkout, REPOSITORY, &id).unwrap();
+        let checkpoint_path = scratch.join("wave-checkpoint.json");
+        match case {
+            "missing" => assert!(!checkpoint_path.exists()),
+            "malformed_json" => std::fs::write(&checkpoint_path, b"{not valid json").unwrap(),
+            "directory" => std::fs::create_dir(&checkpoint_path).unwrap(),
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            service
+                .settle_batch_wave(&row, &shard, &checkout, observation, RunState::Ended)
+                .await
+                .unwrap(),
+            Action::Advance(Phase::Working),
+            "case={case}"
+        );
+        let state = service.state.lock().await;
+        let items = state.store.batch_items(PARENT, 0).unwrap();
+        assert_eq!(
+            items
+                .iter()
+                .map(|item| item.state.as_str())
+                .collect::<Vec<_>>(),
+            ["leased", "leased"],
+            "case={case}"
+        );
+        assert!(
+            state
+                .store
+                .batch_execution(&id)
+                .unwrap()
+                .unwrap()
+                .resume_wave,
+            "case={case}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn wave_checkpoint_read_goes_through_the_volume_gate() {
+    // Slow volume: holding the volume gate on "reading wave checkpoint" times out through
+    // the volume gate instead of stalling the pass.
+    {
+        let (_home, service, ids) = fixture(1, 2, 2, false).await;
+        let id = ids[0].clone();
+        let (work, row, shard, observation, _head, _scratch) =
+            Box::pin(prepare_unreported_wave(&service, &id)).await;
+        let project = service.fixture();
+        let checkout = work.checkout(&project.checkout, REPOSITORY, &id).unwrap();
+        let (entered, release) = service.volume.gates.install(&id, "reading wave checkpoint");
+        service.volume.gates.tighten(
+            &id,
+            "reading wave checkpoint",
+            std::time::Duration::from_millis(50),
+            entered,
+        );
+        let outcome = service
+            .settle_batch_wave(&row, &shard, &checkout, observation, RunState::Ended)
+            .await;
+        let _ = release.send(());
+        assert!(
+            matches!(
+                outcome,
+                Err(ServiceError::Workspace(nucleus_work::WorkError::Storage(
+                    nucleus_store::StorageError::VolumeUnavailable
+                )))
+            ),
+            "expected volume unavailable timeout from wave checkpoint read, got {outcome:?}"
+        );
+    }
+
+    // Missing scratch volume: when the scratch root cannot be verified, an absent checkpoint
+    // surfaces as a storage/volume error rather than silently settling as missing.
+    {
+        let (_home, service, ids) = fixture(1, 2, 2, false).await;
+        let id = ids[0].clone();
+        let (work, row, shard, observation, _head, _scratch) =
+            Box::pin(prepare_unreported_wave(&service, &id)).await;
+        let project = service.fixture();
+        let checkout = work.checkout(&project.checkout, REPOSITORY, &id).unwrap();
+        std::fs::remove_dir_all(service.storage.scratch().path()).unwrap();
+        let outcome = service
+            .settle_batch_wave(&row, &shard, &checkout, observation, RunState::Ended)
+            .await;
+        assert!(
+            matches!(
+                outcome,
+                Err(ServiceError::Workspace(nucleus_work::WorkError::Storage(_)))
+            ),
+            "expected storage error when scratch root is missing, got {outcome:?}"
+        );
+    }
+}
