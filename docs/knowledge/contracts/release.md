@@ -38,21 +38,32 @@ sidecar obtained through a trusted channel.
 
 ## Local staging and activation
 
-Use the [engine staging command](../../../engine/README.md#stage-an-engine-release)
-to build a temporary archive and install it into the configured builds root.
+A roll is three steps:
+
+1. Run the [engine staging command](../../../engine/README.md#stage-an-engine-release)
+   to build a temporary archive and install it into the configured builds root.
+2. Run `<builds-root>/releases/<sha>/nucleus release activate <sha>`.
+3. Check the board. After a UI change, check it in the operator’s dark theme.
+
 Run [milestone QA](milestone-qa.md) against a published main commit. Keep
 artifacts and private validation evidence in the configured scratch location.
+Installation writes only to the builds root. An authorized operator activates.
 
-Installation writes only to the builds root. An authorized operator activates
-the installed release with a service roll. For a schema change, pause dispatch
-and account for potentially sent commands before switching. Confirm the service
-owns the listener, the schema opens and the board pairs before restoring the
-prior dispatch state. Keep T3 and its daemon running. After a UI change, check
-the installed board in the operator’s dark theme.
+The engine owns activation
+([Spec 070 ruling 92](../specs/070-small-engine.md#rulings)). `release activate`
+checks the release, pauses Dispatch, regenerates both launchers, swaps the
+runtime and skill links, restarts through `ensure`, checks the listener, schema
+and board assets, then restores the earlier Dispatch mode. A failure before the
+restart puts the earlier launchers and links back. A failure after it leaves
+Dispatch paused and says what is linked and listening. Interrupted runs are
+reconciled by engine startup. Keep T3 and its daemon running.
 
-Releases move forward. Restoring an older database is an operator-directed
-recovery with dispatch held until the later native effects are reconciled.
-See [engine store recovery](../operations/restore.md).
+`release rollback [<sha>]` takes the same path to a release still in the builds
+root, by default the one serving before the current one. Releases move forward:
+both commands refuse a release whose schema is older than the database.
+Restoring an older database is an operator-directed recovery with dispatch held
+until the later native effects are reconciled. See
+[engine store recovery](../operations/restore.md).
 
 ## Public releases
 

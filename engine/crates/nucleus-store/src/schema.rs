@@ -11,7 +11,8 @@ use crate::{
 };
 
 pub(crate) const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
-pub(crate) const SCHEMA_VERSION: i32 = 34;
+/// The newest database schema this build reads. It upgrades older ones on open.
+pub const SCHEMA_VERSION: i32 = 34;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 pub(crate) const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -30,6 +31,28 @@ const ACP_SESSIONS: &str = "CREATE TABLE acp_sessions (
   controller BLOB NOT NULL CHECK (length(controller) = 32),
   controller_thread TEXT
 ) STRICT";
+
+/// The schema version of the engine database in `storage`, read without
+/// writing or upgrading it. `None` means no database exists yet.
+///
+/// # Errors
+/// Returns an error if an existing database cannot be read.
+pub fn database_schema_version(storage: &EngineStorage) -> Result<Option<i32>, StoreError> {
+    let path = storage.database().path().join(DATABASE_FILE);
+    if !path.try_exists().map_err(StorageError::from)? {
+        return Ok(None);
+    }
+    let connection = Connection::open_with_flags(
+        path,
+        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NOFOLLOW,
+    )?;
+    connection.busy_timeout(Duration::from_secs(5))?;
+    Ok(Some(connection.pragma_query_value(
+        None,
+        "user_version",
+        |row| row.get(0),
+    )?))
+}
 
 impl Store {
     /// Open `engine.sqlite` under the engine's verified database root.
