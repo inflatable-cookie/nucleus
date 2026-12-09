@@ -1818,9 +1818,7 @@ void test("the task list drops one unreadable row and keeps the rest", async () 
   const good = engineTask("good-one", fixture).detail;
   const other = engineTask("good-two", fixture).detail;
   const bad = { ...good, identity: { ...good.identity, id: "bad-one" }, phase: "exploded" };
-  const transport = createRustBoardTransport(async () =>
-    Response.json([good, bad, other]),
-  );
+  const transport = createRustBoardTransport(async () => Response.json([good, bad, other]));
   const rows = await transport.list(new AbortController().signal);
   assert.deepEqual(
     rows.map((row) => row.identity.id),

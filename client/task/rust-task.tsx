@@ -821,7 +821,8 @@ function derivedAnswerForm(question: RustQuestion | null): RustAnswerForm | unde
   if ("retry" in question) return "retry";
   if ("allowance" in question) return "extend";
   if ("repair" in question) {
-    return question.repair === "merge_unanswered" || question.repair === "merge_receipt_contradicted"
+    return question.repair === "merge_unanswered" ||
+      question.repair === "merge_receipt_contradicted"
       ? "retry"
       : "work TEXT";
   }
