@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
@@ -14,7 +15,7 @@ const names = [
   `nucleus-${tag}-aarch64-apple-darwin.tar.gz.sha256`,
 ];
 function fixture(t, state) {
-  const root = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT, "release-github-test-"));
+  const root = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT || tmpdir(), "release-github-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const bin = join(root, "bin");
   const assets = join(root, "assets");

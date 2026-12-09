@@ -2104,13 +2104,15 @@ fn apply_qa_evaluation(
     };
     settle_milestone_wakeups(tx, &row.project_id, &row.id, qa.now)?;
 
-    if evaluation.verdict == MilestoneQaVerdict::Pass {
-        match row.target_kind {
+    match evaluation.verdict {
+        MilestoneQaVerdict::Pass => match row.target_kind {
             MilestoneTargetKind::MilestoneQa => settle_qa_passed(tx, qa, &verdict)?,
             MilestoneTargetKind::Release => advance_release_readiness(tx, qa, &verdict)?,
+        },
+        MilestoneQaVerdict::Fail => record_qa_failed(tx, qa, pin_sha, &verdict, "fail")?,
+        MilestoneQaVerdict::Incomplete => {
+            record_qa_failed(tx, qa, pin_sha, &verdict, "incomplete")?;
         }
-    } else {
-        record_qa_failed(tx, qa, pin_sha, &verdict)?;
     }
     Ok(())
 }
@@ -2260,6 +2262,7 @@ fn record_qa_failed(
     qa: QaAttempt<'_>,
     pin_sha: &str,
     verdict: &QaVerdict<'_>,
+    verdict_str: &str,
 ) -> Result<(), StoreError> {
     let QaAttempt {
         row,
@@ -2276,11 +2279,6 @@ fn record_qa_failed(
         eval_json,
         next_revision,
     } = *verdict;
-    let verdict_str = match evaluation.verdict {
-        MilestoneQaVerdict::Fail => "fail",
-        MilestoneQaVerdict::Incomplete => "incomplete",
-        MilestoneQaVerdict::Pass => "pass",
-    };
     tx.execute(
         "UPDATE milestone_barriers
          SET state = 'closed', verdict = ?1, verdict_artifact = ?2,

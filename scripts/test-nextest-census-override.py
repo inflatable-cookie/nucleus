@@ -74,15 +74,15 @@ class NextestCensusOverrideTest(unittest.TestCase):
 
     def test_every_override_term_names_a_test_in_the_engine(self):
         # nextest matches test() terms as substrings of a test's name. A term
-        # that names no function is a stale rename, so the override would
-        # silently stop covering the test it was written for.
+        # that matches no discovered nucleus-service test is a stale rename, so
+        # the override would silently stop covering the test it was written for.
         expression, _ = self.census_override()
         terms = re.findall(r"test\(([^()]+)\)", expression)
         self.assertTrue(terms, "the census override names no tests")
-        declared = set()
-        for path in (ENGINE / "crates").rglob("*.rs"):
-            declared.update(re.findall(r"\bfn\s+(\w+)", path.read_text()))
-        unmatched = [term for term in terms if not any(term in name for name in declared)]
+        discovered = self.discovered_matches("all()")
+        unmatched = [
+            term for term in terms if not any(term in name for name in discovered)
+        ]
         self.assertEqual(unmatched, [], "nextest.toml names tests that do not exist")
 
 

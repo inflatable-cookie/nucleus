@@ -157,7 +157,7 @@ export function runtimeText(path, text) {
  * @param {Map<string, string>} input.sources text of each graph node (code under the roots)
  * @param {Iterable<string>} [input.testFiles] test entries eligible to run
  * @param {number} [input.max] the most files to select (default MAX_AFFECTED)
- * @returns {{ tests: { file: string, reasons: string[] }[], deferred: { file: string, reasons: string[] }[], unmapped: string[] }}
+ * @returns {{ tests: { file: string, reasons: string[] }[], deferred: { file: string, reasons: string[] }[], flows: { file: string, reasons: string[] }[], unmapped: string[] }}
  */
 export function selectAffected({ changed, files, sources, testFiles = files, max = MAX_AFFECTED }) {
   const known = new Set([...files, ...changed]);

@@ -10,6 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { join, resolve } from "node:path";
+import { tmpdir } from "node:os";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { prepareLocks, recoverLocks } from "./release-sync-lock.mjs";
@@ -17,7 +18,7 @@ import { prepareLocks, recoverLocks } from "./release-sync-lock.mjs";
 const cargo = 'version = 4\n\n[[package]]\nname = "nucleus-cli"\nversion = "0.1.0"\n';
 const npm = '{"name":"nucleus","version":"0.1.0","packages":{"":{"version":"0.1.0"}}}\n';
 function fixture(t) {
-  const root = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT, "release-lock-test-"));
+  const root = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT || tmpdir(), "release-lock-test-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   mkdirSync(join(root, "engine"));
   writeFileSync(join(root, "engine/Cargo.lock"), cargo);
@@ -66,7 +67,7 @@ void test("recovery restores an interrupted preparation and refuses unexpected e
 void test("a failed release restores the locks and requires abort before resume", (t) => {
   const { root, git } = fixture(t);
   // Keep test commands out of the synthetic checkout's tracked tree.
-  const tool = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT, "release-tool-"));
+  const tool = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT || tmpdir(), "release-tool-"));
   t.after(() => rmSync(tool, { recursive: true, force: true }));
   const helper = join(tool, "prepare.mjs");
   const moduleUrl = pathToFileURL(resolve("scripts/release-sync-lock.mjs")).href;

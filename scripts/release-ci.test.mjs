@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { test } from "node:test";
 
@@ -8,7 +9,7 @@ const source = "a".repeat(40);
 const candidate = "b".repeat(40);
 const script = resolve("scripts/release-ci.mjs");
 void test("CI gate requires exactly one successful run for the source commit", (t) => {
-  const dir = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT, "release-ci-test-"));
+  const dir = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT || tmpdir(), "release-ci-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = join(dir, "git");
   const gh = join(dir, "gh");
