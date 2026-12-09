@@ -19,12 +19,6 @@ const project = (key: string, ...repos: ReturnType<typeof repo>[]): Project =>
     name: key,
     repositories: repos,
     primary: repos[0],
-    owner: {
-      agentId: "thread",
-      assignedBy: "operator",
-      assignedAt: "2026-10-03T00:00:00.000Z",
-      note: "",
-    },
   }) as Project;
 const projects: [Project, Project, Project] = [
   project("consumer-b-v2", repo("consumer")),
@@ -570,7 +564,7 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
 
 test("Planning header carries no Park, Unpark, Delete or planner-missing suffix: they live in Settings → Projects", async () => {
   const { PlanningTab } = await import("../client/planning-panel");
-  for (const project of [projects[1], { ...projects[0], owner: null, planner: null }]) {
+  for (const project of [projects[1], { ...projects[0], planner: null }]) {
     const ui = mount(
       h(PlanningTab, {
         sections: [{ project }],
@@ -601,7 +595,7 @@ test("chooser settings icon: closes the chooser and opens Settings at Projects; 
     let opened = 0;
     const ui = mount(
       h(ProjectSelector, {
-        projects: [{ ...projects[0], owner: null }],
+        projects: [projects[0]],
         tasks: [],
         leads: [],
         value: [],

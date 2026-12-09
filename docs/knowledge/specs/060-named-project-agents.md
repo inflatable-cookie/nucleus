@@ -1,6 +1,6 @@
 # 060 — Named project agents
 
-Status: implemented
+Status: implemented; the stored `agents` list and `project.agents` are retired from the project record and the Settings read (Quality round 3 floor F2d, nucleus#2034). Planner routing uses the planner claim.
 Owner: Nucleus runtime maintainers
 Created: 2026-11-11
 Decision: Tom, 2026-11-11 — address a project's non-task threads by name, and

@@ -816,12 +816,6 @@ test("026-14/A2 the bundled Planning tab renders its roadmap in the dark theme",
   board.projects = [
     {
       ...project,
-      owner: {
-        agentId: "thread",
-        assignedBy: "operator",
-        assignedAt: "2026-09-27T00:00:00.000Z",
-        note: "",
-      },
     },
   ] as never;
   board.projectActivity = recentProjectActivity(board.projects);

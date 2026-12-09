@@ -1201,19 +1201,14 @@ test("the Rust Hosts panel renders one status card on the real wire shape", asyn
   }
 });
 
-test("Rust Settings opens an adapter project without requesting owner candidates", async () => {
+test("Rust Settings opens and renames an adapter project on the Rust wire without an agents list", async () => {
   useNativeStubs();
   const fake = engine();
   const adapter = createRustAdapter(createRustApi(fake.fetcher));
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  let candidateReads = 0;
   const invoke = async (method: string, input: unknown) => {
-    if (method === "project.owner-candidates") {
-      candidateReads++;
-      throw new RustUnsupported(method);
-    }
     const contract = Object.values({
       contract_blockingHoldKind,
       contract_HOST_KIND_LABELS,
@@ -1334,8 +1329,28 @@ test("Rust Settings opens an adapter project without requesting owner candidates
       HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
       "the adapter project opens",
     );
-    assert.equal(candidateReads, 0);
     assert.doesNotMatch(ui.text(), /Couldn't load threads/);
+    // The rename autosaves through project.upsert, and the stored project carries no owner or agents.
+    ui.type("Project name", "Orbit renamed");
+    const storedOrbit = z.object({
+      projects: z.object({ Orbit_Main: z.looseObject({ name: z.string() }) }),
+    });
+    await waitFor(
+      () =>
+        fake.writes.some(
+          (write) =>
+            write.domain === "projects" &&
+            storedOrbit.safeParse(write.body.value).data?.projects.Orbit_Main.name ===
+              "Orbit renamed",
+        ),
+      HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+      "the renamed adapter project is written",
+    );
+    const written = storedOrbit.parse(
+      fake.writes.findLast((write) => write.domain === "projects")?.body.value,
+    );
+    assert.equal("owner" in written.projects.Orbit_Main, false);
+    assert.equal("agents" in written.projects.Orbit_Main, false);
   } finally {
     ui.update(React.createElement(React.Fragment));
     client.clear();

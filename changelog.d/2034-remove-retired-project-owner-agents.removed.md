@@ -1,0 +1,1 @@
+Removed the retired project owner fields and the named-agents list from the project record and its Settings read. Settings → Projects renders and saves as before, and planner routing keeps using the planner claim.

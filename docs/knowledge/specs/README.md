@@ -56,7 +56,7 @@ implementation it describes.
 | [057 — Retained change review and source approval awaiting proof](057-retained-change-review.md) | ordinary-task cut implemented; ordinary pinned advancement remains B later |
 | [058 — Responsible tasks](058-responsible-tasks.md) | approved (listed slices and rollout steps installed); TypeScript lifecycle history. Spec 070 owns current planner and recovery behavior. |
 | [059 — Subscription usage pressure gauge](retired/059-usage-gauge.md) | retired 2026-11-17 (task 1302); subscription usage belongs to host apps and their plugins |
-| [060 — Named project agents](060-named-project-agents.md) | implemented (TypeScript). Rust verifies responsible planners under Spec 070 rulings 8 and 23. |
+| [060 — Named project agents](060-named-project-agents.md) | implemented (TypeScript); the stored agents list is retired from the project record (nucleus#2034). Rust verifies responsible planners under Spec 070 rulings 8 and 23. |
 | [061 — Author proof files reach the retained reviewer](061-worker-proof-files.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
 | [062 — BB host adapter](062-bb-host-adapter.md) | historical; the TypeScript BB integration retired under Spec 070 ruling 5 |
 | [065 — A host-agnostic ACP task session](065-acp-task-session.md) | historical TypeScript implementation; the Rust engine retains the ACP session design. Spec 070 owns Rust lifecycle behavior. |

@@ -65,7 +65,7 @@ export function ProjectEditor({
 }) {
   const r = roles(c);
   const saved = data?.projects.find((candidate) => candidate.project.key === projectKey);
-  // Live planner and agent state comes from the focused read; the saved row
+  // Live planner state comes from the focused read; the saved row
   // keeps the project, its version and every count, so a live read never changes what is saved.
   const focused = actions.focus?.row?.project.key === projectKey ? actions.focus.row : undefined;
   const entry =
@@ -73,7 +73,6 @@ export function ProjectEditor({
       ? {
           ...saved,
           plannerLive: focused.plannerLive,
-          agents: focused.agents,
         }
       : saved;
   const back = (

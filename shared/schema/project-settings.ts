@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { projectRepositorySchema, projectSchema } from "./projects";
-import { projectAgentViewSchema } from "./project-agents";
 import { RESPONSIBLE_THREAD_REASONS } from "../responsible-thread";
 
 /**
@@ -79,8 +78,6 @@ const projectSettingsRowSchema = z
     plannerLive: z.boolean().nullable(),
     /** Whether the project's planner thread holds its participant identity ticket yet. */
     plannerTicket: z.enum(["pending", "issued"]).nullable(),
-    /** Task 1110: the project's named agents with live state; the board shows the same list `project.agents` returns. */
-    agents: z.array(projectAgentViewSchema).optional(),
     problems: z.array(projectSettingsProblemSchema),
     /** Rust engine (Spec 070 ruling 8): an archived project takes no new work. */
     archived: z.boolean().optional(),

@@ -22,12 +22,6 @@ const project = (key: string): Project =>
     name: key,
     repositories: [repo(key)],
     primary: repo(key),
-    owner: {
-      agentId: "thread",
-      assignedBy: "operator",
-      assignedAt: "2026-10-03T00:00:00.000Z",
-      note: "",
-    },
   }) as Project;
 const projects: [Project, Project, Project] = [project("alpha"), project("beta"), project("gamma")];
 const entry = (lane: string, horizon: "now" | "next" | "later", doneWhen?: string) => ({
