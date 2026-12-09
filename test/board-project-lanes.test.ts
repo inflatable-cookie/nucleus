@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { JSDOM } from "jsdom";
 
-test("built board keeps same-key lanes and item labels in their project", async (t) => {
+void test("built board keeps same-key lanes and item labels in their project", async (t) => {
   const root = await mkdtemp(join(process.env.TMPDIR!, "project-lanes-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { buildEngineBoard } = await (new Function(

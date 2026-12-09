@@ -9,7 +9,7 @@ import { test } from "node:test";
 import React from "react";
 import { JSDOM } from "jsdom";
 import { z } from "zod";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
 import { rustTaskCard as task } from "./support/rust-task-card";
 import { nightlyProviders } from "./support/pool-shapes";
@@ -31,7 +31,7 @@ import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/projec
 
 const repository = "https://github.com/example/board-fixture";
 
-test("dirty review question names changed files and the recovery command", () => {
+void test("dirty review question names changed files and the recovery command", () => {
   const text = rustQuestionText({
     dirty_review: {
       paths: " M src/example.ts",
@@ -42,7 +42,7 @@ test("dirty review question names changed files and the recovery command", () =>
   assert.match(text, /nucleus move fixture#1 reviewing/);
 });
 
-test("Rust board settings retain imported profile fields across edits", () => {
+void test("Rust board settings retain imported profile fields across edits", () => {
   const profile = {
     name: "Fixture",
     selection: {
@@ -73,8 +73,8 @@ test("Rust board settings retain imported profile fields across edits", () => {
 
 const head = "a".repeat(40);
 
-test("task-card progress shows batch totals and failures while leaving ordinary cards unchanged", async () => {
-  useNativeStubs();
+void test("task-card progress shows batch totals and failures while leaving ordinary cards unchanged", async () => {
+  installNativeStubs();
   const { RustTaskProgress } = await import("../client/task/rust-progress");
   const colors = {
     ...boardDarkFull,
@@ -174,7 +174,7 @@ function stepEntered(row: RustTask, key: string, at: number): RustTask {
   };
 }
 
-test("Rust task columns sort /v1/tasks scenarios by stable lifecycle times", async () => {
+void test("Rust task columns sort /v1/tasks scenarios by stable lifecycle times", async () => {
   // The scenarios extend an engine-generated row and use the board transport parser.
   const rows = await capturedTaskOrderRows();
   const needsBase = capturedTask(rows, "needs");
@@ -296,7 +296,7 @@ test("Rust task columns sort /v1/tasks scenarios by stable lifecycle times", asy
   );
 });
 
-test("Board queue column interleaves projects round-robin with active counts, priority and startability", async () => {
+void test("Board queue column interleaves projects round-robin with active counts, priority and startability", async () => {
   const alphaRepo = "https://github.com/example/alpha";
   const alphaSibling = "https://github.com/example/alpha-web";
   const betaRepo = "https://github.com/example/beta";
@@ -432,7 +432,7 @@ test("Board queue column interleaves projects round-robin with active counts, pr
   );
 });
 
-test("project activity counts distinct recent tasks and linked planning items", () => {
+void test("project activity counts distinct recent tasks and linked planning items", () => {
   const repo = { origin: "example/board-fixture", path: "/fixture" };
   const project = projectSchema.parse({
     key: "app",
@@ -460,7 +460,7 @@ test("project activity counts distinct recent tasks and linked planning items", 
   assert.equal(active([running, { ...done, latestEventAtMs: cutoff }], []), false);
 });
 
-test("Rust task status names the check and only shows a time while it is scheduled", () => {
+void test("Rust task status names the check and only shows a time while it is scheduled", () => {
   const row = task("retained", "working");
   const checking = rustWaitDetail({
     ...row,
@@ -476,7 +476,7 @@ test("Rust task status names the check and only shows a time while it is schedul
   assert.equal(blocked, "Open the task thread to check.");
 });
 
-test("Rust task detail keeps Answer available alongside unknown command names", async (t) => {
+void test("Rust task detail keeps Answer available alongside unknown command names", async (t) => {
   const id = "fixture";
   const path = `/api/engine/tasks/${id}`;
   const question = {
@@ -546,7 +546,7 @@ test("Rust task detail keeps Answer available alongside unknown command names", 
   await assert.rejects(transport.next(id, signal), /invalid response/);
 });
 
-test("Rust task detail schema accepts full transcripts, per-step times, and pre-1601 nulls", async () => {
+void test("Rust task detail schema accepts full transcripts, per-step times, and pre-1601 nulls", async () => {
   const fullId = "full-cycle";
   const legacyId = "pre-1601";
   const baseTask = task(fullId, "done");
@@ -764,7 +764,7 @@ test("Rust task detail schema accepts full transcripts, per-step times, and pre-
   assert.equal(parsedLegacy.lifecycle.steps[4]?.leftAtMs, 10_000);
 });
 
-test("the Done column and task detail accept a report without a lane or PR", async () => {
+void test("the Done column and task detail accept a report without a lane or PR", async () => {
   const row = { ...task("audit", "done"), pullRequest: null };
   const report = {
     lane: null,
@@ -792,7 +792,7 @@ test("the Done column and task detail accept a report without a lane or PR", asy
   assert.equal(groups.history[0]?.identity.id, "audit");
 });
 
-test("Rust list rows keep older PR-omitted rows, no-PR rows, and retained PRs readable", async () => {
+void test("Rust list rows keep older PR-omitted rows, no-PR rows, and retained PRs readable", async () => {
   const rows = [
     {
       ...task("merged", "done", "example#11"),
@@ -899,7 +899,7 @@ function liveStreamBoard() {
   return { board, states, observed };
 }
 
-test("the paired Board tracks Rust task changes and uses the next command contract", async (t) => {
+void test("the paired Board tracks Rust task changes and uses the next command contract", async (t) => {
   const root = await mkdtemp(join(process.env.TMPDIR!, "rust-board-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const key = randomBytes(32).toString("hex");
@@ -1637,7 +1637,7 @@ test("the paired Board tracks Rust task changes and uses the next command contra
   assert.equal(calls.length, size, "the Rust list and detail do not poll");
 });
 
-test("typed Board commands match Rust serde shapes and pending is a single write", async () => {
+void test("typed Board commands match Rust serde shapes and pending is a single write", async () => {
   const commands: RustCommand[] = [
     { move: "closing" },
     { answer: { work: "Use the compact layout" } },
@@ -1789,7 +1789,7 @@ void test("a busy stream keeps one reader, one abort negotiation and one cancel"
   );
 });
 
-test("the standalone bundle is the shared web board on the Rust routes and refreshes on push", async (t) => {
+void test("the standalone bundle is the shared web board on the Rust routes and refreshes on push", async (t) => {
   const root = await mkdtemp(join(process.env.TMPDIR!, "engine-board-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { buildEngineBoard } = await (new Function(

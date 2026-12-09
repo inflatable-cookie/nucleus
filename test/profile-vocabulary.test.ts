@@ -141,7 +141,7 @@ function without(
   return copy;
 }
 
-test("every pool shape is canonical and translates on the T3 catalog to its launch values", () => {
+void test("every pool shape is canonical and translates on the T3 catalog to its launch values", () => {
   for (const shape of poolShapes) {
     const { label: _label, ...values } = shape.profile;
     assert.ok(isCanonicalProvider(values.provider));
@@ -154,7 +154,7 @@ test("every pool shape is canonical and translates on the T3 catalog to its laun
   assert.deepEqual(coverageFailures(t3codeVocabulary, catalog), []);
 });
 
-test("removing a T3 translation entry used by the pool fails coverage with the value named", () => {
+void test("removing a T3 translation entry used by the pool fails coverage with the value named", () => {
   const catalog = t3Catalog(nightlyProviders());
   const removals: [string, ("thinking" | "modes")?, string?][] = [
     ["claude"],
@@ -178,7 +178,7 @@ test("removing a T3 translation entry used by the pool fails coverage with the v
   }
 });
 
-test("unavailable T3 values have a computed reason and the form exposes canonical values", () => {
+void test("unavailable T3 values have a computed reason and the form exposes canonical values", () => {
   const catalog = t3Catalog(nightlyProviders());
   const answer = (values: Record<string, unknown>) =>
     profileCompatibility(

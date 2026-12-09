@@ -7,7 +7,7 @@ import { PluginRpcProvider } from "./support/board-shell";
 import { t3Catalog } from "./support/t3-catalog";
 import { t3codeVocabulary } from "../hosts/t3code/vocabulary";
 import { nightlyProviders } from "./support/pool-shapes";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 import type { NucleusProfile } from "../shared/profiles";
 import type { StoredHostCatalog } from "../shared/host";
 import { canonicalCatalog } from "../shared/profile-vocabulary";
@@ -18,7 +18,7 @@ import { canonicalCatalog } from "../shared/profile-vocabulary";
  * 1158), and shows each one's availability with its plain reason.
  */
 
-useNativeStubs();
+installNativeStubs();
 
 type SettingsModule = typeof import("../client/settings-screen");
 let settings: SettingsModule;
@@ -264,7 +264,7 @@ const fixture = (): Fixture => ({
   catalogReads: [],
 });
 
-test("Settings Profiles keeps a draft on a refused save and names the reason", async () => {
+void test("Settings Profiles keeps a draft on a refused save and names the reason", async () => {
   await load();
   const state = fixture();
   let fail = true;
@@ -380,7 +380,7 @@ test("Settings Profiles keeps a draft on a refused save and names the reason", a
   }
 });
 
-test("the add flow uses dropdowns, Host default plain text, and a short unavailable-provider reason", async () => {
+void test("the add flow uses dropdowns, Host default plain text, and a short unavailable-provider reason", async () => {
   await load();
   const state = fixture();
   const ui = mount(screenTree(state));
@@ -428,7 +428,7 @@ test("the add flow uses dropdowns, Host default plain text, and a short unavaila
   }
 });
 
-test("Profiles shows loading, an empty list, a catalog error, and long names without truncation", async () => {
+void test("Profiles shows loading, an empty list, a catalog error, and long names without truncation", async () => {
   await load();
   let resolveList: ((value: { profiles: NucleusProfile[] }) => void) | undefined;
   const pending = new Promise<{ profiles: NucleusProfile[] }>((resolve) => {
@@ -550,7 +550,7 @@ test("Profiles shows loading, an empty list, a catalog error, and long names wit
   }
 });
 
-test("nucleus#998: Profiles and Subscriptions are separated by a gap, not a second divider, wide and narrow", async () => {
+void test("nucleus#998: Profiles and Subscriptions are separated by a gap, not a second divider, wide and narrow", async () => {
   await load();
   const longName =
     "A very long profile name that keeps going so the last row wraps on a narrow settings column";
@@ -585,7 +585,7 @@ test("nucleus#998: Profiles and Subscriptions are separated by a gap, not a seco
   }
 });
 
-test("removing a profile added this session leaves no ghost row", async () => {
+void test("removing a profile added this session leaves no ghost row", async () => {
   await load();
   const state = fixture();
   const ui = mount(screenTree(state));
@@ -637,7 +637,7 @@ const iconOf = (node: {
 };
 
 for (const compact of [false, true])
-  test(`nucleus#999: Profiles uses the shared icon buttons, each naming its object; On/Off stays a word (${compact ? "narrow" : "wide"})`, async () => {
+  void test(`nucleus#999: Profiles uses the shared icon buttons, each naming its object; On/Off stays a word (${compact ? "narrow" : "wide"})`, async () => {
     await load();
     const state = fixture();
     const ui = mount(screenTree(state, compact));
@@ -684,7 +684,7 @@ for (const compact of [false, true])
     }
   });
 
-test("a refused Remove or Duplicate names the reason and keeps the profile", async () => {
+void test("a refused Remove or Duplicate names the reason and keeps the profile", async () => {
   await load();
   const state = fixture();
   // A canonical profile, so the duplicate passes the form's own check and reaches the store.
@@ -777,7 +777,7 @@ test("a refused Remove or Duplicate names the reason and keeps the profile", asy
   }
 });
 
-test("task 1158: a profile shows one quiet icon naming the hosts it cannot run on, and the reason alone with one host", async () => {
+void test("task 1158: a profile shows one quiet icon naming the hosts it cannot run on, and the reason alone with one host", async () => {
   const { hostCompatibilityNote } = await import("../client/settings-profile-helpers");
   const hosts = [
     {
@@ -872,7 +872,7 @@ const labelsIn = (node: Node): string[] =>
       : [String(child.props.accessibilityLabel ?? ""), ...labelsIn(child)],
   );
 
-test("model option fields flow two to a row, an odd last one spans the row, and they stack on a phone", async () => {
+void test("model option fields flow two to a row, an odd last one spans the row, and they stack on a phone", async () => {
   await load();
   const state = fixture();
   const ui = mount(screenTree(state));
@@ -946,7 +946,7 @@ test("model option fields flow two to a row, an odd last one spans the row, and 
   }
 });
 
-test("host option values read as plain words", async () => {
+void test("host option values read as plain words", async () => {
   const { plainWords } = await import("../client/settings-profile-helpers");
   assert.equal(plainWords("xhigh", "xhigh"), "Extra high");
   assert.equal(plainWords(undefined, "xhigh"), "Extra high");
@@ -968,7 +968,7 @@ test("host option values read as plain words", async () => {
   assert.equal(plainWords("GPT-5 high", "gpt-5-high"), "GPT-5 high");
 });
 
-test("a Profiles card uses shared field heights, slider targets and captions at wide and narrow widths", async () => {
+void test("a Profiles card uses shared field heights, slider targets and captions at wide and narrow widths", async () => {
   await load();
   const { control, caption, touchTarget } = await import("../client/design");
   const state = fixture();
@@ -1051,7 +1051,7 @@ test("a Profiles card uses shared field heights, slider targets and captions at 
   }
 });
 
-test("nucleus#970: the Refresh tooltip names the stored catalog's age", async () => {
+void test("nucleus#970: the Refresh tooltip names the stored catalog's age", async () => {
   const { catalogAge } = await import("../client/settings-profile-helpers");
   const now = Date.parse("2026-11-09T12:00:00.000Z");
   assert.equal(catalogAge(undefined, now), "");
@@ -1068,7 +1068,7 @@ test("nucleus#970: the Refresh tooltip names the stored catalog's age", async ()
 });
 
 for (const compact of [false, true])
-  test("nucleus#970: while the first catalog read is in flight, no row reads unavailable", async () => {
+  void test("nucleus#970: while the first catalog read is in flight, no row reads unavailable", async () => {
     await load();
     const state = fixture();
     state.profiles = [
@@ -1096,7 +1096,7 @@ for (const compact of [false, true])
     }
   });
 
-test("nucleus#1322: the model picker shows each model's name and its model ID, once when they match", async () => {
+void test("nucleus#1322: the model picker shows each model's name and its model ID, once when they match", async () => {
   await load();
   // A synthetic second upstream shares the Deepseek label, so only the ID tells them apart.
   const host = canonicalCatalog(t3codeVocabulary, t3Catalog(nightlyProviders()));
@@ -1285,7 +1285,7 @@ function usageTree(
 }
 
 for (const compact of [false, true])
-  test(`nucleus#1501: rows scale recent-assignment strips to visible leaders (${compact ? "narrow" : "wide"})`, async () => {
+  void test(`nucleus#1501: rows scale recent-assignment strips to visible leaders (${compact ? "narrow" : "wide"})`, async () => {
     await load();
     const { profileUsage } = await import("../client/settings-profile-helpers");
     const { usageStripColor } = await import("../client/design");
@@ -1378,7 +1378,7 @@ for (const compact of [false, true])
     }
   });
 
-test("nucleus#1501: an all-zero sample keeps neutral empty strips", async () => {
+void test("nucleus#1501: an all-zero sample keeps neutral empty strips", async () => {
   await load();
   const ui = mount(usageTree({}, false, { sample: 0 }));
   try {
@@ -1417,7 +1417,7 @@ const ROLE_WINDOWS: Partial<Record<"worker" | "reviewer", RoleWindow>> = {
 };
 
 for (const compact of [false, true])
-  test("nucleus#1502: the usage view strip shows its count and view in a tooltip on hover", async () => {
+  void test("nucleus#1502: the usage view strip shows its count and view in a tooltip on hover", async () => {
     await load();
     const ui = mount(
       usageTree(ALL_WINDOW, false, {
@@ -1442,7 +1442,7 @@ for (const compact of [false, true])
     }
   });
 
-test("Settings Profiles creates a profile from the host catalog and shows the unavailable one with its reason", async () => {
+void test("Settings Profiles creates a profile from the host catalog and shows the unavailable one with its reason", async () => {
   await load();
   const state = fixture();
   const ui = mount(screenTree(state));
@@ -1534,7 +1534,7 @@ test("Settings Profiles creates a profile from the host catalog and shows the un
   }
 });
 
-test("nucleus#1502: an empty role view says so and keeps every row editable", async () => {
+void test("nucleus#1502: an empty role view says so and keeps every row editable", async () => {
   await load();
   const ui = mount(
     usageTree(ALL_WINDOW, false, {
@@ -1555,7 +1555,7 @@ test("nucleus#1502: an empty role view says so and keeps every row editable", as
   }
 });
 
-test("nucleus#998: Subscriptions ending in group rows is the last section, with no divider", async () => {
+void test("nucleus#998: Subscriptions ending in group rows is the last section, with no divider", async () => {
   await load();
   const state = fixture();
   const ui = mount(screenTree(state));
@@ -1597,7 +1597,7 @@ function liveBoardTree(snapshot: Promise<unknown>) {
   });
 }
 
-test("the Edit control and the dispatch row wait for the live board: no Edit while settings state loads, then Edit opens the editor", async () => {
+void test("the Edit control and the dispatch row wait for the live board: no Edit while settings state loads, then Edit opens the editor", async () => {
   await load();
   let resolveBoard: ((value: ReturnType<typeof board>) => void) | undefined;
   const pending = new Promise<ReturnType<typeof board>>((resolve) => {
@@ -1636,7 +1636,7 @@ test("the Edit control and the dispatch row wait for the live board: no Edit whi
   }
 });
 
-test("a board that cannot edit settings shows no Edit control on the profile rows", async () => {
+void test("a board that cannot edit settings shows no Edit control on the profile rows", async () => {
   await load();
   const ui = mount(liveBoardTree(Promise.resolve({ ...board(), canEditSettings: false })));
   try {
@@ -1653,7 +1653,7 @@ test("a board that cannot edit settings shows no Edit control on the profile row
   }
 });
 
-test("1909 the feature On/Off segments are soft pills at rest, hover and selection", async () => {
+void test("1909 the feature On/Off segments are soft pills at rest, hover and selection", async () => {
   await load();
   const ui = mount(screenTree(fixture()));
   try {

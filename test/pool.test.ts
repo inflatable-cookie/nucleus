@@ -7,7 +7,7 @@ import { mergeAvailability } from "../shared/pool";
 const entry = (profileId: string, group = "subscription", weight: ProfileWeight = "default") =>
   poolSchema.parse({ profileId, group, weight, enabled: true });
 
-test("only the five rotation stops are valid and legacy fields stay rejected", () => {
+void test("only the five rotation stops are valid and legacy fields stay rejected", () => {
   for (const stop of ["fewest", "fewer", "default", "more", "most"] as const)
     assert.equal(entry("a", "subscription", stop).weight, stop);
   assert.throws(

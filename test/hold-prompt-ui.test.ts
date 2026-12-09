@@ -3,11 +3,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
 import { createRustBoardTransport } from "../client/web/rust-board";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 
-test("a Rust held task shows its state and opens the selected task", async () => {
+void test("a Rust held task shows its state and opens the selected task", async () => {
   const raw: unknown = rustOrderRows();
   const rows = await createRustBoardTransport(async () => Response.json(raw)).list(
     new AbortController().signal,

@@ -2,9 +2,9 @@ import { basicTheme } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 
 const theme = basicTheme;
@@ -20,7 +20,7 @@ const focusRing = (ui: ReturnType<typeof mount>) =>
     .ofType("View")
     .find((node) => node.props.pointerEvents === "none" && node.props.style?.borderWidth === 2);
 
-test("the spacing and type scales are the documented steps, with line height of at least 1.3", async () => {
+void test("the spacing and type scales are the documented steps, with line height of at least 1.3", async () => {
   const d = await design();
   assert.deepEqual(Object.values(d.space), [4, 8, 12, 16, 24, 32]);
   for (const step of Object.values(d.type))
@@ -34,7 +34,7 @@ test("the spacing and type scales are the documented steps, with line height of 
   );
 });
 
-test("a visual smaller than the touch target gets a hit area that brings it to 44 points, split evenly", async () => {
+void test("a visual smaller than the touch target gets a hit area that brings it to 44 points, split evenly", async () => {
   const d = await design();
   for (const visible of [14, 18, 30, 36, 44]) {
     const slop = d.touchSlop(visible);
@@ -48,7 +48,7 @@ test("a visual smaller than the touch target gets a hit area that brings it to 4
   }
 });
 
-test("the colour roles read the host theme and keep the focus ring on the foreground role", async () => {
+void test("the colour roles read the host theme and keep the focus ring on the foreground role", async () => {
   const d = await design();
   const r = d.roles(c);
   assert.equal(r.canvas, theme.surface0);
@@ -59,7 +59,7 @@ test("the colour roles read the host theme and keep the focus ring on the foregr
   assert.equal(r.focus, theme.foreground);
 });
 
-test("a button names its action, and its hint carries the reason it is unavailable to a screen reader", async () => {
+void test("a button names its action, and its hint carries the reason it is unavailable to a screen reader", async () => {
   const { Button } = await controls();
   const ui = mount(
     h(Button, {
@@ -76,7 +76,7 @@ test("a button names its action, and its hint carries the reason it is unavailab
   assert.equal(node.props.accessibilityState.disabled, true);
 });
 
-test("an icon-only button keeps its visible name as the accessible hint, and a long label wraps inside its row", async () => {
+void test("an icon-only button keeps its visible name as the accessible hint, and a long label wraps inside its row", async () => {
   const { Button } = await controls();
   const iconOnly = mount(
     h(Button, {
@@ -104,7 +104,7 @@ test("an icon-only button keeps its visible name as the accessible hint, and a l
   assert.equal(style.flexShrink, 1);
 });
 
-test("compact buttons keep their visual height and hit a 44-point target; the default button is already 44", async () => {
+void test("compact buttons keep their visual height and hit a 44-point target; the default button is already 44", async () => {
   const { Button } = await controls();
   const small = mount(
     h(Button, { c, text: "+", label: "Raise worker demand", small: true, onPress: noop }),
@@ -121,7 +121,7 @@ test("compact buttons keep their visual height and hit a 44-point target; the de
   assert.equal(normal.props.hitSlop.top, 0);
 });
 
-test("keyboard focus draws an inset ring inside the button and blur removes it, without changing the button size", async () => {
+void test("keyboard focus draws an inset ring inside the button and blur removes it, without changing the button size", async () => {
   const { Button } = await controls();
   const ui = mount(h(Button, { c, text: "Save", onPress: noop }));
   assert.equal(focusRing(ui), undefined, "no ring before focus");
@@ -137,7 +137,7 @@ test("keyboard focus draws an inset ring inside the button and blur removes it, 
   assert.equal(focusRing(ui), undefined, "the ring goes on blur");
 });
 
-test("a selected or danger button takes its accent or danger role, with the matching foreground", async () => {
+void test("a selected or danger button takes its accent or danger role, with the matching foreground", async () => {
   const { Button } = await controls();
   const selected = mount(h(Button, { c, text: "Replace", selected: true, onPress: noop })).get(
     "Replace",
@@ -148,7 +148,7 @@ test("a selected or danger button takes its accent or danger role, with the matc
   assert.equal(danger.props.style.backgroundColor, theme.statusDanger);
 });
 
-test("soft-pill tabs rest, hover and select with the pill wash, with no border (nucleus#1909)", async () => {
+void test("soft-pill tabs rest, hover and select with the pill wash, with no border (nucleus#1909)", async () => {
   const { TabRow } = await controls();
   const { pillSurface, radius } = await design();
   const ui = mount(
@@ -194,7 +194,7 @@ test("soft-pill tabs rest, hover and select with the pill wash, with no border (
   assert.equal(focusRing(ui), undefined, "the ring goes on blur");
 });
 
-test("a limits section with no status shows no save element, and a failed save reads in the warning role", async () => {
+void test("a limits section with no status shows no save element, and a failed save reads in the warning role", async () => {
   const { Section } = await controls();
   const idle = mount(
     h(Section, {
@@ -229,7 +229,7 @@ test("a limits section with no status shows no save element, and a failed save r
   assert.equal(saved.get("Usage level save status").props.style.color, theme.foregroundMuted);
 });
 
-test("a section that is saving keeps its title and controls, and shows no status while the save is in flight", async () => {
+void test("a section that is saving keeps its title and controls, and shows no status while the save is in flight", async () => {
   const { Section } = await controls();
   const ui = mount(
     h(Section, {
@@ -261,7 +261,7 @@ test("a section that is saving keeps its title and controls, and shows no status
   assert.equal(failed.get("Role demand save status").props.style.color, theme.statusWarning);
 });
 
-test("a long title, note and status wrap in the header row and never run past the section", async () => {
+void test("a long title, note and status wrap in the header row and never run past the section", async () => {
   const { Section } = await controls();
   const title = "Frontier grants for every planner that asks for a frontier profile on this host";
   const note = "Three planners hold grants with long reasons attached to them";
@@ -296,7 +296,7 @@ test("a long title, note and status wrap in the header row and never run past th
   assert.equal(ui.get(`${title} save status`).props.style.maxWidth, "100%");
 });
 
-test("sections part with a wider gap, never a drawn line (nucleus#1540)", async () => {
+void test("sections part with a wider gap, never a drawn line (nucleus#1540)", async () => {
   const { Section } = await controls();
   const { space } = await design();
   const style = (props: Record<string, unknown>) =>
@@ -320,7 +320,7 @@ test("sections part with a wider gap, never a drawn line (nucleus#1540)", async 
   assert.equal(last.paddingBottom, space.md, "the last section adds no trailing gap");
 });
 
-test("a section explanation opens behind its (?) on press and closes on the next press", async () => {
+void test("a section explanation opens behind its (?) on press and closes on the next press", async () => {
   const { Section } = await controls();
   const ui = mount(
     h(Section, {
@@ -342,7 +342,7 @@ test("a section explanation opens behind its (?) on press and closes on the next
   assert.equal(ui.query("Frontier grants help text"), undefined);
 });
 
-test("a field shows focus in the focus role on its border, keeps the control height, and restores its border on blur", async () => {
+void test("a field shows focus in the focus role on its border, keeps the control height, and restores its border on blur", async () => {
   const { Field } = await controls();
   const { control } = await design();
   const ui = mount(
@@ -374,7 +374,7 @@ test("a field shows focus in the focus role on its border, keeps the control hei
   );
 });
 
-test("one control size: the height sits between the old select and input, with a compact step below it", async () => {
+void test("one control size: the height sits between the old select and input, with a compact step below it", async () => {
   const d = await design();
   assert.ok(
     d.control.height >= 36 && d.control.height <= 40,
@@ -403,7 +403,7 @@ const box = (node: { props: Record<string, any> }) => {
   return { minHeight, paddingHorizontal, paddingVertical, borderRadius, borderWidth };
 };
 
-test("a text input, a select, a toggle and a stepper share one height, padding, value font, radius and border", async () => {
+void test("a text input, a select, a toggle and a stepper share one height, padding, value font, radius and border", async () => {
   const { Field, DropdownSelect, Button, NumberStepper } = await controls();
   const { control } = await design();
   const field = mount(
@@ -455,7 +455,7 @@ test("a text input, a select, a toggle and a stepper share one height, padding, 
   assert.equal(stepper.get("Weight").props.style.fontSize, control.text.fontSize);
 });
 
-test("every control keeps a 44-point reach while its box stays at the control height", async () => {
+void test("every control keeps a 44-point reach while its box stays at the control height", async () => {
   const { Field, DropdownSelect, Button } = await controls();
   const { control, touchTarget } = await design();
   const reach = (slop: { top: number; bottom: number }) => control.height + slop.top + slop.bottom;
@@ -493,7 +493,7 @@ test("every control keeps a 44-point reach while its box stays at the control he
   );
 });
 
-test("one border rule: neutral at rest, the focus role on focus or open, never the accent for a value, and danger while invalid", async () => {
+void test("one border rule: neutral at rest, the focus role on focus or open, never the accent for a value, and danger while invalid", async () => {
   const { Field, DropdownSelect } = await controls();
   const selectUi = mount(
     h(DropdownSelect, {
@@ -544,7 +544,7 @@ test("one border rule: neutral at rest, the focus role on focus or open, never t
   assert.equal(invalidSelect.get("Model, Choose").props.style.borderColor, theme.statusDanger);
 });
 
-test("one caption style above every field, with or without a (?) beside it", async () => {
+void test("one caption style above every field, with or without a (?) beside it", async () => {
   const { Field, DropdownSelect, FieldCaption } = await controls();
   const { caption } = await design();
   const captionOf = (ui: ReturnType<typeof mount>, text: string) =>
@@ -579,7 +579,7 @@ test("one caption style above every field, with or without a (?) beside it", asy
   );
 });
 
-test("compact selects stay compact, from the same tokens, with the caption only in the accessible label", async () => {
+void test("compact selects stay compact, from the same tokens, with the caption only in the accessible label", async () => {
   const { DropdownSelect } = await controls();
   const { control } = await design();
   const ui = mount(
@@ -626,7 +626,7 @@ test("compact selects stay compact, from the same tokens, with the caption only 
   );
 });
 
-test("a long select value stays on one line inside its trigger, and a disabled control dims without resizing", async () => {
+void test("a long select value stays on one line inside its trigger, and a disabled control dims without resizing", async () => {
   const { DropdownSelect, Field } = await controls();
   const { control } = await design();
   const long = "claude-opus-5-5 with extended thinking on a very long model name";
@@ -653,7 +653,7 @@ test("a long select value stays on one line inside its trigger, and a disabled c
   assert.equal(field.props.accessibilityState.disabled, true);
 });
 
-test("a disclosure is a 44-point row that announces its expanded state and toggles its label", async () => {
+void test("a disclosure is a 44-point row that announces its expanded state and toggles its label", async () => {
   const { Disclosure } = await controls();
   const closed = mount(
     h(Disclosure, { c, label: "Recorded changes", expanded: false, onToggle: noop }),
@@ -668,7 +668,7 @@ test("a disclosure is a 44-point row that announces its expanded state and toggl
   assert.match(open.text(), /Hide/);
 });
 
-test("muted text is the body size in the foreground-muted role", async () => {
+void test("muted text is the body size in the foreground-muted role", async () => {
   const { muted } = await controls();
   assert.equal(muted(c).fontSize, 14);
   assert.equal(muted(c).color, theme.foregroundMuted);

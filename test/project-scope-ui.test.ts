@@ -6,10 +6,10 @@ import { test } from "node:test";
 import { recentProjectActivity } from "./support/project-activity";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 import { planningLaneLeads, type ProjectScope } from "../shared/project-scope";
 
-useNativeStubs();
+installNativeStubs();
 const load = () => import("../client/project-scope-controls");
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
@@ -34,7 +34,7 @@ const memory = () => {
   };
 };
 
-test("1421 rendered: a plain click replaces the selection, Shift-click toggles one project", async () => {
+void test("1421 rendered: a plain click replaces the selection, Shift-click toggles one project", async () => {
   const { ProjectSelector, useProjectScope } = await load();
   const storage = memory();
   let seen: ProjectScope | null = null;
@@ -106,7 +106,7 @@ test("1421 rendered: a plain click replaces the selection, Shift-click toggles o
   assert.ok(ui.get("Project selector"), "Shift-click never closes the picker");
 });
 
-test("1421 bundled: the Shift modifier survives the real client bundle (RN Web event path)", async () => {
+void test("1421 bundled: the Shift modifier survives the real client bundle (RN Web event path)", async () => {
   const { build } = await import("esbuild");
   const { createRequire } = await import("node:module");
   const { boardShellPlugin } = await import("./support/render");
@@ -162,7 +162,7 @@ test("1421 bundled: the Shift modifier survives the real client bundle (RN Web e
   );
 });
 
-test("026-14b rendered: single-select, Clear back to all, and one top row of search and icons", async () => {
+void test("026-14b rendered: single-select, Clear back to all, and one top row of search and icons", async () => {
   const { ProjectSelector, useProjectScope } = await load();
   const storage = memory();
   let seen: ProjectScope | null = null;
@@ -239,7 +239,7 @@ test("026-14b rendered: single-select, Clear back to all, and one top row of sea
   );
 });
 
-test("026-14b rendered: the compact selector is a modal", async () => {
+void test("026-14b rendered: the compact selector is a modal", async () => {
   const { ProjectSelector } = await load();
   const ui = mount(
     h(ProjectSelector, {
@@ -264,7 +264,7 @@ test("026-14b rendered: the compact selector is a modal", async () => {
   assert.equal(ui.ofType("Modal").length, 0);
 });
 
-test("Spec 027 #11 retired 2026-11-22: the rendered selector has no Parked header or Unpark, and every project scopes", async () => {
+void test("Spec 027 #11 retired 2026-11-22: the rendered selector has no Parked header or Unpark, and every project scopes", async () => {
   const { ProjectSelector } = await load();
   const all = [projects[0], projects[1], projects[2]];
   const chosen: string[][] = [];
@@ -324,7 +324,7 @@ test("Spec 027 #11 retired 2026-11-22: the rendered selector has no Parked heade
   assert.ok(planning.get("Plan for project-a-accelerator"));
 });
 
-test("planning selection keeps the project with a lane across scope and partial reads", async () => {
+void test("planning selection keeps the project with a lane across scope and partial reads", async () => {
   const { usePlanningLane } = await load();
   let api: ReturnType<typeof usePlanningLane> | null = null,
     left = 0;
@@ -374,7 +374,7 @@ test("planning selection keeps the project with a lane across scope and partial 
   assert.equal(left, 3);
 });
 
-test("026-14a a lane shared by two projects shows only the selected projects' leads", () => {
+void test("026-14a a lane shared by two projects shows only the selected projects' leads", () => {
   const both = [project("a", repo("a")), project("b", repo("b"))];
   const lead = (id: string, name: string, state = "open") =>
     ({
@@ -398,7 +398,7 @@ test("026-14a a lane shared by two projects shows only the selected projects' le
   );
 });
 
-test("026-14a/14b rendered Planning: two selected projects show both plans, none shows all, compact opens the lane in a modal over the plan", async () => {
+void test("026-14a/14b rendered Planning: two selected projects show both plans, none shows all, compact opens the lane in a modal over the plan", async () => {
   const { ProjectSelector, usePlanningLane, useProjectScope } = await load();
   const { PlanningTab } = await import("../client/planning-panel");
   const { scopedProjects } = await import("../shared/project-scope");
@@ -562,7 +562,7 @@ test("026-14a/14b rendered Planning: two selected projects show both plans, none
   assert.deepEqual(sections(compact), ["Plan for consumer-b-v2"]);
 });
 
-test("Planning header carries no Park, Unpark, Delete or planner-missing suffix: they live in Settings → Projects", async () => {
+void test("Planning header carries no Park, Unpark, Delete or planner-missing suffix: they live in Settings → Projects", async () => {
   const { PlanningTab } = await import("../client/planning-panel");
   for (const project of [projects[1], { ...projects[0], planner: null }]) {
     const ui = mount(
@@ -589,7 +589,7 @@ test("Planning header carries no Park, Unpark, Delete or planner-missing suffix:
   }
 });
 
-test("chooser settings icon: closes the chooser and opens Settings at Projects; absent on a host without Settings", async () => {
+void test("chooser settings icon: closes the chooser and opens Settings at Projects; absent on a host without Settings", async () => {
   const { ProjectSelector } = await load();
   for (const compact of [false, true]) {
     let opened = 0;
@@ -641,7 +641,7 @@ test("chooser settings icon: closes the chooser and opens Settings at Projects; 
   }
 });
 
-test("1476 rendered: a legacy filter-off preference opens as all projects and Clear restores them", async () => {
+void test("1476 rendered: a legacy filter-off preference opens as all projects and Clear restores them", async () => {
   const { ProjectSelector, useProjectScope } = await load();
   const storage = memory();
   storage.setItem(
@@ -700,7 +700,7 @@ test("1476 rendered: a legacy filter-off preference opens as all projects and Cl
 
 // The selection that the header selector commits is rendered in board-project-lanes.
 
-test("1544 rendered: the picker shows active / total counts, sorts by total and keeps the count in Rename", async () => {
+void test("1544 rendered: the picker shows active / total counts, sorts by total and keeps the count in Rename", async () => {
   const { ProjectSelector } = await load();
   const now = Date.parse("2026-11-22T12:00:00.000Z");
   const iso = (ms: number) => new Date(ms).toISOString();
@@ -788,7 +788,7 @@ test("1544 rendered: the picker shows active / total counts, sorts by total and 
   }
 });
 
-test("1909 the project filter is a borderless soft pill at rest, on hover and while filtering", async () => {
+void test("1909 the project filter is a borderless soft pill at rest, on hover and while filtering", async () => {
   const { ProjectSelector } = await load();
   const pill = (alpha: number) => `rgba(0, 0, 0, ${alpha})`;
   const props = (value: string[]) => ({

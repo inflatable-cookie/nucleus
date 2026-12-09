@@ -24,7 +24,7 @@ const plan = (version: number, entries: ProjectPlan["entries"]): ProjectPlan => 
   createdAt: null,
 });
 
-test("Planning groups the current plan even when the saved-membership read lags", () => {
+void test("Planning groups the current plan even when the saved-membership read lags", () => {
   const latest = plan(1, [entry("first"), entry("second", "later"), entry("joined")]);
   assert.deepEqual(
     planningPlan(latest, plan(1, latest.entries.slice(0, 2)), [
@@ -43,7 +43,7 @@ test("Planning groups the current plan even when the saved-membership read lags"
   assert.deepEqual(planningPlan(latest, plan(0, [])).now, [entry("first"), entry("joined")]);
 });
 
-test("026-14 Planning tab reorders and moves lanes with their horizon", () => {
+void test("026-14 Planning tab reorders and moves lanes with their horizon", () => {
   const entries = [entry("first"), entry("second"), entry("third", "later")];
   assert.deepEqual(
     reorderPlan(entries, "second", -1).map((item) => item.lane),
@@ -64,7 +64,7 @@ test("026-14 Planning tab reorders and moves lanes with their horizon", () => {
 
 // The plan, lane pane and lane modal are rendered in lane-finder-ui.
 
-test("026-14 Planning projects show live tasks and open leads", () => {
+void test("026-14 Planning projects show live tasks and open leads", () => {
   const repo = { origin: "owner/app", path: "/app" };
   const project = {
     key: "app",
@@ -92,7 +92,7 @@ test("026-14 Planning projects show live tasks and open leads", () => {
   assert.deepEqual(counts, { tasks: 1, leads: 1 });
 });
 
-test("041-1 roadmap view splits bands, counts tasks and leads, and keeps the Drained flag empty", () => {
+void test("041-1 roadmap view splits bands, counts tasks and leads, and keeps the Drained flag empty", () => {
   const lane = (key: string, live: number, done: number) =>
     ({
       key,
@@ -151,7 +151,7 @@ test("041-1 roadmap view splits bands, counts tasks and leads, and keeps the Dra
   );
 });
 
-test("041-3 moves between Next and Now change the horizon", () => {
+void test("041-3 moves between Next and Now change the horizon", () => {
   const entries = [entry("a"), entry("b", "next"), entry("c", "later")];
   assert.deepEqual(
     movePlan(entries, "b", "now").map((e) => [e.lane, e.horizon]),
@@ -175,7 +175,7 @@ test("041-3 moves between Next and Now change the horizon", () => {
   );
 });
 
-test("865 a draft is stale once the plan moves past its version; reapply keeps its horizons and drops lanes the plan no longer has", async () => {
+void test("865 a draft is stale once the plan moves past its version; reapply keeps its horizons and drops lanes the plan no longer has", async () => {
   const { planDraftStale, rebaseDraft, sameOrder } = await import("../shared/planning-tab");
   assert.equal(planDraftStale(4, plan(4, [])), false);
   assert.equal(planDraftStale(4, plan(5, [])), true);

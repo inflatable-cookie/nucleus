@@ -5,7 +5,7 @@ import type { Project } from "../shared/schema/projects";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useState } from "react";
-import { mount, required, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, installNativeStubs, type HostNode } from "./support/render";
 import { observeIntersections } from "./support/intersection";
 
 import type { LaneDraft, LaneScreen } from "../client/lane-screen";
@@ -13,7 +13,7 @@ type LaneScreenProps = Parameters<typeof LaneScreen>[0];
 type LaneDocumentRead = LaneScreenProps["doc"];
 type LaneListRead<T> = { items?: T[]; error?: string };
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
 const textOf = (node: HostNode | string): string =>
@@ -132,7 +132,7 @@ async function mountLane(over: Over = {}) {
   };
 }
 
-test("the document states are distinct: loading, failed, none yet, and the document's name and version", async () => {
+void test("the document states are distinct: loading, failed, none yet, and the document's name and version", async () => {
   const loading = await mountLane({ doc: {} });
   assert.match(loading.ui.text(), /Loading document…/);
   assert.equal(loading.ui.query("Read full document for Alpha lane"), undefined);
@@ -169,7 +169,7 @@ test("the document states are distinct: loading, failed, none yet, and the docum
   assert.ok(ready.ui.get("Edit the Alpha lane document"));
 });
 
-test("a stale document says which version it shows and that it may be out of date", async () => {
+void test("a stale document says which version it shows and that it may be out of date", async () => {
   const stale = await mountLane({ doc: { data: latest, error: "timeout" } });
   assert.match(
     stale.ui.text(),
@@ -179,7 +179,7 @@ test("a stale document says which version it shows and that it may be out of dat
   assert.ok(stale.ui.get("Lane document"), "the last read stays on screen");
 });
 
-test("unknown revision times do not produce an invalid displayed age", async () => {
+void test("unknown revision times do not produce an invalid displayed age", async () => {
   const { ui } = await mountLane({
     doc: { data: { ...latest, createdAt: "" } },
     readVersion: async () => ({ ...earlier, createdAt: "" }),
@@ -193,7 +193,7 @@ test("unknown revision times do not produce an invalid displayed age", async () 
   assert.doesNotMatch(ui.text(), /NaN|Invalid Date/);
 });
 
-test("reading the full document shows every line, and older versions are read on demand", async () => {
+void test("reading the full document shows every line, and older versions are read on demand", async () => {
   const { ui, log } = await mountLane();
   ui.press("Read full document for Alpha lane");
   assert.ok(ui.get("Lane document, full text"));
@@ -221,7 +221,7 @@ test("reading the full document shows every line, and older versions are read on
   assert.equal(ui.query("Lane document, full text"), undefined);
 });
 
-test("saving sends the version the text was written against and clears the draft on success", async () => {
+void test("saving sends the version the text was written against and clears the draft on success", async () => {
   const { ui, log } = await mountLane();
   ui.press("Edit the Alpha lane document");
   assert.ok(ui.get("Lane document editor"));
@@ -242,7 +242,7 @@ test("saving sends the version the text was written against and clears the draft
   assert.equal(saved.text, "# Alpha\n\nRevised.");
 });
 
-test("a refused save reports no completion, so its draft is not cleared", async () => {
+void test("a refused save reports no completion, so its draft is not cleared", async () => {
   const { ui, log } = await mountLane({
     onSaveDocument: async () => {
       throw new Error("Lane document alpha-lane changed to version 4");
@@ -256,7 +256,7 @@ test("a refused save reports no completion, so its draft is not cleared", async 
   assert.equal(ui.get("Lane document text").props.value, "Mine.");
 });
 
-test("a save completion clears only the draft it submitted, so a newer draft survives", async () => {
+void test("a save completion clears only the draft it submitted, so a newer draft survives", async () => {
   const { draftAfterSave } = await import("../client/lane-screen");
   const submitted: LaneDraft = { base: 3, text: "Mine.", start: latest.text };
   const newer: LaneDraft = { ...submitted, text: "Mine, again." };
@@ -267,7 +267,7 @@ test("a save completion clears only the draft it submitted, so a newer draft sur
   assert.equal(draftAfterSave(null, submitted), null);
 });
 
-test("a save with no change is refused, and a refused save keeps the operator's text", async () => {
+void test("a save with no change is refused, and a refused save keeps the operator's text", async () => {
   const refused = await mountLane({
     onSaveDocument: async () => {
       throw new Error("Lane document alpha-lane changed to version 4; reload before saving");
@@ -291,7 +291,7 @@ test("a save with no change is refused, and a refused save keeps the operator's 
   assert.equal(refused.ui.get("Lane document text").props.value, "Mine.");
 });
 
-test("a document that changed under a draft blocks saving until the operator picks the new base", async () => {
+void test("a document that changed under a draft blocks saving until the operator picks the new base", async () => {
   const { ui, log, set } = await mountLane({
     draft: { base: 3, text: "Mine.", start: latest.text },
   });
@@ -316,7 +316,7 @@ test("a document that changed under a draft blocks saving until the operator pic
   assert.deepEqual(log.saves, [{ version: 4, text: "Mine." }]);
 });
 
-test("discarding a conflicting draft drops the text and keeps the latest version", async () => {
+void test("discarding a conflicting draft drops the text and keeps the latest version", async () => {
   const { ui, log, set } = await mountLane({
     draft: { base: 3, text: "Mine.", start: latest.text },
   });
@@ -328,7 +328,7 @@ test("discarding a conflicting draft drops the text and keeps the latest version
   assert.ok(ui.get("Lane document"), "the latest version is what the lane shows");
 });
 
-test("the first version is written from version zero, with no latest text to compare", async () => {
+void test("the first version is written from version zero, with no latest text to compare", async () => {
   const { ui, log } = await mountLane({ doc: { data: null } });
   ui.press("Write document for Alpha lane");
   assert.match(ui.text(), /Write the first version of Alpha lane/);
@@ -338,7 +338,7 @@ test("the first version is written from version zero, with no latest text to com
   assert.deepEqual(log.saves, [{ version: 0, text: "First." }]);
 });
 
-test("a draft from before the tab was left opens in the editor, and Edit never replaces it", async () => {
+void test("a draft from before the tab was left opens in the editor, and Edit never replaces it", async () => {
   const { ui, log } = await mountLane({
     draft: { base: 3, text: "Kept.", start: latest.text },
   });
@@ -353,7 +353,7 @@ test("a draft from before the tab was left opens in the editor, and Edit never r
   );
 });
 
-test("engine work loading, failure and empty states remain distinct", async () => {
+void test("engine work loading, failure and empty states remain distinct", async () => {
   const { RustListRows } = await import("../client/board/inbox-list");
   let retried = false;
   const rust = {
@@ -399,7 +399,7 @@ test("engine work loading, failure and empty states remain distinct", async () =
   assert.match(empty.ui.text(), /Nothing finished yet\./);
 });
 
-test("leads and papercuts split the lane's open records, and each opens its record", async () => {
+void test("leads and papercuts split the lane's open records, and each opens its record", async () => {
   const records = [
     lead("l1", "Triage the plan"),
     lead("p1", "Board overflow", ["papercut"]),
@@ -427,7 +427,7 @@ test("leads and papercuts split the lane's open records, and each opens its reco
   assert.deepEqual(log.opened, ["lead:l1", "lead:p1"]);
 });
 
-test("lead lists page eight at a time from the complete read, so a first page is never a total", async () => {
+void test("lead lists page eight at a time from the complete read, so a first page is never a total", async () => {
   const records = Array.from({ length: 10 }, (_, index) => lead(`l${index}`, `Lead ${index}`));
   const { ui } = await mountLane({ leads: { items: records } });
   assert.ok(ui.get("Leads waiting: 10"), "the count is the lane's total, not the page");
@@ -449,7 +449,7 @@ test("lead lists page eight at a time from the complete read, so a first page is
   assert.ok(paged.ui.get("Open papercut Papercut 8"));
 });
 
-test("a lane's lead list loads its next page when its end comes into view, without a click (nucleus#1608)", async (t) => {
+void test("a lane's lead list loads its next page when its end comes into view, without a click (nucleus#1608)", async (t) => {
   const io = observeIntersections(t);
   const records = Array.from({ length: 10 }, (_, index) => lead(`l${index}`, `Lead ${index}`));
   const { ui } = await mountLane({ leads: { items: records } });
@@ -459,7 +459,7 @@ test("a lane's lead list loads its next page when its end comes into view, witho
   assert.equal(ui.query("Show 2 more leads"), undefined);
 });
 
-test("a lead list still loading or failing shows no count, so a partial read is never a total", async () => {
+void test("a lead list still loading or failing shows no count, so a partial read is never a total", async () => {
   const loading = await mountLane({ leads: {} });
   assert.match(loading.ui.text(), /Loading leads…/);
   assert.ok(loading.ui.get("Leads waiting: …"), "no count while loading");
@@ -477,13 +477,13 @@ test("a lead list still loading or failing shows no count, so a partial read is 
   assert.ok(stale.ui.get("Leads waiting: 1"));
 });
 
-test("nothing waiting says so once, with no empty tabs", async () => {
+void test("nothing waiting says so once, with no empty tabs", async () => {
   const { ui } = await mountLane({ leads: { items: [] } });
   assert.match(textOf(ui.get("Waiting to start")), /Nothing waiting/);
   assert.equal(ui.query(/^Show (leads|papercuts) for /), undefined, "no tabs");
 });
 
-test("the header names the horizon, open state and other plans; Mark done asks first, Reopen returns it, and Edit lane keeps its action", async () => {
+void test("the header names the horizon, open state and other plans; Mark done asks first, Reopen returns it, and Edit lane keeps its action", async () => {
   const projects = [
     {
       key: "alpha",
@@ -611,14 +611,14 @@ test("the header names the horizon, open state and other plans; Mark done asks f
   assert.match(textOf(closed.get("Finish line")), /Not set/);
 });
 
-test("the side column sits beside the sections at wide sizes and stacks below them at narrow ones", async () => {
+void test("the side column sits beside the sections at wide sizes and stacks below them at narrow ones", async () => {
   const wide = await mountLane({ compact: false });
   assert.equal(wide.ui.get("Lane sections").props.style.flexDirection, "row");
   const narrow = await mountLane({ compact: true });
   assert.equal(narrow.ui.get("Lane sections").props.style.flexDirection, "column");
 });
 
-test("raw keys, repositories and lane status stay behind Details", async () => {
+void test("raw keys, repositories and lane status stay behind Details", async () => {
   const { ui, log } = await mountLane();
   assert.equal(ui.query("Lane repositories"), undefined);
   assert.doesNotMatch(ui.text(), /alpha-lane/);
@@ -633,7 +633,7 @@ test("raw keys, repositories and lane status stay behind Details", async () => {
   assert.deepEqual(log.status, ["abandoned"]);
 });
 
-test("the editor and reader are reachable only with a document the operator can write", async () => {
+void test("the editor and reader are reachable only with a document the operator can write", async () => {
   const { ui } = await mountLane({ canEdit: false });
   assert.equal(ui.query("Edit the Alpha lane document"), undefined);
   assert.ok(ui.get("Read full document for Alpha lane"));
@@ -641,7 +641,7 @@ test("the editor and reader are reachable only with a document the operator can 
   assert.equal(none.ui.query("Write document for Alpha lane"), undefined);
 });
 
-test("a lane with no document yet and a read still loading keep Edit unavailable", async () => {
+void test("a lane with no document yet and a read still loading keep Edit unavailable", async () => {
   const { ui } = await mountLane({ doc: {} });
   assert.equal(ui.query("Edit the Alpha lane document"), undefined);
   assert.equal(ui.query("Write document for Alpha lane"), undefined);

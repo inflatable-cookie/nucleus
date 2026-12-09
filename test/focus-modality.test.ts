@@ -2,9 +2,9 @@ import { basicTheme } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, installNativeStubs, type HostNode } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 
 // A DOM host: the modality tracker listens on the document, as on the web board and the Paseo settings page.
@@ -46,7 +46,7 @@ const assertInset = (ring: HostNode) => {
   assert.equal(ring.props.style.borderColor, theme.foreground);
 };
 
-test("a button clicked into shows no ring; the same button reached with Tab shows an inset ring", async () => {
+void test("a button clicked into shows no ring; the same button reached with Tab shows an inset ring", async () => {
   const { Button } = await controls();
   const ui = mount(h(Button, { c, text: "Close", onPress: noop }));
   click();
@@ -63,7 +63,7 @@ test("a button clicked into shows no ring; the same button reached with Tab show
   assert.equal(focusRing(ui), undefined, "the ring goes on blur");
 });
 
-test("a key pressed while a clicked control holds focus shows the ring, as :focus-visible does; a pointer press hides it again", async () => {
+void test("a key pressed while a clicked control holds focus shows the ring, as :focus-visible does; a pointer press hides it again", async () => {
   const { Button } = await controls();
   const ui = mount(h(Button, { c, text: "Save", onPress: noop }));
   click();
@@ -75,7 +75,7 @@ test("a key pressed while a clicked control holds focus shows the ring, as :focu
   assert.equal(focusRing(ui), undefined, "a tap hides it");
 });
 
-test("a shortcut chord (Meta, Ctrl or Alt) is not keyboard navigation", async () => {
+void test("a shortcut chord (Meta, Ctrl or Alt) is not keyboard navigation", async () => {
   const { Button } = await controls();
   const ui = mount(h(Button, { c, text: "Copy", onPress: noop }));
   click();
@@ -86,7 +86,7 @@ test("a shortcut chord (Meta, Ctrl or Alt) is not keyboard navigation", async ()
   }
 });
 
-test("a joined button's ring takes its square inner corners", async () => {
+void test("a joined button's ring takes its square inner corners", async () => {
   const { Button } = await controls();
   const ui = mount(h(Button, { c, text: "Run", joined: "start", onPress: noop }));
   tab();
@@ -98,7 +98,7 @@ test("a joined button's ring takes its square inner corners", async () => {
   assert.equal(ring.props.style.borderTopLeftRadius, 8);
 });
 
-test("a card's top-right icon buttons, focused by keyboard, draw the ring inside themselves", async () => {
+void test("a card's top-right icon buttons, focused by keyboard, draw the ring inside themselves", async () => {
   const { Button } = await controls();
   const ui = mount(
     h(
@@ -119,7 +119,7 @@ test("a card's top-right icon buttons, focused by keyboard, draw the ring inside
   assertInset(focusRing(ui)!);
 });
 
-test("every ring control follows the modality: toggles, tabs, status glyphs, help tips and revealers", async () => {
+void test("every ring control follows the modality: toggles, tabs, status glyphs, help tips and revealers", async () => {
   const { Button, TabRow, StatusGlyph, HelpTip, Disclosure } = await controls();
   const cases: Array<[string, React.ReactElement, number]> = [
     ["Auto-merge", h(Button, { c, text: "Auto-merge", checked: true, onPress: noop }), 8],
@@ -174,7 +174,7 @@ test("every ring control follows the modality: toggles, tabs, status glyphs, hel
   }
 });
 
-test("a revealer pads its sides so the inset ring clears a long label", async () => {
+void test("a revealer pads its sides so the inset ring clears a long label", async () => {
   const { Disclosure } = await controls();
   const { space } = await import("../client/design");
   const label =
@@ -188,7 +188,7 @@ test("a revealer pads its sides so the inset ring clears a long label", async ()
   );
 });
 
-test("text fields keep their focus border after a click: it is not the ring", async () => {
+void test("text fields keep their focus border after a click: it is not the ring", async () => {
   const { Field, NumberStepper, DropdownSelect } = await controls();
   click();
   const field = mount(h(Field, { c, label: "Task title", value: "", onChange: noop }));
@@ -224,7 +224,7 @@ test("text fields keep their focus border after a click: it is not the ring", as
   );
 });
 
-test("accessible names, roles and states never depend on the modality", async () => {
+void test("accessible names, roles and states never depend on the modality", async () => {
   const { Button } = await controls();
   const props = (ui: Ui) => {
     const { accessibilityRole, accessibilityLabel, accessibilityHint, accessibilityState } =
@@ -250,7 +250,7 @@ test("accessible names, roles and states never depend on the modality", async ()
   assert.equal(pointer.accessibilityHint, "Remove");
 });
 
-test("a zero-width browser outline leaves focus to the ring or border", async () => {
+void test("a zero-width browser outline leaves focus to the ring or border", async () => {
   const { Button, StatusGlyph, HelpTip, Disclosure, Field, DropdownSelect } = await controls();
   const cases: Array<[string, () => React.ReactElement]> = [
     ["Close", () => h(Button, { c, text: "Close", onPress: noop })],
@@ -304,7 +304,7 @@ test("a zero-width browser outline leaves focus to the ring or border", async ()
   }
 });
 
-test("an icon button focused after a click shows no tooltip; Tab focus and hover show its own name (nucleus#982)", async () => {
+void test("an icon button focused after a click shows no tooltip; Tab focus and hover show its own name (nucleus#982)", async () => {
   const { Button } = await controls();
   const ui = mount(
     h(Button, {
@@ -335,7 +335,7 @@ test("an icon button focused after a click shows no tooltip; Tab focus and hover
   assert.equal(tooltip(), undefined, "blur hides it");
 });
 
-test("only the focused control subscribes to modality changes, so a key or pointer press re-renders it alone (client audit C23)", async () => {
+void test("only the focused control subscribes to modality changes, so a key or pointer press re-renders it alone (client audit C23)", async () => {
   const { useFocusVisible } = await import("../client/focus-modality");
   const { Pressable } = await import("react-native");
   const renders = { focused: 0, idle: 0 };

@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 
 const shim = fileURLToPath(new URL("../engine/nucleus-dispatch", import.meta.url));
 
-test("the cutover shim forwards arguments for Rust calls", (t) => {
+void test("the cutover shim forwards arguments for Rust calls", (t) => {
   const home = mkdtempSync(join(tmpdir(), "nucleus-dispatch-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
   const target = join(home, ".nucleus/engine/bin/nucleus-engine");

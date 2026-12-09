@@ -6,9 +6,9 @@ import React from "react";
 import { JSDOM } from "jsdom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 // Distinct surface steps prove a choice does not rest on the panel's own fill.
 const theme = basicTheme;
@@ -86,7 +86,7 @@ async function setup(decision: DecisionView, inline = true) {
   };
 }
 
-test("decision choice, editable answer and replacement", async () => {
+void test("decision choice, editable answer and replacement", async () => {
   const { ui, answers, close } = await setup(base);
   try {
     assert.equal(ui.get("Answer").props.disabled, true);
@@ -113,7 +113,7 @@ test("decision choice, editable answer and replacement", async () => {
   }
 });
 
-test("choice cards are borderless soft pills in both the modal and inline detail", async () => {
+void test("choice cards are borderless soft pills in both the modal and inline detail", async () => {
   for (const inline of [true, false]) {
     const mode = inline ? "inline" : "modal";
     const { ui, close } = await setup(base, inline);
@@ -157,7 +157,7 @@ test("choice cards are borderless soft pills in both the modal and inline detail
   }
 });
 
-test("gate answers stay read-only and use their option", async () => {
+void test("gate answers stay read-only and use their option", async () => {
   const { ui, answers, close } = await setup({ ...base, gate: true });
   try {
     assert.equal(ui.get("Operator answer").props.editable, false);
@@ -170,7 +170,7 @@ test("gate answers stay read-only and use their option", async () => {
   }
 });
 
-test("answered decisions mark the choice and retain answer metadata", async () => {
+void test("answered decisions mark the choice and retain answer metadata", async () => {
   const { ui, close } = await setup({
     ...base,
     status: "answered",
@@ -194,7 +194,7 @@ test("answered decisions mark the choice and retain answer metadata", async () =
   }
 });
 
-test("Enter on an unselected card selects it and never submits another choice", async () => {
+void test("Enter on an unselected card selects it and never submits another choice", async () => {
   const { ui, answers, close } = await setup(base);
   try {
     ui.get("Use option: First, recommended").props.onKeyDown({
@@ -222,7 +222,7 @@ test("Enter on an unselected card selects it and never submits another choice", 
   }
 });
 
-test("arrow keys move focus and Enter submits the selected choice", async () => {
+void test("arrow keys move focus and Enter submits the selected choice", async () => {
   const { ui, answers, close } = await setup(base);
   try {
     let focused = false;

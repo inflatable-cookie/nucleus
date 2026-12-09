@@ -14,7 +14,7 @@ import { afterEach, test } from "node:test";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, required, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, installNativeStubs, type HostNode } from "./support/render";
 import { planningEngine, type StoredItem } from "./support/rust-planning-engine";
 import { planningFixture } from "./support/planning-fixture";
 import { planningEntry } from "./support/inbox";
@@ -27,7 +27,7 @@ import {
   type RustTask,
 } from "../client/web/rust-board";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const colors = {
   accent: "#346cf1",
@@ -212,7 +212,7 @@ const cardTitles = (
     .sort((a, b) => text.indexOf(a) - text.indexOf(b));
 };
 
-test("columns follow the project select's order and leave archived projects out", async () => {
+void test("columns follow the project select's order and leave archived projects out", async () => {
   const inputs = await boardInputs();
   const { ui, columns } = await mountOverview(inputs);
   const selectorOrder = projectSelectorRows(
@@ -238,7 +238,7 @@ test("columns follow the project select's order and leave archived projects out"
   assert.equal(ui.query("Retired column"), undefined, "an archived project has no column");
 });
 
-test("empty projects hide only after all four tab reads load", async () => {
+void test("empty projects hide only after all four tab reads load", async () => {
   const inputs = await boardInputs();
   const { projectOverviewColumns } = await import("../client/board/projects-overview");
   const emptyProject = inputs.projects.find(({ name }) => name === "Acowtancy");
@@ -324,7 +324,7 @@ test("empty projects hide only after all four tab reads load", async () => {
   );
 });
 
-test("the header shows the five menu icons with accessible tab labels", async () => {
+void test("the header shows the five menu icons with accessible tab labels", async () => {
   const inputs = await boardInputs();
   const { ui } = await mountOverview(inputs);
   // Active counts the five active stages; open leads and papercuts only (the dropped lead is not counted); all three queued tasks.
@@ -356,7 +356,7 @@ test("the header shows the five menu icons with accessible tab labels", async ()
   }
 });
 
-test("project tabs use borderless surfaces for rest, hover, focus and selection", async () => {
+void test("project tabs use borderless surfaces for rest, hover, focus and selection", async () => {
   const { ui } = await mountOverview(await boardInputs());
   const labels = [
     "Plan in Orchard",
@@ -390,7 +390,7 @@ test("project tabs use borderless surfaces for rest, hover, focus and selection"
   assert.equal(count()?.props.style.color, "#f5f5f5");
 });
 
-test("all five tabs show their label in hover and keyboard-focus tooltips", async () => {
+void test("all five tabs show their label in hover and keyboard-focus tooltips", async () => {
   const inputs = await boardInputs();
   const { ui, popoverLayerId } = await mountOverview(inputs);
   const popoverText = () => {
@@ -433,7 +433,7 @@ test("all five tabs show their label in hover and keyboard-focus tooltips", asyn
   }
 });
 
-test("each tab shows its type's cards in its list's order and marks the selection", async () => {
+void test("each tab shows its type's cards in its list's order and marks the selection", async () => {
   const inputs = await boardInputs();
   const { ui, selected } = await mountOverview(inputs);
   const taskTitles = [
@@ -489,7 +489,7 @@ test("each tab shows its type's cards in its list's order and marks the selectio
   assert.equal(ui.get("0 Active in Nucleus").props.accessibilityState.selected, true);
 });
 
-test("a stored tab is restored, and missing or unreadable storage falls back to Active", async () => {
+void test("a stored tab is restored, and missing or unreadable storage falls back to Active", async () => {
   const inputs = await boardInputs();
   const store = memoryStorage({
     "nucleus.projects-overview.tab.orchard": "papercuts",
@@ -532,7 +532,7 @@ test("a stored tab is restored, and missing or unreadable storage falls back to 
   }
 });
 
-test("Plan tab persists and shows planned lanes in horizon order", async () => {
+void test("Plan tab persists and shows planned lanes in horizon order", async () => {
   const inputs = await boardInputs();
   const { projectOverviewColumns } = await import("../client/board/projects-overview");
   const plan = {
@@ -580,7 +580,7 @@ test("Plan tab persists and shows planned lanes in horizon order", async () => {
   assert.equal(restored.ui.get("Plan in Acowtancy").props.accessibilityState.selected, true);
 });
 
-test("plan cards summarize runways and open lane detail", async () => {
+void test("plan cards summarize runways and open lane detail", async () => {
   const inputs = await boardInputs();
   const { projectOverviewColumns } = await import("../client/board/projects-overview");
   const runway = {
@@ -667,7 +667,7 @@ test("plan cards summarize runways and open lane detail", async () => {
   assert.deepEqual(opened, ["acowtancy/delivery", "acowtancy/plain"]);
 });
 
-test("each card type opens its detail and the column keeps its tab", async () => {
+void test("each card type opens its detail and the column keeps its tab", async () => {
   const inputs = await boardInputs();
   const { ui, selected, openedItems, render } = await mountOverview(inputs);
   ui.press(/Working task$/);
@@ -699,7 +699,7 @@ test("each card type opens its detail and the column keeps its tab", async () =>
   assert.equal(ui.get("2 Leads in Orchard").props.accessibilityState.selected, true);
 });
 
-test("each empty tab says so quietly", async () => {
+void test("each empty tab says so quietly", async () => {
   const inputs = await boardInputs();
   const { ui } = await mountOverview(inputs);
   assert.ok(ui.query("Nucleus overview"), "Nucleus keeps its header card");
@@ -710,7 +710,7 @@ test("each empty tab says so quietly", async () => {
   assert.equal(textOf(empty.get("Projects overview")), "Nothing to show.");
 });
 
-test("the Projects entry opens the overview, a tab stays on the board, and a lead opens and closes its detail", async () => {
+void test("the Projects entry opens the overview, a tab stays on the board, and a lead opens and closes its detail", async () => {
   const fixture = planningFixture();
   const { MainSurface } = await import("../client/queue");
   const client = new QueryClient({
@@ -836,7 +836,7 @@ test("the Projects entry opens the overview, a tab stays on the board, and a lea
   assert.equal(ui.get("Queue reliability lane").props.accessibilityState.selected, false);
 });
 
-test("project Plan groups milestone members alongside ungrouped lanes", async () => {
+void test("project Plan groups milestone members alongside ungrouped lanes", async () => {
   const inputs = await boardInputs();
   const { projectOverviewColumns } = await import("../client/board/projects-overview");
   const plan = {

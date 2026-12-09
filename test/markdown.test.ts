@@ -1,12 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 const c = new Proxy({}, { get: () => "#000" }) as never;
 
-test("Markdown renders prose, nested lists, code, links and literal HTML", async () => {
+void test("Markdown renders prose, nested lists, code, links and literal HTML", async () => {
   const { Markdown } = await import("../client/markdown");
   const source =
     "# Task\n\nUse `nucleus next` and **check** [the guide](https://example.com).\n\n- First\n  - Nested\n\n```sh\nnucleus next x\n```\n\n<script>alert(1)</script>";
@@ -24,7 +24,7 @@ test("Markdown renders prose, nested lists, code, links and literal HTML", async
   );
 });
 
-test("Markdown renders CommonMark structure and opens only safe links", async () => {
+void test("Markdown renders CommonMark structure and opens only safe links", async () => {
   const { Markdown } = await import("../client/markdown");
   const { Linking } = await import("react-native");
   const source =
@@ -57,7 +57,7 @@ test("Markdown renders CommonMark structure and opens only safe links", async ()
   assert.equal(unsafe?.props.onPress, undefined);
 });
 
-test("code surfaces remain distinct from a raised card", async () => {
+void test("code surfaces remain distinct from a raised card", async () => {
   const { Markdown } = await import("../client/markdown");
   const { roles } = await import("../client/design");
   const colors = {

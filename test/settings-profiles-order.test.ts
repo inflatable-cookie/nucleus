@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 import { nucleusProfileSchema, type NucleusProfile } from "../shared/profiles";
 
 /**
@@ -19,7 +19,7 @@ import { nucleusProfileSchema, type NucleusProfile } from "../shared/profiles";
  * profile order.
  */
 
-useNativeStubs();
+installNativeStubs();
 
 const h = React.createElement;
 const colors = new Proxy({}, { get: () => "#000" }) as never;
@@ -80,7 +80,7 @@ function uiState(pool: PoolEntry[]): UiQueueState {
   } as unknown as UiQueueState;
 }
 
-test("Settings Profiles displays real stored profiles in capability-bracket order and puts unset or unknown brackets last", async () => {
+void test("Settings Profiles displays real stored profiles in capability-bracket order and puts unset or unknown brackets last", async () => {
   const { ProfilesPanel } = await import("../client/settings-profiles");
 
   const stored: NucleusProfile[] = [

@@ -17,7 +17,7 @@ import activeTests from "../scripts/active-tests.json";
 import { selectTestFiles, splitRunnerArgs, testRunnerArgs } from "../scripts/run-tests";
 import { testEnvironmentImport } from "../scripts/test-runner-flags.mjs";
 import durations, { durationReporterArgs } from "../scripts/duration-reporter.mjs";
-test("the default TypeScript suite retains board coverage", () => {
+void test("the default TypeScript suite retains board coverage", () => {
   const files = selectTestFiles(
     [],
     activeTests.map((file) => file.slice("test/".length)),
@@ -29,7 +29,12 @@ test("the default TypeScript suite retains board coverage", () => {
     .sort();
   assert.deepEqual([...activeTests].sort(), onDisk);
   assert.ok(files.every(existsSync));
-  for (const retained of ["rust-board-adapter", "inbox-board", "board-card-ui"]) {
+  for (const retained of [
+    "rust-board-adapter-settings",
+    "rust-board-adapter-planning",
+    "inbox-board",
+    "board-card-ui",
+  ]) {
     assert.ok(files.includes(`test/${retained}.test.ts`));
   }
   for (const retired of ["active-passes", "main-channel", "t3-install", "nucleus-install"]) {
@@ -37,14 +42,14 @@ test("the default TypeScript suite retains board coverage", () => {
   }
 });
 
-test("npm test uses explicitly supplied files without expanding the suite", () => {
+void test("npm test uses explicitly supplied files without expanding the suite", () => {
   assert.deepEqual(
     selectTestFiles(["test/selected.test.ts"], ["alpha.test.ts", "selected.test.ts"]),
     ["test/selected.test.ts"],
   );
 });
 
-test("npm test orders measured files longest first and unknown files alphabetically", () => {
+void test("npm test orders measured files longest first and unknown files alphabetically", () => {
   assert.deepEqual(
     selectTestFiles(
       [],
@@ -59,7 +64,7 @@ test("npm test orders measured files longest first and unknown files alphabetica
   );
 });
 
-test("the unit runner keeps its board shape, then options, then the selected files", () => {
+void test("the unit runner keeps its board shape, then options, then the selected files", () => {
   assert.deepEqual(
     testRunnerArgs(["--test-skip-pattern=sentinel"], ["test/a.test.ts"], ["--test-reporter=tap"]),
     [
@@ -75,7 +80,7 @@ test("the unit runner keeps its board shape, then options, then the selected fil
   );
 });
 
-test("the runner split separates options from files and keeps an option with its value", () => {
+void test("the runner split separates options from files and keeps an option with its value", () => {
   assert.deepEqual(splitRunnerArgs([]), { options: [], requestedFiles: [] });
   assert.deepEqual(splitRunnerArgs(["test/a.test.ts", "--test-skip-pattern=sentinel"]), {
     options: ["--test-skip-pattern=sentinel"],
@@ -139,7 +144,7 @@ function runUnitSelector(root: string, args: string[], overrides: NodeJS.Process
   );
 }
 
-test("the preload requires a temporary root and leaves configured storage intact", () => {
+void test("the preload requires a temporary root and leaves configured storage intact", () => {
   const root = unitFixture();
   const output = join(root, "environment.json");
   writeFileSync(
@@ -172,7 +177,7 @@ test("the preload requires a temporary root and leaves configured storage intact
   assert.match(`${missing.stdout}${missing.stderr}`, /Tests require an existing absolute TMPDIR/);
 });
 
-test("the unit selector transports a requested option instead of running the fixture it excludes", () => {
+void test("the unit selector transports a requested option instead of running the fixture it excludes", () => {
   const root = unitFixture();
   const result = runUnitSelector(root, [
     "test/space sentinel.test.mjs",
@@ -197,7 +202,7 @@ test("the unit selector transports a requested option instead of running the fix
   );
 });
 
-test("an option and its separate value reach node in that order", () => {
+void test("an option and its separate value reach node in that order", () => {
   const root = unitFixture();
   const result = runUnitSelector(root, [
     "--test-name-pattern",
@@ -214,7 +219,7 @@ test("an option and its separate value reach node in that order", () => {
   );
 });
 
-test("an unknown option fails the run instead of being ignored", () => {
+void test("an unknown option fails the run instead of being ignored", () => {
   const root = unitFixture();
   const result = runUnitSelector(root, ["test/other.test.mjs", "--not-a-node-option"]);
   assert.notEqual(result.status, 0, "an unrecognized option is not a pass");
@@ -226,7 +231,7 @@ test("an unknown option fails the run instead of being ignored", () => {
   );
 });
 
-test("a failing selected file still fails the selector run", () => {
+void test("a failing selected file still fails the selector run", () => {
   const root = unitFixture();
   writeFileSync(
     join(root, "test", "todo.test.mjs"),
@@ -249,7 +254,7 @@ test("a failing selected file still fails the selector run", () => {
   assert.doesNotMatch(summary, /todo\.test\.mjs|tracked todo/);
 });
 
-test("a sharded failure summary names the runnable shard", () => {
+void test("a sharded failure summary names the runnable shard", () => {
   const root = unitFixture();
   writeFileSync(
     join(root, "test", "sharded-helper.mjs"),
@@ -271,7 +276,7 @@ test("a sharded failure summary names the runnable shard", () => {
   assert.doesNotMatch(summary, /sharded-helper\.mjs/);
 });
 
-test("QA keeps the console reporter on stdout and gives the duration reporter no destination that can fail", () => {
+void test("QA keeps the console reporter on stdout and gives the duration reporter no destination that can fail", () => {
   for (const tty of [true, false]) {
     const args = durationReporterArgs(tty);
     assert.deepEqual(
@@ -283,7 +288,7 @@ test("QA keeps the console reporter on stdout and gives the duration reporter no
   }
 });
 
-test("the duration table lists each file once, slowest first, with failures marked and the lane total", async () => {
+void test("the duration table lists each file once, slowest first, with failures marked and the lane total", async () => {
   const cwd = process.cwd();
   async function* events() {
     yield {
@@ -336,7 +341,7 @@ test("the duration table lists each file once, slowest first, with failures mark
   assert.equal(lines.length, 3);
 });
 
-test("an unwritable duration file never fails the reporter", async () => {
+void test("an unwritable duration file never fails the reporter", async () => {
   const previous = process.env.QUEUE_QA_DURATIONS_FILE;
   process.env.QUEUE_QA_DURATIONS_FILE = "/nonexistent-dir/qa-durations/table.txt";
   async function* none() {}

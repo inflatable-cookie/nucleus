@@ -20,10 +20,10 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, required, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, installNativeStubs, type HostNode } from "./support/render";
 
 const settle = createSettler({}, (label) => `${label} did not settle`);
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const syntheticHome = ["", "Users", "example"].join("/");
 const dark = settingsDark as never;
@@ -198,7 +198,7 @@ function harness(
   };
 }
 
-test("a failed project settings refresh is visible in the save status", async () => {
+void test("a failed project settings refresh is visible in the save status", async () => {
   const app = harness(settingsOf([row("nucleus", "Nucleus", [repo("acme/nucleus")])]), {
     refreshFailure: "settings read failed",
   });
@@ -220,7 +220,7 @@ test("a failed project settings refresh is visible in the save status", async ()
   }
 });
 
-test("the empty name is held back with its reason and never sent; a repository change keeps the stored name", async () => {
+void test("the empty name is held back with its reason and never sent; a repository change keeps the stored name", async () => {
   const app = harness(
     settingsOf([implicit("acme/book"), row("nucleus", "Nucleus", [repo("acme/nucleus")])]),
   );
@@ -275,7 +275,7 @@ test("the empty name is held back with its reason and never sent; a repository c
   }
 });
 
-test("the Rust board can move a project's first repository on its own", async () => {
+void test("the Rust board can move a project's first repository on its own", async () => {
   const { MoveRepositoryConfirm } = await import("../client/project-editor/management");
   const primary = repo("acme/tools");
   const source = row("tools", "Tools", [primary, repo("acme/kit")]).project;
@@ -300,7 +300,7 @@ test("the Rust board can move a project's first repository on its own", async ()
   done(ui);
 });
 
-test("parking is retired: Settings → Projects has no Park or Unpark", async () => {
+void test("parking is retired: Settings → Projects has no Park or Unpark", async () => {
   const app = harness(
     settingsOf([
       row("nucleus", "Nucleus", [repo("acme/nucleus")]),
@@ -325,7 +325,7 @@ test("parking is retired: Settings → Projects has no Park or Unpark", async ()
   }
 });
 
-test("Settings opens a project with its planner host offline and shows no planner warning", async () => {
+void test("Settings opens a project with its planner host offline and shows no planner warning", async () => {
   const data = settingsOf([
     row("suite", "Suite", [repo("acme/suite")], {
       planner: "paseo-synthetic:planner-paseo",
@@ -420,7 +420,7 @@ test("Settings opens a project with its planner host offline and shows no planne
   }
 });
 
-test("Settings → Projects edits the up-to-date base toggle and pre-merge check command", async () => {
+void test("Settings → Projects edits the up-to-date base toggle and pre-merge check command", async () => {
   const app = harness(settingsOf([row("acowtancy", "Acowtancy", [repo("acme/acowtancy-v2")])]));
   const ui = await app.mount(true);
   try {
@@ -527,7 +527,7 @@ test("Settings → Projects edits the up-to-date base toggle and pre-merge check
   }
 });
 
-test("a project keeps test temp on RAM or the scratch drive and says which it saved", async () => {
+void test("a project keeps test temp on RAM or the scratch drive and says which it saved", async () => {
   const baseRow = row("acowtancy", "Acowtancy", [repo("acme/acowtancy-v2")]);
   const app = harness(settingsOf([baseRow]));
   const ui = await app.mount(false);
@@ -574,7 +574,7 @@ test("a project keeps test temp on RAM or the scratch drive and says which it sa
   }
 });
 
-test("Settings → Projects drives the Rust adapter for premerge edits, planner clear and repository moves without merge-check", async () => {
+void test("Settings → Projects drives the Rust adapter for premerge edits, planner clear and repository moves without merge-check", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");
   const contracts = { ...(await import("../shared/board-contracts")) };

@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { importEdges } from "../scripts/check-folder-imports.mjs";
 
-test("parser includes type edges, reexports, dynamic imports and CommonJS without comment/string false positives", () => {
+void test("parser includes type edges, reexports, dynamic imports and CommonJS without comment/string false positives", () => {
   assert.deepEqual(
     importEdges(
       "fixture.ts",

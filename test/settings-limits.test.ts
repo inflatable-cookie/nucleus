@@ -9,10 +9,10 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, required, useNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs } from "./support/render";
 import { formatLocalDateTime } from "../shared/date-time";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const limits = () => import("../client/limits");
 
@@ -90,7 +90,7 @@ async function mountLimits(overrides: Record<string, unknown> = {}) {
   };
 }
 
-test("Limits sends the edited field at the displayed Dispatch revision", async () => {
+void test("Limits sends the edited field at the displayed Dispatch revision", async () => {
   const saves: unknown[] = [];
   const { ui, done } = await mountLimits({
     saveCapacity: async (input: unknown) => {
@@ -108,7 +108,7 @@ test("Limits sends the edited field at the displayed Dispatch revision", async (
   }
 });
 
-test("the planner model saves its model and thinking level at the displayed revision", async () => {
+void test("the planner model saves its model and thinking level at the displayed revision", async () => {
   const saves: unknown[] = [];
   const model = (id: string, label: string, levels: string[]) => ({
     id,
@@ -168,7 +168,7 @@ test("the planner model saves its model and thinking level at the displayed revi
   }
 });
 
-test("Heavy and Total edits autosave together at the displayed revision", async () => {
+void test("Heavy and Total edits autosave together at the displayed revision", async () => {
   const saves: CapacityInput[] = [];
   const { ui, done } = await mountLimits({
     saveCapacity: async (input: CapacityInput) => {
@@ -195,7 +195,7 @@ test("Heavy and Total edits autosave together at the displayed revision", async 
   }
 });
 
-test("Heavy and Total stay within each other's bounds", async () => {
+void test("Heavy and Total stay within each other's bounds", async () => {
   const saves: CapacityInput[] = [];
   const { ui, done } = await mountLimits({
     authority: authority({ effective: { heavySlots: 5, totalSlots: 5, globalLimit: 5 } }),
@@ -223,7 +223,7 @@ test("Heavy and Total stay within each other's bounds", async () => {
   }
 });
 
-test("limits show applied values beside controls without change-history clutter", async () => {
+void test("limits show applied values beside controls without change-history clutter", async () => {
   const applied = { globalLimit: 21, totalSlots: 21, projectLimit: 6 };
   const { ui, done } = await mountLimits({
     authority: authority({
@@ -246,7 +246,7 @@ test("limits show applied values beside controls without change-history clutter"
   }
 });
 
-test("Project overrides is the last section in dispatch limits", async () => {
+void test("Project overrides is the last section in dispatch limits", async () => {
   const { ui, done } = await mountLimits({
     authority: authority(),
   });
@@ -277,7 +277,7 @@ test("Project overrides is the last section in dispatch limits", async () => {
   }
 });
 
-test("a project override is one row: the name, the bare slots control and one remove icon", async () => {
+void test("a project override is one row: the name, the bare slots control and one remove icon", async () => {
   const projectA = { key: "project-a", name: "Project-A" };
   const { ui, done } = await mountLimits({
     state: state({
@@ -313,7 +313,7 @@ test("a project override is one row: the name, the bare slots control and one re
   }
 });
 
-test("the value in force appears under a limit only once the entered value differs from it", async () => {
+void test("the value in force appears under a limit only once the entered value differs from it", async () => {
   const { ui, done } = await mountLimits();
   try {
     assert.doesNotMatch(ui.text(), /In force/);
@@ -326,7 +326,7 @@ test("the value in force appears under a limit only once the entered value diffe
   }
 });
 
-test("loading, a failed first read and a failed refresh each say what is and is not shown, and Try again re-reads", async () => {
+void test("loading, a failed first read and a failed refresh each say what is and is not shown, and Try again re-reads", async () => {
   const loading = await mountLimits({ authority: undefined });
   try {
     assert.match(loading.ui.text(), /Reading the dispatch limits…/);
@@ -380,7 +380,7 @@ test("loading, a failed first read and a failed refresh each say what is and is 
   }
 });
 
-test("empty states name what is absent and the next meaningful action", async () => {
+void test("empty states name what is absent and the next meaningful action", async () => {
   const { ui, done } = await mountLimits();
   try {
     assert.doesNotMatch(
@@ -395,7 +395,7 @@ test("empty states name what is absent and the next meaningful action", async ()
   }
 });
 
-test("long names and reasons wrap instead of running past their row", async () => {
+void test("long names and reasons wrap instead of running past their row", async () => {
   const longName = "Project-A Integration Workspace For Long Project Names On A Narrow Board";
   const { ui, done } = await mountLimits({
     state: state({
@@ -415,7 +415,7 @@ test("long names and reasons wrap instead of running past their row", async () =
   }
 });
 
-test("the number control steps inside its bounds, and typing reaches the same owner, clamped", async () => {
+void test("the number control steps inside its bounds, and typing reaches the same owner, clamped", async () => {
   const { NumberStepper } = await import("../client/controls");
   const label = "Global dispatch limit (slots, 1–64)";
   const values: number[] = [];
@@ -474,7 +474,7 @@ test("the number control steps inside its bounds, and typing reaches the same ow
   assert.equal(top.get(label).props.keyboardType, "number-pad");
 });
 
-test("the number control looks like a bold number: no box, a fixed width, optional label and card", async () => {
+void test("the number control looks like a bold number: no box, a fixed width, optional label and card", async () => {
   const { NumberStepper } = await import("../client/controls");
   const signed = (value: number) => (value > 0 ? `+${value}` : value < 0 ? `−${-value}` : "0");
   const values: number[] = [];
@@ -542,7 +542,7 @@ test("the number control looks like a bold number: no box, a fixed width, option
   );
 });
 
-test("the task slots sit on one wrapping row of steppers at narrow and wide sizes", async () => {
+void test("the task slots sit on one wrapping row of steppers at narrow and wide sizes", async () => {
   const { ui, done } = await mountLimits();
   try {
     assert.equal(
@@ -598,7 +598,7 @@ const sharedView = (ui: { ofType: (type: string) => Node[] }, ...targets: Node[]
 const parentView = (ui: { ofType: (type: string) => Node[] }, target: Node) =>
   ui.ofType("View").find((view) => view.children.includes(target))!;
 
-test("a stacked number control puts its label on its own line and the control, with its unit, left-aligned below it", async () => {
+void test("a stacked number control puts its label on its own line and the control, with its unit, left-aligned below it", async () => {
   const { NumberStepper } = await import("../client/controls");
   const label = "Lane drain escalation";
   const ui = mount(
@@ -640,7 +640,7 @@ test("a stacked number control puts its label on its own line and the control, w
   );
 });
 
-test("an inline label never shrinks into its words: a tight card wraps the control under it", async () => {
+void test("an inline label never shrinks into its words: a tight card wraps the control under it", async () => {
   const { NumberStepper } = await import("../client/controls");
   const ui = mount(
     h(NumberStepper as never, {
@@ -666,7 +666,7 @@ test("an inline label never shrinks into its words: a tight card wraps the contr
   );
 });
 
-test("Heavy, Total and Per project share a row and each stacks its label above its control", async () => {
+void test("Heavy, Total and Per project share a row and each stacks its label above its control", async () => {
   const { ui, done } = await mountLimits();
   try {
     for (const name of ["Heavy", "Total", "Per project"]) {
@@ -687,7 +687,7 @@ test("Heavy, Total and Per project share a row and each stacks its label above i
   }
 });
 
-test("a revealer centres its label and Show/Hide in one touch-target line, and its focus ring sits inside that line", async () => {
+void test("a revealer centres its label and Show/Hide in one touch-target line, and its focus ring sits inside that line", async () => {
   const { Disclosure } = await import("../client/controls");
   const { space, touchTarget } = await import("../client/design");
   const longLabel =
@@ -771,7 +771,7 @@ const header = (ui: { ofType: (type: string) => Node[] }, title: string) =>
     .ofType("Text")
     .find((node) => node.props.accessibilityRole === "header" && node.children.join("") === title)!;
 
-test("Low and Normal show no end time; the slider is the section body on its own", async () => {
+void test("Low and Normal show no end time; the slider is the section body on its own", async () => {
   for (const level of ["low", "normal"]) {
     const { ui, done } = await mountUsage(level);
     try {
@@ -787,7 +787,7 @@ test("Low and Normal show no end time; the slider is the section body on its own
   }
 });
 
-test("the Dispatch-limits level description says the High reviewer steps down only below a Heavyweight or Frontier worker", async () => {
+void test("the Dispatch-limits level description says the High reviewer steps down only below a Heavyweight or Frontier worker", async () => {
   const { ui, done } = await mountUsage("high");
   try {
     assert.match(
@@ -800,7 +800,7 @@ test("the Dispatch-limits level description says the High reviewer steps down on
   }
 });
 
-test('High and Extra high carry the end time; High with no date reads "No end" as small muted text on the heading row', async () => {
+void test('High and Extra high carry the end time; High with no date reads "No end" as small muted text on the heading row', async () => {
   for (const level of ["high", "extra_high", "maximum"]) {
     const mounted = await mountUsage(level);
     try {
@@ -845,7 +845,7 @@ test('High and Extra high carry the end time; High with no date reads "No end" a
   }
 });
 
-test('High with a date reads "until <local time>" and lights up on hover', async () => {
+void test('High with a date reads "until <local time>" and lights up on hover', async () => {
   const { roles } = await import("../client/design");
   const until = new Date(Date.now() + 3 * 86_400_000).toISOString();
   const shown = `until ${formatLocalDateTime(until)}`;
@@ -862,7 +862,7 @@ test('High with a date reads "until <local time>" and lights up on hover', async
   }
 });
 
-test("a long end-time label stays on one line inside the heading row, at narrow and wide sizes, and keeps its full accessible name", async () => {
+void test("a long end-time label stays on one line inside the heading row, at narrow and wide sizes, and keeps its full accessible name", async () => {
   const { DateTimeLink } = await import("../client/date-time-field");
   const longPrefix =
     "returns to Normal automatically at the end of the extended maintenance window, on ";
@@ -925,7 +925,7 @@ test("a long end-time label stays on one line inside the heading row, at narrow 
   }
 });
 
-test("the link opens the shared picker; Clear and a picked time each save once with the level", async () => {
+void test("the link opens the shared picker; Clear and a picked time each save once with the level", async () => {
   const until = new Date(Date.now() + 86_400_000).toISOString();
   const { ui, saves, done } = await mountUsage("high", until);
   try {
@@ -951,7 +951,7 @@ test("the link opens the shared picker; Clear and a picked time each save once w
   }
 });
 
-test("Cancel leaves the end time alone, and moving to Low drops the end time it can no longer show", async () => {
+void test("Cancel leaves the end time alone, and moving to Low drops the end time it can no longer show", async () => {
   const until = new Date(Date.now() + 86_400_000).toISOString();
   const { ui, saves, done } = await mountUsage("maximum", until);
   try {
@@ -972,7 +972,7 @@ test("Cancel leaves the end time alone, and moving to Low drops the end time it 
   }
 });
 
-test("a refused save shows Not saved and keeps the picked end time on screen", async () => {
+void test("a refused save shows Not saved and keeps the picked end time on screen", async () => {
   const { ui, saves, done } = await mountUsage("high", null, true);
   try {
     ui.press("Return to Normal: No end");

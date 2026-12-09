@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, installNativeStubs, type HostNode } from "./support/render";
 import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/project-badge";
 
 /**
@@ -13,7 +13,7 @@ import { generatedProjectBadge, projectBadgeWebStyle } from "../shared/t3/projec
  * `color-mix()` declarations. The real RN Web emission is covered by
  * `test/t3-project-badge-web.test.ts`.
  */
-useNativeStubs();
+installNativeStubs();
 type CardsModule = typeof import("../client/board/cards");
 type LeadsModule = typeof import("../client/board/triage-lead-card");
 let cards: CardsModule;
@@ -64,7 +64,7 @@ function monogramNode(ui: ReturnType<typeof mount>, monogram: string): HostNode 
   return ui.ofType("Text").find((node) => node.children.join("") === monogram);
 }
 
-test("a matched T3 project shows its monogram in the dark surface's colour", async () => {
+void test("a matched T3 project shows its monogram in the dark surface's colour", async () => {
   await load();
   const ui = mountProject(dark, { monogram: "BA", color: "fuchsia" });
   try {
@@ -87,7 +87,7 @@ test("a matched T3 project shows its monogram in the dark surface's colour", asy
   }
 });
 
-test("a light surface uses the 600 text value for the same badge", async () => {
+void test("a light surface uses the 600 text value for the same badge", async () => {
   await load();
   const ui = mountProject(light, { monogram: "BA", color: "fuchsia" });
   try {
@@ -103,7 +103,7 @@ test("a light surface uses the 600 text value for the same badge", async () => {
   }
 });
 
-test("without a badge the project line keeps the folder icon and draws no monogram", async () => {
+void test("without a badge the project line keeps the folder icon and draws no monogram", async () => {
   await load();
   const ui = mountProject(dark);
   try {
@@ -141,7 +141,7 @@ const leadCard = (
   version: 1,
 });
 
-test("lead and papercut cards share the project line's badge rendering in dark and light surfaces and keep opening actions", async () => {
+void test("lead and papercut cards share the project line's badge rendering in dark and light surfaces and keep opening actions", async () => {
   await load();
   const repoPath = "/synthetic/repos/biock-aase";
   const repositoryBadges = {
@@ -210,7 +210,7 @@ test("lead and papercut cards share the project line's badge rendering in dark a
   }
 });
 
-test("multi-project cards badge only unambiguous projects and never choose a badge by repository order", async () => {
+void test("multi-project cards badge only unambiguous projects and never choose a badge by repository order", async () => {
   await load();
   const repoA = { origin: "owner/alpha", path: "/repos/alpha" };
   const repoB = { origin: "owner/beta", path: "/repos/beta" };
@@ -289,7 +289,7 @@ test("multi-project cards badge only unambiguous projects and never choose a bad
   }
 });
 
-test("Rust rows use the known project badge when its repository refinements disagree", async () => {
+void test("Rust rows use the known project badge when its repository refinements disagree", async () => {
   const { CardProject } = await load();
   const { TriageLeadCard } = leads;
   const repoA = { origin: "owner/alpha", path: "/repos/alpha" };

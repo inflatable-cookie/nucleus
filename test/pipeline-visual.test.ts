@@ -13,11 +13,17 @@ import { build } from "esbuild";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 // Source and bundled surfaces share these test provider contexts.
 import { PluginRpcProvider } from "./support/board-shell";
-import { boardShellPlugin, mount, required, useNativeStubs, type HostNode } from "./support/render";
+import {
+  boardShellPlugin,
+  mount,
+  required,
+  installNativeStubs,
+  type HostNode,
+} from "./support/render";
 
 import { pillSurface, planningRead, space, toneSurface, wash } from "../client/design";
 
-useNativeStubs();
+installNativeStubs();
 
 const h = React.createElement;
 /** Dark-theme palette standing in for the operator's Paseo theme. Every themed
@@ -404,7 +410,7 @@ function assertHeaderMenuInTopLayer(
 }
 
 for (const compact of [false, true])
-  test(`706: bundled dark icon-and-chevron pause control acts on one press (${compact ? "compact" : "wide"})`, async () => {
+  void test(`706: bundled dark icon-and-chevron pause control acts on one press (${compact ? "compact" : "wide"})`, async () => {
     const MainSurface = await bundleMainSurface();
     const calls: Array<{ method: string; input: any }> = [];
     let refuseStop = true;
@@ -765,7 +771,7 @@ async function verifyViewport(compact: boolean) {
   }
 }
 
-test("026-14/A2 the bundled Planning tab renders its roadmap in the dark theme", async () => {
+void test("026-14/A2 the bundled Planning tab renders its roadmap in the dark theme", async () => {
   const MainSurface = await bundleMainSurface();
   // A project with no recent activity is grouped as dormant, which the Planning tab folds away; this one has activity.
   const previousProjects = board.projects;
@@ -844,7 +850,7 @@ const decision = (over: Record<string, unknown>): DecisionFixture => ({
 // Finding 1 (nucleus-ui): a loading or failed board read is never reported as an empty inbox.
 for (const compact of [false, true]) {
   const viewport = compact ? "medium" : "wide";
-  test(`finding 1 a board still loading reads loading, never empty, at the ${viewport} viewport`, async () => {
+  void test(`finding 1 a board still loading reads loading, never empty, at the ${viewport} viewport`, async () => {
     const pending = async (method: string, input: unknown) =>
       method === "queue.ui-snapshot" ? new Promise(() => {}) : invoke(method, input);
     const MainSurface = await bundleMainSurface();
@@ -875,7 +881,7 @@ for (const compact of [false, true]) {
     }
   });
 
-  test(`finding 1 a failed board read says not loaded, never empty, at the ${viewport} viewport`, async () => {
+  void test(`finding 1 a failed board read says not loaded, never empty, at the ${viewport} viewport`, async () => {
     const failing = async (method: string, input: unknown) => {
       if (method === "queue.ui-snapshot") throw new Error("Snapshot read refused");
       return invoke(method, input);
@@ -908,7 +914,7 @@ for (const compact of [false, true]) {
 
 // nucleus#1525: at a narrow panel the same split menu lives in the drawer; each
 // entry opens its own list and closes the drawer.
-test("the narrow drawer lists Working, In review and Closing top-level with group gaps", async () => {
+void test("the narrow drawer lists Working, In review and Closing top-level with group gaps", async () => {
   const respond = async (method: string, input: unknown) => {
     if (method === "queue.ui-snapshot")
       return {
@@ -1011,7 +1017,7 @@ async function rustRows(): Promise<RustTask[]> {
 }
 
 for (const compact of [false, true]) {
-  test(`026-13/15 dark Rust inbox shows the task columns and totals (${compact ? "medium" : "wide"})`, async () => {
+  void test(`026-13/15 dark Rust inbox shows the task columns and totals (${compact ? "medium" : "wide"})`, async () => {
     const rows = await rustRows();
     const previous = board.tasks;
     board.tasks = [];
@@ -1087,7 +1093,7 @@ for (const compact of [false, true]) {
   });
 }
 
-test("032 Rust inbox places a work question and a held task in Needs you", async () => {
+void test("032 Rust inbox places a work question and a held task in Needs you", async () => {
   const rows = await rustRows();
   const needs = required(rows[0], "the question task");
   const question: RustTask = {
@@ -1118,7 +1124,7 @@ test("032 Rust inbox places a work question and a held task in Needs you", async
   }
 });
 
-test("queue controls default to the current Rust menu", async () => {
+void test("queue controls default to the current Rust menu", async () => {
   const previous = board.tasks;
   board.tasks = [];
   const ui = mount(tree(await bundleMainSurface(), false, invoke, false, await rustRows()));
@@ -1139,7 +1145,7 @@ test("queue controls default to the current Rust menu", async () => {
   }
 });
 
-test("026-15a bundled records show the result of an action in their detail", async () => {
+void test("026-15a bundled records show the result of an action in their detail", async () => {
   const writes: unknown[] = [];
   const item = {
     id: "lead-1",
@@ -1216,7 +1222,7 @@ test("026-15a bundled records show the result of an action in their detail", asy
 });
 
 for (const compact of [false, true]) {
-  test(`inbox totals count long multi-lane Rust task lists (${compact ? "medium" : "wide"})`, async () => {
+  void test(`inbox totals count long multi-lane Rust task lists (${compact ? "medium" : "wide"})`, async () => {
     const rows = await rustRows();
     const working = rows.find((row) => row.phase === "working")!;
     const many = Array.from({ length: 40 }, (_, i) => ({

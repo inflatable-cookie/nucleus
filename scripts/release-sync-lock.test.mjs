@@ -33,7 +33,7 @@ function fixture(t) {
 }
 const members = [{ name: "nucleus-cli", version: "0.1.0" }];
 
-test("lock preparation restores both files and index after a failure", (t) => {
+void test("lock preparation restores both files and index after a failure", (t) => {
   for (const failingStep of ["engine/Cargo.lock", "package-lock.json", "staged"]) {
     const { root, git } = fixture(t);
     assert.throws(
@@ -49,7 +49,7 @@ test("lock preparation restores both files and index after a failure", (t) => {
   }
 });
 
-test("recovery restores an interrupted preparation and refuses unexpected edits", (t) => {
+void test("recovery restores an interrupted preparation and refuses unexpected edits", (t) => {
   const { root, git } = fixture(t);
   prepareLocks(root, "0.2.0", members);
   assert.match(readFileSync(join(root, "engine/Cargo.lock"), "utf8"), /version = "0.2.0"/);
@@ -63,7 +63,7 @@ test("recovery restores an interrupted preparation and refuses unexpected edits"
   assert.equal(readFileSync(join(root, "package-lock.json"), "utf8"), npm);
 });
 
-test("a failed release restores the locks and requires abort before resume", (t) => {
+void test("a failed release restores the locks and requires abort before resume", (t) => {
   const { root, git } = fixture(t);
   // Keep test commands out of the synthetic checkout's tracked tree.
   const tool = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT, "release-tool-"));

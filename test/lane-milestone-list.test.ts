@@ -3,11 +3,11 @@ import { test } from "node:test";
 import React from "react";
 import { milestoneSchema, planningPlanSnapshotSchema } from "../shared/board-contracts";
 import { roadmapView } from "../shared/planning-tab";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 
-test("shared list groups active milestone members and leaves other lanes in their horizons", async () => {
+void test("shared list groups active milestone members and leaves other lanes in their horizons", async () => {
   const { LaneMilestoneList } = await import("../client/lane-milestone-list");
   const plan = planningPlanSnapshotSchema.parse({
     project: "alpha",

@@ -7,7 +7,7 @@ import { test } from "node:test";
 const source = "a".repeat(40);
 const candidate = "b".repeat(40);
 const script = resolve("scripts/release-ci.mjs");
-test("CI gate requires exactly one successful run for the source commit", (t) => {
+void test("CI gate requires exactly one successful run for the source commit", (t) => {
   const dir = mkdtempSync(join(process.env.NUCLEUS_SCRATCH_ROOT, "release-ci-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = join(dir, "git");

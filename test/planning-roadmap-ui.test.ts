@@ -7,14 +7,14 @@ import type { PlanningActivityTask, PlanningStatusTask } from "../shared/plannin
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React, { useState } from "react";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, installNativeStubs, type HostNode } from "./support/render";
 import { recentProjectActivity } from "./support/project-activity";
 
 import type { ProjectActivity } from "../shared/project-activity";
 import type { PlanEdit, PlanningTab } from "../client/planning-panel";
 type PlanSection = Parameters<typeof PlanningTab>[0]["sections"][number];
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
 const repo = (name: string) => ({ origin: `owner/${name}`, path: `/${name}` });
@@ -129,7 +129,7 @@ async function mountTab(over: MountOver = {}) {
   return { ui: mount(h(Harness)), log };
 }
 
-test("041-1 / 1531 rendered: one project shows its roadmap; several list as rows with the first open and one roadmap at a time; no selector", async () => {
+void test("041-1 / 1531 rendered: one project shows its roadmap; several list as rows with the first open and one roadmap at a time; no selector", async () => {
   const one = (await mountTab()).ui;
   assert.ok(one.get("Plan for alpha"));
   assert.doesNotMatch(
@@ -180,7 +180,7 @@ test("041-1 / 1531 rendered: one project shows its roadmap; several list as rows
   assert.equal(many.get("Project row beta").props.accessibilityState.selected, true);
 });
 
-test("stalled runways keep a quiet project active and add to its attention count", async () => {
+void test("stalled runways keep a quiet project active and add to its attention count", async () => {
   const { ui } = await mountTab({
     projectActivity: [],
     sections: [
@@ -199,7 +199,7 @@ test("stalled runways keep a quiet project active and add to its attention count
   assert.ok(ui.get("Plan for alpha"));
 });
 
-test("all-projects rows render each project plan and counts, and Views contain no raw text children", async () => {
+void test("all-projects rows render each project plan and counts, and Views contain no raw text children", async () => {
   const betaLatest: ProjectPlan = {
     ...latest,
     project: "beta",
@@ -255,7 +255,7 @@ test("all-projects rows render each project plan and counts, and Views contain n
   }
 });
 
-test("all-projects rows keep loading and failed reads distinct from an empty plan", async () => {
+void test("all-projects rows keep loading and failed reads distinct from an empty plan", async () => {
   const sections: PlanSection[] = [{ project: projects[0] }, { project: projects[1] }];
   const loading = (await mountTab({ sections })).ui;
   assert.equal(loading.all(/^Loading plan for /).length, 2);
@@ -311,7 +311,7 @@ test("all-projects rows keep loading and failed reads distinct from an empty pla
   assert.doesNotMatch(laneFailure.text(), /No now step|0 now · 0 next/);
 });
 
-test("041-2 / 1531 rendered: Now, Next and Later columns, finished lanes collapsed, unplanned lanes under History", async () => {
+void test("041-2 / 1531 rendered: Now, Next and Later columns, finished lanes collapsed, unplanned lanes under History", async () => {
   const { ui } = await mountTab();
   const text = (label: string) => JSON.stringify(ui.get(label));
   assert.match(text("Now column"), /Title n1[\s\S]*Title n2[\s\S]*Title joined/);
@@ -355,7 +355,7 @@ test("041-2 / 1531 rendered: Now, Next and Later columns, finished lanes collaps
   );
 });
 
-test("1599 rendered: side by side, each column scrolls its own lanes under its heading, with the header and Focus outside; a narrow pane keeps one scrolling pane", async () => {
+void test("1599 rendered: side by side, each column scrolls its own lanes under its heading, with the header and Focus outside; a narrow pane keeps one scrolling pane", async () => {
   const { ui } = await mountTab();
   const within = (root: HostNode, target: HostNode): boolean =>
     root.children.some(
@@ -428,7 +428,7 @@ test("1599 rendered: side by side, each column scrolls its own lanes under its h
   );
 });
 
-test("1531 History reads the selected project's own versions, and switching projects starts over at its latest", async () => {
+void test("1531 History reads the selected project's own versions, and switching projects starts over at its latest", async () => {
   const betaPlan: ProjectPlan = {
     ...latest,
     project: "beta",
@@ -473,7 +473,7 @@ test("1531 History reads the selected project's own versions, and switching proj
   );
 });
 
-test("041-3 rendered: Next to Now writes a new plan version through Save; unplanned lanes add or close", async () => {
+void test("041-3 rendered: Next to Now writes a new plan version through Save; unplanned lanes add or close", async () => {
   const { ui, log } = await mountTab();
   assert.equal(ui.query("Move x1 to Now in alpha"), undefined, "reading shows no move controls");
   ui.press("Edit alpha plan");
@@ -516,7 +516,7 @@ test("041-3 rendered: Next to Now writes a new plan version through Save; unplan
   assert.ok(ui.get("Later step unplanned"), "and join Later");
 });
 
-test("1536 rendered: finished lanes reopen with no confirmation", async () => {
+void test("1536 rendered: finished lanes reopen with no confirmation", async () => {
   const { ui, log } = await mountTab();
   assert.ok(ui.get("Finished lanes, 2"), "the collapsed finished row");
   ui.press("Finished lanes, 2");
@@ -533,7 +533,7 @@ test("1536 rendered: finished lanes reopen with no confirmation", async () => {
   assert.deepEqual(log.reopened, ["d-old", "d-new"]);
 });
 
-test("041-4 rendered: a now or next step without doneWhen is marked; later is not", async () => {
+void test("041-4 rendered: a now or next step without doneWhen is marked; later is not", async () => {
   const { ui } = await mountTab();
   assert.ok(ui.get("Done-when not set for n2"));
   assert.equal(ui.query("Done-when not set for n1"), undefined);
@@ -541,12 +541,12 @@ test("041-4 rendered: a now or next step without doneWhen is marked; later is no
   assert.equal(ui.query("Done-when not set for l1"), undefined);
 });
 
-test("041 Drained flag stays hidden until part 2 computes it", async () => {
+void test("041 Drained flag stays hidden until part 2 computes it", async () => {
   const { ui } = await mountTab();
   assert.doesNotMatch(ui.text(), /Drained/);
 });
 
-test("Planning renders the current plan while saved membership lags, but waits for the plan itself", async () => {
+void test("Planning renders the current plan while saved membership lags, but waits for the plan itself", async () => {
   const waiting = await mountTab({ sections: [{ project: projects[0] }] });
   assert.match(waiting.ui.text(), /Loading plan…/);
   assert.equal(
@@ -633,7 +633,7 @@ const movedDraft: PlanEdit = {
   version: 4,
 };
 
-test("reading shows no move or save controls at either size; Edit plan opens a draft and Cancel drops it", async () => {
+void test("reading shows no move or save controls at either size; Edit plan opens a draft and Cancel drops it", async () => {
   for (const compact of [false, true]) {
     const { ui } = await mountTab({ compact });
     assert.ok(ui.get("Edit alpha plan"), `Edit plan at compact=${compact}`);
@@ -656,7 +656,7 @@ test("reading shows no move or save controls at either size; Edit plan opens a d
   }
 });
 
-test("an empty plan says so; unplanned lanes start it in edit mode, and no lanes says so", async () => {
+void test("an empty plan says so; unplanned lanes start it in edit mode, and no lanes says so", async () => {
   const empty: ProjectPlan = {
     project: "alpha",
     version: 0,
@@ -686,7 +686,7 @@ test("an empty plan says so; unplanned lanes start it in edit mode, and no lanes
   assert.ok(withLanes.ui.get("Later step joined"));
 });
 
-test("a plan that could not be read is an error with a retry, never an empty plan; a refresh failure keeps the last version and says so", async () => {
+void test("a plan that could not be read is an error with a retry, never an empty plan; a refresh failure keeps the last version and says so", async () => {
   let retries = 0;
   const onRetryPlans = () => {
     retries += 1;
@@ -724,7 +724,7 @@ test("a plan that could not be read is an error with a retry, never an empty pla
   assert.equal(retries, 2);
 });
 
-test("a kept plan whose refresh failed takes no writes: Edit, Reopen and Save are off, the row says so, and a fresh read turns them back on", async () => {
+void test("a kept plan whose refresh failed takes no writes: Edit, Reopen and Save are off, the row says so, and a fresh read turns them back on", async () => {
   const onRetryPlans = () => {};
   const kept = await mountTab({
     sections: [
@@ -757,7 +757,7 @@ test("a kept plan whose refresh failed takes no writes: Edit, Reopen and Save ar
   assert.equal(fresh.ui.query(/Plan may be out of date/), undefined);
 });
 
-test("an open Mark done confirmation closes when the plan goes stale and cannot close the lane", async () => {
+void test("an open Mark done confirmation closes when the plan goes stale and cannot close the lane", async () => {
   const { PlanningTab } = await import("../client/planning-panel");
   const closed: string[] = [];
   const page = (error?: string) =>
@@ -793,7 +793,7 @@ test("an open Mark done confirmation closes when the plan goes stale and cannot 
   assert.deepEqual(closed, []);
 });
 
-test("a draft based on an older version is kept, cannot be saved, and offers Reapply or Reload", async () => {
+void test("a draft based on an older version is kept, cannot be saved, and offers Reapply or Reload", async () => {
   // Someone saved version 5 while the draft sat on version 4: n2 was dropped and joined was added at Later.
   const v5: ProjectPlan = {
     ...latest,
@@ -842,7 +842,7 @@ test("a draft based on an older version is kept, cannot be saved, and offers Rea
   assert.deepEqual(calls.cancels, ["alpha"]);
 });
 
-test("a failed save shows why, keeps the draft, and stays retryable", async () => {
+void test("a failed save shows why, keeps the draft, and stays retryable", async () => {
   const { ui, calls } = await mountDraft([{ project: projects[0], latest, saved }], movedDraft, {
     saveErrors: { alpha: "Lane n1 is not in this repository" },
   });
@@ -855,7 +855,7 @@ test("a failed save shows why, keeps the draft, and stays retryable", async () =
   assert.equal(save[1].version, 4);
 });
 
-test("milestones group active members and show barrier and planner waits", async () => {
+void test("milestones group active members and show barrier and planner waits", async () => {
   const milestone = {
     projectId: "alpha",
     id: "m1",

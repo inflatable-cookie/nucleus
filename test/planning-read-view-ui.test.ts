@@ -6,7 +6,7 @@ import React from "react";
 import { createRustBoardTransport } from "../client/web/rust-board";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, required, useNativeStubs, type HostNode } from "./support/render";
+import { mount, required, installNativeStubs, type HostNode } from "./support/render";
 import { planningFixture } from "./support/planning-fixture";
 import { planningEntry } from "./support/inbox";
 import type { BoardTheme } from "../client/shell/types";
@@ -16,7 +16,7 @@ import type { BoardTheme } from "../client/shell/types";
  * fixture RPC responses. Wide has separate panes. Medium drills into the
  * roadmap and opens the lane page in the modal.
  */
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const c = new Proxy({}, { get: () => "#000" }) as never;
 const textOf = (node: HostNode | string): string =>
@@ -120,7 +120,7 @@ async function mountBoard(
   };
 }
 
-test("1531 wide: the list groups projects with a status line in words, and the first project shows its roadmap", async () => {
+void test("1531 wide: the list groups projects with a status line in words, and the first project shows its roadmap", async () => {
   const board = await mountBoard(false);
   const { ui, waitFor } = board;
   try {
@@ -221,7 +221,7 @@ test("1531 wide: the list groups projects with a status line in words, and the f
   }
 });
 
-test("1531 wide: the columns sit side by side, and See all pages through the lane's whole finished history", async () => {
+void test("1531 wide: the columns sit side by side, and See all pages through the lane's whole finished history", async () => {
   const board = await mountBoard(false);
   const { ui, waitFor } = board;
   try {
@@ -263,7 +263,7 @@ test("1531 wide: the columns sit side by side, and See all pages through the lan
   }
 });
 
-test("1616 mounted: board pane dividers appear at wide widths and disappear when narrow", async () => {
+void test("1616 mounted: board pane dividers appear at wide widths and disappear when narrow", async () => {
   const board = await mountBoard(false);
   const { ui, waitFor } = board;
   try {
@@ -296,7 +296,7 @@ test("1616 mounted: board pane dividers appear at wide widths and disappear when
   }
 });
 
-test("1531 wide: a project whose only record is a new lane shows that lane's time as its last activity", async () => {
+void test("1531 wide: a project whose only record is a new lane shows that lane's time as its last activity", async () => {
   // The no-work project gains a lane and nothing else (review 6010408992).
   const board = await mountBoard(false, (fixture) =>
     fixture.addLane({
@@ -321,7 +321,7 @@ test("1531 wide: a project whose only record is a new lane shows that lane's tim
   }
 });
 
-test("1531 wide: projects without activity show the dormant state", async () => {
+void test("1531 wide: projects without activity show the dormant state", async () => {
   const board = await mountBoard(false);
   try {
     await board.waitFor(planningEntry);
@@ -338,7 +338,7 @@ test("1531 wide: projects without activity show the dormant state", async () => 
   }
 });
 
-test("1531 wide: a lane page shows its finish line, why it is open, status, work, leads and finished work, with a breadcrumb back", async () => {
+void test("1531 wide: a lane page shows its finish line, why it is open, status, work, leads and finished work, with a breadcrumb back", async () => {
   const board = await mountBoard(false);
   const { ui, waitFor } = board;
   try {
@@ -385,7 +385,7 @@ test("1531 wide: a lane page shows its finish line, why it is open, status, work
   }
 });
 
-test("1531 medium: the roadmap opens in place of the list, and the lane page opens in the modal with the same breadcrumb", async () => {
+void test("1531 medium: the roadmap opens in place of the list, and the lane page opens in the modal with the same breadcrumb", async () => {
   const colors = {
     surface0: "#fcfcfc",
     surface1: "#fcfcfc",

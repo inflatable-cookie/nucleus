@@ -33,7 +33,7 @@ const PARITY: Array<[title: string, monogram: string, color: string]> = [
   ["é-cafe", "ÉC", "blue"],
 ];
 
-test("the renderer rules reproduce the installed nightly's monograms and colours", () => {
+void test("the renderer rules reproduce the installed nightly's monograms and colours", () => {
   for (const [title, monogram, color] of PARITY) {
     assert.deepEqual(
       generatedProjectBadge(title),
@@ -43,14 +43,14 @@ test("the renderer rules reproduce the installed nightly's monograms and colours
   }
 });
 
-test("the monogram takes the second character from a later number, else the last run", () => {
+void test("the monogram takes the second character from a later number, else the last run", () => {
   assert.equal(generatedProjectBadge("alpha9 beta").monogram, "A9");
   assert.equal(generatedProjectBadge("solo").monogram, "SO");
   assert.equal(generatedProjectBadge("a").monogram, "AA");
   assert.equal(generatedProjectBadge("---").monogram, "PR");
 });
 
-test("the palette keeps the renderer's order and light and dark text values", () => {
+void test("the palette keeps the renderer's order and light and dark text values", () => {
   const badge = generatedProjectBadge("biock-aase");
   assert.equal(badge.color, "fuchsia");
   assert.deepEqual(projectBadgeWebStyle(badge, false), {
@@ -63,13 +63,13 @@ test("the palette keeps the renderer's order and light and dark text values", ()
   });
 });
 
-test("dark and light surfaces pick the matching text value", () => {
+void test("dark and light surfaces pick the matching text value", () => {
   assert.equal(isDarkSurface("#111318"), true);
   assert.equal(isDarkSurface("#f6f7f9"), false);
   assert.equal(isDarkSurface("not-a-colour"), true);
 });
 
-test("the wire schema accepts only a palette colour and a bounded monogram", () => {
+void test("the wire schema accepts only a palette colour and a bounded monogram", () => {
   assert.ok(
     projectBadgeMapSchema.safeParse({
       "t3code:env-a": { "/repo": { monogram: "BA", color: "fuchsia" } },

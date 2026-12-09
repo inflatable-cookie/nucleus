@@ -10,7 +10,7 @@ import { promisify } from "node:util";
 import { JSDOM } from "jsdom";
 import { planningEngine } from "./support/rust-planning-engine";
 
-test("the built dark Board shows runways and resumes operator gates", async () => {
+void test("the built dark Board shows runways and resumes operator gates", async () => {
   const assets = await mkdtemp(join(tmpdir(), "lane-runway-board-"));
   const dom = new JSDOM("<!doctype html><div id='root'></div>", {
     url: "http://127.0.0.1",

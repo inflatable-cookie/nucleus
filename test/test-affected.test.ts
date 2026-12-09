@@ -34,7 +34,7 @@ const base = {
   "test/unrelated.test.ts": "import { unrelated } from '../core/unrelated';\n",
 };
 
-test("a direct importer of a changed file is selected, and an unrelated test is not", () => {
+void test("a direct importer of a changed file is selected, and an unrelated test is not", () => {
   const { files, sources } = tree(base);
   const result = selectAffected({ changed: ["core/x.ts"], files, sources });
   assert.ok(selected(result).includes("test/a.test.ts"));
@@ -46,7 +46,7 @@ test("a direct importer of a changed file is selected, and an unrelated test is 
   );
 });
 
-test("a test reaching the change only through a production module is not selected: that sweep is milestone QA", () => {
+void test("a test reaching the change only through a production module is not selected: that sweep is milestone QA", () => {
   const { files, sources } = tree(base);
   const result = selectAffected({ changed: ["core/x.ts"], files, sources });
   assert.ok(
@@ -56,7 +56,7 @@ test("a test reaching the change only through a production module is not selecte
   assert.deepEqual(result.deferred, []);
 });
 
-test("a hub module selects only its direct importers, not every test that reaches it", () => {
+void test("a hub module selects only its direct importers, not every test that reaches it", () => {
   const hub: Record<string, string> = { "core/hub.ts": "export const hub = 1;" };
   for (let i = 0; i < 30; i++) {
     hub[`core/m${i}.ts`] = "import { hub } from './hub';\nexport const m = hub;";
@@ -69,7 +69,7 @@ test("a hub module selects only its direct importers, not every test that reache
   ]);
 });
 
-test("past the cap the nearest files run and the rest are deferred to milestone QA", () => {
+void test("past the cap the nearest files run and the rest are deferred to milestone QA", () => {
   const many: Record<string, string> = {
     "core/x.ts": "export const x = 1;",
     "test/changed.test.ts": "export {};",
@@ -92,7 +92,7 @@ test("past the cap the nearest files run and the rest are deferred to milestone 
   assert.equal(result.deferred.length, 7);
 });
 
-test("a test that names a changed file by path is selected without importing it", () => {
+void test("a test that names a changed file by path is selected without importing it", () => {
   const { files, sources } = tree({
     "test/reads.test.ts":
       "const data = readFileSync(join(root, 'test/fixtures/data.json'), 'utf8');\n",
@@ -104,7 +104,7 @@ test("a test that names a changed file by path is selected without importing it"
   assert.deepEqual(result.tests[0]?.reasons, ["names test/fixtures/data.json"]);
 });
 
-test("a path named relative to a test directory selects the test", () => {
+void test("a path named relative to a test directory selects the test", () => {
   const { files, sources } = tree({
     "test/relative.test.ts": "const data = new URL('./fixtures/data.json', import.meta.url);\n",
     "test/fixtures/data.json": "{}",
@@ -115,7 +115,7 @@ test("a path named relative to a test directory selects the test", () => {
   );
 });
 
-test("a test that walks a directory is selected by the directory literal", () => {
+void test("a test that walks a directory is selected by the directory literal", () => {
   const { files, sources } = tree({
     "test/walk.test.ts": "const dirs = [join(root, 'client')];\n",
     "client/screen.tsx": "export const screen = 1;",
@@ -126,7 +126,7 @@ test("a test that walks a directory is selected by the directory literal", () =>
   assert.deepEqual(result.tests[0]?.reasons, ["reads directory client"]);
 });
 
-test("a changed test file is always selected, even without an importer", () => {
+void test("a changed test file is always selected, even without an importer", () => {
   const { files, sources } = tree({
     "test/lonely.test.ts": "import assert from 'node:assert/strict';\n",
   });
@@ -135,7 +135,7 @@ test("a changed test file is always selected, even without an importer", () => {
   assert.deepEqual(result.tests[0]?.reasons, ["changed test"]);
 });
 
-test("a changed test support module selects its importers and not other tests", () => {
+void test("a changed test support module selects its importers and not other tests", () => {
   const { files, sources } = tree({
     "test/support/helper.ts": "export const helper = 1;",
     "test/uses-helper.test.ts": "import { helper } from './support/helper';\n",
@@ -148,7 +148,7 @@ test("a changed test support module selects its importers and not other tests", 
   );
 });
 
-test("retired entries stay out of the affected set even when they share a changed fixture", () => {
+void test("retired entries stay out of the affected set even when they share a changed fixture", () => {
   const active = "test/board.test.ts";
   const retired = "test/legacy.test.ts";
   const fixture = "test/support/fixture.ts";
@@ -166,7 +166,7 @@ test("retired entries stay out of the affected set even when they share a change
   assert.deepEqual(selected(result), [active]);
 });
 
-test("a shard case file is reached through its entry", () => {
+void test("a shard case file is reached through its entry", () => {
   const { files, sources } = tree({
     "test/shard-1.test.ts": "require('./shard.cases');\n",
     "test/shard.cases.ts": "import { x } from '../core/x';\n",
@@ -177,7 +177,7 @@ test("a shard case file is reached through its entry", () => {
   ]);
 });
 
-test("a declaration edit selects the importers of its implementation", () => {
+void test("a declaration edit selects the importers of its implementation", () => {
   const { files, sources } = tree({
     "scripts/tool.mjs": "export const tool = 1;",
     "scripts/tool.d.mts": "export const tool: number;",
@@ -188,7 +188,7 @@ test("a declaration edit selects the importers of its implementation", () => {
   ]);
 });
 
-test("a deleted changed file still selects the tests that imported it", () => {
+void test("a deleted changed file still selects the tests that imported it", () => {
   const { files, sources } = tree({
     "test/gone.test.ts": "import { gone } from '../core/gone';\n",
   });
@@ -197,7 +197,7 @@ test("a deleted changed file still selects the tests that imported it", () => {
   ]);
 });
 
-test("a changed file outside the graph and the docs is reported as unmapped, never a full suite", () => {
+void test("a changed file outside the graph and the docs is reported as unmapped, never a full suite", () => {
   const { files, sources } = tree(base);
   const result = selectAffected({
     changed: ["package.json", "docs/knowledge/vision.md"],
@@ -208,7 +208,7 @@ test("a changed file outside the graph and the docs is reported as unmapped, nev
   assert.deepEqual(result.unmapped, ["package.json"]);
 });
 
-test("a documentation-only change selects no test unless a test names it", () => {
+void test("a documentation-only change selects no test unless a test names it", () => {
   const { files, sources } = tree(base);
   assert.deepEqual(
     selectAffected({ changed: ["docs/knowledge/vision.md"], files, sources }).tests,
@@ -216,7 +216,7 @@ test("a documentation-only change selects no test unless a test names it", () =>
   );
 });
 
-test("specifiers resolve through emitted extensions and index files", () => {
+void test("specifiers resolve through emitted extensions and index files", () => {
   const known = new Set(["core/a.ts", "core/b/index.tsx", "scripts/c.mts", "test/d.cases.ts"]);
   assert.equal(resolveLocal(known, "test/t.ts", "../core/a.js"), "core/a.ts");
   assert.equal(resolveLocal(known, "test/t.ts", "../core/b"), "core/b/index.tsx");
@@ -225,7 +225,7 @@ test("specifiers resolve through emitted extensions and index files", () => {
   assert.equal(resolveLocal(known, "test/t.ts", "node:test"), null);
 });
 
-test("the graph covers the source trees and the test tree only", () => {
+void test("the graph covers the source trees and the test tree only", () => {
   assert.equal(isGraphNode("core/example.ts"), true);
   assert.equal(isGraphNode("docs/knowledge/vision.md"), false);
   assert.equal(isGraphNode("core/data.json"), false);
@@ -234,7 +234,7 @@ test("the graph covers the source trees and the test tree only", () => {
   assert.equal(isTestFile("test/support/a.test.ts"), true);
 });
 
-test("a test that recurses an ancestor directory is selected for a nested change", () => {
+void test("a test that recurses an ancestor directory is selected for a nested change", () => {
   const { files, sources } = tree({
     "client/board/cards.tsx": "export const cards = 1;",
     "test/recurse.test.ts": "const dirs = [join(root, 'client')];\n",
@@ -248,7 +248,7 @@ test("a test that recurses an ancestor directory is selected for a nested change
   ]);
 });
 
-test("within the cap a direct importer outranks a chain through test helpers", () => {
+void test("within the cap a direct importer outranks a chain through test helpers", () => {
   const { files, sources } = tree({
     "core/x.ts": "export const x = 1;",
     "test/support/uses-x.ts": "import { x } from '../../core/x';\nexport const h = x;",
@@ -263,7 +263,7 @@ test("within the cap a direct importer outranks a chain through test helpers", (
   );
 });
 
-test("a documentation change does not select tests that only walk docs/", () => {
+void test("a documentation change does not select tests that only walk docs/", () => {
   const { files, sources } = tree({
     "test/docs-walk.test.ts": "const root = join(here, 'docs');\n",
     "test/names-doc.test.ts": "const vision = 'knowledge/vision.md';\n",
@@ -274,7 +274,7 @@ test("a documentation change does not select tests that only walk docs/", () => 
   );
 });
 
-test("a changed test file does not select tests that only walk test/", () => {
+void test("a changed test file does not select tests that only walk test/", () => {
   const { files, sources } = tree({
     "test/edited.test.ts": "export {};",
     "test/test-walk.test.ts": "const root = join(here, '..', 'test');\n",
@@ -284,7 +284,7 @@ test("a changed test file does not select tests that only walk test/", () => {
   ]);
 });
 
-test("a test that loads a production entry by its literal path is selected for a change inside the entry", () => {
+void test("a test that loads a production entry by its literal path is selected for a change inside the entry", () => {
   const { files, sources } = tree({
     "client/child.tsx": "export const child = 1;",
     "client/screen.tsx": "import { child } from './child';\nexport const screen = child;",
@@ -297,7 +297,7 @@ test("a test that loads a production entry by its literal path is selected for a
   assert.deepEqual(result.tests[0]?.reasons, ["bundles client/screen.tsx → client/child.tsx"]);
 });
 
-test("a bundled entry written into a template string or loaded dynamically is selected", () => {
+void test("a bundled entry written into a template string or loaded dynamically is selected", () => {
   const { files, sources } = tree({
     "client/child.tsx": "export const child = 1;",
     "client/screen.tsx": "import { child } from './child';\nexport const screen = child;",
@@ -310,7 +310,7 @@ test("a bundled entry written into a template string or loaded dynamically is se
   ]);
 });
 
-test("client changes select tests that build the board through the builder", () => {
+void test("client changes select tests that build the board through the builder", () => {
   const { files, sources } = tree({
     "client/child.tsx": "export const child = 1;",
     "client/web/engine-index.tsx": "import { child } from '../child';",
@@ -333,7 +333,7 @@ test("client changes select tests that build the board through the builder", () 
   );
 });
 
-test("a static import of a production entry does not select a test: the hub rule holds for bundled entries too", () => {
+void test("a static import of a production entry does not select a test: the hub rule holds for bundled entries too", () => {
   const { files, sources } = tree({
     "client/child.tsx": "export const child = 1;",
     "client/screen.tsx": "import { child } from './child';\nexport const screen = child;",
@@ -343,7 +343,7 @@ test("a static import of a production entry does not select a test: the hub rule
   assert.deepEqual(selectAffected({ changed: ["client/child.tsx"], files, sources }).tests, []);
 });
 
-test("the nearest bundled entry names the reason, and a test is selected once", () => {
+void test("the nearest bundled entry names the reason, and a test is selected once", () => {
   const { files, sources } = tree({
     "client/child.tsx": "export const child = 1;",
     "client/leaf.tsx": "import { child } from './child';\nexport const leaf = child;",
@@ -432,13 +432,13 @@ function runSelector(dir: string, args: string[]) {
   return { status: result.status, out: result.stdout, err: result.stderr };
 }
 
-test("committedRunProblem refuses a head that is not the checkout, though the test path is the same at both", () => {
+void test("committedRunProblem refuses a head that is not the checkout, though the test path is the same at both", () => {
   withHistory(({ dir, old }) => {
     assert.match(committedRunProblem(old, { cwd: dir }) ?? "", /check out [0-9a-f]+ first/);
   });
 });
 
-test("committedRunProblem accepts every ref that names the checkout HEAD", () => {
+void test("committedRunProblem accepts every ref that names the checkout HEAD", () => {
   withHistory(({ dir, head }) => {
     for (const ref of ["HEAD", "main", "refs/heads/main", head, head.slice(0, 10)]) {
       assert.equal(committedRunProblem(ref, { cwd: dir }), null, ref);
@@ -446,7 +446,7 @@ test("committedRunProblem accepts every ref that names the checkout HEAD", () =>
   });
 });
 
-test("committedRunProblem refuses staged and unstaged tracked edits, and ignores untracked files", () => {
+void test("committedRunProblem refuses staged and unstaged tracked edits, and ignores untracked files", () => {
   withHistory(({ dir }) => {
     writeFileSync(join(dir, "core/x.ts"), "export const x = 3;\n");
     assert.match(committedRunProblem("HEAD", { cwd: dir }) ?? "", /tracked files differ/);
@@ -458,7 +458,7 @@ test("committedRunProblem refuses staged and unstaged tracked edits, and ignores
   });
 });
 
-test("committedRunProblem refuses edits that git status hides behind assume-unchanged or skip-worktree", () => {
+void test("committedRunProblem refuses edits that git status hides behind assume-unchanged or skip-worktree", () => {
   withHistory(({ dir }) => {
     git(dir, "update-index", "--assume-unchanged", "core/x.ts");
     git(dir, "update-index", "--skip-worktree", "test/a.test.ts");
@@ -476,13 +476,13 @@ test("committedRunProblem refuses edits that git status hides behind assume-unch
   });
 });
 
-test("committedRunProblem refuses a ref that names no commit", () => {
+void test("committedRunProblem refuses a ref that names no commit", () => {
   withHistory(({ dir }) => {
     assert.match(committedRunProblem("no-such-ref", { cwd: dir }) ?? "", /does not name a commit/);
   });
 });
 
-test("the read-only selection reads an arbitrary ref and still warns about uncommitted changes", () => {
+void test("the read-only selection reads an arbitrary ref and still warns about uncommitted changes", () => {
   withHistory(({ dir, base, old }) => {
     writeFileSync(join(dir, "docs/notes.md"), "# Notes, edited\n");
     const result = runSelector(dir, [base, `--head=${old}`]);
@@ -492,7 +492,7 @@ test("the read-only selection reads an arbitrary ref and still warns about uncom
   });
 });
 
-test("the selection reads the graph at --head, so the same test path selects differently per revision", () => {
+void test("the selection reads the graph at --head, so the same test path selects differently per revision", () => {
   withHistory(({ dir, base, old }) => {
     const atOld = runSelector(dir, [base, "--paths=core/x.ts", `--head=${old}`]);
     assert.equal(atOld.status, 0, atOld.err);
@@ -503,7 +503,7 @@ test("the selection reads the graph at --head, so the same test path selects dif
   });
 });
 
-test("--run refuses a head that is not the checkout before it selects or runs anything", () => {
+void test("--run refuses a head that is not the checkout before it selects or runs anything", () => {
   withHistory(({ dir, base, old }) => {
     const result = runSelector(dir, [base, "--run", `--head=${old}`]);
     assert.equal(result.status, 2);
@@ -512,7 +512,7 @@ test("--run refuses a head that is not the checkout before it selects or runs an
   });
 });
 
-test("--run refuses tracked edits even when --paths replaces the diff", () => {
+void test("--run refuses tracked edits even when --paths replaces the diff", () => {
   withHistory(({ dir, base }) => {
     writeFileSync(join(dir, "docs/notes.md"), "# Notes, edited\n");
     const result = runSelector(dir, [base, "--run", "--paths=docs/notes.md"]);
@@ -521,7 +521,7 @@ test("--run refuses tracked edits even when --paths replaces the diff", () => {
   });
 });
 
-test("--run on a clean checkout at the head reports an empty selection and runs nothing", () => {
+void test("--run on a clean checkout at the head reports an empty selection and runs nothing", () => {
   withHistory(({ dir, base }) => {
     const result = runSelector(dir, [base, "--run", "--paths=docs/notes.md"]);
     assert.equal(result.status, 0, result.err);

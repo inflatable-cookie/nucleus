@@ -32,7 +32,7 @@ const withSpeed = (profile: NucleusProfile, speed: string): NucleusProfile => ({
   featureValues: { ...profile.featureValues, speed },
 });
 
-test("a speed T3 can't express excludes the profile from T3 selection with a per-host note, never a send refusal", () => {
+void test("a speed T3 can't express excludes the profile from T3 selection with a per-host note, never a send refusal", () => {
   const catalog = t3Catalog(liveConfigModels);
   const profile = withSpeed(astra, "ultrafast");
   const answer = profileCompatibility(onT3Terra(profile), catalog, t3codeVocabulary);
@@ -42,7 +42,7 @@ test("a speed T3 can't express excludes the profile from T3 selection with a per
   assert.equal(answer.problem, "T3Code can't express speed Ultrafast for codex");
 });
 
-test("the editor shows one Speed control from the T3 catalog and choosing it clears host spellings", () => {
+void test("the editor shows one Speed control from the T3 catalog and choosing it clears host spellings", () => {
   const catalog = t3Catalog(liveConfigModels);
   const merged = canonicalCatalog(t3codeVocabulary, catalog);
   const codex = merged.providers.find((provider) => provider.key === "codex")!;
@@ -94,7 +94,7 @@ test("the editor shows one Speed control from the T3 catalog and choosing it cle
   );
 });
 
-test("a host spelling left in a profile is refused with the canonical control named", () => {
+void test("a host spelling left in a profile is refused with the canonical control named", () => {
   const answer = translateProfile(t3codeVocabulary, {
     provider: "codex",
     model: "gpt-6.2-astra",

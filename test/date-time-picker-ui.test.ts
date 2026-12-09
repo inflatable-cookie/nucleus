@@ -7,16 +7,16 @@ import { basicTheme } from "./support/fixtures";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import React from "react";
-import { mount, useNativeStubs } from "./support/render";
+import { mount, installNativeStubs } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const theme = basicTheme;
 const c = theme as never;
 /** The soft pill: a foreground wash at the `pillWash` step. */
 const pill = (alpha: number) => `rgba(240, 240, 240, ${alpha})`;
 
-test("the minute segments are soft pills at rest, hover and selection", async () => {
+void test("the minute segments are soft pills at rest, hover and selection", async () => {
   const { DateTimeLink } = await import("../client/date-time-field");
   // The fresh pick starts at the next whole hour, so :00 is the selected minute.
   const now = () => new Date(2026, 11, 20, 9, 10).getTime();

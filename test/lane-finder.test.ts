@@ -47,7 +47,7 @@ const alpha = project("alpha", repo("a"), repo("shared"));
 const beta = project("beta", repo("b"), repo("shared"));
 const projects = [alpha, beta];
 
-test("866-1 a lane lists its projects and each project orders it separately", () => {
+void test("866-1 a lane lists its projects and each project orders it separately", () => {
   const shared = lane("shared-lane", {
     repositories: [repo("shared"), repo("a"), repo("b")],
     title: "Shared lane",
@@ -81,7 +81,7 @@ test("866-1 a lane lists its projects and each project orders it separately", ()
   assert.equal(lanePlaceLabel({ ...second }), "Later");
 });
 
-test("866-2 a project that lists the lane but has not planned it says so; an unlisted lane has no places", () => {
+void test("866-2 a project that lists the lane but has not planned it says so; an unlisted lane has no places", () => {
   const unplanned = lane("unplanned", { repositories: [repo("a")] });
   assert.deepEqual(lanePlaces(unplanned, projects, [plan("alpha", [entry("other", "now")])]), [
     {
@@ -102,7 +102,7 @@ test("866-2 a project that lists the lane but has not planned it says so; an unl
   );
 });
 
-test("866-3 Find lanes lists every lane in scope, open lanes first, and matches title, aim, key or project", () => {
+void test("866-3 Find lanes lists every lane in scope, open lanes first, and matches title, aim, key or project", () => {
   const lanes = [
     lane("done-one", {
       status: "done",
@@ -140,7 +140,7 @@ test("866-3 Find lanes lists every lane in scope, open lanes first, and matches 
   assert.deepEqual(laneFinderRows({ lanes, projects, plans: [], query: "nothing here" }), []);
 });
 
-test("866-4 the scope is the chosen project, or every project (parking is retired, 2026-11-22)", () => {
+void test("866-4 the scope is the chosen project, or every project (parking is retired, 2026-11-22)", () => {
   const lanes = [
     lane("alpha-lane", { repositories: [repo("a")] }),
     lane("extra-lane", { repositories: [repo("x")] }),
@@ -195,7 +195,7 @@ test("866-4 the scope is the chosen project, or every project (parking is retire
   assert.deepEqual(laneFinderScopeLabel(projects, ["alpha", "beta"]), "2 projects");
 });
 
-test("866-5 the count line names results of the whole lane record, never a first page", () => {
+void test("866-5 the count line names results of the whole lane record, never a first page", () => {
   assert.equal(laneFinderCount(3, 3), "3 lanes");
   assert.equal(laneFinderCount(1, 1), "1 lane");
   assert.equal(laneFinderCount(2, 9), "2 of 9 lanes");

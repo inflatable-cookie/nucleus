@@ -22,7 +22,7 @@ function parseDecisionView(question: string, details: string | null = null) {
   });
 }
 
-test("1141-3 the header's read error renders as plain text naming the read", () => {
+void test("1141-3 the header's read error renders as plain text naming the read", () => {
   const field = z.object({ question: z.string().trim().min(1).max(4000) });
   let refusal: unknown;
   try {
@@ -47,7 +47,7 @@ test("1141-3 the header's read error renders as plain text naming the read", () 
   assert.equal(storedBoardErrorText("no connection"), "Board state needs attention: no connection");
 });
 
-test("1141-4 the view clips over-long questions at a word boundary with a marker and keeps details", () => {
+void test("1141-4 the view clips over-long questions at a word boundary with a marker and keeps details", () => {
   assert.equal(parseDecisionView("Short?").question, "Short?");
   assert.equal(
     parseDecisionView("x".repeat(4000)).question.length,

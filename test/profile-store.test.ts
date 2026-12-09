@@ -37,7 +37,7 @@ const provider = (overrides: Partial<HostProvider> = {}): HostProvider => ({
 const catalog = (...providers: HostProvider[]): HostCatalog =>
   storedHostCatalogSchema.parse({ providers, readAt: "2026-11-01T00:00:00.000Z" });
 
-test("Spec 052 availability: a table of launch values and catalogs", () => {
+void test("Spec 052 availability: a table of launch values and catalogs", () => {
   const table: {
     label: string;
     profile: NucleusProfile;

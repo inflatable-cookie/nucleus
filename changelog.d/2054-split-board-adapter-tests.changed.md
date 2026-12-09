@@ -1,0 +1,1 @@
+The Rust board adapter test is split by surface (settings, commands, planning, list, detail) with shared fixtures in test support, and the test suite's floating-promise and stub-name lint findings are cleared.

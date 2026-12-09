@@ -3,9 +3,9 @@ import assert from "node:assert/strict";
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { PluginRpcProvider } from "./support/board-shell";
-import { mount, useNativeStubs, type HostNode } from "./support/render";
+import { mount, installNativeStubs, type HostNode } from "./support/render";
 
-useNativeStubs();
+installNativeStubs();
 const h = React.createElement;
 const colors = {
   accent: "#346cf1",
@@ -23,7 +23,7 @@ const colors = {
 /** The soft pill: a foreground wash at the `pillWash` step (nucleus#1909). */
 const pill = (alpha: number) => `rgba(245, 245, 245, ${alpha})`;
 
-test("queue actions lead a viewport-constrained scrolling menu", async () => {
+void test("queue actions lead a viewport-constrained scrolling menu", async () => {
   const { BoardHeader } = await import("../client/board/header");
   const state = {
     paused: false,
