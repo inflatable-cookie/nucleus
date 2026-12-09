@@ -353,6 +353,45 @@ pub struct ProjectSettings {
     pub test_temp: TestTempPlacement,
 }
 
+impl ProjectSettings {
+    /// Record a new planner claim while keeping every current and replaced thread in claim history.
+    pub fn set_planner_claim(&mut self, thread: String, occurrence: String) {
+        if self
+            .planner_claim
+            .as_ref()
+            .is_none_or(|claim| claim.thread != thread)
+        {
+            let previous = self.planner_claim.take();
+            if let Some(previous) = &previous {
+                for known in [Some(previous.thread.as_str()), previous.replaced.as_deref()]
+                    .into_iter()
+                    .flatten()
+                {
+                    if !self
+                        .claimed_planner_threads
+                        .iter()
+                        .any(|entry| entry == known)
+                    {
+                        self.claimed_planner_threads.push(known.to_owned());
+                    }
+                }
+            }
+            if !self
+                .claimed_planner_threads
+                .iter()
+                .any(|entry| entry == &thread)
+            {
+                self.claimed_planner_threads.push(thread.clone());
+            }
+            self.planner_claim = Some(PlannerClaim {
+                thread,
+                occurrence,
+                replaced: previous.map(|claim| claim.thread),
+            });
+        }
+    }
+}
+
 /// A project message preference. The occurrence lets a restart finish its replacement notice.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

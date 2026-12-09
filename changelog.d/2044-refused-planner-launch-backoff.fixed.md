@@ -1,0 +1,1 @@
+Refused planner launches now settle out of in-flight state instead of stalling, rejected notices and planner launches keep and grow their retry backoff instead of resetting to 5 s, and auto-launched planner claims preserve prior claim history.

@@ -244,6 +244,87 @@ fn project_tell_rate_limit_follows_the_recipient_across_projects() {
     }
 }
 
+#[test]
+fn rejected_and_unsent_tells_keep_and_grow_backoff_until_accepted() {
+    use nucleus_core::QuestionDelivery;
+    use nucleus_store::{TellDispatch, TellRows, TellState, TellSubmission};
+
+    let home = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&fixture_storage(home.path())).unwrap();
+    let submission = TellSubmission {
+        key: "tell-backoff",
+        sender: "sender",
+        from_project: "origin",
+        direct: None,
+        text: "Hello",
+        recorded_at: 1_000,
+        no_live_planners: &[],
+    };
+    store
+        .record_tell(&submission, &[("target".into(), "tell-1".into())])
+        .unwrap();
+
+    let notice = |command: &str| QuestionDelivery {
+        thread: "recipient".into(),
+        command: command.into(),
+        payload: String::new(),
+        last_send_at_ms: Some(1_000),
+    };
+
+    // Repeated Send -> Retry grows backoff: 5s -> 10s -> 20s -> 40s.
+    let mut now = 1_000;
+    for (attempt, expected_delay) in [(1, 5_000), (2, 10_000), (3, 20_000), (4, 40_000)] {
+        store
+            .settle_tells(
+                TellRows::Receipt("tell-1"),
+                TellDispatch::Send {
+                    notice: notice(&format!("cmd-{attempt}")),
+                    handle: format!("nreply_{attempt}"),
+                },
+                now,
+            )
+            .unwrap();
+        store
+            .settle_tells(TellRows::Receipt("tell-1"), TellDispatch::Retry, now)
+            .unwrap();
+        let row = &store.tell_batch("tell-backoff").unwrap()[0];
+        assert!(matches!(row.state, TellState::Pending));
+        assert_eq!(row.retry_at, Some(now + expected_delay));
+        now += expected_delay;
+    }
+
+    // Advance(InFlight) -> Retry (the planner launch path) also preserves and grows backoff: 80s.
+    store
+        .settle_tells(
+            TellRows::Receipt("tell-1"),
+            TellDispatch::Advance(TellState::InFlight(notice("assess-launch-1"))),
+            now,
+        )
+        .unwrap();
+    store
+        .settle_tells(TellRows::Receipt("tell-1"), TellDispatch::Retry, now)
+        .unwrap();
+    let row = &store.tell_batch("tell-backoff").unwrap()[0];
+    assert!(matches!(row.state, TellState::Pending));
+    assert_eq!(row.retry_at, Some(now + 80_000));
+    now += 80_000;
+
+    // A confirmed Accepted transition resets backoff to 5s.
+    let accepted = notice("cmd-accepted");
+    store
+        .settle_tells(
+            TellRows::Receipt("tell-1"),
+            TellDispatch::Advance(TellState::Accepted(accepted)),
+            now,
+        )
+        .unwrap();
+    store
+        .settle_tells(TellRows::Receipt("tell-1"), TellDispatch::Defer, now)
+        .unwrap();
+    let row = &store.tell_batch("tell-backoff").unwrap()[0];
+    assert_eq!(row.retry_at, Some(now + 5_000));
+}
+
 fn task(id: &str, reference: &str) -> Task {
     Task::new(
         Identity {
