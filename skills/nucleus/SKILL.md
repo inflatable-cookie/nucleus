@@ -13,13 +13,17 @@ verifying the thread. `nucleus <command> --help` has the exact arguments, and
 Dispatch, scope changes and outward actions need their own authority.
 
 - `plan.get [PROJECT]` reads the plan and lane documents. `plan.set [PROJECT]
-  VERSION` reorders lanes from a JSON array on stdin. `lane.put [PROJECT] KEY
+  VERSION` replaces the ordered plan from a JSON array on stdin, one object per
+  lane: `{"key","horizon","doneWhen","statusNote"}`, with `horizon` set to `now`,
+  `next` or `later` and all four fields required. `lane.put [PROJECT] KEY
   VERSION TITLE AIM` creates or edits a lane from Markdown on stdin (version 0
   creates; last write wins per field), and `lane.status` records its disposition.
 - A lane runway is its ordered **phases** (work) and **gates** (operator
   checkpoints such as `ui_check` or `decision`). Read it with `lane.runway.get`,
-  and write it with `lane.runway.set [PROJECT] LANE` and a JSON array on stdin.
-  One phase is a group of tasks that can run together.
+  and write it with `lane.runway.set [PROJECT] LANE`, which takes a JSON array of
+  upcoming items on stdin: `{"title","type":"phase","intent"}` or
+  `{"title","type":"gate","kind":"ui_check"|"decision"}`. Add `"id"` to keep an
+  existing upcoming item. One phase is a group of tasks that can run together.
 - `lane.phase.done [PROJECT] LANE` advances a finished phase and `lane.pause`
   stops the runway. `lane.resume` activates or unpauses it, and passes the
   current operator gate with `--relayed "EXACT WORDS"`.
@@ -43,8 +47,10 @@ Dispatch, scope changes and outward actions need their own authority.
 ## Milestones
 
 Group parallel lanes under an open milestone (`milestone_qa` or `release`).
-`milestone.list` and `milestone.get` read them; `milestone.add`
-takes JSON on stdin with a `--request-id` and `--lanes a,b,c`.
+`milestone.list` and `milestone.get` read them. `milestone.add` takes a JSON
+object on stdin with `requestId` (or `--request-id`), `title`, `targetKind`
+(`milestone_qa` or `release`) and `lanes` (or `--lanes a,b,c`), plus optional
+`scope` and `reportLaneKey`.
 `milestone.lanes add|remove [PROJECT] ID REVISION LANE` edits membership while
 open, with `--reason` for removal. The QA barrier starts immediately whenever
 all active members are complete, pinning `origin/main`. After green
@@ -56,7 +62,8 @@ QA on a `release` milestone, record operator confirmation with
 
 ## Items and dispatch
 
-`item.list` reads leads and papercuts. `item.add`, `item.edit`, `item.park`,
+`item.list` reads leads and papercuts. `item.add [PROJECT] KIND TITLE` and
+`item.edit [PROJECT] ID TITLE` read the Markdown body from stdin. `item.park`,
 `item.drop` and `item.reopen` maintain them. An item stays a backlog until
 `item.promote [PROJECT] ID [--lane LANE] [--complexity LEVEL]` admits it; the task and thread
 take their title from the brief's `title:` or first `#` heading. `item.promote`
@@ -112,7 +119,8 @@ REF`, the public reference such as `'repo#42'`, and follow its wait and command
 preflight. For batch tasks, `next` also reports `batch.shardStates` counts for
 running, waiting for capacity, queued, in review, done (including cancelled),
 and blocked/error shards. `move`, `answer`, `cancel`, `amend`, `hold`, `release`
-and `set-dependencies` act on the task; `recheck REF --version N` follows a repair
+and `set-dependencies` act on the task. `amend` takes the replacement brief on
+stdin. `recheck REF --version N` follows a repair
 when Next offers it; `promote` and `demote` reorder a queued or capacity-waiting
 task. `watch REF` and `unwatch REF` control one queued completion notice.
 `done REF --reason TEXT` closes ordinary work. Accept a lane-backed report
@@ -145,7 +153,8 @@ Any verified thread sends an informational notice with `tell PROJECT TEXT`,
 receives its messages, and replacing a claim notifies the previous planner. A
 delivered message ends with a `Reply:` line such as `nucleus reply r6e39f1a
 'your message'`. Only the receiving thread can use the handle, for seven days,
-and the reply reaches the exact sender.
+and the reply reaches the exact sender. `reply HANDLE -` reads the reply from
+stdin.
 
 ## Projects
 
@@ -156,10 +165,11 @@ hides it and keeps its planning and task history; `plan.get`, `item.list` and
 refused until it is restored. A thread in an archived project loses planner
 access, so another project's planner or the operator restores it.
 
-Operator-only settings and registry commands (`projects.*`, `dispatch.*`,
-`hosts.*`, `storage.*`, `profiles.*`, `board.revoke`, `mcp.token.*`) are in
+Operator settings and registry commands (`projects.*`, `project.update`,
+`dispatch.*`, `hosts.*`, `storage.*`, `profiles.*`, `board.revoke`) are in
 [operator administration](operator-admin.md). Use them only on the operator's
-instruction.
+instruction. MCP client tokens (`mcp.token.*`) are operator-only: the service
+refuses a planner's call, so a planner does not create, list or revoke them.
 
 ## Runs
 

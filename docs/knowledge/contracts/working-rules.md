@@ -2,9 +2,9 @@
 
 Owner: Nucleus maintainers
 
-Work reaches this repository as Nucleus tasks. The planner writes a Queue-held brief,
-Nucleus dispatches a worker, an independent reviewer checks the exact head, and Nucleus merges and
-closes the task out. Intent lives in Nucleus's plan (lanes, lane documents and their
+Work reaches this repository as Nucleus tasks. The planner writes a held brief,
+Nucleus dispatches a worker, an independent reviewer checks the exact head, and
+Nucleus merges and closes the task out. Intent lives in Nucleus's plan (lanes, lane documents and their
 order); leads, tasks, briefs, status and outcomes live in Nucleus too, never in
 this repository. A lead is not execution authority. Board observations and
 triage notes are not a backlog to invent from (2026-09-16).
@@ -22,11 +22,10 @@ global-limit changes and peer planning authority remain Tom's (Tom, 2026-10-06).
 
 ## No stages
 
-The declared steps execution system is retired (Tom, 2026-10-06). Execution is
-worker, one independent exact-head completion review, merge and archive.
-Historical stage declarations, callbacks, checkpoints and signed outputs remain
-evidence, never merge authority. Old stage controls no longer execute, and new
-briefs or amendments cannot opt into stages (Spec 043).
+Execution is worker, one independent exact-head completion review, merge and
+archive (Tom, 2026-10-06). Old stage declarations, callbacks, checkpoints and
+signed outputs are evidence, never merge authority, and briefs cannot opt into
+stages (Spec 043).
 
 Nucleus must not create preparation or review churn to satisfy its own state
 model. Incomplete reviewer coverage belongs to that authenticated reviewer, not
@@ -60,26 +59,13 @@ making it an unplanned implementation task. Validate through Effigy; keep npm
 scripts for existing package-native commands. Node builds and tests the browser board. The Rust CLI owns task reporting. No CI or release mutations are implied
 by routine work.
 
-## Automatic review loops retired
+## Review turns
 
-Spec 037's budget-free publication continuations and Spec 044's automatic
-reviewer turns are retired (Tom, 2026-10-07). Findings and checkpoints remain
-evidence; unfinished reading never goes back to the author. Further reviewer
-turns require explicit operator authorization. Ordinary author defects use the
-bounded revision budget. Pause, holds and authentic exact-head approval remain
+Findings and checkpoints are evidence; unfinished reading never goes back to
+the author as an automatic turn. Ordinary author defects use the bounded
+revision budget. Pause, holds and authentic exact-head approval remain
 required.
 
-For the Rust engine, Tom superseded the reviewer-turn authorization rule on
-2026-11-25. See [Spec 070, ruling 46](../specs/070-small-engine.md#rulings).
-
-## Project-a completion after retirement
-
-The Project-a owner may convert unfinished Project-a tasks to plain completion briefs
-and release their dispatch holds in dependency order (Tom, 2026-10-07),
-preserving task, PR and workspace identity, completed work, review history and
-source, rights and publication obligations; completed signing is not replayed.
-Nucleus handles operational blockers; Project-a owns substantive scope. Unfinished
-reviewer coverage is saved evidence requiring owner action, never an automatic
-new turn or author no-op. This restores no steps, publication loops or reviewer
-continuations and authorizes no preparation chains, gate waivers, profile or
-capacity changes, database edits or daemon restarts.
+Tom's 2026-10-07 rule that further reviewer turns need operator authorization
+is superseded for the Rust engine. See
+[Spec 070, ruling 46](../specs/070-small-engine.md#rulings).
