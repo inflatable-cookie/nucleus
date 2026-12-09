@@ -155,6 +155,78 @@ const HANDED_OVER: Action = Action::Ask(Question::Repair(Repair::MergeUnanswered
 const RECEIPT_CONTRADICTED: Action =
     Action::Ask(Question::Repair(Repair::MergeReceiptContradicted));
 
+#[tokio::test]
+async fn merge_rechecks_project_policy_before_claiming_a_put() {
+    let (remote, _home, service, server) = approved(&[MergeReply::MergedReceipt]).await;
+    // The pass has read the PR and entered the forge's final target check.
+    remote.hold_nth("pull", 3);
+    let (result, ()) = tokio::join!(advance(&service), async {
+        remote.held.notified().await;
+        enable_up_to_date_base(&service).await;
+        remote.release.notify_one();
+    });
+    assert!(matches!(
+        result,
+        Err(ServiceError::Store(nucleus_store::StoreError::StaleTask))
+    ));
+    assert_eq!(sent(&remote), 0);
+    assert!(recorded(&service).await.is_none());
+    server.abort();
+}
+
+#[tokio::test]
+async fn project_writes_proceed_during_merge_and_the_receipt_survives_the_change() {
+    let (remote, _home, service, server) = approved(&[MergeReply::MergedReceipt]).await;
+    remote.hold_nth("merge", 1);
+    let (result, ()) = tokio::join!(advance(&service), async {
+        remote.held.notified().await;
+        // The wire PUT cannot arrive before its durable claim.
+        assert_eq!(unanswered(&service).await, Some(1));
+        enable_up_to_date_base(&service).await;
+        remote.release.notify_one();
+    });
+    assert!(matches!(
+        result,
+        Err(ServiceError::Store(nucleus_store::StoreError::StaleTask))
+    ));
+    let attempt = recorded(&service).await.unwrap();
+    assert_eq!(attempt.receipt, Some(RECEIPT_SHA.parse().unwrap()));
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Advance(Phase::Closing)
+    );
+    assert_eq!(sent(&remote), 1);
+    server.abort();
+}
+
+async fn enable_up_to_date_base(service: &Service) {
+    let _projects = tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        service.project_writes.write(),
+    )
+    .await
+    .expect("project writes progress while GitHub is responding");
+    let mut state = service.state.lock().await;
+    let before = service.settings.read::<nucleus_store::Projects>().unwrap();
+    service
+        .publish_projects(
+            &mut state,
+            &before.revision,
+            "fixture",
+            "Require up-to-date base",
+            |registry| {
+                registry
+                    .projects
+                    .values_mut()
+                    .next()
+                    .unwrap()
+                    .require_up_to_date_base = true;
+                Ok(())
+            },
+        )
+        .unwrap();
+}
+
 /// Spend all three attempts across restarts and reach the operator.
 async fn exhaust(mut service: Service, remote: &ForgeFixture) -> Service {
     for attempt in 1..=3 {

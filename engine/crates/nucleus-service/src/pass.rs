@@ -3117,7 +3117,6 @@ impl Service {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
         }
         let _fence = self.effect(row).await?;
-        let _projects = self.project_writes.read().await;
         let task = &row.task;
         let route = self.project_for(task.identity()).await?;
         if route.slots.is_none() {
@@ -3125,6 +3124,7 @@ impl Service {
         }
         let head = match intent {
             ControlFlow::Break(block) => {
+                let _projects = self.merge_project(row, &route).await?;
                 return self.hand_over_merge(row, &observation.forge, block).await;
             }
             ControlFlow::Continue(head) => head,
@@ -3136,12 +3136,10 @@ impl Service {
         if self.dispatch_mode().await == DispatchMode::Stopped {
             return Ok(Action::Wait(WaitReason::DispatchPaused));
         }
-        let attempt = match self
-            .send_merge(task, target, route.require_up_to_date_base, head)
-            .await?
-        {
+        let attempt = match self.send_merge(row, target, &route, head).await? {
             ControlFlow::Continue(attempt) => attempt,
             ControlFlow::Break(block) => {
+                let _projects = self.merge_project(row, &route).await?;
                 return self.hand_over_merge(row, &observation.forge, block).await;
             }
         };
@@ -3152,6 +3150,8 @@ impl Service {
         let (write, observed) = attempt.readback(&self.forge).await;
         let observed = capture_forge(self, observed);
         if write == MergeWrite::HeadMismatch {
+            // The refusal invalidates this approval even if project settings changed.
+            let _projects = self.project_writes.read().await;
             // Persist the refused approval first. The next pass verifies a merged
             // readback against the base and source without that approval.
             observation.forge = match observed {
@@ -3188,6 +3188,7 @@ impl Service {
             *checks = CheckState::Blocked;
         }
         let next = decide(task, &observation);
+        let projects = self.merge_project(row, &route).await?;
         if let Some(block) = self
             .merge_handoff(task, &observation.forge, skipped_base.as_ref(), &next)
             .await?
@@ -3195,6 +3196,7 @@ impl Service {
             return self.hand_over_merge(row, &observation.forge, block).await;
         }
         if let Action::RerunChecks { head, cancelled } = next {
+            drop(projects);
             return self
                 .rerun_pre_start_checks_fenced(row, target, observation, &head, *cancelled)
                 .await;
@@ -3206,6 +3208,19 @@ impl Service {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
         }
         self.apply(row, &observation, next).await
+    }
+
+    /// Hold the project route stable only while applying merge evidence locally.
+    async fn merge_project(
+        &self,
+        row: &TaskRow,
+        route: &ProjectRoute,
+    ) -> Result<RwLockReadGuard<'_, ()>, ServiceError> {
+        let projects = self.project_writes.read().await;
+        if self.project_for(row.task.identity()).await? != *route {
+            return Err(StoreError::StaleTask.into());
+        }
+        Ok(projects)
     }
 
     async fn rerun_pre_start_checks(
@@ -3422,11 +3437,12 @@ impl Service {
     /// before handing the attempt back for readback.
     async fn send_merge(
         &self,
-        task: &Task,
+        row: &TaskRow,
         target: &PullTarget,
-        require_up_to_date_base: bool,
+        route: &ProjectRoute,
         head: &Head,
     ) -> Result<ControlFlow<MergeBlock, MergeAttempt>, ServiceError> {
+        let task = &row.task;
         let id = &task.identity().id;
         let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
         let earlier = self
@@ -3443,15 +3459,20 @@ impl Service {
         let slot = &mut claim;
         let attempt = self
             .forge
-            .merge(task, target, require_up_to_date_base, |base| async move {
-                let binding = MergeBinding {
-                    pull_url: url.clone(),
-                    head: head.clone(),
-                    base,
-                };
-                *slot = self.claim_merge(id, binding).await;
-                matches!(slot, Ok(Some(MergeClaim::Claimed(_))))
-            })
+            .merge(
+                task,
+                target,
+                route.require_up_to_date_base,
+                |base| async move {
+                    let binding = MergeBinding {
+                        pull_url: url.clone(),
+                        head: head.clone(),
+                        base,
+                    };
+                    *slot = self.claim_merge(row, route, binding).await;
+                    matches!(slot, Ok(Some(MergeClaim::Claimed(_))))
+                },
+            )
             .await
             .inspect_err(|error| record_forge_failure(self, error))?;
         match claim? {
@@ -3468,6 +3489,8 @@ impl Service {
                     MergeWrite::Unknown | MergeWrite::Skipped | MergeWrite::Withheld => None,
                 };
                 if let Some(answer) = answer {
+                    // The receipt belongs to the durable claim even if the route changed.
+                    let _projects = self.project_writes.read().await;
                     let mut state = self.state.lock().await;
                     state
                         .store
@@ -3483,16 +3506,34 @@ impl Service {
     /// attempt is on record. `None` means Dispatch is Stopped.
     async fn claim_merge(
         &self,
-        task: &str,
+        row: &TaskRow,
+        route: &ProjectRoute,
         binding: MergeBinding,
     ) -> Result<Option<MergeClaim>, ServiceError> {
+        // The caller owns the GitHub account turn. A project reader could be
+        // waiting for that turn, so yield if a project writer has queued.
+        let _projects = self
+            .project_writes
+            .try_read()
+            .map_err(|_| StoreError::StaleTask)?;
         let mut state = self.state.lock().await;
         if state.dispatch_mode() == DispatchMode::Stopped {
             return Ok(None);
         }
+        let identity = row.task.identity();
+        if self.lookup(&state, &identity.id)? != *row
+            || self.resolve_project(&state, identity)? != *route
+            || state.store.dependency_blocked(&identity.id)?
+        {
+            return Err(StoreError::StaleTask.into());
+        }
         self.storage.database().verify()?;
         let at = self.merge_now();
-        Ok(Some(state.store.claim_merge_attempt(task, binding, at)?))
+        Ok(Some(state.store.claim_merge_attempt(
+            &identity.id,
+            binding,
+            at,
+        )?))
     }
 
     // Callers bind the observation to the task's canonical PR via PullTarget.
@@ -3640,29 +3681,25 @@ impl Service {
         task: &Task,
         checkout: &Checkout<'_>,
     ) -> Result<Vec<PathBuf>, ServiceError> {
-        let (task, checkout) = (task.clone(), checkout.path().to_owned());
-        self.scratch_job(
-            "terminal process sweep",
-            "finding run scratch",
-            move |root, _| {
-                let earlier = task
-                    .earlier_run_scratch()
-                    .filter_map(|(instance, recorded)| {
-                        retained_scratch_path(root.path(), &task.identity().id, &instance, recorded)
-                    });
-                let mut roots: Vec<_> = std::iter::once(checkout)
-                    .chain(find_run_scratch(root.path(), &task))
-                    .chain(earlier)
-                    .collect();
-                let multiple = roots[1..]
-                    .iter()
-                    .map(|directory| external_test_temp(directory))
-                    .collect::<Result<Vec<_>, _>>()?;
-                roots.extend(multiple.into_iter().flatten());
-                root.verify().map_err(WorkError::from)?;
-                Ok(roots)
-            },
-        )
+        let (task, checkout_path) = (task.clone(), checkout.path().to_owned());
+        self.scratch_job(checkout.task(), "finding run scratch", move |root, _| {
+            let earlier = task
+                .earlier_run_scratch()
+                .filter_map(|(instance, recorded)| {
+                    retained_scratch_path(root.path(), &task.identity().id, &instance, recorded)
+                });
+            let mut roots: Vec<_> = std::iter::once(checkout_path)
+                .chain(find_run_scratch(root.path(), &task))
+                .chain(earlier)
+                .collect();
+            let multiple = roots[1..]
+                .iter()
+                .map(|directory| external_test_temp(directory))
+                .collect::<Result<Vec<_>, _>>()?;
+            roots.extend(multiple.into_iter().flatten());
+            root.verify().map_err(WorkError::from)?;
+            Ok(roots)
+        })
         .await
     }
 

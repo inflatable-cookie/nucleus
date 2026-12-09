@@ -292,6 +292,58 @@ async fn done_refuses_open_pr_unmerged_branch_and_running_role() {
 }
 
 #[tokio::test]
+async fn done_discards_forge_evidence_after_a_task_or_project_change() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit_ordinary().await;
+    let done = json!({"done":{"reason":"Audit complete"}});
+    let stale = fixture
+        .pr_gate
+        .race(fixture.command(done.clone()), async {
+            assert_eq!(
+                fixture
+                    .command(json!({"hold":"Check another slice"}))
+                    .await
+                    .status(),
+                StatusCode::OK
+            );
+        })
+        .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        fixture.command(json!("release")).await.status(),
+        StatusCode::OK
+    );
+    let original = fixture.service.task(TASK).await.unwrap();
+
+    let next = format!("/v1/tasks/{TASK}/next");
+    let stale = fixture
+        .pr_gate
+        .race(
+            get_as(&fixture.api, &next, &BOARD_KEY),
+            fixture.archive_project(true),
+        )
+        .await;
+    assert_eq!(stale.status(), StatusCode::OK);
+    assert!(
+        json_body(stale).await["commands"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|command| command["name"] != "done")
+    );
+    let stale = fixture
+        .pr_gate
+        .race(
+            fixture.command(done.clone()),
+            fixture.archive_project(false),
+        )
+        .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(fixture.service.task(TASK).await.unwrap(), original);
+    assert_eq!(fixture.command(done).await.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn done_records_reason_actor_and_last_worker_summary_and_retires_checkout() {
     let fixture = ReportFixture::new().await;
     fixture.admit_ordinary().await;
@@ -966,6 +1018,12 @@ async fn revised_report_opens_its_own_planner_notice() {
     assert_ne!(messages[0]["commandId"], messages[1]["commandId"]);
     assert!(messages[0]["text"].as_str().unwrap().contains("qa v2"));
     assert!(messages[1]["text"].as_str().unwrap().contains("qa v3"));
+    assert!(
+        messages[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Use done with the exact artifact")
+    );
 }
 
 #[tokio::test]
@@ -1237,6 +1295,28 @@ impl ReportFixture {
             .unwrap()
             .iter()
             .any(|command| command["name"] == "done" && command["preflight"] == "ready")
+    }
+
+    async fn archive_project(&self, archived: bool) {
+        let _projects = self.service.project_writes.write().await;
+        let mut state = self.service.state.lock().await;
+        let before = self
+            .service
+            .settings
+            .read::<nucleus_store::Projects>()
+            .unwrap();
+        self.service
+            .publish_projects(
+                &mut state,
+                &before.revision,
+                PLANNER,
+                "Change project while GitHub is responding",
+                |registry| {
+                    registry.projects.get_mut(PROJECT).unwrap().archived = archived;
+                    Ok(())
+                },
+            )
+            .unwrap();
     }
 
     async fn reserve(&self) -> ReportTurn {
