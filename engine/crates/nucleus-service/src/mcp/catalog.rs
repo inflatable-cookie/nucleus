@@ -126,17 +126,6 @@ fn runway_tools() -> impl Iterator<Item = Value> {
     })
 }
 
-fn request_id_prop() -> Value {
-    json!({
-        "type": "string",
-        "description": "Optional request ID for durable replay of a lost response."
-    })
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "declarative JSON Schema catalog for milestones"
-)]
 fn milestone_tools() -> Vec<Value> {
     vec![
         tool(
@@ -192,8 +181,7 @@ fn milestone_tools() -> Vec<Value> {
                     "revision": { "type": "integer", "minimum": 1 },
                     "action": { "type": "string", "enum": ["add", "remove"] },
                     "lane": { "type": "string" },
-                    "reason": { "type": "string" },
-                    "requestId": request_id_prop()
+                    "reason": { "type": "string" }
                 },
                 "required": ["project", "id", "revision", "action", "lane"],
                 "additionalProperties": false
@@ -202,7 +190,7 @@ fn milestone_tools() -> Vec<Value> {
         ),
         tool(
             "milestone_close",
-            "Close or redirect a `release` milestone waiting in check_in after explicit operator confirmation in the planner-thread conversation. Explicit `outcome` is required (`release_approved`/`approve`, `held`/`hold`, `redirected`/`redirect`).",
+            "Close or redirect a `release` milestone ready for approval after explicit operator confirmation in the planner-thread conversation. Explicit `outcome` is required (`release_approved`/`approve`, `held`/`hold`, `redirected`/`redirect`).",
             json!({
                 "type": "object",
                 "properties": {
@@ -215,8 +203,7 @@ fn milestone_tools() -> Vec<Value> {
                         "description": "Required outcome (`release_approved`, `held`, `redirected`)."
                     },
                     "reason": { "type": "string" },
-                    "relayed": { "type": "string", "description": "Optional exact quote of the operator's approval or direction." },
-                    "requestId": request_id_prop()
+                    "relayed": { "type": "string", "description": "Optional exact quote of the operator's approval or direction." }
                 },
                 "required": ["project", "id", "revision", "outcome", "reason"],
                 "additionalProperties": false
@@ -225,15 +212,14 @@ fn milestone_tools() -> Vec<Value> {
         ),
         tool(
             "milestone_cancel",
-            "Cancel an open or qa_failed milestone at the expected revision with a nonblank reason, ending active memberships.",
+            "Cancel an open milestone at the expected revision with a nonblank reason, ending active memberships.",
             json!({
                 "type": "object",
                 "properties": {
                     "project": project_prop(),
                     "id": { "type": "string" },
                     "revision": { "type": "integer", "minimum": 1 },
-                    "reason": { "type": "string" },
-                    "requestId": request_id_prop()
+                    "reason": { "type": "string" }
                 },
                 "required": ["project", "id", "revision", "reason"],
                 "additionalProperties": false
@@ -403,7 +389,7 @@ fn discovery_tools() -> Vec<Value> {
         ),
         tool(
             "attention_list",
-            "Surface tasks requiring attention, tasks with open questions or holds/waits, pending decisions, unresolved lane wakeups, and unresolved milestone wakeups across active projects (or one project).",
+            "Surface tasks requiring attention, tasks with open questions or holds/waits, pending decisions, unresolved lane wakeups, and milestone QA, release decisions, and pending notices across active projects (or one project).",
             json!({
                 "type": "object",
                 "properties": {

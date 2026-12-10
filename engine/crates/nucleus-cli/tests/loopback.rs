@@ -1223,7 +1223,7 @@ async fn runway_commands_use_the_real_planning_api() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "exercise the milestone CLI with the stored lifecycle and revision receipts"
+    reason = "exercise the milestone CLI with the stored lifecycle and revision fencing"
 )]
 async fn milestone_cli_uses_the_real_planning_api() {
     let (_home, server, address, key) = planning_cli_server().await;
@@ -1303,18 +1303,13 @@ async fn milestone_cli_uses_the_real_planning_api() {
         "docs",
         "--reason",
         "Deferred",
-        "--request-id",
-        "cli-remove",
     ];
     let removed = ok(run(&remove, None).await);
     assert_eq!(removed["revision"], 3);
-    for (args, receipt) in [
-        (&add[..], attached["receipt"].clone()),
-        (&remove[..], removed["receipt"].clone()),
-    ] {
-        let replay = ok(run(args, None).await);
-        assert_eq!(replay["receipt"]["replayed"], true);
-        assert_eq!(replay["receipt"]["receiptId"], receipt["receiptId"]);
+    for args in [&add[..], &remove[..]] {
+        let stale = run(args, None).await;
+        assert!(!stale.status.success());
+        assert!(String::from_utf8_lossy(&stale.stderr).contains("current revision is 3"));
     }
 
     for lane in ["delivery", "extra"] {
@@ -1327,11 +1322,9 @@ async fn milestone_cli_uses_the_real_planning_api() {
     let qa = ok(run(&["milestone.get", "fixture", "ms-1"], None).await);
     assert_eq!(qa["status"], "qa");
     let replay = ok(run(&create, Some(payload)).await);
-    assert_eq!(replay["receipt"]["replayed"], true);
-    assert_eq!(
-        replay["receipt"]["receiptId"],
-        created["receipt"]["receiptId"]
-    );
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["id"], created["id"]);
+    assert_eq!(replay["revision"], qa["revision"]);
 
     let another = ok(run(&["milestone.add", "fixture"], Some(
         r#"{"id":"ms-2","title":"Next milestone","targetKind":"release","reportLaneKey":"qa","lanes":["docs"],"requestId":"cli-next"}"#

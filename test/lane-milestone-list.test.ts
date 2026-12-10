@@ -28,19 +28,12 @@ void test("shared list groups active milestone members and leaves other lanes in
     title: "Release",
     scope: "",
     targetKind: "release",
-    status: "qa_failed",
-    waitingState: "qa_failed",
+    status: "open",
+    qaTaskId: "qa-1",
     members: [
-      { laneKey: "member", state: "active", laneStatus: "open" },
-      { laneKey: "other", state: "ended", laneStatus: "open" },
+      { laneKey: "member", state: "active", laneStatus: "open", complete: false },
+      { laneKey: "other", state: "ended", laneStatus: "open", complete: false },
     ],
-    currentBarrier: {
-      attempt: 1,
-      state: "closed",
-      phase: "qa",
-      verdict: "fail",
-      qaResult: { verdict: "fail", faults: ["Tests failed"] },
-    },
   });
   const roadmap = roadmapView({
     entries: plan.entries,
@@ -71,7 +64,7 @@ void test("shared list groups active milestone members and leaves other lanes in
   );
   assert.match(
     JSON.stringify(ui.get("Milestone Release")),
-    /member.*Tests failed|Tests failed.*member/,
+    /member.*QA needs attention|QA needs attention.*member/,
   );
   assert.match(JSON.stringify(ui.get("Remaining")), /other/);
   assert.doesNotMatch(JSON.stringify(ui.get("Remaining")), /member/);

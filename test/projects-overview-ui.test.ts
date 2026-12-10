@@ -867,13 +867,14 @@ void test("project Plan groups milestone members alongside ungrouped lanes", asy
         title: "Release",
         scope: "",
         targetKind: "release" as const,
-        status: "check_in" as const,
-        waitingState: "operator_conversation" as const,
+        status: "ready" as const,
+        qaTaskId: "qa-1",
         members: [
           {
             laneKey: "member",
             state: "active" as const,
             laneStatus: "done" as const,
+            complete: true,
           },
         ],
       },
@@ -890,16 +891,7 @@ void test("project Plan groups milestone members alongside ungrouped lanes", asy
   assert.match(textOf(ui.get("Alder plan")), /Next.*other/);
   const failed = {
     ...required(plan.milestones[0], "the release milestone"),
-    status: "qa_failed" as const,
-    waitingState: "qa_failed" as const,
-    currentBarrier: {
-      attempt: 2,
-      state: "closed" as const,
-      phase: "qa" as const,
-      verdict: "fail" as const,
-      pinSha: "123456789abcdef",
-      qaResult: { verdict: "fail" as const, faults: ["Broken test"] },
-    },
+    status: "open" as const,
   };
   const terminal = {
     ...failed,
@@ -922,7 +914,7 @@ void test("project Plan groups milestone members alongside ungrouped lanes", asy
     }),
   );
   const failure = textOf(ui.get("Milestone Release"));
-  assert.match(failure, /QA needs attention.*Barrier 2.*fail.*123456789abc.*Broken test/);
+  assert.match(failure, /QA needs attention/);
   assert.equal(ui.query("Milestone Old milestone"), undefined);
   assert.equal(ui.query("Milestone Cancelled milestone"), undefined);
 });

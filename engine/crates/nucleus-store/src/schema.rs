@@ -12,7 +12,7 @@ use crate::{
 
 pub(crate) const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
 /// The newest database schema this build reads. It upgrades older ones on open.
-pub const SCHEMA_VERSION: i32 = 35;
+pub const SCHEMA_VERSION: i32 = 36;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 pub(crate) const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -133,6 +133,7 @@ impl Store {
                 tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
                 tx.execute_batch(planning::MILESTONE_ROW_SCHEMA)?;
                 tx.execute_batch(planning::MILESTONE_SCHEMA)?;
+                tx.execute_batch(include_str!("planning/milestone_indexes.sql"))?;
                 tx.execute_batch(numbers::SCHEMA)?;
                 tx.execute_batch(include_str!("parent_delivery.sql"))?;
                 tx.pragma_update(None, "application_id", APPLICATION_ID)?;
@@ -230,6 +231,11 @@ impl Store {
         }
         if version < 35 {
             parent_delivery::drop_holds(tx)?;
+        }
+        if (OLDEST_UPGRADABLE_SCHEMA..36).contains(&version) {
+            upgrade_milestones_v36(tx)?;
+        }
+        if version < 36 {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         Ok(())
@@ -267,10 +273,12 @@ impl Store {
             tx.execute_batch(planning::SEQUENCE_EXECUTION_SCHEMA)?;
         }
         if version < 23 {
-            tx.execute_batch(planning::MILESTONE_ROW_SCHEMA)?;
-            tx.execute_batch(planning::MILESTONE_SCHEMA)?;
+            tx.execute_batch(
+                &include_str!("schema_v31_milestones.sql").replace("milestones_v31", "milestones"),
+            )?;
+            tx.execute_batch(include_str!("schema_v23_milestones.sql"))?;
         } else if version < 24 {
-            planning::upgrade_milestone_schema_v24(tx)?;
+            tx.execute_batch(include_str!("schema_v24_milestones.sql"))?;
         }
         if version < 16 {
             parent_delivery::migrate(tx)?;
@@ -307,7 +315,7 @@ impl Store {
             tx.execute_batch(planning::RUNWAY_LOOP_SCHEMA)?;
         }
         if (23..31).contains(&version) {
-            planning::upgrade_milestone_schema_v31(tx)?;
+            upgrade_milestone_schema_v31(tx)?;
         }
         if !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM pragma_table_info('acp_sessions') WHERE name='controller_thread')",
@@ -387,4 +395,32 @@ impl Store {
         nucleus_core::durability::sync_all(backup.as_file()).map_err(StorageError::from)?;
         Ok(backup)
     }
+}
+
+fn upgrade_milestone_schema_v31(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    // Store::open disables foreign keys while upgrading. Child tables keep their
+    // references to milestones, along with memberships, attempts and receipts.
+    tx.execute_batch(include_str!("schema_v31_milestones.sql"))?;
+    tx.execute_batch(
+        "INSERT INTO milestones_v31
+         SELECT project_id, id, revision, title, scope, target_kind, report_lane_key,
+                CASE status WHEN 'draft' THEN 'open' ELSE status END,
+                outcome, actor, created_at, updated_at, settled_at
+         FROM milestones;
+         DROP TABLE milestones;
+         ALTER TABLE milestones_v31 RENAME TO milestones;
+         UPDATE milestone_write_receipts
+         SET response_json = json_set(response_json, '$.status', 'open', '$.waitingState', 'open_members')
+         WHERE json_extract(response_json, '$.status') = 'draft';",
+    )?;
+    Ok(())
+}
+
+fn upgrade_milestones_v36(tx: &Transaction<'_>) -> Result<(), StoreError> {
+    // Foreign keys are disabled during upgrades. Memberships keep their reference
+    // to the replacement table under its original name.
+    tx.execute_batch(&planning::MILESTONE_ROW_SCHEMA.replace("milestones (", "milestones_v36 ("))?;
+    tx.execute_batch(include_str!("schema_v36_milestones.sql"))?;
+    tx.execute_batch(include_str!("planning/milestone_indexes.sql"))?;
+    Ok(())
 }

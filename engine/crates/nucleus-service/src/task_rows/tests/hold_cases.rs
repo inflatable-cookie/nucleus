@@ -200,6 +200,8 @@ async fn an_accepted_hold_that_never_shows_gets_a_new_command() {
     assert_eq!(fixture.native.lock().unwrap().delivered_messages.len(), 2);
 }
 
+include!("../../../../nucleus-store/tests/support/legacy_milestone_schema.rs");
+
 #[tokio::test]
 async fn a_restart_after_the_upgrade_drops_an_old_pending_hold() {
     let (mut fixture, row) = reviewing_parent_fixture().await;
@@ -222,6 +224,7 @@ async fn a_restart_after_the_upgrade_drops_an_old_pending_hold() {
             rusqlite::params![ID, row.version, wire.to_string()],
         )
         .unwrap();
+        restore_legacy_milestone_tables(&db);
         db.pragma_update(None, "user_version", 34).unwrap();
     }
 

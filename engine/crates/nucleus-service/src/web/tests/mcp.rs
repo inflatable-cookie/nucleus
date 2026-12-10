@@ -1813,7 +1813,7 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
     assert_eq!(removed["isError"], false, "{removed}");
     assert_eq!(removed["structuredContent"]["revision"], 3);
     let replay = call_tool(&api, &token, "milestone_lanes", add).await;
-    assert_eq!(replay["structuredContent"]["receipt"]["replayed"], true);
+    assert_eq!(replay["isError"], true);
 
     // Removed tools now fail as unknown; one representative proves the path.
     let response = post_mcp(
@@ -1842,7 +1842,8 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
     assert_eq!(cancelled["isError"], false, "{cancelled}");
     assert_eq!(cancelled["structuredContent"]["status"], "cancelled");
     let replay = call_tool(&api, &token, "milestone_add", create).await;
-    assert_eq!(replay["structuredContent"]["receipt"]["replayed"], true);
+    assert_eq!(replay["structuredContent"]["replayed"], true);
+    assert_eq!(replay["structuredContent"]["status"], "cancelled");
 
     // Verify HTTP and MCP return identical milestone state.
     let mcp_get = call_tool(
@@ -1899,9 +1900,9 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "exercise MCP check-in, redirect, and wakeup settlement through planner action"
+    reason = "exercise the attention digest before and after a milestone member reopens"
 )]
-async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
+async fn mcp_milestone_attention_tracks_current_readiness() {
     const PROJECT: &str = crate::tests::REGISTERED_PROJECT;
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let api = router(
@@ -1984,9 +1985,9 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
     .await;
     assert_eq!(created["isError"], false, "{created}");
     assert_eq!(created["structuredContent"]["status"], "qa");
-    assert_eq!(created["structuredContent"]["waitingState"], "qa_admission");
+    assert!(created["structuredContent"].get("qaTaskId").is_none());
 
-    // Zero Inbox decisions created; milestoneWakeups surfaced in attention_list.
+    // Milestone readiness appears in the attention digest.
     let pending = call_tool(
         &api,
         &token,
@@ -1998,14 +1999,18 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
 
     let attention = call_tool(&api, &token, "attention_list", json!({"project": PROJECT})).await;
     assert_eq!(attention["isError"], false, "{attention}");
-    let wakes = attention["structuredContent"]["milestoneWakeups"]
+    let milestones = attention["structuredContent"]["milestones"]
         .as_array()
         .unwrap();
-    assert_eq!(wakes.len(), 1, "{attention}");
-    assert_eq!(wakes[0]["transition"], "milestone_barrier_ready");
-    let wake_id = wakes[0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(milestones.len(), 1, "{attention}");
+    assert_eq!(milestones[0]["id"], "ms-qa-mcp");
+    assert_eq!(milestones[0]["status"], "qa");
+    assert!(
+        attention["structuredContent"]["milestoneNotices"][PROJECT][0]
+            .as_str()
+            .is_some_and(|notice| notice.contains("reached Milestone QA readiness"))
+    );
 
-    // Reopening the member lane retires the running attempt and settles the barrier wakeup.
     let reopened = call_tool(
         &api,
         &token,
@@ -2017,13 +2022,11 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
 
     let attention_after_reopen =
         call_tool(&api, &token, "attention_list", json!({"project": PROJECT})).await;
-    let retire_wakes = attention_after_reopen["structuredContent"]["milestoneWakeups"]
-        .as_array()
-        .unwrap();
-    assert!(retire_wakes.iter().all(|w| w["id"] != wake_id));
-    assert_eq!(retire_wakes[0]["transition"], "milestone_attempt_retired");
+    assert_eq!(
+        attention_after_reopen["structuredContent"]["milestones"],
+        json!([])
+    );
 
-    // Stale close on milestone_qa fails.
     let stale_close = call_tool(
         &api,
         &token,
@@ -2033,7 +2036,7 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
             "id": "ms-qa-mcp",
             "revision": 3,
             "outcome": "held",
-            "reason": "Not a release milestone"
+            "reason": "Release follow-up"
         }),
     )
     .await;
@@ -2042,7 +2045,7 @@ async fn mcp_milestone_cut2_exposes_wakeups_attention_and_close() {
         stale_close["content"][0]["text"]
             .as_str()
             .unwrap()
-            .contains("stale_attempt")
+            .contains("milestone is open")
     );
 }
 

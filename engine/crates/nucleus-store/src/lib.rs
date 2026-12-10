@@ -151,8 +151,6 @@ pub enum StoreError {
     MilestoneConflict { current: i64 },
     #[error("milestone is {status}; current revision is {current}")]
     MilestoneStateConflict { status: String, current: i64 },
-    #[error("stale_attempt: milestone attempt is no longer running; current revision is {current}")]
-    MilestoneStaleAttempt { current: i64 },
     #[error("membership_conflict: lane {lane} is active in milestone {milestone}")]
     MilestoneMembershipConflict { lane: String, milestone: String },
     #[error("{0}")]
@@ -1142,6 +1140,8 @@ mod completion_notice_tests {
         assert_eq!(slot_steps(), slots, "slot candidate VM steps");
     }
 
+    include!("../tests/support/legacy_milestone_schema.rs");
+
     #[test]
     fn upgrading_schema_32_preserves_active_page_order_and_prerequisites() {
         let (home, mut store) = fixture();
@@ -1158,6 +1158,7 @@ mod completion_notice_tests {
         settle(&mut store, "m-wait", "blocked");
         settle(&mut store, "a-notice", "error");
         settle(&mut store, "prerequisite", "done");
+        restore_legacy_milestone_tables(&store.connection);
         store
             .connection
             .execute_batch(
@@ -1539,7 +1540,7 @@ mod completion_notice_tests {
         )
         .unwrap();
         db.execute_batch(
-            "DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs;",
+            "DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE milestone_lanes; DROP TABLE milestones;",
         )
         .unwrap();
         db.pragma_update(None, "user_version", 16).unwrap();
@@ -1559,7 +1560,7 @@ mod completion_notice_tests {
         store
             .create_with_facts(&task, &event("admitted"), TaskAdmissionFacts::default())
             .unwrap();
-        store.connection.execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; PRAGMA user_version = 18;").unwrap();
+        store.connection.execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE milestone_lanes; DROP TABLE milestones; PRAGMA user_version = 18;").unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");
         let reopened = test_store(&root);
@@ -1596,7 +1597,7 @@ mod completion_notice_tests {
             .unwrap();
         store
             .connection
-            .execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
+            .execute_batch("DROP TABLE batch_wave_receipts; DROP TABLE batch_executions; DROP TABLE batch_items; DROP TABLE batch_shards; DROP TABLE batch_configs; DROP TABLE milestone_lanes; DROP TABLE milestones; DROP TABLE mcp_tokens; PRAGMA user_version = 17;")
             .unwrap();
         drop(store);
         let root = home.path().canonicalize().unwrap().join("engine");

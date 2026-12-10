@@ -556,20 +556,6 @@ impl Service {
         } else {
             None
         };
-        if row
-            .request_key
-            .starts_with(nucleus_store::planning::MILESTONE_WAKEUP_PREFIX)
-            && !self
-                .state
-                .lock()
-                .await
-                .store
-                .milestone_wakeup_owed(&row.id, tell_clock())?
-        {
-            return self
-                .save_tell(tell_rows(row), TellDispatch::Advance(TellState::Refused))
-                .await;
-        }
         let Some(PlannedTell {
             thread,
             ids,
@@ -763,7 +749,7 @@ impl Service {
                 .starts_with(nucleus_store::planning::RUNWAY_WAKEUP_PREFIX)
             || row
                 .request_key
-                .starts_with(nucleus_store::planning::MILESTONE_WAKEUP_PREFIX)
+                .starts_with(nucleus_store::planning::MILESTONE_NOTICE_PREFIX)
         {
             row.text.clone()
         } else {

@@ -409,6 +409,22 @@ impl Store {
             .optional()?)
     }
 
+    /// Read queued milestone notices for the project attention digest.
+    ///
+    /// # Errors
+    /// Returns an error if the tell deliveries cannot be read.
+    pub fn pending_milestone_notices(&self, project: &str) -> Result<Vec<String>, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT text FROM project_tell_deliveries
+             WHERE to_project = ?1 AND retry_at IS NOT NULL AND request_key GLOB ?2
+             ORDER BY recorded_at, id",
+        )?;
+        let key = format!("{}*", crate::planning::MILESTONE_NOTICE_PREFIX);
+        Ok(query
+            .query_map(params![project, key], |row| row.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
     /// Record one scheduler transition or back off without changing the saved intent.
     ///
     /// # Errors
@@ -497,9 +513,6 @@ impl Store {
                 };
                 let mut update = tx.prepare(&sql)?;
                 for id in ids {
-                    if matches!(state, TellState::Delivered { .. }) {
-                        settle_delivered_milestone_notice(&tx, column, id, now)?;
-                    }
                     update.execute(params![id, encoded, due, command])?;
                 }
             }
@@ -546,24 +559,6 @@ fn requeue_pending_tells(
         }
         update.execute(params![id, encoded, now])?;
     }
-    Ok(())
-}
-
-// Terminal notices report the result and have no further action to settle them.
-fn settle_delivered_milestone_notice(
-    tx: &Transaction<'_>,
-    column: &str,
-    id: &str,
-    now: i64,
-) -> Result<(), StoreError> {
-    tx.execute(
-        &format!(
-            "UPDATE milestone_wakeups SET settled_at = ?1
-             WHERE transition = 'milestone_settled' AND settled_at IS NULL
-               AND id IN (SELECT id FROM project_tell_deliveries WHERE {column} = ?2)"
-        ),
-        params![now, id],
-    )?;
     Ok(())
 }
 

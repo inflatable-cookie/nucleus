@@ -411,8 +411,6 @@ pub(super) enum MilestoneLanesAction {
     Add {
         #[arg(required = true, num_args = 3..=4, hide = true)]
         args: Vec<String>,
-        #[arg(long)]
-        request_id: Option<String>,
     },
     /// Remove a member at the expected revision.
     #[command(
@@ -423,14 +421,12 @@ pub(super) enum MilestoneLanesAction {
         args: Vec<String>,
         #[arg(long)]
         reason: String,
-        #[arg(long)]
-        request_id: Option<String>,
     },
 }
 
 #[derive(Subcommand)]
 pub(super) enum MilestoneLifecycleAction {
-    /// Cancel an open or `qa_failed` milestone with a reason.
+    /// Cancel an open milestone with a reason.
     #[command(
         name = "milestone.cancel",
         override_usage = "nucleus milestone.cancel [OPTIONS] [PROJECT] <ID> <REVISION> --reason TEXT"
@@ -440,10 +436,8 @@ pub(super) enum MilestoneLifecycleAction {
         args: Vec<String>,
         #[arg(long)]
         reason: String,
-        #[arg(long)]
-        request_id: Option<String>,
     },
-    /// Close or redirect a release milestone waiting in `check_in` after operator conversation.
+    /// Close or redirect a release milestone ready for approval after operator conversation.
     #[command(
         name = "milestone.close",
         override_usage = "nucleus milestone.close [OPTIONS] [PROJECT] <ID> <REVISION> --outcome OUTCOME --reason TEXT"
@@ -458,8 +452,6 @@ pub(super) enum MilestoneLifecycleAction {
         reason: String,
         #[arg(long)]
         relayed: Option<String>,
-        #[arg(long)]
-        request_id: Option<String>,
     },
 }
 
@@ -1075,13 +1067,10 @@ impl MilestoneEditAction {
 impl MilestoneLanesAction {
     fn request(self) -> Result<(Method, String, Option<Value>)> {
         match self {
-            Self::Add { args, request_id } => {
+            Self::Add { args } => {
                 let (project, [id, revision, lane]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
-                let body = with_optional_request_id(
-                    json!({ "revision": revision, "lane": lane }),
-                    request_id,
-                );
+                let body = json!({ "revision": revision, "lane": lane });
                 Ok((
                     Method::POST,
                     milestone_path(
@@ -1091,17 +1080,10 @@ impl MilestoneLanesAction {
                     Some(body),
                 ))
             }
-            Self::Remove {
-                args,
-                reason,
-                request_id,
-            } => {
+            Self::Remove { args, reason } => {
                 let (project, [id, revision, lane]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
-                let body = with_optional_request_id(
-                    json!({ "revision": revision, "reason": reason }),
-                    request_id,
-                );
+                let body = json!({ "revision": revision, "reason": reason });
                 Ok((
                     Method::DELETE,
                     milestone_path(
@@ -1118,11 +1100,7 @@ impl MilestoneLanesAction {
 impl MilestoneLifecycleAction {
     fn request(self) -> Result<(Method, String, Option<Value>)> {
         match self {
-            Self::Cancel {
-                args,
-                reason,
-                request_id,
-            } => {
+            Self::Cancel { args, reason } => {
                 let (project, [id, revision]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
                 Ok((
@@ -1131,10 +1109,7 @@ impl MilestoneLifecycleAction {
                         project.as_deref(),
                         &format!("milestones/{}/cancel", segment(&id)?),
                     )?,
-                    Some(with_optional_request_id(
-                        json!({ "revision": revision, "reason": reason }),
-                        request_id,
-                    )),
+                    Some(json!({ "revision": revision, "reason": reason })),
                 ))
             }
             Self::Close {
@@ -1142,7 +1117,6 @@ impl MilestoneLifecycleAction {
                 outcome,
                 reason,
                 relayed,
-                request_id,
             } => {
                 let (project, [id, revision]) = project_and_args(args)?;
                 let revision = revision.parse::<i64>()?;
@@ -1169,7 +1143,7 @@ impl MilestoneLifecycleAction {
                         project.as_deref(),
                         &format!("milestones/{}/close", segment(&id)?),
                     )?,
-                    Some(with_optional_request_id(payload, request_id)),
+                    Some(payload),
                 ))
             }
         }
@@ -1454,13 +1428,6 @@ fn merge_milestone_request_id(
             Ok(())
         }
     }
-}
-
-fn with_optional_request_id(mut body: Value, request_id: Option<String>) -> Value {
-    if let (Some(map), Some(request_id)) = (body.as_object_mut(), request_id) {
-        map.insert("requestId".into(), Value::String(request_id));
-    }
-    body
 }
 
 pub(super) fn stdin_text() -> Result<String> {
@@ -2470,7 +2437,7 @@ mod tests {
     }
 
     #[test]
-    fn milestone_close_targets_check_in_route() {
+    fn milestone_close_sends_operator_decision() {
         assert_cli_routes(vec![(
             &[
                 "nucleus",
@@ -2484,8 +2451,6 @@ mod tests {
                 "Approved in planner thread",
                 "--relayed",
                 "Proceed",
-                "--request-id",
-                "req-close-7",
             ][..],
             Method::POST,
             "/v1/projects/product/milestones/ms-1/close",
@@ -2494,7 +2459,6 @@ mod tests {
                 "outcome": "release_approved",
                 "reason": "Approved in planner thread",
                 "relayed": "Proceed",
-                "requestId": "req-close-7",
             })),
         )]);
     }

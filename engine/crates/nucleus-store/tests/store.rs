@@ -1578,6 +1578,8 @@ fn schema_fourteen(storage: &EngineStorage) -> Connection {
     db
 }
 
+include!("support/legacy_milestone_schema.rs");
+
 fn stored_version(db: &Connection) -> i32 {
     db.pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap()
@@ -2304,6 +2306,7 @@ fn dispatch_seed_backfills_and_updates_by_timestamp_then_sequence() {
             .unwrap();
     }
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    restore_legacy_milestone_tables(&db);
     db.execute_batch(
         "DROP TRIGGER dispatch_recency_event;
          DROP TABLE dispatch_recency;

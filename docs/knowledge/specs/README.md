@@ -69,7 +69,7 @@ implementation it describes.
 | [072 — External MCP server for planning and task control](072-mcp-server.md) | approved; design reference |
 | [073 — Big batch tasks with sharded paged waves and opt-in wave review](073-batch-tasks.md) | implemented; current owner of batch behaviour |
 | [074 — Autonomous lane sequences and checkpoints](retired/074-lane-sequencing.md) | retired after Spec 076 was implemented (2026-12-07); historical design and migration record |
-| [075 — Scope-bound milestones and barrier orchestration](075-milestones.md) | active (approved 2026-12-04); simplification ruled 2026-12-10 (decision 7) |
+| [075 — Milestone scope, QA and release approval](075-milestones.md) | active (approved 2026-12-04); simplification ruled 2026-12-10 (decision 7) |
 | [076 — Lane runways](076-lane-runways.md) | implemented; replaces Spec 074 |
 
 ## Host adapters

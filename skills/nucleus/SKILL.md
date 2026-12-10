@@ -35,8 +35,7 @@ Dispatch, scope changes and outward actions need their own authority.
   admission until it passes. A task without `--lane` is a standalone task and a
   valid way to work.
 - Wakes arrive in this planner thread. Read lane wakeups on the running lane's
-  runway or via the MCP-only `attention_list` tool (`laneWakeups`), and
-  milestone wakeups in `milestone.get` or `attention_list`. A lane wake settles
+  runway or via the MCP-only `attention_list` tool (`laneWakeups`). A lane wake settles
   when you act on its lane, through any lane command or a lane-tagged
   `task.add`. There is no acknowledgement command.
 - Set `queue.dependsOn: ['other-project#N']` in the downstream task brief
@@ -46,18 +45,24 @@ Dispatch, scope changes and outward actions need their own authority.
 
 ## Milestones
 
-Group parallel lanes under an open milestone (`milestone_qa` or `release`).
-`milestone.list` and `milestone.get` read them. `milestone.add` takes a JSON
-object on stdin with `requestId` (or `--request-id`), `title`, `targetKind`
-(`milestone_qa` or `release`) and `lanes` (or `--lanes a,b,c`), plus optional
-`scope` and `reportLaneKey`.
-`milestone.lanes add|remove [PROJECT] ID REVISION LANE` edits membership while
-open, with `--reason` for removal. The QA barrier starts immediately whenever
-all active members are complete, pinning `origin/main`. After green
-QA on a `release` milestone, record operator confirmation with
-`milestone.close [PROJECT] ID REVISION --outcome release_approved|held|redirected
---reason TEXT` (`redirected` reopens).
-`milestone.cancel` cancels an open or failed milestone. See
+Group parallel lanes under a milestone (`milestone_qa` or `release`).
+`milestone.list` and `milestone.get` show status, members and the linked QA
+task. For `milestone.add [PROJECT]`, pass a JSON object on stdin with
+`title`, `targetKind`, `reportLaneKey`, initial `lanes` (or `--lanes a,b,c`)
+and a `requestId` (or `--request-id`). `scope` is optional.
+
+Use `milestone.lanes add|remove [PROJECT] ID REVISION LANE` while the
+milestone is open. Removal requires `--reason`. When all active members
+are done and their runways are complete, Nucleus starts report-only QA
+pinned to `origin/main`. After accepting the report, a pass settles a
+`milestone_qa` milestone. A fail or incomplete result reopens the milestone
+with the QA task linked. Planner tells and `attention_list` surface QA and
+release readiness.
+
+A passing `release` milestone waits in `ready`. Record the operator's decision
+with `milestone.close [PROJECT] ID REVISION --outcome release_approved|held|redirected
+--reason TEXT`. Redirect returns the milestone to `open` for follow-up.
+`milestone.cancel [PROJECT] ID REVISION --reason TEXT` cancels an open milestone. See
 [Spec 075](https://github.com/inflatable-cookie/nucleus/blob/main/docs/knowledge/specs/075-milestones.md).
 
 ## Items and dispatch

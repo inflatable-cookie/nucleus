@@ -121,7 +121,7 @@ logs plus durable run keys.
 Include a machine-readable YAML block (as document frontmatter or a fenced
 ````yaml` block) with a `verdict` line (`pass`, `fail` or `incomplete`), the
 pinned commit `pinSha`, a `slices` block, and a separate `faults` list so
-milestone barriers can verify the pinned SHA and extract slice evidence:
+Nucleus can verify the task’s pin and evaluate the verdict:
 
 ```yaml
 pinSha: "<full-40-char-sha>"

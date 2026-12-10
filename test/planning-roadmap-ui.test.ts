@@ -855,7 +855,7 @@ void test("a failed save shows why, keeps the draft, and stays retryable", async
   assert.equal(save[1].version, 4);
 });
 
-void test("milestones group active members and show barrier and planner waits", async () => {
+void test("milestones group active members and show QA and release waits", async () => {
   const milestone = {
     projectId: "alpha",
     id: "m1",
@@ -863,21 +863,13 @@ void test("milestones group active members and show barrier and planner waits", 
     title: "Release scope",
     scope: "",
     targetKind: "release" as const,
-    status: "qa_failed" as const,
-    waitingState: "qa_failed" as const,
+    status: "open" as const,
+    qaTaskId: "qa-1",
     members: [
-      { laneKey: "n1", state: "active" as const, laneStatus: "open" as const },
-      { laneKey: "d-old", state: "active" as const, laneStatus: "done" as const },
-      { laneKey: "x1", state: "ended" as const, laneStatus: "open" as const },
+      { laneKey: "n1", state: "active" as const, laneStatus: "open" as const, complete: false },
+      { laneKey: "d-old", state: "active" as const, laneStatus: "done" as const, complete: true },
+      { laneKey: "x1", state: "ended" as const, laneStatus: "open" as const, complete: false },
     ],
-    currentBarrier: {
-      attempt: 2,
-      state: "closed" as const,
-      phase: "qa" as const,
-      verdict: "fail" as const,
-      pinSha: "0123456789abcdef",
-      qaResult: { verdict: "fail" as const, faults: ["Tests failed"] },
-    },
   };
   const { ui } = await mountTab({
     sections: [{ project: projects[0], latest: { ...latest, milestones: [milestone] }, saved }],
@@ -888,8 +880,6 @@ void test("milestones group active members and show barrier and planner waits", 
   assert.doesNotMatch(group, /Title x1/);
   assert.match(ui.text(), /1 of 2 lanes done/);
   assert.match(group, /QA needs attention/);
-  assert.match(group, /0123456789ab/);
-  assert.match(group, /Tests failed/);
   assert.doesNotMatch(JSON.stringify(ui.get("Now column")), /Title n1/);
   assert.match(JSON.stringify(ui.get("Next column")), /Title x1/);
   const waiting = await mountTab({
@@ -898,7 +888,7 @@ void test("milestones group active members and show barrier and planner waits", 
         project: projects[0],
         latest: {
           ...latest,
-          milestones: [{ ...milestone, status: "check_in", waitingState: "operator_conversation" }],
+          milestones: [{ ...milestone, status: "ready" }],
         },
         saved,
       },

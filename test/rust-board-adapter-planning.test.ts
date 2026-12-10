@@ -1931,15 +1931,8 @@ void test("plan projection reads milestone status and keeps the plan on refresh 
           scope: "",
           targetKind: "release",
           status: "qa",
-          waitingState: "qa_running",
-          members: [{ laneKey: "Delivery", state: "active", laneStatus: "done" }],
-          currentBarrier: {
-            attempt: 1,
-            state: "running",
-            phase: "qa",
-            pinSha: "abc",
-            qaTaskPhase: "working",
-          },
+          qaTaskId: "qa-1",
+          members: [{ laneKey: "Delivery", state: "active", laneStatus: "done", complete: true }],
         },
       ]);
     }
@@ -1948,9 +1941,9 @@ void test("plan projection reads milestone status and keeps the plan on refresh 
   const adapter = createRustAdapter(createRustApi(fetcher));
   const result = await adapter.rpc(contract_plans, {});
   const milestone = result.find((plan) => plan.milestones?.length)?.milestones?.[0];
-  assert.equal(milestone?.waitingState, "qa_running");
+  assert.equal(milestone?.status, "qa");
   assert.equal(milestone?.members[0]?.laneStatus, "done");
-  assert.equal(milestone?.currentBarrier?.pinSha, "abc");
+  assert.equal(milestone?.qaTaskId, "qa-1");
   fail = true;
   const retained = await adapter.rpc(contract_plans, {});
   assert.deepEqual(
