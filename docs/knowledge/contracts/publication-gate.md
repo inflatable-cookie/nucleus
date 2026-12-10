@@ -43,6 +43,11 @@ denylist resolves and zero private names are loaded (for example, an unconfigure
 clone or CI run), `scripts/check-publication.mjs` fails rather than passing
 silently.
 
+CI reads the denylist from the `NUCLEUS_PUBLICATION_DENYLIST` repository
+secret, writes it to a private file in the run's scratch root and points the
+variable of the same name at that file. A missing secret fails the run before
+QA starts.
+
 ## Documented false positives
 
 Ordinary words or technical compounds that contain a denylisted substring are
