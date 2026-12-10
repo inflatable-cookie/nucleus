@@ -1,0 +1,1 @@
+Documents `nucleus amend` for queued briefs and renames the merge-hold task-version flag to `--hold-version` (`--version` stays as a deprecated hidden alias with a stderr warning). Partial merge-hold flag sets now name all four hold flags and distinguish `--hold-version` from the `--brief-version` guard.
