@@ -177,4 +177,4 @@ its milestone and membership records. Archive keeps them.
 The Planning Roadmap and project Plan show milestones, their status, member
 lanes and completion, with a link to the current or last QA task. Removed
 members are excluded; members ended by settlement or cancellation remain
-visible. Lanes outside an active milestone retain their normal groups.
+visible. Lanes outside these groups retain their normal roadmap groups.

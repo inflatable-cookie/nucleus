@@ -24,13 +24,8 @@ export function LaneMilestoneList({
   onOpenTask?: (id: string) => void;
   children: (list: { milestones: ReactNode; roadmap: Roadmap }) => ReactNode;
 }) {
-  const active = milestones.filter(
-    (item) => item.status !== "settled" && item.status !== "cancelled",
-  );
   const grouped = new Set(
-    active.flatMap((item) =>
-      item.members.filter((member) => member.state === "active").map((member) => member.laneKey),
-    ),
+    milestones.flatMap((milestone) => milestoneMembers(milestone).map((member) => member.laneKey)),
   );
   const steps = [...roadmap.now, ...roadmap.next, ...roadmap.later, ...roadmap.unplanned];
   const ungrouped = <T extends { lane: string }>(items: T[]) =>

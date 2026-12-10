@@ -82,9 +82,23 @@ void test("renders each status from Rust milestone HTTP projections and opens QA
     milestones.map((item) => item.status),
     ["open", "qa", "ready", "settled", "cancelled"],
   );
-  const roadmap = roadmapView({ entries: [], unplanned: [], lanes: [], leads: [] });
   const opened: string[] = [];
   for (const milestone of milestones) {
+    const lanes = milestone.members.map((member) => member.laneKey);
+    const entries = lanes.map((lane) => ({ lane, note: "", horizon: "now" as const }));
+    const base = roadmapView({ entries, unplanned: entries, lanes: [], leads: [] });
+    const roadmap = {
+      ...base,
+      next: base.now,
+      later: base.now,
+      done: lanes.map((lane) => ({
+        lane,
+        title: lane,
+        note: "",
+        status: "done" as const,
+        closedAt: null,
+      })),
+    };
     const ui = mount(
       React.createElement(LaneMilestoneList, {
         roadmap,
@@ -93,14 +107,28 @@ void test("renders each status from Rust milestone HTTP projections and opens QA
         onOpenTask: (id) => opened.push(id),
         renderMember: (member) => React.createElement("Text", null, member.laneKey),
         // eslint-disable-next-line react/no-children-prop -- the list uses a render function.
-        children: (list) => React.createElement("View", null, list.milestones),
+        children: (list) =>
+          React.createElement(
+            "View",
+            null,
+            list.milestones,
+            React.createElement(
+              "Text",
+              { accessibilityLabel: "Remaining lanes" },
+              JSON.stringify(list.roadmap),
+            ),
+          ),
       }),
     );
     const group = JSON.stringify(ui.get(`Milestone ${milestone.title}`));
     assert.match(group, new RegExp(milestone.status));
+    const remaining = JSON.stringify(ui.get("Remaining lanes"));
     for (const member of milestone.members) {
-      if (member.endedReason === "removed") assert.doesNotMatch(group, new RegExp(member.laneKey));
-      else {
+      if (member.endedReason === "removed") {
+        assert.doesNotMatch(group, new RegExp(member.laneKey));
+        assert.match(remaining, new RegExp(member.laneKey));
+      } else {
+        assert.doesNotMatch(remaining, new RegExp(member.laneKey));
         assert.match(group, new RegExp(member.laneKey));
         assert.match(group, new RegExp(member.complete ? "Done" : "Not done"));
       }
