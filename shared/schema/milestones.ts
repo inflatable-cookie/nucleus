@@ -18,6 +18,7 @@ export const milestoneSchema = z
           state: z.enum(["active", "ended"]),
           laneStatus: z.enum(["open", "done", "dropped"]).optional(),
           complete: z.boolean(),
+          endedReason: z.enum(["removed", "settled", "cancelled"]).optional(),
         })
         .passthrough(),
     ),

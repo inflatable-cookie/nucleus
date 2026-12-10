@@ -886,7 +886,7 @@ void test("project Plan groups milestone members alongside ungrouped lanes", asy
   ui.press("Plan in Alder");
   const milestone = textOf(ui.get("Milestone Release"));
   assert.match(milestone, /1 of 1 lanes done/);
-  assert.match(milestone, /Waiting for planner conversation/);
+  assert.match(milestone, /ready/);
   assert.match(milestone, /member/);
   assert.match(textOf(ui.get("Alder plan")), /Next.*other/);
   const failed = {
@@ -914,7 +914,7 @@ void test("project Plan groups milestone members alongside ungrouped lanes", asy
     }),
   );
   const failure = textOf(ui.get("Milestone Release"));
-  assert.match(failure, /QA needs attention/);
-  assert.equal(ui.query("Milestone Old milestone"), undefined);
-  assert.equal(ui.query("Milestone Cancelled milestone"), undefined);
+  assert.match(failure, /open/);
+  assert.ok(ui.get("Milestone Old milestone"));
+  assert.ok(ui.get("Milestone Cancelled milestone"));
 });

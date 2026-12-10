@@ -773,9 +773,7 @@ export function ProjectRoadmapView({
     lanes: scopedLanes,
     leads,
   });
-  const milestones = (latest?.milestones ?? []).filter(
-    (item) => item.status !== "settled" && item.status !== "cancelled",
-  );
+  const milestones = latest?.milestones ?? [];
   const sideBySide = roadmapSideBySide(width, forceStacked);
   const stacked = !sideBySide;
   const column = (horizon: PlanHorizon, list: typeof roadmap) => {
@@ -874,6 +872,7 @@ export function ProjectRoadmapView({
     <LaneMilestoneList
       roadmap={roadmap}
       milestones={milestones}
+      onOpenTask={onOpenTask}
       c={c}
       renderMember={(member, step) => {
         const lane = laneFor(member.laneKey);
