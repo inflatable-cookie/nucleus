@@ -174,6 +174,7 @@ A verified controller may name the project under the standing rules in
 [Spec 070](070-small-engine.md#rulings). Confirmed project removal deletes
 its milestone and membership records. Archive keeps them.
 
-The Planning Roadmap and project Plan show active milestones, their member
-lanes, completion count and current wait. Dropped members remain visible
-until removed. Lanes outside an active milestone retain their normal groups.
+The Planning Roadmap and project Plan show milestones, their status, member
+lanes and completion, with a link to the current or last QA task. Removed
+members are excluded; members ended by settlement or cancellation remain
+visible. Lanes outside these groups retain their normal roadmap groups.

@@ -200,8 +200,8 @@ void test("built board keeps same-key lanes and item labels in their project", a
   await click("Projects, All projects");
   await click("Project Alpha, 0 active, 1 in total");
   await wait(
-    () => (find("Milestone Alpha release")?.textContent ?? "").includes("QA needs attention"),
-    "built board shows the milestone’s linked QA result",
+    () => (find("Milestone Alpha release")?.textContent ?? "").includes("open"),
+    "built board shows the milestone status",
   );
   await click("Open lane Alpha lane");
   await wait(

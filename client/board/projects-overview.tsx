@@ -1,6 +1,7 @@
 import { LaneRunwayProgress } from "../lane-runway";
 import React, { useEffect, useRef, useState } from "react";
 import { LaneMilestoneList } from "../lane-milestone-list";
+import { milestoneMembers } from "../milestone-group";
 import { Pressable, ScrollView, Text, View, type ViewInstance } from "react-native";
 import type {
   BoardLead,
@@ -147,9 +148,7 @@ export function projectOverviewColumns({
       column.queue?.length === 0 &&
       plans !== undefined &&
       (plan?.entries.length ?? 0) === 0 &&
-      !(plan?.milestones ?? []).some(
-        (item) => item.status !== "settled" && item.status !== "cancelled",
-      );
+      !(plan?.milestones ?? []).length;
     return empty ? [] : [column];
   });
 }
@@ -341,7 +340,7 @@ function ProjectColumn({
         contentContainerStyle={{ gap: space.xs, paddingBottom: space.sm }}
       >
         {tab === "plan" ? (
-          <ProjectPlanRows c={c} column={column} selection={lanes} />
+          <ProjectPlanRows c={c} column={column} selection={lanes} onOpenTask={rust.onSelect} />
         ) : empty ? (
           <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>
             {emptyText[tab]}
@@ -607,9 +606,11 @@ function ProjectPlanRows({
   c,
   column,
   selection,
+  onOpenTask,
 }: {
   c: Colors;
   column: ProjectOverviewColumn;
+  onOpenTask: (id: string) => void;
   selection: {
     selected: { key: string; project: string } | null;
     onSelect: (key: string, project: string) => void;
@@ -626,9 +627,7 @@ function ProjectPlanRows({
     lanes: column.lanes,
     leads: [],
   });
-  const milestones = (column.plan?.milestones ?? []).filter(
-    (item) => item.status !== "settled" && item.status !== "cancelled",
-  );
+  const milestones = column.plan?.milestones ?? [];
   if (!entries.length && !roadmap.unplanned.length && !milestones.length)
     return (
       <Text style={{ ...muted(c), textAlign: "center", padding: space.md }}>No planned lanes</Text>
@@ -707,19 +706,18 @@ function ProjectPlanRows({
     <LaneMilestoneList
       roadmap={roadmap}
       milestones={milestones}
+      onOpenTask={onOpenTask}
       c={c}
       memberSteps={(milestone) => {
         const memberRoadmap = roadmapView({
-          entries: milestone.members
-            .filter((member) => member.state === "active")
-            .map(
-              (member) =>
-                entries.find((entry) => entry.lane === member.laneKey) ?? {
-                  lane: member.laneKey,
-                  note: "",
-                  horizon: "later" as const,
-                },
-            ),
+          entries: milestoneMembers(milestone).map(
+            (member) =>
+              entries.find((entry) => entry.lane === member.laneKey) ?? {
+                lane: member.laneKey,
+                note: "",
+                horizon: "later" as const,
+              },
+          ),
           unplanned: [],
           lanes: column.lanes,
           leads: [],

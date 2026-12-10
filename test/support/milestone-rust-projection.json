@@ -1,0 +1,169 @@
+[
+  {
+    "actor": "planner",
+    "createdAt": 1796894025698,
+    "id": "round-10",
+    "members": [
+      {
+        "addedAt": 1796894025698,
+        "addedBy": "planner",
+        "addedRevision": 1,
+        "complete": false,
+        "laneKey": "delivery",
+        "laneStatus": "open",
+        "state": "active"
+      }
+    ],
+    "projectId": "fixture-product",
+    "replayed": false,
+    "reportLaneKey": "qa",
+    "revision": 1,
+    "scope": "",
+    "status": "open",
+    "targetKind": "milestone_qa",
+    "title": "Round 10 QA",
+    "updatedAt": 1796894025698
+  },
+  {
+    "actor": "Nucleus",
+    "createdAt": 1796894025697,
+    "id": "ms-release",
+    "members": [
+      {
+        "addedAt": 1796894025697,
+        "addedBy": "planner",
+        "addedRevision": 1,
+        "complete": true,
+        "laneKey": "lane-a",
+        "laneStatus": "done",
+        "state": "active"
+      },
+      {
+        "addedAt": 1796894025697,
+        "addedBy": "planner",
+        "addedRevision": 1,
+        "complete": true,
+        "laneKey": "lane-b",
+        "laneStatus": "done",
+        "state": "active"
+      }
+    ],
+    "projectId": "fixture-product",
+    "qaTaskId": "t-e3f788360d9d19f073de67b2fc163fc1",
+    "reportLaneKey": "qa",
+    "revision": 3,
+    "scope": "Verify release scope",
+    "status": "qa",
+    "targetKind": "release",
+    "title": "Release QA",
+    "updatedAt": 1796894026074
+  },
+  {
+    "actor": "Nucleus",
+    "createdAt": 1796894025697,
+    "id": "ms-release",
+    "members": [
+      {
+        "addedAt": 1796894025697,
+        "addedBy": "planner",
+        "addedRevision": 1,
+        "complete": true,
+        "laneKey": "lane-a",
+        "laneStatus": "done",
+        "state": "active"
+      },
+      {
+        "addedAt": 1796894025697,
+        "addedBy": "planner",
+        "addedRevision": 1,
+        "complete": true,
+        "laneKey": "lane-b",
+        "laneStatus": "done",
+        "state": "active"
+      }
+    ],
+    "projectId": "fixture-product",
+    "qaTaskId": "t-aabe8c4367393fd0666976f724f78568",
+    "reportLaneKey": "qa",
+    "revision": 7,
+    "scope": "Verify release scope",
+    "status": "ready",
+    "targetKind": "release",
+    "title": "Release QA",
+    "updatedAt": 1796894026881
+  },
+  {
+    "actor": "Nucleus",
+    "createdAt": 1796894027363,
+    "id": "ms-qa-pass",
+    "members": [
+      {
+        "addedAt": 1796894027363,
+        "addedBy": "planner",
+        "addedRevision": 1,
+        "complete": true,
+        "endedAt": 1796894027860,
+        "endedBy": "Nucleus",
+        "endedReason": "settled",
+        "laneKey": "lane-a",
+        "laneStatus": "done",
+        "reason": "Milestone QA passed. See nucleus-fixture#3 for the QA record.",
+        "state": "ended"
+      }
+    ],
+    "outcome": "passed",
+    "projectId": "fixture-product",
+    "qaTaskId": "t-e7632f525d8c00a38317c85b26717578",
+    "reportLaneKey": "qa",
+    "revision": 4,
+    "scope": "Verify direct milestone_qa pass settlement",
+    "settledAt": 1796894027860,
+    "status": "settled",
+    "targetKind": "milestone_qa",
+    "title": "Direct QA Pass",
+    "updatedAt": 1796894027860
+  },
+  {
+    "actor": "planner",
+    "createdAt": 1796894025698,
+    "id": "round-10",
+    "members": [
+      {
+        "addedAt": 1796894025698,
+        "addedBy": "planner",
+        "addedRevision": 1,
+        "complete": false,
+        "endedAt": 1796894025700,
+        "endedBy": "planner",
+        "endedReason": "removed",
+        "laneKey": "delivery",
+        "laneStatus": "open",
+        "reason": "Deferred",
+        "state": "ended"
+      },
+      {
+        "addedAt": 1796894025699,
+        "addedBy": "planner",
+        "addedRevision": 2,
+        "complete": false,
+        "endedAt": 1796894025700,
+        "endedBy": "planner",
+        "endedReason": "cancelled",
+        "laneKey": "docs",
+        "laneStatus": "open",
+        "reason": "Superseded",
+        "state": "ended"
+      }
+    ],
+    "outcome": "cancelled",
+    "projectId": "fixture-product",
+    "reportLaneKey": "qa",
+    "revision": 4,
+    "scope": "",
+    "settledAt": 1796894025700,
+    "status": "cancelled",
+    "targetKind": "milestone_qa",
+    "title": "Round 10 QA",
+    "updatedAt": 1796894025700
+  }
+]

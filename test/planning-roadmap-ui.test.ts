@@ -879,7 +879,7 @@ void test("milestones group active members and show QA and release waits", async
   assert.match(group, /Title d-old/);
   assert.doesNotMatch(group, /Title x1/);
   assert.match(ui.text(), /1 of 2 lanes done/);
-  assert.match(group, /QA needs attention/);
+  assert.match(group, /open/);
   assert.doesNotMatch(JSON.stringify(ui.get("Now column")), /Title n1/);
   assert.match(JSON.stringify(ui.get("Next column")), /Title x1/);
   const waiting = await mountTab({
@@ -894,7 +894,7 @@ void test("milestones group active members and show QA and release waits", async
       },
     ],
   });
-  assert.match(waiting.ui.text(), /Waiting for planner conversation/);
+  assert.match(waiting.ui.text(), /ready/);
   assert.doesNotMatch(waiting.ui.text(), /Approve release/);
 });
 
