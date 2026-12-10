@@ -81,6 +81,7 @@ pub enum CommandError {
     ReportDoesNotMatch,
     ReportAlreadyReceived,
     RevisionHeadUnchanged,
+    BaseFailureNotAllowed,
     ReportPolicyChanged,
     QueuePriorityChanged,
     MergeHoldOwner,
@@ -132,6 +133,7 @@ impl fmt::Display for CommandError {
             Self::ReportDoesNotMatch => "the report does not match the current role or review head",
             Self::ReportAlreadyReceived => "the run already sent a different report",
             Self::RevisionHeadUnchanged => "a revision work report requires a new head after a change request or check failure. Push the revision and report its full SHA. If no code needed to change, report the same head with \"code_changed\": false inside \"work\"",
+            Self::BaseFailureNotAllowed => "base_failure is only valid during a CI repair continuation",
             Self::ReportPolicyChanged => {
                 "amend cannot change report-only delivery or its attached lanes; resubmit"
             }
@@ -315,6 +317,8 @@ impl Task {
                 instruction: instruction.to_owned(),
                 require_new_head_from: None,
                 checks_may_rerun: false,
+                base_failure_allowed: false,
+                base_failure: None,
             });
         }
         Ok(())

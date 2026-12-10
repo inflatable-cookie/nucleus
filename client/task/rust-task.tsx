@@ -153,6 +153,7 @@ function attentionFor(detail: RustTaskDetail, question: RustQuestion | null): At
 /** Plain words for each engine wait, used when the engine sends no sentence of its own. */
 const WAIT_WORDS: Partial<Record<RustWait, string>> = {
   checks_pending: "Waiting for required checks",
+  base_fix_pending: "Waiting for a base fix",
   forge_unknown: "Checking GitHub",
   external_merge_blocked: "Waiting for the external merge",
   review_publication_blocked: "Waiting to publish the review",

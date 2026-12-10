@@ -2,7 +2,10 @@ use crate::decision::{
     Action, CloseWorkspace, Decision, Forge, Observation, Observed, RunState, Transition, decide,
     decision,
 };
-use crate::model::{Head, OpenQuestion, Phase, Question, Report, Run, Task, Verdict};
+use crate::model::{
+    BaseFailureWait, Head, OpenQuestion, Phase, Question, Report, Run, Task, Verdict,
+    WorkContinuation,
+};
 
 /// A local decision bound to the task and observation that justified it.
 pub struct Reconciliation<'a> {
@@ -31,6 +34,14 @@ impl Reconciliation<'_> {
         matches!(
             self.decision,
             Decision::Advance(Transition::RecoverMerge(_))
+        )
+    }
+
+    #[must_use]
+    pub const fn records_base_failure(&self) -> bool {
+        matches!(
+            self.decision,
+            Decision::Advance(Transition::RecordBaseFailure(_))
         )
     }
 
@@ -216,6 +227,10 @@ impl Task {
             self.request_work(recovery.work_continuation(&self.identity.base, pre_merge_check));
             return;
         }
+        if let Transition::RecordBaseFailure(failure) = transition {
+            self.record_base_failure(failure);
+            return;
+        }
         if phase != Phase::Working {
             self.work_continuation = None;
         }
@@ -241,6 +256,32 @@ impl Task {
             self.attempts = 0;
             self.phase = phase;
         }
+    }
+
+    fn record_base_failure(&mut self, failure: crate::model::BaseFailureReport) {
+        let require_new_head_from = self
+            .work_continuation
+            .as_ref()
+            .and_then(|work| work.require_new_head_from.clone())
+            .or_else(|| self.pr.as_ref().map(|pr| pr.head.clone()));
+        let instruction = self
+            .work_continuation
+            .as_ref()
+            .map(|work| work.instruction.clone())
+            .unwrap_or_default();
+        self.work_continuation = Some(WorkContinuation {
+            instruction,
+            require_new_head_from,
+            checks_may_rerun: false,
+            base_failure_allowed: true,
+            base_failure: Some(BaseFailureWait {
+                base_head: failure.base_head,
+                summary: failure.summary,
+                fix_url: failure.fix_url,
+            }),
+        });
+        self.attempts = 0;
+        self.phase = Phase::Working;
     }
 
     pub(super) fn settle_run(&mut self, observation: &Observation) -> Option<Run> {
@@ -347,6 +388,58 @@ impl Task {
             return false;
         }
         self.verdict = None;
+        self.attempts = 0;
+        true
+    }
+
+    /// Resume a task parked on a deterministic base failure once the published
+    /// base branch has moved past the recorded broken commit.
+    #[must_use]
+    pub fn resume_after_base_fix(
+        &mut self,
+        repaired_base: &Head,
+        pre_merge_check: Option<&str>,
+    ) -> bool {
+        if self.phase != Phase::Working
+            || self.run.is_some()
+            || self.hold.is_some()
+            || self.question.is_some()
+        {
+            return false;
+        }
+        let Some(wait) = self.waiting_on_base_fix().cloned() else {
+            return false;
+        };
+        if repaired_base == &wait.base_head {
+            return false;
+        }
+        let base = &self.identity.base;
+        let fix_clause = wait
+            .fix_url
+            .as_deref()
+            .map_or(String::new(), |url| format!(" (fix PR {url})"));
+        let checks_clause = match pre_merge_check {
+            Some(command) => {
+                format!("run the project's pre-merge check (`{command}`) and report its result")
+            }
+            None => "run the relevant checks".into(),
+        };
+        let instruction = format!(
+            "The published base origin/{base} moved from {} to {repaired_base}{fix_clause} after the recorded deterministic base failure ({}). Fetch origin/{base}, update the task branch with it (rebase, or merge origin/{base} when the brief says not to rebase), {checks_clause}, and push the same PR branch (with --force-with-lease after a rebase). Report the published head for fresh review. If {repaired_base} still reproduces a deterministic base-branch failure that your diff did not cause, report `base_failure` again with `base_head` set to {repaired_base}.",
+            wait.base_head, wait.summary
+        );
+        let require_new_head_from = self.pr.as_ref().map(|pr| pr.head.clone()).or_else(|| {
+            self.work_continuation
+                .as_ref()
+                .and_then(|work| work.require_new_head_from.clone())
+        });
+        self.work_continuation = Some(WorkContinuation {
+            instruction,
+            require_new_head_from,
+            checks_may_rerun: false,
+            base_failure_allowed: true,
+            base_failure: None,
+        });
         self.attempts = 0;
         true
     }

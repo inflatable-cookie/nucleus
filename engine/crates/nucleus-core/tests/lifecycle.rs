@@ -2319,3 +2319,145 @@ fn cancel_refuses_terminal_tasks_without_mutating() {
         assert_eq!(cancelled, cancelled_before);
     }
 }
+
+#[test]
+fn ci_repair_continuation_records_deterministic_base_failure_waits_and_resumes() {
+    let failed = CheckState::FailedRequired(vec!["Test / Codex".into()]);
+    let mut task = ready_for_merge();
+    let blocked = open('a', failed);
+    assert_eq!(task.reconcile(&blocked), Action::Advance(Phase::Working));
+    assert!(task.allows_base_failure());
+    assert!(task.awaits_check_rerun());
+    assert!(task.waiting_on_base_fix().is_none());
+    let instruction = task.work_instruction().expect("continuation instruction");
+    assert!(instruction.contains("base_failure"), "{instruction}");
+    assert!(instruction.contains("base_head"), "{instruction}");
+    assert!(instruction.contains("fix_url"), "{instruction}");
+
+    let idle = retained(blocked.clone(), "worker", RetainedThread::Queueable);
+    let bearer = start(&mut task, &idle, Role::Worker, "worker", "ci repair");
+    let base_report = Report::BaseFailure(nucleus_core::BaseFailureReport {
+        base_head: sha('1'),
+        summary: "Test / Codex fails on main due to stale constructor in #714".into(),
+        fix_url: Some("https://github.com/fixture/repository/pull/723".into()),
+    });
+    report(&mut task, &bearer, base_report);
+    let ended = host(&task, blocked.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Working));
+
+    // The parked wait state survives storage and yields BaseFixPending without rerunning checks.
+    let mut task = restored(&task);
+    assert_eq!(task.phase(), Phase::Working);
+    assert!(task.run().is_none());
+    assert!(task.question().is_none());
+    assert!(!task.awaits_check_rerun());
+    assert!(!task.allows_base_failure());
+    let wait = task
+        .waiting_on_base_fix()
+        .expect("task parked on base failure");
+    assert_eq!(wait.base_head, sha('1'));
+    assert_eq!(
+        wait.fix_url.as_deref(),
+        Some("https://github.com/fixture/repository/pull/723")
+    );
+    assert_eq!(
+        decide(&task, &blocked),
+        Action::Wait(WaitReason::BaseFixPending)
+    );
+
+    // Same broken base head does not resume.
+    assert!(!task.resume_after_base_fix(&sha('1'), None));
+    assert!(task.waiting_on_base_fix().is_some());
+
+    // Moving to a repaired base resumes with rebase instructions and keeps base_failure allowed.
+    assert!(task.resume_after_base_fix(&sha('2'), Some("effigy check")));
+    assert!(task.waiting_on_base_fix().is_none());
+    assert!(task.allows_base_failure());
+    assert!(!task.awaits_check_rerun());
+    let resumed = task.work_instruction().expect("resumed instruction");
+    assert!(resumed.contains(sha('1').as_str()), "{resumed}");
+    assert!(resumed.contains(sha('2').as_str()), "{resumed}");
+    assert!(resumed.contains("pull/723"), "{resumed}");
+    assert!(resumed.contains("effigy check"), "{resumed}");
+
+    // If the newer base is still broken, the worker may record base_failure again.
+    let mut still_broken = restored(&task);
+    let idle2 = retained(blocked.clone(), "worker", RetainedThread::Queueable);
+    let bearer2 = start(&mut still_broken, &idle2, Role::Worker, "worker", "retry");
+    report(
+        &mut still_broken,
+        &bearer2,
+        Report::BaseFailure(nucleus_core::BaseFailureReport {
+            base_head: sha('2'),
+            summary: "Unrelated commit landed; #714 failure persists".into(),
+            fix_url: None,
+        }),
+    );
+    let ended2 = host(&still_broken, blocked.clone(), RunState::Ended);
+    assert_eq!(
+        still_broken.reconcile(&ended2),
+        Action::Advance(Phase::Working)
+    );
+    assert_eq!(
+        still_broken
+            .waiting_on_base_fix()
+            .expect("second base wait")
+            .base_head,
+        sha('2')
+    );
+
+    // Explicit move to working clears a parked base-failure wait.
+    still_broken
+        .command(Command::Move(Phase::Working), &planner(), &blocked)
+        .expect("move clears base failure wait");
+    assert!(still_broken.waiting_on_base_fix().is_none());
+
+    // Pushing a rebased head on the repaired base advances to fresh review.
+    let bearer3 = start(&mut task, &idle2, Role::Worker, "worker", "rebase");
+    let fresh = open('b', CheckState::Ready);
+    report(&mut task, &bearer3, Report::Work(pr('b').into()));
+    let ended3 = host(&task, fresh, RunState::Ended);
+    assert_eq!(task.reconcile(&ended3), Action::Advance(Phase::Reviewing));
+    assert!(task.work_instruction().is_none());
+}
+
+#[test]
+fn base_failure_report_is_refused_outside_ci_repair_continuations() {
+    let (mut task, obs) = working();
+    let bearer = start(&mut task, &obs, Role::Worker, "worker", "initial");
+    assert!(!task.allows_base_failure());
+    assert_eq!(
+        task.record_report(
+            &instance(&task),
+            bearer.as_bytes(),
+            Report::BaseFailure(nucleus_core::BaseFailureReport {
+                base_head: sha('1'),
+                summary: "not a ci repair".into(),
+                fix_url: None,
+            }),
+        ),
+        Err(CommandError::BaseFailureNotAllowed)
+    );
+
+    // Conflict and BaseMoved continuations do not allow base_failure either.
+    for checks in [CheckState::Conflict, CheckState::BaseMoved] {
+        let mut task = ready_for_merge();
+        let blocked = open('a', checks);
+        assert_eq!(task.reconcile(&blocked), Action::Advance(Phase::Working));
+        assert!(!task.allows_base_failure());
+        let idle = retained(blocked, "worker", RetainedThread::Queueable);
+        let bearer = start(&mut task, &idle, Role::Worker, "worker", "conflict");
+        assert_eq!(
+            task.record_report(
+                &instance(&task),
+                bearer.as_bytes(),
+                Report::BaseFailure(nucleus_core::BaseFailureReport {
+                    base_head: sha('1'),
+                    summary: "not a check failure".into(),
+                    fix_url: None,
+                }),
+            ),
+            Err(CommandError::BaseFailureNotAllowed)
+        );
+    }
+}

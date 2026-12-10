@@ -347,6 +347,21 @@ refuses such a report, and one already stored asks for a revision instead.
 `false` doesn't lift the new-head requirement after a conflict, a moved base or a
 still-failing check, and never authorizes a merge.
 
+During a CI repair continuation (or a follow-up after a base fix), a worker
+that finds a deterministic base-branch failure on `origin/<base>` that its diff
+did not cause may report `base_failure` instead of asking the planner. The
+report names the broken base commit SHA (`base_head`), a non-empty `summary`
+of the failing checks and base cause, and an optional same-repository fix PR
+URL (`fix_url`). Nucleus settles the worker run, parks the task in
+`base_fix_pending` without occupying a dispatch slot, and polls GitHub for the
+published fix: when `fix_url` is set, it waits while that PR remains open and
+then waits until `origin/<base>` moves past `base_head`; without `fix_url` (or
+if the named fix PR closes unmerged), it waits until `origin/<base>` moves past
+`base_head`. Once the published base moves, Nucleus resumes the retained worker
+with rebase instructions on the repaired base (including any configured
+pre-merge check), and still allows another `base_failure` report if the newer
+base remains broken.
+
 A report-only brief (`queue.reportOnly: true`) does not require a lane. With
 `queue.reportLane` or a single attached lane, report-only work delivers the
 bound lane artifact at the exact key, version and digest (`report_ready` requires

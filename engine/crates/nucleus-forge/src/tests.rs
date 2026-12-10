@@ -3459,3 +3459,53 @@ async fn rerun_failed_jobs_posts_to_actions_endpoint_and_classifies_outcomes() {
         );
     }
 }
+
+#[tokio::test]
+async fn observe_fix_pull_classifies_open_merged_closed_and_rejects_foreign_urls() {
+    let fix_url = "https://github.com/example/fixture/pull/723";
+    let mut open = pull('a', false);
+    open["number"] = json!(723);
+    open["html_url"] = json!(fix_url);
+    let mut merged = pull('a', true);
+    merged["number"] = json!(723);
+    merged["html_url"] = json!(fix_url);
+    let mut closed = pull('a', false);
+    closed["number"] = json!(723);
+    closed["html_url"] = json!(fix_url);
+    closed["state"] = json!("closed");
+    let (forge, calls) = scripted(vec![
+        Some(FixtureReply::ok(open)),
+        Some(FixtureReply::ok(merged)),
+        Some(FixtureReply::ok(closed)),
+    ]);
+    assert_eq!(
+        forge
+            .observe_fix_pull("example/fixture", fix_url)
+            .await
+            .expect("open"),
+        FixPullState::Open
+    );
+    assert_eq!(
+        forge
+            .observe_fix_pull("example/fixture", fix_url)
+            .await
+            .expect("merged"),
+        FixPullState::Merged
+    );
+    assert_eq!(
+        forge
+            .observe_fix_pull("example/fixture", fix_url)
+            .await
+            .expect("closed"),
+        FixPullState::Closed
+    );
+    assert!(matches!(
+        forge
+            .observe_fix_pull("example/fixture", "https://github.com/other/repo/pull/723")
+            .await,
+        Err(ForgeError::Identity)
+    ));
+    let target = branches().target(fix_url).expect("target");
+    assert_eq!(target.canonical_url(), fix_url);
+    assert_eq!(calls.join().expect("HTTP requests").len(), 3);
+}

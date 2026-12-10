@@ -429,6 +429,7 @@ enum WaitDetail {
     },
     /// The slot pool and counts shown on the board and in Next.
     SlotCap(String),
+    BaseFix(String),
     Archive(String),
     Prerequisites(Vec<String>),
 }
@@ -1917,18 +1918,15 @@ impl Service {
                 work.pull_request.url.clone_from(&pr.url);
             }
         }
+        if let Report::BaseFailure(failure) = &mut report
+            && current.launch().role == Role::Worker
+            && task.report_task().is_none()
+        {
+            validate_base_failure_report(&task, failure)?;
+        }
         task.record_report(instance, credential, report)?;
         if task != prior.task {
-            let mut audit = event("reported");
-            if let Some(Report::Work(work)) = task.run().and_then(nucleus_core::Run::report) {
-                // The full work report stays in history, so a later stage can read it
-                // without an observed pull request.
-                let mut detail = serde_json::json!({ "workReport": work });
-                if let Some(summary) = &work.summary {
-                    detail["workerSummary"] = serde_json::json!(summary);
-                }
-                audit.detail = detail.to_string();
-            }
+            let audit = report_audit_event(&task);
             self.commit(&mut state, &prior, &task, &audit, None)?;
         }
         Ok(())
@@ -2746,6 +2744,68 @@ impl State {
         }
         Ok(ready)
     }
+}
+
+fn report_audit_event(task: &Task) -> EventDraft {
+    let mut audit = event("reported");
+    match task.run().and_then(nucleus_core::Run::report) {
+        Some(Report::Work(work)) => {
+            // The full work report stays in history, so a later stage can read it
+            // without an observed pull request.
+            let mut detail = serde_json::json!({ "workReport": work });
+            if let Some(summary) = &work.summary {
+                detail["workerSummary"] = serde_json::json!(summary);
+            }
+            audit.detail = detail.to_string();
+        }
+        Some(Report::BaseFailure(failure)) => {
+            audit.detail = serde_json::json!({ "baseFailureReport": failure }).to_string();
+        }
+        _ => {}
+    }
+    audit
+}
+
+fn validate_base_failure_report(
+    task: &Task,
+    failure: &mut nucleus_core::BaseFailureReport,
+) -> Result<(), ServiceError> {
+    if failure.summary.trim().is_empty() {
+        return Err(ServiceError::ReportInput(
+            "base_failure requires a summary".into(),
+        ));
+    }
+    if let Some(url) = failure.fix_url.as_mut() {
+        let trimmed = url.trim();
+        if trimmed.is_empty() {
+            return Err(ServiceError::ReportInput(
+                "base_failure fix_url must not be empty".into(),
+            ));
+        }
+        let identity = task.identity();
+        let branches = Branches::new(
+            &identity.repository,
+            &identity.base,
+            &format!("ns-{}", identity.id),
+        )?;
+        let reported_url = trimmed.split_once(['?', '#']).map_or(trimmed, |(u, _)| u);
+        let target = branches.target(reported_url).map_err(|_| {
+            ServiceError::ReportInput(
+                "base_failure fix_url must be a GitHub pull request URL in the task repository"
+                    .into(),
+            )
+        })?;
+        if let Some(pr) = task.pull_request()
+            && branches.target(&pr.url)? == target
+        {
+            return Err(ServiceError::ReportInput(
+                "base_failure fix_url must name the fix pull request, not this task's pull request"
+                    .into(),
+            ));
+        }
+        *url = target.canonical_url();
+    }
+    Ok(())
 }
 
 fn now_ms() -> u64 {
