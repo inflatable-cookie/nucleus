@@ -15,19 +15,14 @@ export function MilestoneGroup({
 }) {
   const r = roles(c);
   const members = milestone.members.filter((member) => member.state === "active");
-  const complete = members.filter((member) => member.laneStatus === "done").length;
-  const barrier = milestone.currentBarrier;
-  const waits = {
-    open_members: "Waiting for lanes",
-    qa_admission: "Preparing QA",
-    qa_running: "QA running",
-    qa_report_ready: "QA report ready",
-    qa_failed: "QA needs attention",
-    operator_conversation: "Waiting for planner conversation",
-  };
-  const wait =
-    (milestone.waitingState && waits[milestone.waitingState]) ??
-    milestone.status.replaceAll("_", " ");
+  const complete = members.filter((member) => member.complete).length;
+  const wait = {
+    open: milestone.qaTaskId ? "QA needs attention" : "Waiting for lanes",
+    qa: milestone.qaTaskId ? "QA in progress" : "Preparing QA",
+    ready: "Waiting for planner conversation",
+    settled: "Settled",
+    cancelled: "Cancelled",
+  }[milestone.status];
   const meta = {
     color: r.muted,
     fontSize: type.metadata.fontSize,
@@ -63,17 +58,6 @@ export function MilestoneGroup({
         }{" "}
         · {complete} of {members.length} lanes done · {wait}
       </Text>
-      {barrier && (
-        <Text
-          style={meta}
-        >{`Barrier ${barrier.attempt} · ${barrier.phase === "qa" ? "QA" : "Check-in"} · ${barrier.state}${barrier.verdict ? ` · ${barrier.verdict}` : ""}${barrier.pinSha ? ` · ${barrier.pinSha.slice(0, 12)}` : ""}${barrier.cause ? ` · ${barrier.cause.replaceAll("_", " ")}` : ""}`}</Text>
-      )}
-      {barrier?.qaResult?.faults?.map((fault, index) => (
-        <Text key={index} style={{ ...meta, color: r.warning }}>
-          {fault}
-        </Text>
-      ))}
-      {barrier?.qaResult?.nextAction && <Text style={meta}>{barrier.qaResult.nextAction}</Text>}
       {children}
     </View>
   );

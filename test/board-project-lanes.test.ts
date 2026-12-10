@@ -122,6 +122,26 @@ void test("built board keeps same-key lanes and item labels in their project", a
                   },
                 ],
         });
+      if (route === "milestones")
+        return Response.json(
+          id === "alpha"
+            ? [
+                {
+                  projectId: id,
+                  id: "release",
+                  revision: 4,
+                  title: "Alpha release",
+                  scope: "",
+                  targetKind: "release",
+                  status: "open",
+                  qaTaskId: "qa-alpha",
+                  members: [
+                    { laneKey: "shared", state: "active", laneStatus: "open", complete: false },
+                  ],
+                },
+              ]
+            : [],
+        );
       if (route === "items")
         return Response.json([
           {
@@ -179,6 +199,10 @@ void test("built board keeps same-key lanes and item labels in their project", a
   await click("Planning, 1 open lanes");
   await click("Projects, All projects");
   await click("Project Alpha, 0 active, 1 in total");
+  await wait(
+    () => (find("Milestone Alpha release")?.textContent ?? "").includes("QA needs attention"),
+    "built board shows the milestone’s linked QA result",
+  );
   await click("Open lane Alpha lane");
   await wait(
     () => (find("Planning lane")?.textContent ?? "").includes("Alpha aim"),

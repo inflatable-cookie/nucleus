@@ -175,9 +175,10 @@ impl Store {
         stamp: WriteAt<'_>,
     ) -> Result<LaneRunway, StoreError> {
         let tx = self.write_transaction()?;
-        replace_runway(&tx, project, lane, upcoming, stamp)?;
+        if replace_runway(&tx, project, lane, upcoming, stamp)? {
+            super::milestone_qa::on_member_changed(&tx, project, lane, stamp)?;
+        }
         lane_acted(&tx, project, lane, stamp.actor, timestamp(stamp.at_ms)?)?;
-        super::milestone_barrier::on_member_runway_changed(&tx, project, lane, stamp)?;
         let runway = read_runway(&tx, project, lane)?;
         tx.commit()?;
         Ok(runway)
@@ -205,7 +206,7 @@ impl Store {
         }
         start_next(&tx, project, lane)?;
         lane_acted(&tx, project, lane, stamp.actor, timestamp(stamp.at_ms)?)?;
-        super::milestone_barrier::on_member_runway_changed(&tx, project, lane, stamp)?;
+        super::milestone_qa::on_member_changed(&tx, project, lane, stamp)?;
         let runway = read_runway(&tx, project, lane)?;
         tx.commit()?;
         Ok(runway)
@@ -341,11 +342,11 @@ impl Store {
                         &format!("Passed gate {}", one_line(&item.definition.title)),
                         quote,
                     )?;
+                    super::milestone_qa::on_member_changed(&tx, project, lane, stamp)?;
                 }
             }
         }
         lane_acted(&tx, project, lane, stamp.actor, timestamp(stamp.at_ms)?)?;
-        super::milestone_barrier::on_member_runway_changed(&tx, project, lane, stamp)?;
         let runway = read_runway(&tx, project, lane)?;
         tx.commit()?;
         Ok(runway)
@@ -428,7 +429,7 @@ pub(super) fn replace_runway(
     lane: &str,
     upcoming: &[RunwayItemInput],
     stamp: WriteAt<'_>,
-) -> Result<(), StoreError> {
+) -> Result<bool, StoreError> {
     let mode = read_mode(conn, project, lane)?;
     let items = read_items(conn, project, lane)?;
     let current = current_item(&items);
@@ -437,7 +438,7 @@ pub(super) fn replace_runway(
         "INSERT INTO lane_runways VALUES (?1,?2,'ready') ON CONFLICT DO NOTHING",
         params![project, lane],
     )?;
-    conn.execute(
+    let removed = conn.execute(
         "DELETE FROM lane_runway_items WHERE project_id=?1 AND lane_key=?2 AND status<>'done'",
         params![project, lane],
     )?;
@@ -475,7 +476,10 @@ pub(super) fn replace_runway(
     } else {
         format!("Set the upcoming runway to {}", titles.join(", "))
     };
-    write_history(conn, project, lane, stamp, &summary, None)
+    write_history(conn, project, lane, stamp, &summary, None)?;
+    let was_drained = removed == 0;
+    let is_drained = upcoming.is_empty();
+    Ok(was_drained != is_drained)
 }
 
 pub(super) fn one_line(text: &str) -> String {

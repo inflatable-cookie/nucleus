@@ -781,7 +781,7 @@ fn digest(
             .push("Churn flagged · this phase has used at least eight tasks or four waves.".into());
     }
     if keys.iter().any(|key| key.starts_with("drained/"))
-        && let Some(line) = super::milestone_barrier::drained_member_line(db, project, lane)?
+        && let Some(line) = super::milestone_qa::drained_member_line(db, project, lane)?
     {
         lines.push(line);
     }

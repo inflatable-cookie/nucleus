@@ -269,8 +269,6 @@ pub(super) enum ReportBasePin<'a> {
     CurrentTip,
     /// Require the current published integration tip to match this commit.
     RequireTip(&'a Head),
-    /// Admit against an already-recorded pin even if the integration tip has moved on.
-    Recorded(&'a Head),
 }
 
 impl Service {
@@ -297,7 +295,6 @@ impl Service {
                 }
                 tip.clone()
             }
-            ReportBasePin::Recorded(recorded) => recorded.clone(),
         };
         let step = "reading the integration checkout";
         let pinned = target.clone();
@@ -317,13 +314,9 @@ impl Service {
             }
         }
         let pinned = target.clone();
-        let published_tip = tip.clone();
         let published = self
             .checkout_job(&checkout, step, Limit::Check, move |checkout| {
-                Ok(checkout.integration_clean()?
-                    && (checkout.contains(&local, &pinned)?
-                        || (checkout.require_commit(&published_tip).is_ok()
-                            && checkout.contains(&local, &published_tip)?)))
+                Ok(checkout.integration_clean()? && checkout.contains(&local, &pinned)?)
             })
             .await?;
         if !published {
@@ -331,9 +324,7 @@ impl Service {
                 "report-only admission requires a clean, published integration checkout".into(),
             ));
         }
-        if !matches!(pin_mode, ReportBasePin::Recorded(_))
-            && self.forge.branch_head(&branches, &identity.base).await? != target
-        {
+        if self.forge.branch_head(&branches, &identity.base).await? != target {
             return Err(ServiceError::ReportInput(
                 "origin integration head changed during report-only admission; retry".into(),
             ));

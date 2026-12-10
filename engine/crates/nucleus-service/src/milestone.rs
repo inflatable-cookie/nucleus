@@ -1,13 +1,11 @@
-//! Milestone barrier reconciliation, QA task admission, and planner wakeups.
+//! Automatic admission of pinned milestone QA tasks.
 
 use std::time::Duration;
 
 use nucleus_core::{Authority, Entry, Head, Identity, Task};
 use nucleus_store::{
     TaskAdmissionFacts,
-    planning::{
-        CloseMilestoneInput, MilestoneWriteResult, PendingMilestoneQaAdmission, QaTaskAdmission,
-    },
+    planning::{CloseMilestoneInput, Milestone, PendingMilestoneQaAdmission, QaTaskAdmission},
 };
 
 use crate::{
@@ -22,7 +20,6 @@ pub(crate) struct MilestoneCloseCall<'a> {
     pub id: &'a str,
     pub expected_revision: i64,
     pub input: CloseMilestoneInput,
-    pub request_id: Option<&'a str>,
     pub caller: &'a Authority,
     pub scope: &'a ControllerScope,
 }
@@ -31,7 +28,7 @@ impl Service {
     pub(crate) async fn close_milestone(
         &self,
         call: MilestoneCloseCall<'_>,
-    ) -> Result<MilestoneWriteResult, ServiceError> {
+    ) -> Result<Milestone, ServiceError> {
         let (mut state, project) = self
             .planning_state_in_scope(call.project, call.scope)
             .await?;
@@ -40,12 +37,9 @@ impl Service {
             call.id,
             call.expected_revision,
             &call.input,
-            call.request_id,
             stamp(call.caller),
         )?;
-        if !saved.receipt.replayed {
-            self.milestone_changed();
-        }
+        self.milestone_changed();
         Ok(saved)
     }
 
@@ -72,7 +66,7 @@ impl Service {
         }
     }
 
-    /// Reconcile milestone barriers, admit pending Milestone QA tasks, and evaluate QA outcomes.
+    /// Reconcile milestone verdicts and admit pending Milestone QA tasks.
     ///
     /// # Errors
     /// Returns an error if the database cannot be read or written.
@@ -96,10 +90,9 @@ impl Service {
         for item in pending {
             if let Err(error) = self.admit_pending_milestone_qa(&item).await {
                 service_log!(
-                    "milestone QA admission {}/{} attempt {}: {error}",
+                    "milestone QA admission {}/{}: {error}",
                     item.project_id,
-                    item.milestone_id,
-                    item.attempt
+                    item.milestone_id
                 );
             }
         }
@@ -110,29 +103,8 @@ impl Service {
         &self,
         pending: &PendingMilestoneQaAdmission,
     ) -> Result<(), ServiceError> {
-        let admission_key = format!(
-            "milestone:{}:{}:{}",
-            pending.project_id, pending.milestone_id, pending.attempt
-        );
         let (route, origin_thread) = {
-            let mut state = self.state.lock().await;
-            if let Some(existing) = state
-                .store
-                .existing_milestone_qa_task(&pending.project_id, &admission_key)?
-            {
-                let linked = state.store.link_existing_milestone_qa_task(
-                    &pending.project_id,
-                    &pending.milestone_id,
-                    pending.attempt,
-                    pending.pin_sha.as_deref(),
-                    &existing,
-                    now_ms(),
-                )?;
-                if linked {
-                    self.milestone_changed();
-                }
-                return Ok(());
-            }
+            let state = self.state.lock().await;
             let route = self.planning_repository(
                 &state,
                 &ControllerScope::default(),
@@ -151,59 +123,32 @@ impl Service {
         };
         let task_id = new_id("t")?;
         let identity = Identity {
+            reference: task_id.clone(),
             id: task_id,
-            reference: admission_key.clone(),
             repository: route.repository.clone(),
-            base: route.base.clone(),
+            base: "main".into(),
             entry: Entry::Brief,
             origin_thread,
         };
+        let worktrees = self.worktrees();
+        let checkout = worktrees.registered(&route.checkout, &route.repository, &identity.id)?;
+        let turn = self.merges.fetch_turn(checkout.repository());
+        self.fetch_registered(
+            &checkout,
+            turn.lock_owned().await,
+            Limit::Check,
+            |checkout| checkout.fetch_base("main"),
+        )
+        .await?;
         let head = self
-            .capture_and_pin_qa_head(pending, &identity, &route)
+            .capture_report_base(
+                &identity,
+                &route,
+                crate::report_only::ReportBasePin::CurrentTip,
+            )
             .await?;
         self.commit_milestone_qa_task(pending, identity, route.checkout, head)
             .await
-    }
-
-    async fn capture_and_pin_qa_head(
-        &self,
-        pending: &PendingMilestoneQaAdmission,
-        identity: &Identity,
-        route: &crate::enrollment::PlanningRepository,
-    ) -> Result<Head, ServiceError> {
-        let expected_pin = pending
-            .pin_sha
-            .as_deref()
-            .map(str::parse::<Head>)
-            .transpose()
-            .map_err(|_| ServiceError::Input)?;
-        if expected_pin.is_none() {
-            let worktrees = self.worktrees();
-            let checkout =
-                worktrees.registered(&route.checkout, &route.repository, &identity.id)?;
-            let base = route.base.clone();
-            let turn = self.merges.fetch_turn(checkout.repository());
-            self.fetch_registered(&checkout, turn.lock_owned().await, Limit::Check, move |c| {
-                c.fetch_base(&base)
-            })
-            .await?;
-        }
-        let pin_mode = expected_pin.as_ref().map_or(
-            crate::report_only::ReportBasePin::CurrentTip,
-            crate::report_only::ReportBasePin::Recorded,
-        );
-        let head = self.capture_report_base(identity, route, pin_mode).await?;
-        if expected_pin.is_none() {
-            let mut state = self.state.lock().await;
-            state.store.record_milestone_qa_pin(
-                &pending.project_id,
-                &pending.milestone_id,
-                pending.attempt,
-                head.as_str(),
-                now_ms(),
-            )?;
-        }
-        Ok(head)
     }
 
     async fn commit_milestone_qa_task(
@@ -222,6 +167,13 @@ impl Service {
         );
         let affected_tests = self.affected_tests(&task, checkout).await;
         let mut state = self.state.lock().await;
+        if state
+            .settings
+            .require_active_project(&pending.project_id)
+            .is_err()
+        {
+            return Ok(());
+        }
         let facts = TaskAdmissionFacts {
             prerequisites: &[],
             usage_permission: None,
@@ -232,13 +184,7 @@ impl Service {
         if state
             .store
             .admit_milestone_qa_task(QaTaskAdmission {
-                project: &pending.project_id,
-                milestone_id: &pending.milestone_id,
-                attempt: pending.attempt,
-                pin_sha: task
-                    .report_task()
-                    .and_then(|report| report.planning_base.as_ref())
-                    .map_or("", Head::as_str),
+                pending,
                 task: &task,
                 event: &event("admitted"),
                 facts,
@@ -267,16 +213,8 @@ fn build_milestone_qa_brief(pending: &PendingMilestoneQaAdmission, pin_sha: &str
         pending.scope.trim()
     };
     let display_title = pending.title.trim().replace(['\r', '\n'], " ");
-    let raw_header = format!(
-        "Milestone QA: {display_title} ({} attempt {})",
-        pending.milestone_id, pending.attempt
-    );
-    let quoted_title = serde_json::to_string(&raw_header).unwrap_or_else(|_| {
-        format!(
-            "\"Milestone QA: {} attempt {}\"",
-            pending.milestone_id, pending.attempt
-        )
-    });
+    let raw_header = format!("Milestone QA: {display_title} ({})", pending.milestone_id);
+    let quoted_title = serde_json::to_string(&raw_header).expect("string serializes as JSON");
     [
         "---".to_owned(),
         format!("title: {quoted_title}"),
@@ -290,9 +228,8 @@ fn build_milestone_qa_brief(pending: &PendingMilestoneQaAdmission, pin_sha: &str
         format!("# Milestone QA: {display_title}"),
         String::new(),
         format!(
-            "Run repository Milestone QA against the pinned commit `{pin_sha}` for milestone `{milestone_id}` (attempt `{attempt}`) in project `{project}`.",
+            "Run repository Milestone QA against the pinned commit `{pin_sha}` for milestone `{milestone_id}` in project `{project}`.",
             milestone_id = pending.milestone_id,
-            attempt = pending.attempt,
             project = pending.project_id,
         ),
         String::new(),
@@ -450,12 +387,10 @@ mod tests {
         let pending = PendingMilestoneQaAdmission {
             project_id: "proj".into(),
             milestone_id: "ms-1".into(),
-            attempt: 1,
+            revision: 1,
             title: "Cut 2: fix #1869 \"quoted\" header".into(),
             scope: "Verify end-to-end".into(),
-            target_kind: MilestoneTargetKind::Release,
             report_lane_key: "qa".into(),
-            pin_sha: None,
             members: vec!["lane-a".into()],
         };
         let brief = build_milestone_qa_brief(&pending, "0123456789abcdef0123456789abcdef01234567");
@@ -490,18 +425,16 @@ mod tests {
         seed_closed_milestone(&service, "ms-fetch", "lane-fetch").await;
         service.reconcile_milestones().await.unwrap();
 
-        let (pin_sha, task_id) = {
-            let state = service.state.lock().await;
-            let milestone = state
-                .store
-                .milestone(crate::tests::REGISTERED_PROJECT, "ms-fetch")
-                .unwrap()
-                .unwrap();
-            let barrier = milestone.current_barrier.expect("barrier opened");
-            (barrier.pin_sha, barrier.qa_task_id)
-        };
-        assert_eq!(pin_sha.as_deref(), Some(advanced.as_str()));
-        let task_id = task_id.expect("QA task admitted after fetching origin/main");
+        let task_id = service
+            .state
+            .lock()
+            .await
+            .store
+            .milestone(crate::tests::REGISTERED_PROJECT, "ms-fetch")
+            .unwrap()
+            .unwrap()
+            .qa_task_id
+            .expect("QA task admitted after fetching origin/main");
         let row = service.task(&task_id).await.unwrap();
         assert_eq!(
             row.task.report_task().unwrap().planning_base.as_ref(),
@@ -532,108 +465,6 @@ mod tests {
         assert!(
             matches!(error, ServiceError::Workspace(_)),
             "expected Workspace error from failed fetch, got {error:?}"
-        );
-
-        drop(home);
-        forge_server.abort();
-    }
-
-    #[tokio::test]
-    async fn recorded_milestone_qa_pin_admits_after_main_moves() {
-        let (home, service, forge_head, forge_server) = milestone_service_fixture().await;
-        let checkout = service.fixture().checkout;
-        let recorded_pin = service.fixture().start;
-
-        // Seed a closed milestone and record its pin before origin/main moves on.
-        seed_closed_milestone(&service, "ms-pinned-behind", "lane-pinned-behind").await;
-        {
-            let mut state = service.state.lock().await;
-            state
-                .store
-                .reconcile_milestones_store(200, |_| true)
-                .unwrap();
-            state
-                .store
-                .record_milestone_qa_pin(
-                    crate::tests::REGISTERED_PROJECT,
-                    "ms-pinned-behind",
-                    1,
-                    recorded_pin.as_str(),
-                    201,
-                )
-                .unwrap();
-        }
-
-        // Advance origin/main past the recorded pin.
-        let moved_main = push_upstream_commit(&home, "upstream-moved", "move main past pin");
-        *forge_head.lock().unwrap() = moved_main.clone();
-        assert_ne!(recorded_pin, moved_main);
-
-        // 1. Local checkout still at recorded_pin; admission succeeds against recorded_pin.
-        service.reconcile_milestones().await.unwrap();
-        let task_id = {
-            let state = service.state.lock().await;
-            let barrier = state
-                .store
-                .milestone(crate::tests::REGISTERED_PROJECT, "ms-pinned-behind")
-                .unwrap()
-                .unwrap()
-                .current_barrier
-                .expect("barrier");
-            assert_eq!(barrier.pin_sha.as_deref(), Some(recorded_pin.as_str()));
-            barrier
-                .qa_task_id
-                .expect("QA task admitted against recorded pin")
-        };
-        let row = service.task(&task_id).await.unwrap();
-        assert_eq!(
-            row.task.report_task().unwrap().planning_base.as_ref(),
-            Some(&recorded_pin)
-        );
-
-        // 2. Local checkout fast-forwarded to moved_main (clean, published); admission still succeeds against recorded_pin.
-        crate::tests::git(&checkout, &["pull", "--ff-only", "origin", "main"]);
-        assert_eq!(
-            crate::tests::git(&checkout, &["rev-parse", "HEAD"]),
-            moved_main.as_str()
-        );
-        seed_closed_milestone(&service, "ms-pinned-ff", "lane-pinned-ff").await;
-        {
-            let mut state = service.state.lock().await;
-            state
-                .store
-                .reconcile_milestones_store(300, |_| true)
-                .unwrap();
-            state
-                .store
-                .record_milestone_qa_pin(
-                    crate::tests::REGISTERED_PROJECT,
-                    "ms-pinned-ff",
-                    1,
-                    recorded_pin.as_str(),
-                    301,
-                )
-                .unwrap();
-        }
-        service.reconcile_milestones().await.unwrap();
-        let task_id = {
-            let state = service.state.lock().await;
-            let barrier = state
-                .store
-                .milestone(crate::tests::REGISTERED_PROJECT, "ms-pinned-ff")
-                .unwrap()
-                .unwrap()
-                .current_barrier
-                .expect("barrier");
-            assert_eq!(barrier.pin_sha.as_deref(), Some(recorded_pin.as_str()));
-            barrier
-                .qa_task_id
-                .expect("QA task admitted against recorded pin after local fast-forward")
-        };
-        let row = service.task(&task_id).await.unwrap();
-        assert_eq!(
-            row.task.report_task().unwrap().planning_base.as_ref(),
-            Some(&recorded_pin)
         );
 
         drop(home);

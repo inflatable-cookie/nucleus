@@ -2361,12 +2361,9 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
     .await;
     assert_eq!(removed.status(), StatusCode::OK);
     assert_eq!(json_body(removed).await["revision"], 3);
-    let replay = json_body(post_as(&api, &lanes, &PLANNER_KEY, &attach).await).await;
-    assert_eq!(replay["receipt"]["replayed"], true);
-    assert_eq!(
-        replay["receipt"]["receiptId"],
-        attached["receipt"]["receiptId"]
-    );
+    let stale = post_as(&api, &lanes, &PLANNER_KEY, &attach).await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
+    assert_eq!(json_body(stale).await["currentRevision"], 3);
 
     let cancelled = post_as(
         &api,
@@ -2379,10 +2376,10 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
     assert_eq!(json_body(cancelled).await["status"], "cancelled");
     let replay = post_as(&api, milestones, &PLANNER_KEY, &input).await;
     assert_eq!(replay.status(), StatusCode::OK);
-    assert_eq!(
-        json_body(replay).await["receipt"]["receiptId"],
-        created["receipt"]["receiptId"]
-    );
+    let replay = json_body(replay).await;
+    assert_eq!(replay["replayed"], true);
+    assert_eq!(replay["id"], created["id"]);
+    assert_eq!(replay["status"], "cancelled");
 
     assert_eq!(
         post_as(
@@ -2408,9 +2405,9 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,
-    reason = "exercise Cut 2 origin/main pinning, restart idempotency, QA fail/pass paths, planner-thread check-ins without Inbox decisions, and settlement wakeups"
+    reason = "exercise origin/main pinning, idempotency, QA fail/pass, release approval, and planner notices"
 )]
-async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_thread() {
+async fn milestone_admits_pinned_qa_and_tells_planner_about_verdict_and_settlement() {
     use nucleus_core::{
         LaunchInputs, Observation, Observed, Report, ReportDelivery, RunState, Workspace,
     };
@@ -2561,8 +2558,8 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         StatusCode::OK
     );
 
-    // Seed lanes, plan (with next-horizon lane), and open papercut.
-    for key in ["qa", "lane-a", "lane-b", "next-lane"] {
+    // Seed the delivery lane and the member lanes.
+    for key in ["qa", "lane-a", "lane-b"] {
         assert_eq!(
             put_as(
                 &api,
@@ -2575,36 +2572,6 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
             StatusCode::OK
         );
     }
-    assert_eq!(
-        put_as(
-            &api,
-            &format!("{PROJECT}/plan"),
-            &PLANNER_KEY,
-            &json!({
-                "version": 0,
-                "lanes": [
-                    {"key": "lane-a", "horizon": "now", "doneWhen": "A done", "statusNote": ""},
-                    {"key": "next-lane", "horizon": "next", "doneWhen": "Next done", "statusNote": "Ready next"}
-                ]
-            }),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    assert_eq!(
-        post_as(
-            &api,
-            &format!("{PROJECT}/items"),
-            &PLANNER_KEY,
-            &json!({"kind": "papercut", "title": "Follow-up papercut", "body": "Fix later", "lanes": ["next-lane"]}),
-        )
-        .await
-        .status(),
-        StatusCode::CREATED
-    );
-
-    // Helper to drain queued tells through advance_tell.
     let flush_tells = || {
         let service = Arc::clone(&service);
         async move {
@@ -2629,13 +2596,13 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
             &milestones,
             &PLANNER_KEY,
             &json!({
-                "id": "ms-cut2",
-                "title": "Cut 2 QA",
-                "scope": "Verify barrier and QA",
+                "id": "ms-release",
+                "title": "Release QA",
+                "scope": "Verify release scope",
                 "targetKind": "release",
                 "reportLaneKey": "qa",
                 "lanes": ["lane-a", "lane-b"],
-                "requestId": "create-ms-cut2"
+                "requestId": "create-ms-release"
             }),
         )
         .await
@@ -2657,18 +2624,18 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
     }
 
     service.reconcile_milestones().await.unwrap();
-    // Restart / duplicate reconciliation is idempotent: same 1 attempt, 1 QA task, 1 wakeup.
+    // Duplicate reconciliation leaves one task and one planner notice.
     service.reconcile_milestones().await.unwrap();
     flush_tells().await;
 
-    let view = json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
+    let view =
+        json_body(get_as(&api, &format!("{milestones}/ms-release"), &PLANNER_KEY).await).await;
     assert_eq!(view["status"], "qa");
-    assert_eq!(view["waitingState"], "qa_running");
-    assert_eq!(view["currentBarrier"]["pinSha"], head.as_str());
-    let qa_task_id = view["currentBarrier"]["qaTaskId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let qa_task_id = view["qaTaskId"].as_str().unwrap().to_owned();
+    let qa_task = service.task(&qa_task_id).await.unwrap();
+    let report = qa_task.task.report_task().unwrap();
+    assert_eq!(report.planning_base.as_ref(), Some(&head));
+    assert_eq!(report.lane.as_deref(), Some("qa"));
     assert_eq!(
         deliveries
             .lock()
@@ -2677,10 +2644,10 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
             .filter(|d| d["threadId"] == "planner")
             .count(),
         1,
-        "planner thread received the single milestone_barrier_ready wakeup"
+        "planner thread received one QA readiness notice"
     );
 
-    // 2. Simulate QA task reporting a failing slice -> complete -> qa_failed with repair evidence.
+    // 2. Accept a failing report and retain its linked task.
     let fail_doc = format!(
         "```yaml\npinSha: {head}\nverdict: fail\nslices:\n  - selector: engine:nextest\n    runKey: qa-fail-nextest\n    exitCode: 101\n    counts: \"1 failed\"\n    log: effigy run logs qa-fail-nextest\n    failing: true\nfaults: []\n```\n"
     );
@@ -2774,19 +2741,21 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
     flush_tells().await;
 
     let failed =
-        json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
-    assert_eq!(failed["status"], "qa_failed");
-    assert_eq!(failed["waitingState"], "qa_failed");
-    assert_eq!(
-        failed["currentBarrier"]["qaResult"]["nextAction"],
-        "file_repairs"
-    );
-    assert_eq!(
-        failed["currentBarrier"]["qaResult"]["slices"][0]["failing"],
-        true
-    );
+        json_body(get_as(&api, &format!("{milestones}/ms-release"), &PLANNER_KEY).await).await;
+    assert_eq!(failed["status"], "open");
+    assert_eq!(failed["qaTaskId"], qa_task_id);
+    service.reconcile_milestones().await.unwrap();
+    let still_open =
+        json_body(get_as(&api, &format!("{milestones}/ms-release"), &PLANNER_KEY).await).await;
+    assert_eq!(still_open, failed);
+    assert!(deliveries.lock().unwrap().iter().any(|delivery| {
+        delivery["threadId"] == "planner"
+            && delivery["text"]
+                .as_str()
+                .is_some_and(|text| text.contains("Milestone QA failed"))
+    }));
 
-    // 3. Reopen and complete a member to retry the release QA, then enter check-in.
+    // 3. Reopen and complete a member to qualify the release again.
     for status in ["open", "done"] {
         assert_eq!(
             post_as(
@@ -2801,11 +2770,10 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         );
     }
     service.reconcile_milestones().await.unwrap();
-    let qa2 = json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
-    let qa2_id = qa2["currentBarrier"]["qaTaskId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let qa2 =
+        json_body(get_as(&api, &format!("{milestones}/ms-release"), &PLANNER_KEY).await).await;
+    let qa2_id = qa2["qaTaskId"].as_str().unwrap().to_owned();
+    assert_ne!(qa2_id, qa_task_id);
     let pass_doc = format!(
         "```yaml\npinSha: {head}\nverdict: pass\nslices:\n  - selector: engine:nextest\n    runKey: qa-pass-nextest\n    exitCode: 0\n    counts: \"10 passed\"\n    log: effigy run logs qa-pass-nextest\n    failing: false\nfaults: []\n```\n"
     );
@@ -2892,7 +2860,7 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
     service.reconcile_milestones().await.unwrap();
     flush_tells().await;
 
-    // Verify Release Readiness check_in wakes planner thread and creates ZERO planning_decisions!
+    // Release readiness notifies the planner and creates no Inbox decision.
     assert_eq!(
         json_body(
             get_as(
@@ -2905,27 +2873,27 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         .await,
         json!([])
     );
-    let checkin =
-        json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
-    assert_eq!(checkin["status"], "check_in");
-    assert_eq!(checkin["waitingState"], "operator_conversation");
-    let rr_rev = checkin["revision"].as_i64().unwrap();
+    let ready =
+        json_body(get_as(&api, &format!("{milestones}/ms-release"), &PLANNER_KEY).await).await;
+    assert_eq!(ready["status"], "ready");
+    assert_eq!(ready["qaTaskId"], qa2_id);
+    let rr_rev = ready["revision"].as_i64().unwrap();
     assert!(
         deliveries
             .lock()
             .unwrap()
             .iter()
             .any(|d| d["threadId"] == "planner"
-                && d["text"]
-                    .as_str()
-                    .is_some_and(|m| m.contains("Release Readiness"))),
-        "planner thread received Release Readiness wakeup"
+                && d["text"].as_str().is_some_and(
+                    |m| m.contains("Milestone QA passed") && m.contains("milestone.close")
+                )),
+        "planner thread received the passed release verdict"
     );
 
     // Omitting `outcome` on a `release` close refuses rather than granting release_approved.
     let missing_outcome = post_as(
         &api,
-        &format!("{milestones}/ms-cut2/close"),
+        &format!("{milestones}/ms-release/close"),
         &PLANNER_KEY,
         &json!({
             "revision": rr_rev,
@@ -2934,14 +2902,14 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
     )
     .await;
     assert_eq!(missing_outcome.status(), StatusCode::BAD_REQUEST);
-    let still_checkin =
-        json_body(get_as(&api, &format!("{milestones}/ms-cut2"), &PLANNER_KEY).await).await;
-    assert_eq!(still_checkin["status"], "check_in");
+    let still_ready =
+        json_body(get_as(&api, &format!("{milestones}/ms-release"), &PLANNER_KEY).await).await;
+    assert_eq!(still_ready["status"], "ready");
 
-    // Close release milestone via HTTP after operator approval -> settled + next-milestone wakeup.
+    // Record release approval and notify the planner of settlement.
     let closed = post_as(
         &api,
-        &format!("{milestones}/ms-cut2/close"),
+        &format!("{milestones}/ms-release/close"),
         &PLANNER_KEY,
         &json!({
             "revision": rr_rev,
@@ -2964,8 +2932,8 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
             .any(|d| d["threadId"] == "planner"
                 && d["text"]
                     .as_str()
-                    .is_some_and(|m| m.contains("Follow-up papercut") && m.contains("next-lane"))),
-        "planner thread received next-milestone settlement wakeup summarizing papercuts and next lanes"
+                    .is_some_and(|m| m.contains("release_approved"))),
+        "planner thread received the release settlement"
     );
 
     // 4. milestone_qa green QA path settles automatically without milestone.close.
@@ -2976,7 +2944,7 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
             &PLANNER_KEY,
             &json!({
                 "id": "ms-qa-pass",
-                "title": "Direct QA Pass: Cut #2",
+                "title": "Direct QA Pass",
                 "scope": "Verify direct milestone_qa pass settlement",
                 "targetKind": "milestone_qa",
                 "reportLaneKey": "qa",
@@ -2994,10 +2962,7 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
     service.reconcile_milestones().await.unwrap();
     let qa_pass_view =
         json_body(get_as(&api, &format!("{milestones}/ms-qa-pass"), &PLANNER_KEY).await).await;
-    let qa3_id = qa_pass_view["currentBarrier"]["qaTaskId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let qa3_id = qa_pass_view["qaTaskId"].as_str().unwrap().to_owned();
     let pass_artifact3 = service
         .state
         .lock()
@@ -3073,14 +3038,8 @@ async fn milestone_cut2_orchestration_pins_origin_tracks_qa_and_wakes_planner_th
         json_body(get_as(&api, &format!("{milestones}/ms-qa-pass"), &PLANNER_KEY).await).await;
     assert_eq!(qa_settled["status"], "settled");
     assert_eq!(qa_settled["outcome"], "passed");
-    assert_eq!(qa_settled["currentBarrier"]["verdict"], "pass");
+    assert_eq!(qa_settled["qaTaskId"], qa3_id);
     assert_eq!(qa_settled["members"][0]["endedReason"], "settled");
-    assert!(
-        qa_settled["pendingWakeups"]
-            .as_array()
-            .is_some_and(Vec::is_empty)
-    );
-
     drop(home);
     forge_server.abort();
     host_server.abort();

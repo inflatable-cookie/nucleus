@@ -4,7 +4,7 @@ pub(super) mod decisions;
 mod lane_tells;
 mod legacy;
 mod milestone;
-mod milestone_barrier;
+mod milestone_qa;
 mod model;
 mod runway;
 pub(crate) mod runway_loop;
@@ -14,7 +14,7 @@ pub(super) use legacy::{
     RETIRE_SCHEMA, SEQUENCE_EXECUTION_SCHEMA, SEQUENCE_SCHEMA, SEQUENCE_STEPS_SCHEMA,
 };
 pub use milestone::*;
-pub use milestone_barrier::*;
+pub use milestone_qa::{PendingMilestoneQaAdmission, QaTaskAdmission};
 pub use runway::*;
 pub use runway_loop::{PendingLaneWake, RUNWAY_WAKEUP_PREFIX, RunwayWakeup};
 pub use wait::WaitObservation;
@@ -225,22 +225,7 @@ impl Store {
         key: &str,
         version: u64,
     ) -> Result<Option<Lane>, StoreError> {
-        if let Some(lane) = self
-            .lane(project, key)?
-            .filter(|lane| lane.version == version)
-        {
-            return Ok(Some(lane));
-        }
-        let Ok(version) = i64::try_from(version) else {
-            return Ok(None);
-        };
-        Ok(self.connection.query_row(
-            "SELECT snapshot FROM planning_history
-             WHERE project = ?1 AND kind = 'lane' AND id = ?2 AND json_extract(snapshot, '$.version') = ?3
-             ORDER BY sequence DESC LIMIT 1",
-            params![project, key, version],
-            |row| decode(row, 0),
-        ).optional()?)
+        lane_version(&self.connection, project, key, version)
     }
 
     /// Write the lane document and its metadata at the expected version.
@@ -346,8 +331,10 @@ impl Store {
             }
             save(&tx, PlanRecord, project, project, "set", &plan, stamp)?;
         }
-        if let Some(upcoming) = runway {
-            replace_runway(&tx, project, key, upcoming, stamp)?;
+        if let Some(upcoming) = runway
+            && replace_runway(&tx, project, key, upcoming, stamp)?
+        {
+            milestone_qa::on_member_changed(&tx, project, key, stamp)?;
         }
         runway_loop::lane_acted(
             &tx,
@@ -356,9 +343,6 @@ impl Store {
             stamp.actor,
             wait::timestamp(stamp.at_ms)?,
         )?;
-        if runway.is_some() {
-            milestone_barrier::on_member_runway_changed(&tx, project, key, stamp)?;
-        }
         tx.commit()?;
         Ok(lane)
     }
@@ -389,7 +373,7 @@ impl Store {
         lane.disposition = disposition;
         save(&tx, LaneRecord, project, key, "status", &lane, stamp)?;
         if status_changed {
-            milestone_barrier::on_lane_status_changed(&tx, project, key, &lane.disposition, stamp)?;
+            milestone_qa::on_member_changed(&tx, project, key, stamp)?;
         }
         runway_loop::lane_acted(
             &tx,
@@ -1095,4 +1079,27 @@ fn valid_done_when(done_when: &str) -> bool {
 #[must_use]
 pub fn valid_key(key: &str) -> bool {
     crate::bounded_key(key, 128)
+}
+
+fn lane_version(
+    db: &Connection,
+    project: &str,
+    key: &str,
+    version: u64,
+) -> Result<Option<Lane>, StoreError> {
+    if let Some(lane) =
+        read::<Lane>(db, LaneRecord, project, key)?.filter(|lane| lane.version == version)
+    {
+        return Ok(Some(lane));
+    }
+    let Ok(version) = i64::try_from(version) else {
+        return Ok(None);
+    };
+    Ok(db.query_row(
+            "SELECT snapshot FROM planning_history
+             WHERE project = ?1 AND kind = 'lane' AND id = ?2 AND json_extract(snapshot, '$.version') = ?3
+             ORDER BY sequence DESC LIMIT 1",
+            params![project, key, version],
+            |row| decode(row, 0),
+        ).optional()?)
 }

@@ -10,7 +10,7 @@ Every topic has exactly one owning file. Link to it; don't restate it.
 | Detailed design per capability, with acceptance oracles | [specs/](specs/README.md) |
 | Local staging, release and recovery authority | [contracts/release.md](contracts/release.md) |
 | Report-only milestone QA and its delivery record | [contracts/milestone-qa.md](contracts/milestone-qa.md) |
-| Scope-bound milestones, barrier wakeups and QA and release orchestration | [specs/075-milestones.md](specs/075-milestones.md) |
+| Milestone scope, QA and release approval | [specs/075-milestones.md](specs/075-milestones.md) |
 | Restore a verified store snapshot | [operations/restore.md](operations/restore.md) |
 | Unexpected child termination: retained evidence and the attribution gap | [operations/unexpected-child-termination.md](operations/unexpected-child-termination.md) |
 | Historical TypeScript module quality ratings and their rubric | [quality/code/retired/](quality/code/retired/README.md) |

@@ -13,7 +13,7 @@ plan, Planning tab), [Spec 019](019-lanes.md) (lanes),
 > time-based lane-drain episodes, including `lane.keep` and escalation, and
 > the project next-aim notices described here. Runway drain wakes are current;
 > runways and explicit lane completion are owned by
-> [Spec 076](076-lane-runways.md#lane-completion), and milestone barriers by
+> [Spec 076](076-lane-runways.md#lane-completion), and milestone QA by
 > [Spec 075](075-milestones.md).
 >
 > **Idle mark retired (nucleus#2053, 2026-12-09).** The plan `idle` mark and

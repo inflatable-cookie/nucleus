@@ -11,7 +11,7 @@ use nucleus_store::{
     planning::{
         CloseMilestoneInput, CreateMilestoneInput, DecisionInput, Horizon, ItemContent,
         ItemDisposition, ItemKind, ItemState, LaneDisposition, LaneDocument, MilestoneCloseOutcome,
-        MilestoneTargetKind, Plan, RunwayItemInput,
+        MilestoneStatus, MilestoneTargetKind, Plan, RunwayItemInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -463,7 +463,7 @@ async fn attention_list(service: &Service, actor: &McpActor, arguments: Value) -
         })
         .collect();
 
-    let (pending_decisions, lane_wakeups, milestone_wakeups) = {
+    let (pending_decisions, lane_wakeups, milestones, milestone_notices) = {
         let state = service.state.lock().await;
         let project_ids: Vec<String> = if let Some(selector) = args.project.as_deref() {
             vec![state.selected_project(&scope, Some(selector))?.to_owned()]
@@ -485,25 +485,39 @@ async fn attention_list(service: &Service, actor: &McpActor, arguments: Value) -
         let projects = state.settings.projects.as_ref();
         let mut decisions = Vec::new();
         let mut lane_wakeups = Vec::new();
-        let mut milestone_wakeups = Vec::new();
+        let mut milestones = Vec::new();
+        let mut milestone_notices = std::collections::BTreeMap::new();
         for project_id in project_ids {
             if state.settings.require_active_project(&project_id).is_ok() {
                 lane_wakeups.extend(state.store.pending_lane_wakeups(&project_id)?);
-                milestone_wakeups.extend(state.store.pending_milestone_wakeups(&project_id)?);
+                milestones.extend(state.store.milestones(&project_id)?.into_iter().filter(
+                    |milestone| {
+                        matches!(
+                            milestone.status,
+                            MilestoneStatus::Qa | MilestoneStatus::Ready
+                        ) || (milestone.status == MilestoneStatus::Open
+                            && milestone.qa_task_id.is_some())
+                    },
+                ));
+            }
+            let notices = state.store.pending_milestone_notices(&project_id)?;
+            if !notices.is_empty() {
+                milestone_notices.insert(project_id.clone(), notices);
             }
             for item in state.store.decisions(&project_id, true)? {
                 let author_label = actor_label(service, projects, &project_id, &item.author);
                 decisions.push(LabeledItem { item, author_label });
             }
         }
-        (decisions, lane_wakeups, milestone_wakeups)
+        (decisions, lane_wakeups, milestones, milestone_notices)
     };
 
     Ok(json!({
         "tasks": tasks,
         "pendingDecisions": pending_decisions,
         "laneWakeups": lane_wakeups,
-        "milestoneWakeups": milestone_wakeups,
+        "milestones": milestones,
+        "milestoneNotices": milestone_notices,
     }))
 }
 
@@ -632,7 +646,7 @@ async fn milestone_add(service: &Service, actor: &McpActor, arguments: Value) ->
         args.request_id.as_deref(),
         stamp(&actor.authority()),
     )?;
-    if !saved.receipt.replayed {
+    if !saved.replayed {
         service.milestone_changed();
     }
     to_json(&saved)
@@ -654,7 +668,6 @@ struct MilestoneLanesArgs {
     action: MilestoneLaneAction,
     lane: String,
     reason: Option<String>,
-    request_id: Option<String>,
 }
 
 async fn milestone_lanes(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -675,7 +688,6 @@ async fn milestone_lanes(service: &Service, actor: &McpActor, arguments: Value) 
                 &args.id,
                 args.revision,
                 &args.lane,
-                args.request_id.as_deref(),
                 stamp(&authority),
             )
         }
@@ -689,14 +701,11 @@ async fn milestone_lanes(service: &Service, actor: &McpActor, arguments: Value) 
                 args.revision,
                 &args.lane,
                 reason,
-                args.request_id.as_deref(),
                 stamp(&authority),
             )
         }
     }?;
-    if !saved.receipt.replayed {
-        service.milestone_changed();
-    }
+    service.milestone_changed();
     to_json(&saved)
 }
 
@@ -707,7 +716,6 @@ struct MilestoneReasonArgs {
     id: String,
     revision: i64,
     reason: String,
-    request_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -720,8 +728,6 @@ struct MilestoneCloseArgs {
     reason: String,
     #[serde(default)]
     relayed: Option<String>,
-    #[serde(default)]
-    request_id: Option<String>,
 }
 
 async fn milestone_close(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
@@ -736,7 +742,6 @@ async fn milestone_close(service: &Service, actor: &McpActor, arguments: Value) 
                 reason: args.reason,
                 relayed: args.relayed,
             },
-            request_id: args.request_id.as_deref(),
             caller: &actor.authority(),
             scope: &ControllerScope::default(),
         })
@@ -754,12 +759,9 @@ async fn milestone_cancel(service: &Service, actor: &McpActor, arguments: Value)
         &args.id,
         args.revision,
         &args.reason,
-        args.request_id.as_deref(),
         stamp(&actor.authority()),
     )?;
-    if !saved.receipt.replayed {
-        service.milestone_changed();
-    }
+    service.milestone_changed();
     to_json(&saved)
 }
 

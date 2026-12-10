@@ -343,9 +343,6 @@ fn clear_removed_project(
         "lane_runway_loop",
         "lane_runway_items",
         "lane_runways",
-        "milestone_wakeups",
-        "milestone_barriers",
-        "milestone_write_receipts",
         "milestone_lanes",
         "milestones",
     ] {

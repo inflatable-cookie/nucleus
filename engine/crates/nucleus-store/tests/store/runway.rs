@@ -317,6 +317,7 @@ fn schema_27_preserves_the_existing_runway_and_phase_link() {
 
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
     let current_version = stored_version(&db);
+    restore_legacy_milestone_tables(&db);
     remove_wave_loop(&db);
     db.execute_batch(
         "ALTER TABLE lane_runway_history DROP COLUMN relayed;
@@ -602,6 +603,7 @@ mod wave_loop {
         drop(store);
 
         let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+        restore_legacy_milestone_tables(&db);
         remove_wave_loop(&db);
         db.pragma_update(None, "user_version", 27).unwrap();
         drop(db);
@@ -913,6 +915,7 @@ fn schema_31_retires_waits_without_advancing_the_runway() {
     drop(store);
 
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    restore_legacy_milestone_tables(&db);
     // Seed the v31 wait definitions, which the current table rejects on write.
     db.execute_batch(
         "PRAGMA user_version=31;
@@ -975,6 +978,7 @@ fn schema_28_drops_the_sequence_tables_and_keeps_the_runway() {
 
     // Schema 28 still carried the Spec 074 tables and a wake view over both wake tables.
     let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    restore_legacy_milestone_tables(&db);
     let current_version = stored_version(&db);
     db.execute_batch(include_str!("../../src/planning/legacy/sequence.sql"))
         .unwrap();
