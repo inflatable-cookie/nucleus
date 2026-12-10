@@ -96,6 +96,7 @@ const waitReason = z.enum([
   "workspace_unknown",
   "workspace_blocked",
   "checks_pending",
+  "base_fix_pending",
   "prerequisite",
   "capacity",
   "dispatch_paused",

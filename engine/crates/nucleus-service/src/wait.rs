@@ -9,6 +9,29 @@ use tokio::time::Instant;
 
 use crate::{ServiceError, State, TaskWait, WaitDetail, event, now_ms, profiles, titles};
 
+fn base_fix_wait(task: &Task) -> (Option<WaitReason>, Option<WaitDetail>) {
+    (
+        Some(WaitReason::BaseFixPending),
+        base_fix_wait_detail(task).map(WaitDetail::BaseFix),
+    )
+}
+
+pub(super) fn base_fix_wait_detail(task: &Task) -> Option<String> {
+    let wait = task.waiting_on_base_fix()?;
+    let short = &wait.base_head.as_str()[..8];
+    let base = &task.identity().base;
+    Some(match &wait.fix_url {
+        Some(url) => format!(
+            "Waiting for base fix {url} to land on {base} (broken at {short}): {}",
+            wait.summary
+        ),
+        None => format!(
+            "Waiting for a fix to land on {base} (broken at {short}): {}",
+            wait.summary
+        ),
+    })
+}
+
 pub(super) fn workspace_cause(result: &Result<Action, ServiceError>) -> String {
     use longhorn_git_workspace::GitFailure;
     let cause = match result {
@@ -131,6 +154,7 @@ pub(super) fn task_wait(
         Ok(Action::Wait(Wait::DispatchPaused)) => {
             observation(Wait::DispatchPaused, "Waiting for Dispatch to resume.")
         }
+        Ok(Action::Wait(Wait::BaseFixPending)) => base_fix_wait(&row.task),
         Err(error) if let Some((reason, detail)) = profiles::refusal(error) => {
             (Some(reason), Some(detail))
         }

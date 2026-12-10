@@ -1,5 +1,6 @@
 use crate::model::{
-    Head, Phase, PullRequest, Question, Repair, Report, Review, Role, Task, WorkContinuation,
+    BaseFailureReport, Head, Phase, PullRequest, Question, Repair, Report, Review, Role, Task,
+    WorkContinuation,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -192,6 +193,7 @@ pub enum WaitReason {
     WorkspaceUnknown,
     WorkspaceBlocked,
     ChecksPending,
+    BaseFixPending,
     Prerequisite,
     Capacity,
     DispatchPaused,
@@ -271,6 +273,7 @@ pub(crate) enum Transition {
     Exhausted,
     SettleReview(ReviewSettlement),
     RecoverMerge(MergeRecovery),
+    RecordBaseFailure(BaseFailureReport),
 }
 
 impl Transition {
@@ -279,7 +282,7 @@ impl Transition {
             Self::Phase(phase) => *phase,
             Self::Exhausted => Phase::Blocked,
             Self::SettleReview(settlement) => settlement.phase(),
-            Self::RecoverMerge(_) => Phase::Working,
+            Self::RecoverMerge(_) | Self::RecordBaseFailure(_) => Phase::Working,
         }
     }
 }
@@ -316,6 +319,7 @@ enum Signal {
     Failed(Role),
     RemindReport,
     WorkerReported,
+    BaseFailureRecorded(BaseFailureReport),
     ReportSettled(Phase),
     ReviewSettled(ReviewSettlement),
     NeedsReview,
@@ -353,6 +357,9 @@ pub(crate) fn decision(task: &Task, observation: &Observation) -> Decision {
         Signal::Admitted => Action::Advance(Phase::Working),
         Signal::ReportSettled(phase) => Action::Advance(phase),
         Signal::WorkerReported | Signal::NeedsReview => Action::Advance(Phase::Reviewing),
+        Signal::BaseFailureRecorded(failure) => {
+            return Decision::Advance(Transition::RecordBaseFailure(failure));
+        }
         Signal::ReviewSettled(settlement) => {
             return Decision::Advance(Transition::SettleReview(settlement));
         }
@@ -589,17 +596,31 @@ fn settled(
     }
     match report {
         None => missing(),
-        Some(
-            Report::WaveComplete(_)
-            | Report::ReportReady(_)
-            | Report::Blocked(_)
-            | Report::Error(_),
-        ) => Signal::Failed(role),
-        Some(Report::Question { prompt, options }) => Signal::Question(Question::Work {
+        Some(report) => settled_report(task, observation, role, report),
+    }
+}
+
+fn settled_report(task: &Task, observation: &Observation, role: Role, report: &Report) -> Signal {
+    match report {
+        Report::WaveComplete(_)
+        | Report::ReportReady(_)
+        | Report::Blocked(_)
+        | Report::Error(_) => Signal::Failed(role),
+        Report::Question { prompt, options } => Signal::Question(Question::Work {
             prompt: prompt.clone(),
             options: options.clone(),
         }),
-        Some(Report::Work(reported)) => match &observation.forge {
+        Report::BaseFailure(failure) => match &observation.forge {
+            Observed::Unknown => Signal::Wait(WaitReason::ForgeUnknown),
+            Observed::Known(Forge::Open { pr, .. }) if Some(pr) == task.pr.as_ref() => {
+                Signal::BaseFailureRecorded(failure.clone())
+            }
+            Observed::Known(Forge::Open { .. }) => Signal::Refresh(task.phase),
+            Observed::Known(_) => {
+                Signal::Question(Question::Repair(Repair::PullRequestUnavailable))
+            }
+        },
+        Report::Work(reported) => match &observation.forge {
             Observed::Unknown => Signal::Wait(WaitReason::ForgeUnknown),
             Observed::Known(Forge::Open { pr, checks }) if *pr == reported.pull_request => {
                 let unchanged = task
@@ -627,7 +648,7 @@ fn settled(
                 Signal::Question(Question::Repair(Repair::PullRequestUnavailable))
             }
         },
-        Some(Report::Review { head, decision, .. }) => match &observation.forge {
+        Report::Review { head, decision, .. } => match &observation.forge {
             Observed::Unknown => Signal::Wait(WaitReason::ForgeUnknown),
             Observed::Known(Forge::Open { pr, .. }) if *head == pr.head => {
                 Signal::ReviewSettled(ReviewSettlement::Open(*decision))
@@ -701,6 +722,20 @@ fn unbound(task: &Task, observation: &Observation) -> Signal {
     }
     match task.phase {
         Phase::Queued => Signal::Admitted,
+        Phase::Working if task.waiting_on_base_fix().is_some() => {
+            match (&task.pr, &observation.forge) {
+                (_, Observed::Unknown) => Signal::Wait(WaitReason::ForgeUnknown),
+                (old, Observed::Known(Forge::Open { pr, .. })) if old.as_ref() != Some(pr) => {
+                    Signal::Refresh(Phase::Working)
+                }
+                (_, Observed::Known(Forge::Open { .. })) => {
+                    Signal::Wait(WaitReason::BaseFixPending)
+                }
+                (_, Observed::Known(_)) => {
+                    Signal::Question(Question::Repair(Repair::PullRequestUnavailable))
+                }
+            }
+        }
         Phase::Working => match (&task.pr, &observation.forge, &observation.workspace) {
             (Some(_), Observed::Unknown, _) => Signal::Wait(WaitReason::ForgeUnknown),
             (old, Observed::Known(Forge::Open { pr, .. }), _) if old.as_ref() != Some(pr) => {
@@ -824,13 +859,24 @@ impl MergeRecovery {
                 ),
             },
             MergeObstruction::FailedRequired(names) => format!(
-                "Checks that gate the merge failed at {head}: {names:?}. Inspect those failures. If the diff caused them, fix the task branch, run the relevant checks, and push the new head to the same PR branch. If they are a flake the diff did not cause, rerun the failed checks, then report the unchanged head once none is failing, with \"code_changed\": false inside \"work\", and name the rerun in the summary."
+                "Checks that gate the merge failed at {head}: {names:?}. Inspect those failures. \
+                 1) If the diff caused them, fix the task branch, run the relevant checks, and push the new head to the same PR branch. \
+                 2) If they are a transient flake the diff did not cause, rerun the failed checks, then report the unchanged head once none is failing, with \"code_changed\": false inside \"work\", and name the rerun in the summary. \
+                 3) If they are a deterministic base-branch failure on origin/{base} that your diff did not cause (for example, a broken commit already on {base} whose fix has not landed yet), do not ask the planner: report `base_failure` with `base_head` set to the broken origin/{base} full SHA, a `summary` naming the failing checks and base cause, and optional `fix_url` if a fix PR in this repository is already open; Nucleus will wait for the published fix and resume this task on the repaired base."
             ),
         };
+        let is_failed_required = matches!(cause, MergeObstruction::FailedRequired(_));
+        let suffix = if is_failed_required {
+            "For cases 1 and 2, report the published head for fresh review."
+        } else {
+            "Report the published head for fresh review."
+        };
         WorkContinuation {
-            instruction: format!("{instruction} Report the published head for fresh review."),
+            instruction: format!("{instruction} {suffix}"),
             require_new_head_from: Some(head),
-            checks_may_rerun: matches!(cause, MergeObstruction::FailedRequired(_)),
+            checks_may_rerun: is_failed_required,
+            base_failure_allowed: is_failed_required,
+            base_failure: None,
         }
     }
 }

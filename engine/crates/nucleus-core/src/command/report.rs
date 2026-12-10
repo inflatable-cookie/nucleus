@@ -57,9 +57,12 @@ impl Task {
             {
                 return Err(CommandError::RevisionHeadUnchanged);
             }
+            (Report::BaseFailure(_), Role::Worker, None) if !self.allows_base_failure() => {
+                return Err(CommandError::BaseFailureNotAllowed);
+            }
             (Report::WaveComplete(_), Role::Worker, None) if wave => {}
             (Report::Question { .. }, _, None)
-            | (Report::Work(_), Role::Worker, None)
+            | (Report::Work(_) | Report::BaseFailure(_), Role::Worker, None)
             | (Report::Blocked(_) | Report::Error(_), Role::Worker, Some(_)) => {}
             (Report::ReportReady(delivery), Role::Worker, Some(state))
                 if delivery

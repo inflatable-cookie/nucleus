@@ -112,6 +112,14 @@ fn http_failure(error: &reqwest::Error) -> &'static str {
     }
 }
 
+/// Observed state of a pull request named as the fix for a deterministic base failure.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixPullState {
+    Open,
+    Merged,
+    Closed,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RerunWrite {
     Queued,
@@ -300,6 +308,14 @@ impl PullTarget {
     #[must_use]
     pub const fn number(&self) -> i32 {
         self.number
+    }
+
+    #[must_use]
+    pub fn canonical_url(&self) -> String {
+        format!(
+            "https://github.com/{}/{}/pull/{}",
+            self.branches.repository.owner, self.branches.repository.name, self.number
+        )
     }
 
     fn path(&self) -> String {
@@ -825,6 +841,28 @@ impl GitHub {
             return Err(ForgeError::Incomplete);
         }
         Ok(pull.base.branch)
+    }
+
+    /// Observe whether a pull request named as a base-branch fix is open, merged, or closed.
+    ///
+    /// # Errors
+    /// Returns an error if the URL is not a pull request in this repository or GitHub cannot be read.
+    pub async fn observe_fix_pull(
+        &self,
+        repository: &str,
+        url: &str,
+    ) -> Result<FixPullState, ForgeError> {
+        let repository = Repository::parse(repository)?;
+        let number = repository.pull_number(url)?;
+        let mut account = self.turn(false).await?;
+        let pull = self.read_pull(&mut account, &repository, number).await?;
+        if pull.merged {
+            Ok(FixPullState::Merged)
+        } else if pull.state == PullState::Open {
+            Ok(FixPullState::Open)
+        } else {
+            Ok(FixPullState::Closed)
+        }
     }
 
     /// Read the author of the open pull request at the recorded head.

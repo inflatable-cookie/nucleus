@@ -271,9 +271,9 @@ pub(crate) const fn retry(wait: Option<WaitReason>) -> (Duration, Priority) {
         Some(WaitReason::HostUnknown | WaitReason::Question | WaitReason::PreparingStalled) => {
             (T3_RETRY_DELAY, Priority::Decision)
         }
-        Some(WaitReason::ForgeUnknown | WaitReason::ForgeBaseChanged) => {
-            (FORGE_RETRY, Priority::Decision)
-        }
+        Some(
+            WaitReason::ForgeUnknown | WaitReason::ForgeBaseChanged | WaitReason::BaseFixPending,
+        ) => (FORGE_RETRY, Priority::Decision),
         Some(
             WaitReason::Capacity
             | WaitReason::Prerequisite

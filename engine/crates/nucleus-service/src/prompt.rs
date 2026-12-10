@@ -75,7 +75,12 @@ different from the reviewed head. If the revision needed no code change,
 including after a review that says no code defect, report the unchanged head
 with `\"code_changed\": false` inside `work`. After a gating check failure that
 your diff did not cause, rerun the checks and report the unchanged head with the
-same field once none is failing. Never send `false` after changing code. The
+same field once none is failing. If a CI repair continuation finds a
+deterministic base-branch failure that your diff did not cause, report
+`base_failure` with the broken `origin/<base>` SHA (`base_head`), evidence
+(`summary`), and optional same-repository `fix_url` instead of asking the
+planner; Nucleus waits for the published fix and resumes you on the repaired
+base. Never send `false` after changing code. The
 summary doesn't count as that declaration. A conflict or moved base still needs
 a new head. On other resumes that only add proof or correct the PR description,
 report the unchanged head. Describe every unchanged head's update in the
@@ -279,15 +284,27 @@ fn write_reminder_shapes(text: &mut String, task: &Task, review_head: Option<&He
         write_report_only_shapes(text, report.lane.as_deref());
         return;
     }
-    match review_head {
-        Some(head) => write_review_shapes(text, head),
-        None => write_work_shape(text, task.pull_request().map(|pr| pr.url.as_str())),
+    if let Some(head) = review_head {
+        write_review_shapes(text, head);
+    } else {
+        write_work_shape(text, task.pull_request().map(|pr| pr.url.as_str()));
+        if task.allows_base_failure() {
+            write_base_failure_shape(text);
+        }
     }
     write_question(text);
 }
 
 fn write_question(text: &mut String) {
     let _ = writeln!(text, "Planner question: {}", ReportKind::Question.example());
+}
+
+fn write_base_failure_shape(text: &mut String) {
+    let _ = writeln!(
+        text,
+        "Deterministic base failure (add optional \"fix_url\" for an open fix PR in this repository): {}",
+        ReportKind::BaseFailure { base_head: None }.example()
+    );
 }
 
 fn write_work_shape(text: &mut String, pr_url: Option<&str>) {
@@ -747,6 +764,9 @@ impl Prompt<'_> {
                     text.push_str("After a review requests changes or a gating check fails, report a new pushed head. If the revision needed no code change, report the unchanged head with \"code_changed\":false inside \"work\"; never send false after changing code. This includes a no-code-defect review and a check rerun, which a bound continuation instruction must allow. On other resumes that only add proof or correct the PR description, report the unchanged head and describe the update in the summary.\n");
                 }
                 write_work_shape(text, pr.map(|pr| pr.url.as_str()));
+                if self.row.task.allows_base_failure() {
+                    write_base_failure_shape(text);
+                }
                 let _ = writeln!(text, "{TURN_ALLOWANCE} {WORKER_QUESTION}");
             }
             LaunchTarget::PrReview { pr, base } => {

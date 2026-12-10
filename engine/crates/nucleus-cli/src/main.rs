@@ -1281,6 +1281,7 @@ fn report_help() -> String {
                 head: None,
             },
         ),
+        ("base_failure", ReportKind::BaseFailure { base_head: None }),
         (
             "review",
             ReportKind::Review {

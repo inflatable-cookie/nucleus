@@ -25,10 +25,10 @@ pub use milestone_qa::{
     MilestoneQaVerdict, evaluate_milestone_qa_record, parse_milestone_qa_record,
 };
 pub use model::{
-    Acceptance, AuthorDeclaration, Authority, Brief, CallbackCredential, Entry, Head, Hold, HoldBy,
-    Identity, InvalidHead, LaunchInputs, OperatorDecline, Phase, PreparedLaunch, PullRequest,
-    Question, QuestionDelivery, QueuePriority, Repair, Report, ReportAcceptance, ReportArtifact,
-    ReportDelivery, ReportFailure, ReportTask, Review, Role, Run, Task, Threads, Verdict,
-    WorkReport,
+    Acceptance, AuthorDeclaration, Authority, BaseFailureReport, BaseFailureWait, Brief,
+    CallbackCredential, Entry, Head, Hold, HoldBy, Identity, InvalidHead, LaunchInputs,
+    OperatorDecline, Phase, PreparedLaunch, PullRequest, Question, QuestionDelivery, QueuePriority,
+    Repair, Report, ReportAcceptance, ReportArtifact, ReportDelivery, ReportFailure, ReportTask,
+    Review, Role, Run, Task, Threads, Verdict, WorkReport,
 };
 pub use run_protocol::{ReportKind, TICKET_COMMANDS};

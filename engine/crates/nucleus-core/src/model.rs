@@ -414,6 +414,7 @@ pub enum HoldBy {
 #[serde(rename_all = "snake_case")]
 pub enum Report {
     Work(WorkReport),
+    BaseFailure(BaseFailureReport),
     WaveComplete(crate::batch::WaveComplete),
     ReportReady(ReportDelivery),
     Blocked(ReportFailure),
@@ -455,6 +456,33 @@ impl From<PullRequest> for WorkReport {
             code_changed: None,
         }
     }
+}
+
+/// A worker's declaration that gating CI checks are failing deterministically
+/// because of the base branch rather than this task's diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BaseFailureReport {
+    /// The broken base-branch commit SHA observed at `origin/<base>`.
+    pub base_head: Head,
+    /// Evidence of the deterministic base failure (failing checks, cause on
+    /// base, and any known fix PR or issue).
+    pub summary: String,
+    /// Optional pull request URL in the same repository carrying the base fix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_url: Option<String>,
+}
+
+/// Durable record of a deterministic base-branch failure awaiting a published fix.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BaseFailureWait {
+    /// The broken base-branch commit SHA that the worker observed failing.
+    pub base_head: Head,
+    /// Worker-supplied evidence of the deterministic base failure.
+    pub summary: String,
+    /// Optional canonical pull request URL in the same repository carrying the base fix.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fix_url: Option<String>,
 }
 
 /// An exact version and digest of a durable lane document.
@@ -792,6 +820,12 @@ pub(crate) struct WorkContinuation {
     /// A check failure can be a flake: that head may return once no gating check fails.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) checks_may_rerun: bool,
+    /// Whether the worker may record a deterministic base failure during this continuation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) base_failure_allowed: bool,
+    /// When set, the task waits for the published base fix before resuming the worker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) base_failure: Option<BaseFailureWait>,
 }
 
 /// Attested evidence of the models that contributed to an external PR.
@@ -1161,7 +1195,29 @@ impl Task {
             && self
                 .work_continuation
                 .as_ref()
-                .is_some_and(|work| work.checks_may_rerun)
+                .is_some_and(|work| work.checks_may_rerun && work.base_failure.is_none())
+    }
+
+    /// Whether the current worker continuation permits reporting a deterministic base failure.
+    #[must_use]
+    pub fn allows_base_failure(&self) -> bool {
+        self.phase == Phase::Working
+            && self.pr.is_some()
+            && self.work_continuation.as_ref().is_some_and(|work| {
+                work.base_failure.is_none() && (work.base_failure_allowed || work.checks_may_rerun)
+            })
+    }
+
+    /// Durable base-failure wait state, if the task is parked waiting for a published base fix.
+    #[must_use]
+    pub fn waiting_on_base_fix(&self) -> Option<&BaseFailureWait> {
+        (self.phase == Phase::Working)
+            .then(|| {
+                self.work_continuation
+                    .as_ref()
+                    .and_then(|work| work.base_failure.as_ref())
+            })
+            .flatten()
     }
 
     /// The worker's report for the current same-head review round.

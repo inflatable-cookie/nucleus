@@ -735,3 +735,232 @@ async fn a_declared_head_after_a_description_fix_or_flake_returns_to_exact_head_
         native.abort();
     }
 }
+
+async fn base_failure_forge(
+    head: &Head,
+    base_tip: Arc<std::sync::Mutex<Head>>,
+    fix_merged: Arc<AtomicBool>,
+) -> (GitHub, tokio::task::JoinHandle<()>) {
+    let mut pull = forge_pull(head);
+    pull["head"]["ref"] = json!("ns-revision");
+    let fix_pull = forge_pull(head);
+    let checks = forge_checks(head);
+    let router = Router::new()
+        .route(
+            &format!("/repos/{REPOSITORY}/pulls/1"),
+            get(move || async move { Json(pull) }),
+        )
+        .route(
+            &format!("/repos/{REPOSITORY}/pulls/723"),
+            get(move || async move {
+                let mut reply = fix_pull;
+                reply["number"] = json!(723);
+                reply["html_url"] = json!(format!("https://github.com/{REPOSITORY}/pull/723"));
+                if fix_merged.load(Ordering::Relaxed) {
+                    reply["state"] = json!("closed");
+                    reply["merged"] = json!(true);
+                }
+                Json(reply)
+            }),
+        )
+        .route(
+            &format!("/repos/{REPOSITORY}/branches/main"),
+            get(move || async move {
+                let sha = base_tip.lock().unwrap().clone();
+                Json(json!({ "name": "main", "commit": { "sha": sha } }))
+            }),
+        )
+        .route(
+            "/graphql",
+            post(move |Json(query): Json<serde_json::Value>| async move {
+                let mut reply = checks;
+                let check = json!({
+                    "__typename": "CheckRun",
+                    "name": "Codex fixture",
+                    "conclusion": "FAILURE",
+                    "isRequired": true,
+                });
+                let pull = &mut reply["data"]["repository"]["pullRequest"];
+                pull["mergeStateStatus"] = json!("UNSTABLE");
+                pull["statusCheckRollup"] = json!({"state": "FAILURE"});
+                if query["variables"]["namedChecks"] == true {
+                    pull["statusCheckRollup"]["contexts"] = json!({
+                        "pageInfo": {"hasNextPage": false, "endCursor": null},
+                        "nodes": [check],
+                    });
+                }
+                Json(reply)
+            }),
+        );
+    serve_forge(router).await
+}
+
+#[tokio::test]
+async fn ci_repair_base_failure_waits_for_published_fix_and_resumes_worker() {
+    let (_home, mut service) = fixture(GitHub::new("unused-fixture").unwrap());
+    let native = serve_native(&mut service).await;
+    let head = service.fixture().start.clone();
+    let broken_base: Head = "1".repeat(40).parse().unwrap();
+    let unrelated_base: Head = "2".repeat(40).parse().unwrap();
+    let repaired_base: Head = "3".repeat(40).parse().unwrap();
+    let base_tip = Arc::new(std::sync::Mutex::new(broken_base.clone()));
+    let fix_merged = Arc::new(AtomicBool::new(false));
+    let (forge, server) =
+        base_failure_forge(&head, Arc::clone(&base_tip), Arc::clone(&fix_merged)).await;
+    service.forge = forge;
+    let service = Arc::new(service);
+    let worktrees = service.worktrees();
+    let project = service.fixture();
+    let checkout = worktrees
+        .checkout(&project.checkout, &project.repository, "revision")
+        .unwrap();
+    checkout.allocate(&head).unwrap();
+
+    let (task, mut observation) = profiled_at_merge(&service, &checkout, &head);
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(&task, &event("fixture"), TaskAdmissionFacts::default())
+        .unwrap();
+    let row = service.task("revision").await.unwrap();
+    let host = service.host.fixture_pass();
+    assert_eq!(
+        Box::pin(service.advance(&row, &host)).await.unwrap(),
+        Action::Advance(Phase::Working)
+    );
+    let row = service.task("revision").await.unwrap();
+    observation.forge = Observed::Known(service.read_forge(&row.task, &checkout).await.unwrap().0);
+    observation.workspace = Observed::Known(Workspace::Clean(head.clone()));
+    let row = resume_worker(&service, &row, &checkout, &mut observation).await;
+    let input = &row.task.run().unwrap().launch().input;
+    assert!(input.contains("base_failure"), "{input}");
+    assert!(input.contains("base_head"), "{input}");
+
+    // Validate intake refusals before accepting the real base_failure report.
+    let (api, binding) = bound_report(&service, &row).await;
+    assert_base_failure_refusals(&api, &binding, &broken_base).await;
+    let row =
+        record_and_settle_base_failure(&service, &api, &binding, &mut observation, &broken_base)
+            .await;
+
+    // While the named fix PR is open, an unrelated base move keeps the task parked.
+    *base_tip.lock().unwrap() = unrelated_base;
+    assert_eq!(
+        Box::pin(service.advance(&row, &host)).await.unwrap(),
+        Action::Wait(WaitReason::BaseFixPending)
+    );
+    assert!(
+        service
+            .task("revision")
+            .await
+            .unwrap()
+            .task
+            .waiting_on_base_fix()
+            .is_some()
+    );
+
+    // Once the fix PR merges and base moves past broken_base, the task resumes.
+    fix_merged.store(true, Ordering::Relaxed);
+    *base_tip.lock().unwrap() = repaired_base.clone();
+    assert_eq!(
+        Box::pin(service.advance(&row, &host)).await.unwrap(),
+        Action::Advance(Phase::Working)
+    );
+    let resumed = service.task("revision").await.unwrap();
+    assert!(resumed.task.waiting_on_base_fix().is_none() && resumed.task.allows_base_failure());
+    let instruction = resumed
+        .task
+        .work_instruction()
+        .expect("resumed instruction");
+    assert!(
+        instruction.contains(repaired_base.as_str()) && instruction.contains("pull/723"),
+        "{instruction}"
+    );
+
+    server.abort();
+    native.abort();
+}
+
+async fn record_and_settle_base_failure(
+    service: &Service,
+    api: &Router,
+    binding: &ticket::ReportTicket,
+    observation: &mut Observation,
+    broken_base: &Head,
+) -> TaskRow {
+    let response = post_revision(
+        api,
+        binding,
+        &json!({
+            "base_failure": {
+                "base_head": broken_base,
+                "summary": "Codex fixture broken by #714 on main",
+                "fix_url": format!("https://github.com/{REPOSITORY}/pull/723?tab=files")
+            }
+        }),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let row = service.task("revision").await.unwrap();
+    observation.host = Observed::Known(Host::Current {
+        instance: binding.instance.clone(),
+        state: RunState::Ended,
+    });
+    let action = decide(&row.task, observation);
+    assert_eq!(action, Action::Advance(Phase::Working));
+    service.apply(&row, observation, action).await.unwrap();
+    let row = service.task("revision").await.unwrap();
+    let wait = row.task.waiting_on_base_fix().expect("parked");
+    assert_eq!(wait.base_head, *broken_base);
+    assert_eq!(
+        wait.fix_url.as_deref(),
+        Some(format!("https://github.com/{REPOSITORY}/pull/723").as_str())
+    );
+    assert!(row.task.question().is_none());
+    row
+}
+
+async fn assert_base_failure_refusals(
+    api: &Router,
+    binding: &ticket::ReportTicket,
+    broken_base: &Head,
+) {
+    assert_refusal(
+        api,
+        binding,
+        &json!({"base_failure": {"base_head": broken_base, "summary": "   "}}),
+        StatusCode::BAD_REQUEST,
+        "requires a summary",
+    )
+    .await;
+    assert_refusal(
+        api,
+        binding,
+        &json!({
+            "base_failure": {
+                "base_head": broken_base,
+                "summary": "broken main",
+                "fix_url": "https://github.com/other/repo/pull/723"
+            }
+        }),
+        StatusCode::BAD_REQUEST,
+        "task repository",
+    )
+    .await;
+    assert_refusal(
+        api,
+        binding,
+        &json!({
+            "base_failure": {
+                "base_head": broken_base,
+                "summary": "broken main",
+                "fix_url": format!("https://github.com/{REPOSITORY}/pull/1")
+            }
+        }),
+        StatusCode::BAD_REQUEST,
+        "not this task's pull request",
+    )
+    .await;
+}

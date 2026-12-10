@@ -1,0 +1,1 @@
+Added a `base_failure` worker report and `base_fix_pending` wait state for CI repair continuations so workers can record deterministic base-branch failures (with broken `base_head`, `summary`, and optional same-repository `fix_url`), park without asking the planner, and resume automatically once the published fix lands on the base branch.

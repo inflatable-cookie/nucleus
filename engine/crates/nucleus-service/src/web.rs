@@ -91,6 +91,9 @@ fn card_wait(
         _ if task.hold().is_some() => Some(WaitReason::Hold),
         _ if task.operator_decline().is_some() => Some(WaitReason::OperatorDeclined),
         _ if task.question().is_some() => Some(WaitReason::Question),
+        _ if wait.is_none() && task.waiting_on_base_fix().is_some() => {
+            Some(WaitReason::BaseFixPending)
+        }
         _ => wait,
     })
 }
@@ -115,9 +118,9 @@ fn board_wait_detail(detail: &crate::WaitDetail) -> Option<&str> {
         crate::WaitDetail::BeforeSend(message) => *message,
         crate::WaitDetail::ConfirmingDelivery(message)
         | crate::WaitDetail::Observation(message) => Some(*message),
-        crate::WaitDetail::Blocked(message) | crate::WaitDetail::SlotCap(message) => {
-            Some(message.as_str())
-        }
+        crate::WaitDetail::Blocked(message)
+        | crate::WaitDetail::SlotCap(message)
+        | crate::WaitDetail::BaseFix(message) => Some(message.as_str()),
         crate::WaitDetail::Profile { detail, .. } => Some(detail.as_str()),
         crate::WaitDetail::Archive(_) | crate::WaitDetail::Prerequisites(_) => None,
     }
@@ -1826,6 +1829,9 @@ impl Card {
         } else {
             None
         };
+        let base_fix_detail = (wait == Some(WaitReason::BaseFixPending))
+            .then(|| crate::wait::base_fix_wait_detail(task))
+            .flatten();
         let batch_exception_detail =
             if inputs.attention == crate::attention::TaskAttention::Attention {
                 state.store.batch_exception_question(id)?
@@ -1842,6 +1848,7 @@ impl Card {
             .or(task.hold().map(|hold| hold.reason.as_str()))
             .or(merge_hold.map(|hold| hold.reason.as_str()))
             .or(prerequisite_detail.as_deref())
+            .or(base_fix_detail.as_deref())
             .or(batch_exception_detail.as_deref())
             .or_else(|| {
                 if wait != reason

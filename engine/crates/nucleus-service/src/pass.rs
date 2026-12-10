@@ -15,7 +15,7 @@ use nucleus_core::{
 };
 #[cfg(test)]
 use nucleus_core::{CheckState, CloseWorkspace};
-use nucleus_forge::{Branches, ForgeError, PullTarget};
+use nucleus_forge::{Branches, FixPullState, ForgeError, PullTarget};
 use nucleus_hosts::{
     Binding, DoneArchive, HostError, LaunchRequest, NoticeAuthorization, ParentRun, ParentShell,
     SendOutcome, T3, TaskHost, launch_diagnostic, unprepared_child,
@@ -934,6 +934,11 @@ impl Service {
                 Err(ServiceError::Host(error))
             }
             Action::Wait(WaitReason::Question) => self.notify_question(row).await,
+            Action::Wait(WaitReason::BaseFixPending)
+                if let Some(wait) = task.waiting_on_base_fix() =>
+            {
+                self.check_base_fix(row, &checkout, wait).await
+            }
             Action::Launch {
                 via: Launch::SendPrepared,
                 ..
@@ -1092,6 +1097,54 @@ impl Service {
         };
         self.verify_external_merge(task, &target, &forge).await?;
         Ok((forge, Some(target), base))
+    }
+
+    async fn check_base_fix(
+        &self,
+        row: &TaskRow,
+        checkout: &Checkout<'_>,
+        wait: &nucleus_core::BaseFailureWait,
+    ) -> Result<Action, ServiceError> {
+        self.check_forge_ready()?;
+        let _step = Step::enter("checking published base fix");
+        let _operation = self.volume.background.start("checking published base fix");
+        let task = &row.task;
+        let identity = task.identity();
+        let branches = task_branches(task, checkout)?;
+        if let Some(fix_url) = wait.fix_url.as_deref()
+            && capture_forge(
+                self,
+                self.forge
+                    .observe_fix_pull(&identity.repository, fix_url)
+                    .await,
+            )? == FixPullState::Open
+        {
+            return Ok(Action::Wait(WaitReason::BaseFixPending));
+        }
+        let published_base = capture_forge(
+            self,
+            self.forge.branch_head(&branches, &identity.base).await,
+        )?;
+        if published_base == wait.base_head {
+            return Ok(Action::Wait(WaitReason::BaseFixPending));
+        }
+        let _fence = self.effect(row).await?;
+        let pre_merge_check = self.configured_pre_merge_check(task).await;
+        let mut updated = task.clone();
+        if !updated.resume_after_base_fix(&published_base, pre_merge_check.as_deref()) {
+            return Ok(Action::Wait(WaitReason::BaseFixPending));
+        }
+        let mut audit = event("base_fix_resumed");
+        audit.detail = serde_json::json!({
+            "brokenBase": wait.base_head,
+            "repairedBase": published_base,
+            "fixUrl": wait.fix_url,
+            "summary": wait.summary,
+            "instruction": updated.work_instruction(),
+        })
+        .to_string();
+        self.save(row, updated, &audit).await?;
+        Ok(Action::Advance(Phase::Working))
     }
 
     async fn verify_external_merge(
@@ -1381,6 +1434,7 @@ impl Service {
     ) -> Result<Action, ServiceError> {
         let reconciliation = row.task.plan_reconciliation(observation);
         let merge_recovery = reconciliation.returns_to_work_after_merge_check();
+        let records_base_failure = reconciliation.records_base_failure();
         let kind = match &action {
             Action::Advance(_)
                 if matches!(
@@ -1416,6 +1470,7 @@ impl Service {
                 "delegated_parent_ended"
             }
             Action::Advance(_) if merge_recovery => "merge_returned_to_work",
+            Action::Advance(_) if records_base_failure => "base_failure_recorded",
             Action::Advance(Phase::ReportReady) => "report_ready",
             Action::Advance(Phase::Blocked | Phase::Error) => "report_only_worker_returned",
             Action::Advance(_) => "phase_reconciled",
@@ -1440,6 +1495,16 @@ impl Service {
             audit.detail = serde_json::json!({
                 "instruction": updated.work_instruction(),
                 "priorVerdict": row.task.verdict(),
+            })
+            .to_string();
+        }
+        if kind == "base_failure_recorded"
+            && let Some(wait) = updated.waiting_on_base_fix()
+        {
+            audit.detail = serde_json::json!({
+                "baseHead": wait.base_head,
+                "fixUrl": wait.fix_url,
+                "summary": wait.summary,
             })
             .to_string();
         }

@@ -30,6 +30,9 @@ pub enum ReportKind<'a> {
         url: Option<&'a str>,
         head: Option<&'a Head>,
     },
+    BaseFailure {
+        base_head: Option<&'a Head>,
+    },
     Review {
         decision: Review,
         head: Option<&'a Head>,
@@ -60,6 +63,10 @@ impl ReportKind<'_> {
                 "url": url.unwrap_or(PLACEHOLDER_URL),
                 "head": head(pinned),
                 "summary": "ONE_SENTENCE_DESCRIBING_THE_CHANGE",
+            }}),
+            Self::BaseFailure { base_head } => json!({"base_failure": {
+                "base_head": head(base_head),
+                "summary": "FAILING_CHECKS_AND_BASE_CAUSE",
             }}),
             Self::Review {
                 decision,
@@ -129,6 +136,10 @@ mod tests {
                 "work",
             ),
             (
+                ReportKind::BaseFailure { base_head: pinned },
+                "base_failure",
+            ),
+            (
                 ReportKind::Review {
                     decision: Review::Approve,
                     head: pinned,
@@ -174,6 +185,7 @@ mod tests {
                 .unwrap_or_else(|error| panic!("{kind:?} as {example}: {error}"));
             match (kind, report) {
                 (ReportKind::Work { .. }, Report::Work(_))
+                | (ReportKind::BaseFailure { .. }, Report::BaseFailure(_))
                 | (ReportKind::Blocked, Report::Blocked(_))
                 | (ReportKind::Error, Report::Error(_))
                 | (ReportKind::Question, Report::Question { .. })
@@ -200,6 +212,12 @@ mod tests {
             .example()
             .to_string(),
             r#"{"work":{"head":"FULL_SHA","summary":"ONE_SENTENCE_DESCRIBING_THE_CHANGE","url":"https://github.com/OWNER/REPO/pull/NUMBER"}}"#,
+        );
+        assert_eq!(
+            ReportKind::BaseFailure { base_head: None }
+                .example()
+                .to_string(),
+            r#"{"base_failure":{"base_head":"FULL_SHA","summary":"FAILING_CHECKS_AND_BASE_CAUSE"}}"#,
         );
         assert_eq!(
             ReportKind::ReportReady {

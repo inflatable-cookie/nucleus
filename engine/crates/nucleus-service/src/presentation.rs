@@ -73,6 +73,7 @@ impl State {
             && prior.pull_request() == task.pull_request()
             && prior.review_author() == task.review_author()
             && prior.verdict() == task.verdict()
+            && prior.waiting_on_base_fix() == task.waiting_on_base_fix()
         {
             before
         } else {
@@ -346,6 +347,9 @@ fn report_outcome(task: &Task, report: &Report) -> Outcome {
             url: report.pull_request.url.clone(),
             summary: report.summary.as_deref().and_then(summary_line),
             revision: is_revision(task),
+        },
+        Report::BaseFailure(report) => Outcome::Report {
+            summary: summary_line(&report.summary).unwrap_or_default(),
         },
         Report::Review {
             head,

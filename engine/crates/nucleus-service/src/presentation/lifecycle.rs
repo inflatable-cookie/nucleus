@@ -696,6 +696,7 @@ const fn wait_tone(wait: WaitReason) -> StepTone {
         | WaitReason::ForgeUnknown
         | WaitReason::WorkspaceUnknown
         | WaitReason::ChecksPending
+        | WaitReason::BaseFixPending
         | WaitReason::Prerequisite
         | WaitReason::Capacity
         | WaitReason::WorkspaceCapacity => StepTone::Accent,
@@ -834,6 +835,7 @@ mod tone_tests {
             (W::ForgeUnknown, StepTone::Accent),
             (W::WorkspaceUnknown, StepTone::Accent),
             (W::ChecksPending, StepTone::Accent),
+            (W::BaseFixPending, StepTone::Accent),
             (W::Prerequisite, StepTone::Accent),
             (W::Capacity, StepTone::Accent),
             (W::WorkspaceCapacity, StepTone::Accent),

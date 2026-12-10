@@ -230,7 +230,12 @@ Later decisions carry their own attribution.
     may instead rerun the checks and report the same head, declaring
     `code_changed: false` (ruling 76). It returns to review
     once the merge gate's read shows the checks pending or passing, and waits
-    while that read is incomplete. Any other same-head report asks for a
+    while that read is incomplete. If the failure is instead a deterministic
+    base-branch defect on `origin/<base>` that the diff did not cause, the
+    worker may report `base_failure` (`base_head`, `summary`, optional
+    same-repository `fix_url`); Nucleus parks the task in `base_fix_pending`,
+    waits for the published fix to land on `origin/<base>`, and resumes the
+    retained worker on the repaired base. Any other same-head report asks for a
     revision and waits. A legacy merge-blocked work answer or
     `move <task> work --instruction …` uses the code worker continuation.
 
