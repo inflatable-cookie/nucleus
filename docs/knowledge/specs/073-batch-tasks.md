@@ -1,6 +1,6 @@
 # Spec 073 — Big batch tasks with sharded paged waves and opt-in wave review
 
-Status: approved (core shape settled by Tom, 2026-12-04).
+Status: implemented (core shape settled by Tom, 2026-12-04; all four cuts shipped).
 Audience: engine implementers, reviewers and planners
 
 [Spec 070](070-small-engine.md) governs the Rust engine's lifecycle, pure
@@ -143,7 +143,7 @@ The engine validates the brief, manifest and repository route before inserting
 `tasks`, `batch_configs`, `batch_shards` and `batch_items` in one SQLite
 transaction. Because the manifest lives in `batch_items` rather than
 `tasks.brief`, the brief stays small and readable. Final-review batches
-dispatch by shard. Per-wave review batches remain queued until Cut 3.
+dispatch by shard.
 
 ## Durable store model
 
@@ -255,7 +255,7 @@ shared batch-parent directory. A terminal thread binding mismatch parks under
 A run that stays in T3 `preparing` past the startup bound surfaces as
 `Stalled while preparing`, revokes and interrupts the run, and counts each
 recovery against the per-cause 3-attempt bound in
-[Spec 068](068-self-healing.md) before opening `Question::Retry`.
+[Spec 068](retired/068-self-healing.md) before opening `Question::Retry`.
 
 ### Parent `tasks.phase` and attention aggregation
 
@@ -690,34 +690,11 @@ pending wave review has approved):
 
 ## Delivery cuts
 
-Spec 073 establishes the design baseline. Implementation proceeds in four cuts
-matching the `batch-tasks` lane, respecting the
-[production Rust line counts](070-small-engine.md#production-rust-line-counts):
-
-1. **Cut 1 — Admission, manifest validation and durable store:**
-   Add `queue.batch` to `BriefPolicy`, manifest JSON validation and deterministic
-   `shardKey` partitioning in `nucleus-core`, SQLite `batch_configs` /
-   `batch_shards` / `batch_items` schema migration and queries in `nucleus-store`,
-   CLI `nucleus task.add --manifest` and MCP `task_add` manifest admission.
-2. **Cut 2 — Wave paging, shard scheduler, thread rotation and `final` PR lifecycle:**
-   Add per-shard pure lifecycle transitions, multi-shard worktree/branch
-   management in `nucleus-work`, scratch `wave.json` materialisation,
-   authenticated `wave_complete` handling, scheduled/context-pressure thread
-   rotation, per-shard slot/weight accounting, crash reconciliation and
-   `final`-mode shard PR publication, review, merge and closeout.
-3. **Cut 3 — Opt-in per-wave review and end-of-shard exception sweep:**
-   Adds `wave_reviewing` / `wave_changes` local diff review (`prev_reviewed_head..wave_head`),
-   `reviewed_head` watermark advancement, mandatory formal GitHub review
-   publication under ruling 38 for unchanged `pr.head == reviewed_head` (with
-   full-PR `pr_reviewing` fallback on any divergent or rewritten head),
-   finite `sweep_eligible` `exceptionSweep` waves with optional elevated
-   `complexity`/`profileRequest`, and unresolved-exception planner attention and
-   PR summaries.
-4. **Cut 4 — Projections, ACP/CLI controls and Board progress visibility:**
-   Expose `batch` aggregate and per-shard projections in `nucleus next` and
-   task detail APIs, add `--shard N` support for shard-scoped `answer` / `move`
-   / `recheck`, format shard/wave role cards in `nucleus-acp`, and render batch
-   progress and per-shard status in the Board task card and detail view.
+All four cuts shipped: admission and the durable store; wave paging, the
+shard scheduler and `final` PRs; opt-in wave review and the exception sweep;
+and projections, shard-scoped controls and Board progress. Execution and
+wave-receipt state live in `batch_executions` and `batch_wave_receipts`
+(`nucleus-store/src/batch_execution.sql`).
 
 ## Acceptance oracle
 

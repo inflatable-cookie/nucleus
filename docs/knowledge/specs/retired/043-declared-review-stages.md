@@ -7,7 +7,7 @@ Decision owner: Tom ("Approved 043. Continue", 2026-10-04, relayed by the Projec
 Source: lead 9b13212f (Project-a). Governing refs: [Spec 033](../033-formal-pr-reviews.md) (review identity),
 [Spec 036](../036-role-reassignment.md) (independence), [Spec 037](037-structured-review-verdicts.md)
 (verdicts, immutable history), [Spec 039](039-operator-rereview.md) (exact-head re-review),
-[Spec 040](../040-merge-hold-release-prompts.md) (holds), orchestration contract (slots,
+[Spec 040](040-merge-hold-release-prompts.md) (holds), orchestration contract (slots,
 durable operations). Queue's contract 008 export and contract 009 shadow-stream
 producer are retired ([Spec 029](029-portable-records.md), [Spec 034](034-shadow-run-stream.md));
 the contracts themselves remain Nucleus's current ones.

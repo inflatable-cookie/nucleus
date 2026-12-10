@@ -6,7 +6,7 @@ Created: 2026-10-03
 Decision owner: Tom
 Governing refs: [Spec 026](026-planning-records.md) (lane documents, project
 plan, Planning tab), [Spec 019](019-lanes.md) (lanes),
-[Spec 040](040-merge-hold-release-prompts.md) (owner prompts and escalation),
+[Spec 040](retired/040-merge-hold-release-prompts.md) (owner prompts and escalation),
 [Spec 032](032-operator-decisions.md) (decisions in the Tasks pipeline)
 
 > **Close-out — historical TypeScript behavior.** The Rust cutover retired the

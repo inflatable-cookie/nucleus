@@ -52,7 +52,7 @@ head, only explicit operator source acceptance could replace review: it needed
 the qualification and, for a relay, the recorded operator note. A responsible
 planner or the operator board could accept an observed external merge with the
 `unreviewed_merge` warning on `closeout.now` ([Tom’s 2026-11-23
-ruling](067-explicit-resolution.md#external-merge-source-acceptance)). After
+ruling](retired/067-explicit-resolution.md#external-merge-source-acceptance)). After
 that verified merge, sync and closeout used the merge commit: no later step
 required an open PR or an applied verdict, and a merge with none was recorded
 on the task. A forced move attempted to observe and stop participants before
@@ -71,7 +71,7 @@ This section preserves the earlier Spec 050 command proposal and decision
 record. Its `queue.task` actions and `nucleus <command> -` forms are
 superseded as operator instructions. Use `nucleus next REF` for currently
 available task actions and the [Nucleus skill](../../../skills/nucleus/SKILL.md)
-for supported command syntax. [Spec 067](067-explicit-resolution.md) retains
+for supported command syntax. [Spec 067](retired/067-explicit-resolution.md) retains
 the approved explicit-resolution design and rationale.
 
 The historical proposal sent `run.start`, `run.release`, `record.clear`, `phase.set`, `message.send`,
@@ -354,7 +354,7 @@ The task panel’s Overview and the board card show the same status line from
 `task.next`’s `activity` reading. It shows the observed work, wait or stop in
 the tone for its state. The Overview keeps the wait owner, next action and
 recorded detail below it. Unclassified activity is visible for follow-up under
-[Spec 068](068-self-healing.md#2-one-activity-reading-the-acp-work).
+[Spec 068](retired/068-self-healing.md#2-one-activity-reading-the-acp-work).
 
 A recovery coordinator launches with the same plan as a snapshot: the stop it was asked about (before its own launch is recorded), the participant actually holding the task, the task's current review outcome and the decision still outstanding, the retained reviewer's workspace and unfinished checkpoint coverage (kept separate from any completed verdict), the holds, the author's latest recorded result, and each verb with its `available` state, args or refusal, projected by `core/recovery/recovery-context.ts` from `ownerTaskNext`. The prompt says it is observation only. The refresh is the helper's `next` argument, which calls `/task-next` with the run's credential, reads only the coordinator's own task and returns the current `task.next` view. It sends no report, and a non-recovery run is refused. Application still derives current facts when the coordinator reports, so a snapshot verb the task has since moved past is refused, and a valid verb (including `move to=review`) applies as it would without a snapshot.
 

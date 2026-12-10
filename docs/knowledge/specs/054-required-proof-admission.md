@@ -16,8 +16,8 @@ was tracking, not a ruling on the policy below. The later operator ruling is
 recorded here.
 Governing refs: [Spec 037](retired/037-structured-review-verdicts.md)
 (retired 2026-11-02; verdicts remain ordinary reviewer evidence),
-[Spec 040](040-merge-hold-release-prompts.md) and
-[Spec 046](046-self-lifting-merge-holds.md) (holds),
+[Spec 040](retired/040-merge-hold-release-prompts.md) and
+[Spec 046](retired/046-self-lifting-merge-holds.md) (holds),
 [Spec 018](018-queue-owned-closeout-and-durable-outcomes.md) (immutable
 outcomes), [orchestration contract](../contracts/orchestration.md) (validation
 rule), [Spec 033](033-formal-pr-reviews.md) (review identity).

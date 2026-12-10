@@ -326,7 +326,7 @@ The rules:
 Batch 7c covers host-qualified T3 planner IDs and the task's recorded origin or
 owner on T3. Other legacy native IDs use the existing delivery path. BB and
 Paseo keep their existing delivery behaviour
-under Tom's 2026-11-23 host ruling ([Spec 070, ruling 5](070-small-engine.md#rulings)).
+under Tom's 2026-11-23 host ruling ([Spec 070, ruling 5](../070-small-engine.md#rulings)).
 
 Each tracked ladder question keeps its original recipient, host, prompt and command ID
 under one escalation occurrence. T3 queues it immediately and task activity

@@ -42,10 +42,10 @@ implementation it describes.
 | [036 — Operator role reassignment after worker intent](036-role-reassignment.md) | historical TypeScript implementation; not part of the Rust engine |
 | [037 — Structured review findings](retired/037-structured-review-verdicts.md) | retired 2026-11-02 (Spec 058 cutover 2); verdicts stay ordinary reviewer evidence |
 | [038 — Bounded uncertain-merge reconciliation](038-bounded-uncertain-merge-reconciliation.md) | implemented |
-| [040 — Merge hold owners and release prompts](040-merge-hold-release-prompts.md) | implemented |
+| [040 — Merge hold owners and release prompts](retired/040-merge-hold-release-prompts.md) | retired 2026-12-10 (red-pen); TypeScript hold reminders and escalation are history. Hold and merge-hold rules live in Spec 070 ruling 54 |
 | [041 — Planning roadmap and lane close-out](041-planning-roadmap.md) | implemented |
 | [045 — Durable task worker exclusions](045-durable-worker-exclusions.md) | historical TypeScript implementation; not part of the Rust engine |
-| [046 — Self-lifting merge holds](046-self-lifting-merge-holds.md) | implemented |
+| [046 — Self-lifting merge holds](retired/046-self-lifting-merge-holds.md) | retired 2026-12-10 (red-pen); never built in Rust. Holds follow Spec 070 ruling 54 |
 | [050 — Owner task controls](050-owner-task-controls.md) | implemented (TypeScript command history). Spec 070 owns current commands. |
 | [051 — Interactive tasks](051-interactive-tasks.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
 | [052 — Usage level](052-usage-level.md) | implemented |
@@ -60,16 +60,16 @@ implementation it describes.
 | [061 — Author proof files reach the retained reviewer](061-worker-proof-files.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
 | [062 — BB host adapter](062-bb-host-adapter.md) | historical; the TypeScript BB integration retired under Spec 070 ruling 5 |
 | [065 — A host-agnostic ACP task session](065-acp-task-session.md) | historical TypeScript implementation; the Rust engine retains the ACP session design. Spec 070 owns Rust lifecycle behavior. |
-| [066 — One reconciler](066-one-reconciler.md) | approved; batches 1, 2 and 5 and the merge and terminal-cleanup slice briefed first |
-| [067 — Explicit resolution](067-explicit-resolution.md) | approved; TypeScript controls and historical rulings. Spec 070 owns Rust task commands and acceptance. |
-| [068 — Self-healing](068-self-healing.md) | approved; batches briefed |
-| [069 — A scheduler that scales with active work](069-scheduler.md) | approved; built as direct PRs |
+| [066 — One reconciler](retired/066-one-reconciler.md) | retired 2026-12-10 (red-pen); Spec 070 replaced it (the model, decision table and observations) |
+| [067 — Explicit resolution](retired/067-explicit-resolution.md) | retired 2026-12-10 (red-pen); TypeScript controls. Rust task commands are Spec 070 Commands; source acceptance is the orchestration contract |
+| [068 — Self-healing](retired/068-self-healing.md) | retired 2026-12-10 (red-pen); Spec 070 Faults owns recovery |
+| [069 — A scheduler that scales with active work](retired/069-scheduler.md) | retired 2026-12-10 (red-pen); its restart rule lives in Spec 070 ruling 30 |
 | [070 — A small task engine, in Rust](070-small-engine.md) | approved; current engine and cutover rulings |
 | [071 — Detail views for tasks, leads and papercuts](071-detail-views.md) | approved; briefed |
 | [072 — External MCP server for planning and task control](072-mcp-server.md) | approved; design reference |
-| [073 — Big batch tasks with sharded paged waves and opt-in wave review](073-batch-tasks.md) | approved; design reference |
+| [073 — Big batch tasks with sharded paged waves and opt-in wave review](073-batch-tasks.md) | implemented; current owner of batch behaviour |
 | [074 — Autonomous lane sequences and checkpoints](retired/074-lane-sequencing.md) | retired after Spec 076 was implemented (2026-12-07); historical design and migration record |
-| [075 — Scope-bound milestones and barrier orchestration](075-milestones.md) | active (approved 2026-12-04); design reference |
+| [075 — Scope-bound milestones and barrier orchestration](075-milestones.md) | active (approved 2026-12-04); simplification ruled 2026-12-10 (decision 7) |
 | [076 — Lane runways](076-lane-runways.md) | implemented; replaces Spec 074 |
 
 ## Host adapters

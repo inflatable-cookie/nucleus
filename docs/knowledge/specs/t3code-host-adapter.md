@@ -597,7 +597,7 @@ the notice path's own reason and the fence keeps that `deliveryFault`, so the ro
 is shown and the fault with it. Ordinary reads, sweeps, unchanged state and
 callback noise are not an answer. Nothing here releases, lifts, keeps or changes a
 hold because a timer fired: only the planner's own `release` or `keep_hold` answers
-it, and a self-lifting hold ([Spec 046](046-self-lifting-merge-holds.md)) names its
+it, and a self-lifting hold ([Spec 046](retired/046-self-lifting-merge-holds.md)) names its
 own end so it is never measured by this window.
 
 A settled thread starts no run, and T3 does not clear a manual settle on

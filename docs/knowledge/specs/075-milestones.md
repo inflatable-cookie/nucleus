@@ -1,6 +1,6 @@
 # Spec 075 — Scope-bound milestones and barrier orchestration
 
-Status: active. Approved by Tom on 2026-12-04 and updated on 2026-12-05 and 2026-12-07.
+Status: active. Approved by Tom on 2026-12-04 and updated on 2026-12-05 and 2026-12-07; simplification ruled on 2026-12-10 (decision 7).
 Audience: planners, Board and engine maintainers
 
 ## Problem and authority
@@ -52,6 +52,20 @@ Ruling by Tom, 2026-12-05:
    `milestone.close` / release confirmation) is still required before closing a
    milestone or running any release mutation. (The former `checkpoint` target kind
    was removed on 2026-12-07; lane `decision` gates cover mid-lane checkpoints.)
+
+Ruling by Tom, 2026-12-10 (red-pen review, "Simplify"):
+
+7. **Simplify milestones.** No live milestone rows existed five days after
+   approval, while planners filed milestone QA by hand. Keep a named scope over
+   member lanes, automatic dispatch of milestone QA pinned to `origin/main` once
+   every member is complete, and release closing only on recorded operator
+   approval through `milestone.close`. Remove the per-attempt barrier table and
+   its retirement causes and `stale_attempt` fencing (the QA task is the
+   attempt), the milestone wakeup table (use the planner tell and attention
+   digest), milestone write receipts (revision fencing covers retries), the
+   stored copy of the QA result (link the QA task), and the separate `check_in`
+   status. Sections below that describe the removed parts are superseded by
+   this ruling until the simplification lands and rewrites them.
 
 ## Durable model
 

@@ -38,9 +38,9 @@ before any binding settles `failed` whatever its explanation says; its wording
 never makes an operation `needs_attention`. A succeeded, uncertain or explicitly
 superseded operation returns its stored outcome when the caller repeats the key.
 An interrupted control with a durable effect intent stays uncertain unless its
-committed result or resumable step is recorded. Read its outcome with
-`queue.operation-status` and settle it through the
-[explicit resolution commands](067-explicit-resolution.md#the-explicit-commands).
+committed result or resumable step is recorded. Read it with `nucleus next`
+and settle it through the [task commands](070-small-engine.md#commands) and
+[explicit exits](../contracts/orchestration.md#uncertain-creation-and-explicit-exits).
 Concurrent identical retries reopen a definite failure once. Reusing the key
 with different input fails. An interrupted retry keeps its operation outcome
 and the named effect's recorded state for inspection.
