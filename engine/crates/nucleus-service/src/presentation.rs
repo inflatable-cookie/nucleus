@@ -348,7 +348,7 @@ fn report_outcome(task: &Task, report: &Report) -> Outcome {
             summary: report.summary.as_deref().and_then(summary_line),
             revision: is_revision(task),
         },
-        Report::BaseFailure(report) => Outcome::Report {
+        Report::BaseFailure(report) => Outcome::BaseFailure {
             summary: summary_line(&report.summary).unwrap_or_default(),
         },
         Report::Review {
@@ -594,6 +594,27 @@ fn history_records_serialize_the_shapes_the_board_reads() {
                 "kind": "review", "decision": "changes", "summary": "Two checks fail.",
                 "finding_titles": ["Retry drops the lease"], "change_url": null
             }
+        })
+    );
+}
+
+#[cfg(test)]
+#[test]
+fn historical_report_outcome_reads_as_generic() {
+    // Records written before base failures had an outcome of their own keep the generic kind.
+    let stored = json!({
+        "kind": "run_reported", "instance": "run-1", "sentAtMs": 42,
+        "outcome": {"kind": "report", "summary": "Delivered."}
+    });
+    let Milestone::RunReported { outcome, .. } =
+        serde_json::from_value::<Milestone>(stored).expect("historical report record")
+    else {
+        panic!("run_reported milestone");
+    };
+    assert_eq!(
+        outcome,
+        Some(Outcome::Report {
+            summary: "Delivered.".into()
         })
     );
 }

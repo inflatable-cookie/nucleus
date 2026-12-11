@@ -148,6 +148,7 @@ const transcriptOutcome = z.discriminatedUnion("kind", [
     change_url: z.string().nullish(),
   }),
   z.object({ kind: z.literal("report"), summary: z.string() }),
+  z.object({ kind: z.literal("base_failure"), summary: z.string() }),
   z.object({ kind: z.literal("blocked"), reason: z.string() }),
   z.object({ kind: z.literal("question"), question }),
   z.object({
@@ -361,6 +362,7 @@ const runOutcome = z.discriminatedUnion("kind", [
     change_url: z.string().nullish(),
   }),
   z.object({ kind: z.literal("report"), summary: z.string() }),
+  z.object({ kind: z.literal("base_failure"), summary: z.string() }),
   z.object({ kind: z.literal("blocked"), reason: z.string() }),
 ]);
 const historyRecord = z.discriminatedUnion("kind", [

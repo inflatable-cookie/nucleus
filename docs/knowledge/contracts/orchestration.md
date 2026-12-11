@@ -365,7 +365,9 @@ if the named fix PR closes unmerged), it waits until `origin/<base>` moves past
 `base_head`. Once the published base moves, Nucleus resumes the retained worker
 with rebase instructions on the repaired base (including any configured
 pre-merge check), and still allows another `base_failure` report if the newer
-base remains broken.
+base remains broken. The run's recorded outcome is `base_failure` with the
+report's summary, never a delivered report; history written before that
+projection keeps its generic `report` outcome.
 
 A report-only brief (`queue.reportOnly: true`) does not require a lane. With
 `queue.reportLane` or a single attached lane, report-only work delivers the

@@ -177,6 +177,10 @@ pub enum Outcome {
     Report {
         summary: String,
     },
+    /// The worker found the base branch failing its own check, so nothing was delivered.
+    BaseFailure {
+        summary: String,
+    },
     Blocked {
         reason: String,
     },
