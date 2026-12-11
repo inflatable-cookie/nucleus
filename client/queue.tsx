@@ -152,12 +152,10 @@ export function MainSurface({
   const [, setScopeOpen] = useState(false);
   const {
     recordProject,
-    selected,
     rustTaskId,
     setRustTaskId,
     selectedLeadId,
     setSelectedLeadId,
-    setLeadLane,
     openPapercutId,
     setOpenPapercutId,
     openDecisionId,
@@ -298,7 +296,7 @@ export function MainSurface({
   });
   useEffect(() => {
     setError("");
-  }, [selected, view]);
+  }, [view]);
   useEffect(() => {
     setRecordNotice(null);
   }, [recordProject, selectedLeadId, openPapercutId, openDecisionId]);
@@ -498,15 +496,7 @@ export function MainSurface({
         onRetryLeads={() => void leadsQuery.refetch()}
         onOpenLead={(lead) => {
           if (isPapercut(lead)) selectPapercut(lead.id, lead.projectKey);
-          else
-            selectLead(
-              lead.id,
-              {
-                key: planningLaneRecord.key,
-                title: planningLaneRecord.title,
-              },
-              lead.projectKey,
-            );
+          else selectLead(lead.id, lead.projectKey);
         }}
         onSetStatus={(status, note) =>
           void act(() =>
@@ -558,7 +548,6 @@ export function MainSurface({
       task={(id) => rustTasks.data?.find(({ identity }) => identity.id === id)}
       onOpenTask={selectRustTask}
       onClose={() => {
-        setLeadLane(null);
         setSelectedLeadId(null);
         setOpenPapercutId(null);
       }}
@@ -843,7 +832,7 @@ export function MainSurface({
                   repositoryBadges: state?.repositoryBadges,
                   onSelectLead: (id, project) => {
                     setPlanningStep("plan");
-                    selectLead(id, null, project);
+                    selectLead(id, project);
                   },
                   onSelectPapercut: (id, project) => {
                     setPlanningStep("plan");
@@ -898,7 +887,7 @@ export function MainSurface({
                     openPapercutId={openPapercutId}
                     openDecisionId={openDecisionId}
                     onSelectDecision={selectDecision}
-                    onSelectLead={selectLead}
+                    onSelectLead={(id, _lane, project) => selectLead(id, project)}
                     onSelectPapercut={selectPapercut}
                     pipeline={pipeline}
                   />
