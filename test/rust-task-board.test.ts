@@ -1,15 +1,19 @@
 import { rustOrderRows } from "./support/rust-order-fixture";
-import { boardDarkFull } from "./support/fixtures";
+import { boardDarkFull, waitForLabel } from "./support/fixtures";
 import assert from "node:assert/strict";
 import { randomBytes, webcrypto } from "node:crypto";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { test } from "node:test";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import React from "react";
 import { JSDOM } from "jsdom";
 import { z } from "zod";
-import { mount, required, installNativeStubs } from "./support/render";
+import { mount, required, installNativeStubs, type HostNode } from "./support/render";
+import { PluginRpcProvider } from "./support/board-shell";
+import { planningFixture } from "./support/planning-fixture";
+import { rustSurfaceProps } from "./support/rust-surface";
 import { HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS } from "./support/budgets";
 import { rustTaskCard as task } from "./support/rust-task-card";
 import { nightlyProviders } from "./support/pool-shapes";
@@ -21,6 +25,7 @@ import {
   rustCardAgeAt,
   rustProjectActivity,
   rustQuestionText,
+  rustTaskListKey,
   rustWaitDetail,
   type RustCommand,
   type RustTask,
@@ -3976,4 +3981,239 @@ void test("the standalone bundle is the shared web board on the Rust routes and 
     "the removed project is absent from the refreshed selector",
   );
   assert.ok(requests.every((path) => path.startsWith("/api/engine/")));
+});
+
+void test("an unreadable task list row renders as a partial list while keeping healthy and server-damaged cards visible", async (t) => {
+  const wireList = z
+    .array(
+      z.looseObject({
+        identity: z.looseObject({
+          id: z.string(),
+          reference: z.string(),
+          repository: z.string(),
+        }),
+      }),
+    )
+    .parse(
+      JSON.parse(await readFile(new URL("./fixtures/rust-list.json", import.meta.url), "utf8")),
+    );
+  const wireBase = required(wireList[0], "the engine /v1/tasks wire fixture");
+  const wireIdentity = wireBase.identity;
+  const healthyRow = {
+    ...wireBase,
+    identity: {
+      ...wireIdentity,
+      id: "healthy-task",
+      reference: "roadmap#010",
+      repository: "fixture/roadmap",
+    },
+    number: 10,
+    reference: "roadmap#010",
+    title: "Healthy queued task",
+  };
+  // Server Card::unreadable wire shape (web/task_list.rs:139-148, web.rs:1763-1795).
+  const storedUnreadableRow = {
+    ...wireBase,
+    identity: {
+      ...wireIdentity,
+      id: "corrupt-stored-task",
+      reference: "roadmap#011",
+      repository: "fixture/roadmap",
+    },
+    number: 11,
+    reference: "roadmap#011",
+    version: 2,
+    phase: "error",
+    queuePriority: "normal",
+    title: "Unreadable task",
+    stateLabel: "Error",
+    attention: "attention",
+    waitDetail: "Stored task failed validation. Restore it from a verified backup.",
+    wait: null,
+    stateSinceMs: null,
+    latestEventAtMs: null,
+    lifecycle: {
+      steps: [],
+      admittedAtMs: null,
+      finishedAtMs: null,
+      reviewRound: null,
+      worker: null,
+      reviewer: null,
+      transcript: null,
+    },
+    question: null,
+    hold: null,
+    pullRequest: null,
+    dependencyStatus: { blocking: false, dependencies: [], prerequisiteWait: null },
+    dependencyEdits: { setDependencies: false, setPrerequisiteWait: false },
+  };
+  const incompatibleRow = {
+    ...wireBase,
+    identity: {
+      ...wireIdentity,
+      id: "incompatible-task",
+      reference: "roadmap#012",
+      repository: "fixture/roadmap",
+    },
+    number: 12,
+    reference: "roadmap#012",
+    phase: "future_phase",
+  };
+
+  const warn = t.mock.method(console, "warn", (..._args: unknown[]) => {});
+  const parserTransport = createRustBoardTransport(async () =>
+    Response.json([healthyRow, storedUnreadableRow, incompatibleRow, null]),
+  );
+  const parsedResult = await parserTransport.listResult(new AbortController().signal);
+  assert.deepEqual(
+    parsedResult.tasks.map((row) => row.identity.id),
+    ["healthy-task", "corrupt-stored-task"],
+  );
+  assert.deepEqual(parsedResult.unreadable, [
+    { label: "roadmap#012 · incompatible-task", field: "phase" },
+    { label: "row #4", field: null },
+  ]);
+  assert.equal(
+    parsedResult.diagnostic,
+    "Task list partial: 2 unreadable task rows (roadmap#012 · incompatible-task: phase, row #4).",
+  );
+  assert.deepEqual(
+    (await parserTransport.list(new AbortController().signal)).map((row) => row.identity.id),
+    ["healthy-task", "corrupt-stored-task"],
+  );
+  assert.equal(warn.mock.callCount(), 2);
+  const fourBadTransport = createRustBoardTransport(async () =>
+    Response.json([
+      {
+        ...incompatibleRow,
+        identity: { ...incompatibleRow.identity, id: "bad-1" },
+        reference: "roadmap#101",
+      },
+      {
+        ...incompatibleRow,
+        identity: { ...incompatibleRow.identity, id: "bad-2" },
+        reference: "roadmap#102",
+      },
+      {
+        ...incompatibleRow,
+        identity: { ...incompatibleRow.identity, id: "bad-3" },
+        reference: "roadmap#103",
+      },
+      {
+        ...incompatibleRow,
+        identity: { ...incompatibleRow.identity, id: "bad-4" },
+        reference: "roadmap#104",
+      },
+    ]),
+  );
+  assert.equal(
+    (await fourBadTransport.listResult(new AbortController().signal)).diagnostic,
+    "Task list partial: 4 unreadable task rows (roadmap#101 · bad-1: phase, roadmap#102 · bad-2: phase, roadmap#103 · bad-3: phase, +1 more).",
+  );
+  await assert.rejects(
+    createRustBoardTransport(async () => Response.json({ unexpected: true })).listResult(
+      new AbortController().signal,
+    ),
+    /invalid response/,
+  );
+
+  installNativeStubs();
+  const { MainSurface } = await import("../client/queue");
+  const fixture = planningFixture();
+  let mode: "partial" | "all_unreadable" | "clean" | "fail" = "partial";
+  const boardTransport = createRustBoardTransport(async () => {
+    if (mode === "fail") return new Response("unavailable", { status: 503 });
+    if (mode === "all_unreadable") return Response.json([incompatibleRow]);
+    if (mode === "clean") return Response.json([healthyRow]);
+    return Response.json([healthyRow, storedUnreadableRow, incompatibleRow]);
+  });
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false } },
+  });
+  const h = React.createElement;
+  const renderBoard = () =>
+    h(QueryClientProvider, {
+      client,
+      children: h(PluginRpcProvider, {
+        invoke: fixture.invoke,
+        children: h(MainSurface, {
+          theme: { colors: boardDarkFull },
+          layout: { compact: false },
+          ...rustSurfaceProps(client, boardTransport),
+        }),
+      }),
+    });
+  const ui = mount(renderBoard());
+  t.after(() => {
+    ui.update(h(React.Fragment));
+    client.clear();
+  });
+
+  const nodeText = (node: HostNode | string): string =>
+    typeof node === "string" ? node : node.children.map(nodeText).join("");
+  const alerts = () =>
+    ui
+      .ofType("Text")
+      .filter((node) => node.props.accessibilityRole === "alert")
+      .map(nodeText);
+
+  await waitForLabel(ui, "Queue, 1");
+  await waitForLabel(ui, "Needs you, 1");
+  assert.ok(
+    alerts().some((message) =>
+      message.includes(
+        "Task list partial: 1 unreadable task row (roadmap#012 · incompatible-task: phase).",
+      ),
+    ),
+    `expected partial task list alert, got: ${JSON.stringify(alerts())}`,
+  );
+
+  ui.press("Queue, 1");
+  await waitForLabel(ui, "Queue list");
+  assert.match(nodeText(ui.get("Queue list")), /1 item/);
+  assert.match(nodeText(ui.get("Queue list")), /Healthy queued task/);
+
+  ui.press("Needs you, 1");
+  await waitForLabel(ui, "Needs you list");
+  assert.match(nodeText(ui.get("Needs you list")), /1 item/);
+  assert.match(nodeText(ui.get("Needs you list")), /Unreadable task/);
+
+  // Remounting with the same cache (e.g. returning from Settings) keeps the partial diagnostic.
+  ui.update(h(React.Fragment));
+  ui.update(renderBoard());
+  await waitForLabel(ui, "Queue, 1");
+  assert.ok(
+    alerts().some((message) => message.includes("Task list partial: 1 unreadable task row")),
+    "remounting retains the cached partial diagnostic",
+  );
+
+  // A subsequent failed refetch retains the partial rows and diagnostic alongside the retry card.
+  mode = "fail";
+  await client.invalidateQueries({ queryKey: rustTaskListKey, exact: true });
+  ui.press("Queue, 1");
+  await waitForLabel(ui, "Retry loading engine tasks");
+  assert.ok(
+    alerts().some((message) => message.includes("Task list partial: 1 unreadable task row")),
+    "a failed refresh keeps the partial diagnostic for the retained rows",
+  );
+  assert.match(nodeText(ui.get("Queue list")), /Healthy queued task/);
+
+  // If every row fails to parse, zero counts stay honest alongside the partial-list alert.
+  mode = "all_unreadable";
+  await client.invalidateQueries({ queryKey: rustTaskListKey, exact: true });
+  await waitForLabel(ui, "Queue, 0");
+  assert.ok(
+    alerts().some((message) => message.includes("Task list partial: 1 unreadable task row")),
+    "an all-unreadable list still warns that the zero count is partial",
+  );
+
+  // A clean refresh clears the unreadable-row diagnostic while keeping healthy tasks and counts.
+  mode = "clean";
+  await client.invalidateQueries({ queryKey: rustTaskListKey, exact: true });
+  await eventually(
+    () => !alerts().some((message) => message.includes("Task list partial")),
+    "a clean task list refresh clears the partial diagnostic",
+  );
+  assert.ok(ui.get("Queue, 1"));
+  assert.match(nodeText(ui.get("Queue list")), /Healthy queued task/);
 });

@@ -686,7 +686,9 @@ export function MainSurface({
           act={act}
           error={error}
           onDismissError={() => setError("")}
-          readError={[readError, planningIssues].filter(Boolean).join("\n") || null}
+          readError={
+            [readError, rustTasks.diagnostic, planningIssues].filter(Boolean).join("\n") || null
+          }
           staleRead={staleRead}
           inset={inset}
           settingsOpener={settingsOpener}

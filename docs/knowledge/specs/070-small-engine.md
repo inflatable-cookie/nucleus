@@ -1247,6 +1247,9 @@ needs no planning reads. Lane edits from the board and from an authenticated
 report worker both signal a planning change. Decision changes refresh Needs you
 independently of task activity. The paired board refreshes task cards on
 list-visible changes, and an open task also refreshes on changes to its detail.
+When a task-list response contains an incompatible row, the board keeps the
+readable rows and their counts visible and displays a concise unreadable-row
+diagnostic in the header so the list reads as partial rather than complete.
 Profiles reads usage on entry and when recorded assignments or timed pauses change. The snapshot identifies malformed project or profile records and keeps their healthy siblings visible. Settings reads
 backup health with storage, and the board derives project activity from the task
 list it already displays. Reconnects resync active views. Ages and running
