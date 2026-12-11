@@ -184,6 +184,9 @@ one-click withdrawal. It never infers a match from similar wording.
   grant operator actions expose them; other Nucleus-raised cards remain read-only.
 - General decisions remain visible in the Decisions column under every project
   filter. All projects includes General as well.
+- Rust records use their project key for the board's project filter, even when
+  the project has no repositories. Older records without a key use their
+  repository identity; a decision without either remains General.
 - A General decision that links tasks shows the linked task project names as a
   muted hint. This does not change the decision's project.
 - Linked task, lead and papercut cards show a decision chip.

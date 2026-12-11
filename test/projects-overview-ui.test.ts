@@ -267,6 +267,7 @@ void test("empty projects hide only after all four tab reads load", async () => 
   const papercut = {
     ...inputs.leads.find(({ id }) => id === "n-cut-1")!,
     project: emptyKey,
+    projectKey: emptyKey,
     repositories: [emptyRepository],
     id: "only-papercut",
     title: "Only papercut",
