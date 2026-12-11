@@ -1,1 +1,1 @@
-Advance reported work when T3 confirms the role's turn ended, and show in `nucleus idle` whether the turn is still active, ended, or awaiting evidence.
+Resume reported work when T3 confirms the role's turn ended, including after restart, and show in `nucleus idle` whether the turn is still active, ended, or awaiting evidence. Settle a revoked reported run when its bound thread and local writers are quiet.

@@ -234,15 +234,19 @@ impl T3 {
         else {
             return RowChildren::Unknown;
         };
+        Self::reported_turn_at(&row, sent)
+    }
+
+    fn reported_turn_at(row: &Value, sent: u64) -> RowChildren {
         let time = |field: &str| {
             row[field]
                 .as_str()
                 .and_then(|at| task_row::timestamp_ms(at).ok())
         };
-        match ShellCustody(&row).turn_activity() {
+        match ShellCustody(row).turn_activity() {
             RowChildren::Quiet
                 if time("latestRunStartedAt")
-                    .zip(time("latestRunCompletedAt"))
+                    .zip(time("latestRunCompletedAt").or_else(|| time("settledAt")))
                     .is_some_and(|(start, end)| start >= sent && end >= start) =>
             {
                 RowChildren::Quiet
@@ -250,6 +254,19 @@ impl T3 {
             RowChildren::Active => RowChildren::Active,
             _ => RowChildren::Unknown,
         }
+    }
+
+    fn quiet_reported_run(&self, run: &Run, wire: &Wire) -> Option<ThreadFence> {
+        let sent = run.last_send_at_ms()?;
+        self.rpc.with_shell(|shell| {
+            let fence = self.rpc.fence_at(&run.launch().thread, Some(shell?));
+            let row = fence.row.as_deref()?;
+            (!closed_row(row)
+                && retained_row_matches(wire, row)
+                && row_activity(row) == RowChildren::Quiet
+                && Self::reported_turn_at(row, sent) == RowChildren::Quiet)
+                .then_some(fence)
+        })
     }
 
     /// Read a thread title from the synchronized shell snapshot without a host call.

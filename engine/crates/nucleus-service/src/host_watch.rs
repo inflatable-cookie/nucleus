@@ -1,6 +1,9 @@
 //! Native thread hints and the cached host state.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 
 use nucleus_hosts::{RowChildren, T3_RETRY_DELAY, ThreadHint};
 use nucleus_store::StoreError;
@@ -98,7 +101,7 @@ impl Service {
             ..
         } = &mut *state;
         let now = Instant::now();
-        let mut reported = Vec::new();
+        let mut reported = BTreeSet::new();
         for (id, threads) in thread_tasks {
             if hint
                 .parent_thread()
@@ -113,7 +116,7 @@ impl Service {
                 }
                 if (tracked.due || tracked.role) && prior != Some(&hint) {
                     if tracked.reported {
-                        reported.push(id.clone());
+                        reported.insert(id.clone());
                     } else {
                         schedule.wake(id, now, Priority::Decision);
                         self.wake.notify_one();
@@ -121,22 +124,46 @@ impl Service {
                 }
                 tracked.seen = Some(hint.clone());
             } else if hint.synchronized() && threads.values().any(|tracked| tracked.reported) {
-                reported.push(id.clone());
+                reported.insert(id.clone());
+            }
+        }
+        self.wake_reported_roles(&mut state, &hint, reported, now);
+    }
+
+    fn wake_reported_roles(
+        &self,
+        state: &mut State,
+        hint: &ThreadHint,
+        mut reported: BTreeSet<String>,
+        now: Instant,
+    ) {
+        if hint.synchronized() {
+            // The shell can synchronize before the first scheduler pass and its
+            // paged scan. Recover reports committed by the previous process.
+            match state.store.reported_run_ids() {
+                Ok(ids) => reported.extend(ids),
+                Err(error) => service_log!("reported runs at shell synchronization: {error}"),
             }
         }
         for id in reported {
-            let Ok(row) = self.lookup(&state, &id) else {
+            let Ok(row) = self.lookup(state, &id) else {
                 continue;
             };
             let wait = state.wait_reason(&id);
+            if let Some(run) = row.task.run().filter(|run| run.revoked()) {
+                if self.host.reported_turn(run) == RowChildren::Quiet {
+                    state.schedule.wake(&id, now, Priority::Effect);
+                    self.wake.notify_one();
+                }
+                continue;
+            }
             let settling = crate::idle::settling_wait(wait);
-            let turn = self.reported_turn(&state, &row.task);
-            let ended = turn == RowChildren::Quiet;
+            let turn = self.reported_turn(state, &row.task);
             if settling && let Err(error) = state.observe_idle(&row.task, wait, false, turn) {
                 service_log!("{id}: idle time: {error}");
             }
-            if !hint.synchronized() || ended && settling {
-                let priority = if ended && settling {
+            if !hint.synchronized() || settling && turn != RowChildren::Active {
+                let priority = if settling && turn == RowChildren::Quiet {
                     Priority::Effect.for_phase(row.task.phase())
                 } else {
                     Priority::Decision

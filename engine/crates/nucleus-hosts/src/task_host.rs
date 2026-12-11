@@ -421,6 +421,22 @@ impl TaskHost for T3Pass<'_> {
         if run.rejected_awaiting_archive() {
             return self.observe_rejected_archive(run, &wire).await;
         }
+        // The authenticated report already proves delivery of this assignment.
+        // For an ordinary move, the bound shell can settle its stop even when
+        // the exact projection no longer links the report to a native run.
+        if mode == (StopMode::Reconcile { archive: false })
+            && !wire.is_batch_shard()
+            && run.report().is_some()
+            && let Some(fence) = self.host.quiet_reported_run(run, &wire)
+        {
+            return if self.quiet(&wire.binding, &launch.thread, None).await?
+                && self.host.rpc.same_thread(&launch.thread, &fence)
+            {
+                Ok(StopProgress::Settled(current(run, RunState::Ended)))
+            } else {
+                Ok(StopProgress::Waiting)
+            };
+        }
         let missing = match mode {
             // A bounded read can omit an existing delivery. Cancellation can
             // settle absence only from complete history or an absent thread.

@@ -7,8 +7,8 @@ use nucleus_core::{
     WaitReason, Workspace,
 };
 use nucleus_forge::GitHub;
-use nucleus_hosts::{Binding, Dispatch, HostError, RoleProfile, RunRequest, ThreadHint};
-use nucleus_store::TaskRow;
+use nucleus_hosts::{Binding, Dispatch, HostError, RoleProfile, RunRequest, T3, ThreadHint};
+use nucleus_store::{SettingsFile, TaskRow};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 use tower::ServiceExt as _;
@@ -195,20 +195,27 @@ async fn time_between_a_report_and_the_next_turn_is_read_back_by_cause() {
 
 #[tokio::test]
 async fn a_shell_end_wakes_a_reported_role_without_a_snapshot_read() {
-    check_reported_turn_wake(false).await;
+    Box::pin(check_reported_turn_wake(false)).await;
 }
 
 #[tokio::test]
 async fn a_resynchronized_shell_catches_a_turn_that_ended_while_disconnected() {
-    check_reported_turn_wake(true).await;
+    Box::pin(check_reported_turn_wake(true)).await;
+}
+
+struct ReportedWork {
+    home: tempfile::TempDir,
+    service: Service,
+    shell: Value,
+    forge: tokio::task::JoinHandle<()>,
 }
 
 #[expect(
     clippy::too_many_lines,
-    reason = "follow one report through the scheduler and idle ledger"
+    reason = "persist an accepted report with its native and forge fixtures"
 )]
-async fn check_reported_turn_wake(resynchronized: bool) {
-    let (_home, mut service) = fixture(GitHub::new("fixture").unwrap());
+async fn reported_work() -> ReportedWork {
+    let (home, mut service) = fixture(GitHub::new("fixture").unwrap());
     let project = service.fixture();
     let head = project.start;
     let branch = format!("ns-{ID}");
@@ -302,13 +309,11 @@ async fn check_reported_turn_wake(resynchronized: bool) {
         "activeRunId":"parent-run", "providerInstanceId":"fixture-acp",
         "modelSelection":{"instanceId":"fixture-acp", "model":"nucleus"},
     });
-    let snapshot = |row: &Value| {
-        json!({"kind":"snapshot", "snapshot":{
-            "snapshotSequence":1, "projects":[{"id":binding.project_id, "workspaceRoot":project.checkout}],
-            "threads":[row, &parent],
-        }})
-    };
-    service.host.fixture_held_shell(&snapshot(&native_row));
+    let shell = json!({"kind":"snapshot", "snapshot":{
+        "snapshotSequence":1, "projects":[{"id":binding.project_id, "workspaceRoot":project.checkout}],
+        "threads":[native_row, parent],
+    }});
+    service.host.fixture_held_shell(&shell);
     service
         .report(
             ID,
@@ -328,57 +333,262 @@ async fn check_reported_turn_wake(resynchronized: bool) {
         causes(&service).await,
         [open("turn_settling_running", true)]
     );
-    let result = service.pass().await.unwrap();
-    assert!(matches!(
-        result[0].result,
-        Ok(Action::Wait(WaitReason::Running))
-    ));
-    assert!(service.state.lock().await.last_pass_calls.is_empty());
-    let row = service.task(ID).await.unwrap();
-    {
-        let mut state = service.state.lock().await;
+    ReportedWork {
+        home,
+        service,
+        shell,
+        forge: server,
+    }
+}
+
+impl ReportedWork {
+    fn restart(self, host: T3) -> Self {
+        let Self {
+            home,
+            mut service,
+            shell,
+            forge,
+        } = self;
+        let github = std::mem::replace(&mut service.forge, GitHub::new("fixture").unwrap());
+        drop(service);
+        let settings = SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
+        let service = Service::open_projects(
+            settings.lock_profile().unwrap(),
+            "fixture-acp".into(),
+            host,
+            github,
+            "127.0.0.1:9".parse().unwrap(),
+            std::env::current_exe().unwrap(),
+        )
+        .unwrap();
+        Self {
+            home,
+            service,
+            shell,
+            forge,
+        }
+    }
+
+    fn settled_worker(&self) -> Value {
+        let mut worker = self.shell["snapshot"]["threads"][0].clone();
+        worker["status"] = json!("completed");
+        worker["activeRunId"] = Value::Null;
+        worker["settledAt"] = json!("1970-01-01T00:00:04Z");
+        worker
+    }
+
+    fn install_shell(&self, worker: Option<Value>) {
+        let mut shell = self.shell.clone();
+        let threads = shell["snapshot"]["threads"].as_array_mut().unwrap();
+        if let Some(worker) = worker {
+            threads[0] = worker;
+        } else {
+            threads.remove(0);
+        }
+        self.service.host.fixture_held_shell(&shell);
+    }
+
+    async fn synchronize(&self) {
+        let hint = ThreadHint::fixture(&json!({"kind":"synchronized"})).unwrap();
+        self.service.wake_from_host(hint).await;
+    }
+
+    async fn assert_parked(&self) -> TaskRow {
+        let result = self.service.pass().await.unwrap();
+        assert!(matches!(
+            result[0].result,
+            Ok(Action::Wait(WaitReason::Running))
+        ));
+        assert!(self.service.state.lock().await.last_pass_calls.is_empty());
+        let row = self.service.task(ID).await.unwrap();
+        let mut state = self.service.state.lock().await;
         assert!(state.schedule.due(ID).is_none());
         state
             .schedule
             .hold_scans_until(Instant::now() + std::time::Duration::from_mins(5));
+        row
     }
-    let mut ended = native_row;
-    ended["status"] = json!("completed");
-    ended["activeRunId"] = Value::Null;
+
+    async fn assert_reviewing(&self) {
+        let service = &self.service;
+        let result = tokio::time::timeout(std::time::Duration::from_secs(5), service.pass())
+            .await
+            .expect("the report is due without the backstop scan")
+            .unwrap();
+        assert!(
+            matches!(result[0].result, Ok(Action::Advance(Phase::Reviewing))),
+            "{:?}",
+            result[0].result
+        );
+        assert!(service.state.lock().await.last_pass_calls.is_empty());
+        let saved = service.task(ID).await.unwrap();
+        assert_eq!(saved.task.phase(), Phase::Reviewing);
+        assert!(saved.task.run().is_none());
+    }
+}
+
+async fn check_reported_turn_wake(resynchronized: bool) {
+    let fixture = reported_work().await;
+    let service = &fixture.service;
+    let row = fixture.assert_parked().await;
+    let mut ended = fixture.settled_worker();
     ended["latestRunCompletedAt"] = json!("1970-01-01T00:00:04Z");
     let mut stale = ended.clone();
     stale["latestRunStartedAt"] = json!("1970-01-01T00:00:01Z");
-    service.host.fixture_held_shell(&snapshot(&stale));
+    fixture.install_shell(Some(stale));
     assert_eq!(
         service.host.reported_turn(row.task.run().unwrap()),
         RowChildren::Unknown
     );
     let update = json!({"kind":"thread.updated", "sequence":2, "thread":ended});
-    let hint = if resynchronized {
-        service.host.fixture_held_shell(&snapshot(&ended));
-        ThreadHint::fixture(&json!({"kind":"synchronized"})).unwrap()
+    if resynchronized {
+        fixture.install_shell(Some(ended));
+        fixture.synchronize().await;
     } else {
         service.host.fixture_held_shell(&update);
-        ThreadHint::fixture(&update).unwrap()
-    };
-    service.wake_from_host(hint).await;
+        service
+            .wake_from_host(ThreadHint::fixture(&update).unwrap())
+            .await;
+    }
     assert_eq!(
-        causes(&service).await.last(),
+        causes(service).await.last(),
         Some(&open("turn_settling_ended", true))
     );
-    let result = tokio::time::timeout(std::time::Duration::from_secs(5), service.pass())
+    fixture.assert_reviewing().await;
+    fixture.forge.abort();
+}
+
+#[tokio::test]
+async fn a_cold_shell_wakes_an_accepted_report_from_before_restart() {
+    let fixture = reported_work().await;
+    let prior = fixture.service.task(ID).await.unwrap();
+    fixture.install_shell(Some(fixture.settled_worker()));
+    let host = T3::new("http://127.0.0.1:9", "fixture")
+        .unwrap()
+        .with_quiet_fixture_processes();
+    let fixture = fixture.restart(host);
+    let service = &fixture.service;
+    assert_eq!(service.task(ID).await.unwrap(), prior);
+    {
+        let mut state = service.state.lock().await;
+        assert!(state.waits.is_empty());
+        assert!(state.role_observations.is_empty());
+        assert!(state.thread_tasks.is_empty());
+        assert!(state.schedule.due(ID).is_none());
+        state
+            .schedule
+            .hold_scans_until(Instant::now() + std::time::Duration::from_mins(5));
+    }
+    fixture.install_shell(Some(fixture.settled_worker()));
+    fixture.synchronize().await;
+    assert_eq!(
+        causes(service).await.last(),
+        Some(&open("turn_settling_ended", true))
+    );
+    fixture.assert_reviewing().await;
+    fixture.forge.abort();
+}
+
+#[tokio::test]
+async fn a_resync_wakes_a_parked_report_when_its_role_disappears() {
+    let fixture = reported_work().await;
+    fixture.assert_parked().await;
+    fixture.install_shell(None);
+    fixture.synchronize().await;
+    assert_eq!(
+        causes(&fixture.service).await.last(),
+        Some(&open("turn_settling_unknown", true))
+    );
+    fixture.assert_reviewing().await;
+    fixture.forge.abort();
+}
+
+#[tokio::test]
+async fn a_running_result_cannot_park_a_report_after_its_role_disappears() {
+    let fixture = reported_work().await;
+    let row = fixture.assert_parked().await;
+    fixture.install_shell(None);
+    fixture
+        .service
+        .schedule_result(&row, &Ok(Action::Wait(WaitReason::Running)), Priority::Wake)
         .await
-        .expect("shell hint wakes the parked report")
         .unwrap();
-    assert!(matches!(
-        result[0].result,
-        Ok(Action::Advance(Phase::Reviewing))
-    ));
-    assert!(service.state.lock().await.last_pass_calls.is_empty());
-    let saved = service.task(ID).await.unwrap();
-    assert_eq!(saved.task.phase(), Phase::Reviewing);
-    assert!(saved.task.run().is_none());
-    server.abort();
+    fixture.assert_reviewing().await;
+    fixture.forge.abort();
+}
+
+#[tokio::test]
+async fn a_settled_reported_worker_stops_after_a_move_and_stale_pass() {
+    let mut fixture = reported_work().await;
+    let prior = fixture.service.task(ID).await.unwrap();
+    let run = prior.task.run().unwrap();
+    let wire: Value = serde_json::from_str(&run.launch().input).unwrap();
+    let message = &wire["payload"]["initialMessage"]["messageId"];
+    assert!(message.is_string());
+    let native_row = fixture.settled_worker();
+    let projection = json!({"kind":"snapshot", "snapshotSequence":2, "projection":{
+        "thread": native_row,
+        "runs":[
+            {"id":"crashed-run", "ordinal":1, "status":"cancelled", "userMessageId":message},
+            {"id":"native-run", "ordinal":2, "status":"completed"},
+        ],
+        "messages":[], "runtimeRequests":[], "providerThreads":[], "turnItems":[],
+    }});
+    let (host, native_server) = crate::tests::native_fixture(move |request| {
+        assert_eq!(request["tag"], "orchestration.subscribeThread");
+        json!({"_tag":"Chunk", "requestId":request["id"], "values":[projection,{"kind":"synchronized"}]})
+    }).await;
+    fixture.service.host = host;
+    // Local custody still matters for a finished turn with background work.
+    let mut busy = native_row.clone();
+    busy["pendingBackgroundTasks"] = json!([{"id":"background"}]);
+    fixture.install_shell(Some(busy));
+    let service = &fixture.service;
+    let moved = service
+        .command(
+            ID,
+            &Authority::Operator {
+                actor: "fixture".into(),
+            },
+            Command::Move(Phase::Reviewing),
+        )
+        .await
+        .unwrap();
+    assert!(
+        moved
+            .task
+            .run()
+            .is_some_and(|run| run.revoked() && run.report().is_some())
+    );
+    service
+        .schedule_result(
+            &prior,
+            &Err(nucleus_store::StoreError::StaleTask.into()),
+            Priority::Wake,
+        )
+        .await
+        .unwrap();
+    let before = service.pass().await.unwrap();
+    assert!(
+        matches!(before[0].result, Ok(Action::Wait(WaitReason::Stopping))),
+        "{:?}",
+        before[0].result
+    );
+
+    fixture.install_shell(Some(native_row));
+    fixture.synchronize().await;
+    assert!(
+        service
+            .state
+            .lock()
+            .await
+            .schedule
+            .due(ID)
+            .is_some_and(|due| due <= Instant::now())
+    );
+    fixture.assert_reviewing().await;
+    native_server.abort();
+    fixture.forge.abort();
 }
 
 async fn read(service: &std::sync::Arc<Service>, path: &str) -> Value {

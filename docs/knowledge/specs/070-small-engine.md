@@ -1177,7 +1177,11 @@ use `turn_settling_running` while activity is visible, `turn_settling_ended`
 once the held shell or exact run observation shows the turn ended, and
 `turn_settling_unknown` when evidence is unavailable. A shell update or
 resynchronization that confirms the end wakes the report handoff without a
-thread read. Previously recorded `turn_settling` segments keep their original
+thread read. The synchronized shell also wakes durable reports before the
+first scheduler scan after restart. An ordinary handoff parks only while the
+shell shows the reporting turn active. For a revoked report on an ordinary
+move, a fresh, quiet shell row and the local writer check can settle the stop.
+Previously recorded `turn_settling` segments keep their original
 label. Other causes include the task's wait reasons, `parent_delivery` for an
 outstanding T3 task-turn send and `engine_step` when the next step can run. A
 role's own turn is not counted, unless T3 shows it stopped for a person or

@@ -1381,10 +1381,15 @@ impl Service {
         if owner_action {
             state.schedule.park(id);
         } else if waiting_for_reported_turn {
-            if reported_turn == RowChildren::Quiet {
+            if reported_turn != RowChildren::Active {
+                let priority = if reported_turn == RowChildren::Quiet {
+                    Priority::Effect
+                } else {
+                    Priority::Decision
+                };
                 state
                     .schedule
-                    .wake(id, now, Priority::Effect.for_phase(row.task.phase()));
+                    .wake(id, now, priority.for_phase(row.task.phase()));
             } else if state.schedule.due(id).is_none() {
                 // Leave a concurrent shell wake intact. A watched turn needs
                 // no scheduled refresh of its own.
