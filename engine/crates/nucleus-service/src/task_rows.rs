@@ -168,7 +168,8 @@ impl DeliverySnoozeJournal<'_> {
     pub(super) fn ready(&self) -> impl Future<Output = StateLease> + Send + use<> {
         let (state, held) = (self.service.state.lock_owned(), Arc::clone(&self.held));
         async move {
-            // Past the wait the check finds no state and the send is not made.
+            // Past the wait, a check that needs the state finds none and the send
+            // is not made. A check with nothing to record never asks for it.
             let state = tokio::time::timeout(SEND_STATE_WAIT, state).await.ok();
             *held
                 .lock()

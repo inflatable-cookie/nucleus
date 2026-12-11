@@ -1190,11 +1190,13 @@ exhausted delivery and its history event together. Parent holds are not stored
 (ruling 92). Schema 35 deletes stored hold rows, including pending and blocked
 ones, and drops the unused refresh table.
 
-The last check before a native send reads the task state. Once the connection is
-open, it waits up to 10 seconds for the state lock and holds it only for that
-check. A check that gave up on a busy lock at once refused the send and left the
-task idle in its slot. The limit exists because the send holds the host's one
-in-flight call while it waits.
+Every role send, notice and parent write waits up to 10 seconds for the state
+lock once its connection is open, and holds it only for the last check before
+the send. A parent write's check reads the task state, so one that gets no lock
+in time is not sent. A role send or notice reads it only to record an operator
+snooze; with none to record, it is sent after the wait. Giving up on a busy lock
+at once left the task idle in its slot. The limit exists because the send holds
+the host's one in-flight call while it waits.
 
 The delivery snooze journal records the destination, message and future
 operator horizon before a send. It includes pending parent-only records
