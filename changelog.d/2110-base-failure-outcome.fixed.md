@@ -1,0 +1,1 @@
+- A worker's base-branch failure is recorded as its own outcome instead of a delivered report. Earlier history keeps its generic outcome.

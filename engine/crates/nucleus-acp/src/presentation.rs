@@ -135,7 +135,7 @@ impl Card {
             title.push_str(" · Duration unavailable");
         }
         let status = match run.outcome {
-            Some(Outcome::Blocked { .. }) => "failed",
+            Some(Outcome::Blocked { .. } | Outcome::BaseFailure { .. }) => "failed",
             _ if finished => "completed",
             _ => "in_progress",
         };
@@ -215,6 +215,14 @@ fn outcome_text(outcome: &Outcome, answer: Option<&str>) -> String {
                 summary
             };
             format!("Report ready\n\n{summary}")
+        }
+        Outcome::BaseFailure { summary } => {
+            let summary = summary.trim();
+            if summary.is_empty() {
+                "Base check failed.".into()
+            } else {
+                format!("Base check failed.\n\n{summary}")
+            }
         }
         Outcome::Blocked { reason } => format!("Blocked · {reason}"),
         Outcome::Question { question } => {
@@ -479,6 +487,23 @@ mod tests {
         assert_eq!(
             card.body.as_deref(),
             Some("Provider usage limit for subscription group shared."),
+        );
+    }
+
+    #[test]
+    fn base_failure_card_is_failed_and_names_the_base_check() {
+        let run: RoleCard = serde_json::from_value(json!({
+            "instance":"fixture-base","role":"worker","purpose":"Fixture work","ended":true,
+            "outcome": Outcome::BaseFailure {
+                summary: "Lint fails on origin/main at the base commit.".into(),
+            }
+        }))
+        .unwrap();
+        let card = Card::from_run(&run, None);
+        assert_eq!(card.status, "failed");
+        assert_eq!(
+            card.body.as_deref(),
+            Some("Base check failed.\n\nLint fails on origin/main at the base commit."),
         );
     }
 }
