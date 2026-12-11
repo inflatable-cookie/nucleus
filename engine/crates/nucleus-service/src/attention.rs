@@ -1,7 +1,7 @@
 //! One local read model for the board, next and native task rows.
 
 use nucleus_core::{Host, Observed, Phase, Role, RunState, Task, WaitReason};
-use nucleus_hosts::T3;
+use nucleus_hosts::{NoticeOutcome, T3};
 use nucleus_store::TaskRow;
 
 use crate::{Service, ServiceError, State};
@@ -337,7 +337,25 @@ impl Service {
             .is_some()
         {
             // Claim before the write: an uncertain delivery must never be retried blindly.
-            let _ = self.send_notice_preserving_snooze(Some(id), dispatch).await;
+            let outcome = self.send_notice_preserving_snooze(Some(id), dispatch).await;
+            let kind = match &outcome {
+                Ok(NoticeOutcome::NotSent(_)) => Some("role_quiet_notice_not_sent"),
+                Ok(NoticeOutcome::Rejected) => Some("role_quiet_notice_rejected"),
+                Ok(NoticeOutcome::Accepted) | Err(_) => None,
+            };
+            if let Some(kind) = kind {
+                let mut refusal = crate::event(kind);
+                refusal.detail.clone_from(&audit.detail);
+                self.state
+                    .lock()
+                    .await
+                    .store
+                    .record_task_effect(id, &refusal)?;
+            }
+            if let Ok(NoticeOutcome::NotSent(error)) = outcome {
+                return Err(error.into());
+            }
+            outcome?;
         }
         Ok(())
     }

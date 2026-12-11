@@ -937,7 +937,10 @@ pub(super) mod tests {
         let checkout = service.fixture().checkout.clone();
         let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
         let log = Arc::clone(&sent);
+        let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let request_log = Arc::clone(&requests);
         let (host, server) = native_fixture(move |request| {
+            request_log.lock().unwrap().push(request.clone());
             if request["tag"] == "orchestration.dispatchCommand" {
                 log.lock().unwrap().push(request["payload"].clone());
                 json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Success","value":{"sequence":3}}})
@@ -1007,17 +1010,26 @@ pub(super) mod tests {
             .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old + 1_000))
             .await
             .unwrap();
-        let sends = sent.lock().unwrap();
-        assert_eq!(sends.len(), 2);
-        let wire = sends[0].to_string();
-        assert!(wire.contains("quiet-notice"));
-        assert!(wire.contains("Synthetic change"));
-        assert!(wire.contains("worker"));
-        assert!(wire.contains("unknown"));
-        assert!(wire.contains("120 minutes"));
-        assert!(wire.contains("nucleus move quiet-notice working"));
-        assert!(sends.iter().all(|send| send["type"] == "message.dispatch"));
-        drop(sends);
+        {
+            let sends = sent.lock().unwrap();
+            assert_eq!(sends.len(), 2);
+            let wire = sends[0].to_string();
+            assert!(wire.contains("quiet-notice"));
+            assert!(wire.contains("Synthetic change"));
+            assert!(wire.contains("worker"));
+            assert!(wire.contains("unknown"));
+            assert!(wire.contains("120 minutes"));
+            assert!(wire.contains("nucleus move quiet-notice working"));
+            assert!(sends.iter().all(|send| send["type"] == "message.dispatch"));
+        }
+        assert_eq!(service.task("quiet-notice").await.unwrap(), row);
+        assert!(requests.lock().unwrap().iter().all(|request| {
+            matches!(
+                request["tag"].as_str(),
+                Some("orchestration.subscribeShell" | "orchestration.subscribeThread")
+            ) || (request["tag"] == "orchestration.dispatchCommand"
+                && request["payload"]["type"] == "message.dispatch")
+        }));
         server.abort();
     }
 
