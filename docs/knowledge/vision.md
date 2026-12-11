@@ -44,7 +44,7 @@ unknown-delivery reconciliation stay hard gates; a checkpoint is not approval.
 Each task has a retained worker and an independent reviewer. Across revision
 rounds the same reviewer checks the fixes and judges the new code at the new
 exact head, reading the delta in the checkout rather than a diff supplied in
-its prompt ([Spec 057](specs/057-retained-change-review.md);
+its prompt ([Spec 057](specs/retired/057-retained-change-review.md);
 [orchestration contract](contracts/orchestration.md)). A fresh reviewer is the
 exception: the agent is closed or out of context, the author changed, or an
 owner asks for one.

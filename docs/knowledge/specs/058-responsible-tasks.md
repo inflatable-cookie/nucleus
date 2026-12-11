@@ -4,7 +4,7 @@ Status: approved (Tom, 2026-11-02: "Go for it"); slices 1, 2, 4, 5, 6, 7, 8, 9, 
 Owner: Nucleus runtime maintainers
 Created: 2026-11-02
 Decision: [Spec 070 rulings 1 and 2](070-small-engine.md#rulings), superseding the responsible-tasks decision (Tom, 2026-11-02)
-Governing refs: [Spec 057](057-retained-change-review.md) (retained reviewer),
+Governing refs: [Spec 057](retired/057-retained-change-review.md) (retained reviewer),
 [Spec 050](050-owner-task-controls.md) (owner verbs, to be narrowed),
 [vision — rename to Nucleus](../vision.md#queue-becomes-nucleus).
 

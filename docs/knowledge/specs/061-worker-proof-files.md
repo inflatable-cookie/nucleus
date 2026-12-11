@@ -5,8 +5,8 @@ Owner: Nucleus runtime maintainers
 Created: 2026-11-12
 Decision: papercut 01e88ba5, approved 2026-11-12 — a worker's visual proof belongs
 with the reviewer, not on the public PR.
-Governing refs: [Spec 054](054-required-proof-admission.md) (required proof),
-[Spec 057](057-retained-change-review.md) (one retained reviewer per head),
+Governing refs: [Spec 054](retired/054-required-proof-admission.md) (required proof),
+[Spec 057](retired/057-retained-change-review.md) (one retained reviewer per head),
 [orchestration contract](../contracts/orchestration.md) (publication rules).
 
 ## Problem

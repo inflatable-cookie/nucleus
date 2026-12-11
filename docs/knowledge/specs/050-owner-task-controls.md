@@ -918,7 +918,7 @@ followed by an authenticated author revision and retained-reviewer source approv
 at a new head earns one new execution there. A repeated attempt at either used
 head refuses, and every earlier run and receipt stays intact. All owner, allowance,
 source, hold and admission gates remain in force. Settlement resumes independent
-proof judgment as defined by [Spec 057](057-retained-change-review.md); it grants
+proof judgment as defined by [Spec 057](retired/057-retained-change-review.md); it grants
 no review credit by itself.
 
 An operator source acceptance of that exact head (`move to=merge` with a
@@ -932,7 +932,7 @@ A same-head owner restart may retain an independent, idle reader whose earlier r
 was positively stopped and superseded, even though that run has no completed
 verdict. An unfinished same-head restart does not spend a retained revision round
 or force a fresh reader at the revision-round cap. This is distinct from advancing a completed review to a new head under
-[Spec 057](057-retained-change-review.md); it preserves the checkpoint, source,
+[Spec 057](retired/057-retained-change-review.md); it preserves the checkpoint, source,
 delivery and custody fences rather than manufacturing a verdict for the old run.
 
 ### Report-only delivery
