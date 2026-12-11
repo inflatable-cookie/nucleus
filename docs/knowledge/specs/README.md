@@ -41,7 +41,7 @@ implementation it describes.
 | [035 — Host run scheduler (Nucleus's side)](035-host-run-scheduler.md) | historical TypeScript implementation. Contract 010 describes the Effigy boundary. |
 | [036 — Operator role reassignment after worker intent](036-role-reassignment.md) | historical TypeScript implementation; not part of the Rust engine |
 | [037 — Structured review findings](retired/037-structured-review-verdicts.md) | retired 2026-11-02 (Spec 058 cutover 2); verdicts stay ordinary reviewer evidence |
-| [038 — Bounded uncertain-merge reconciliation](038-bounded-uncertain-merge-reconciliation.md) | implemented |
+| [038 — Bounded uncertain-merge reconciliation](retired/038-bounded-uncertain-merge-reconciliation.md) | retired 2026-12-11; lost-merge readback, retry and operator handoff live in the orchestration contract (Lost merge responses) and Spec 070 rulings 13, 77 and 83 |
 | [040 — Merge hold owners and release prompts](retired/040-merge-hold-release-prompts.md) | retired 2026-12-10 (red-pen); TypeScript hold reminders and escalation are history. Hold and merge-hold rules live in Spec 070 ruling 54 |
 | [041 — Planning roadmap and lane close-out](041-planning-roadmap.md) | implemented |
 | [045 — Durable task worker exclusions](045-durable-worker-exclusions.md) | historical TypeScript implementation; not part of the Rust engine |
@@ -50,10 +50,10 @@ implementation it describes.
 | [051 — Interactive tasks](051-interactive-tasks.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
 | [052 — Usage level](052-usage-level.md) | implemented |
 | [053 — Demand-based profile selection](053-demand-based-selection.md) | implemented |
-| [054 — Required proof when a repository overrides validation policy](054-required-proof-admission.md) | implemented |
+| [054 — Required proof when a repository overrides validation policy](retired/054-required-proof-admission.md) | retired 2026-12-11 (Spec 070 ruling 28); current evidence and acceptance live in the orchestration contract (Merge and closeout) |
 | [055 — Source-immutable author-side proof execution](055-source-immutable-proof-executor.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
 | [056 — Repository namespace re-key](056-repository-namespace-rekey.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
-| [057 — Retained change review and source approval awaiting proof](057-retained-change-review.md) | ordinary-task cut implemented; ordinary pinned advancement remains B later |
+| [057 — Retained change review and source approval awaiting proof](retired/057-retained-change-review.md) | retired 2026-12-11; retained review lives in Spec 058 and vision; the awaiting-proof protocol retired with Spec 070 ruling 28 |
 | [058 — Responsible tasks](058-responsible-tasks.md) | approved (listed slices and rollout steps installed); TypeScript lifecycle history. Spec 070 owns current planner and recovery behavior. |
 | [059 — Subscription usage pressure gauge](retired/059-usage-gauge.md) | retired 2026-11-17 (task 1302); subscription usage belongs to host apps and their plugins |
 | [060 — Named project agents](060-named-project-agents.md) | implemented (TypeScript); the stored agents list is retired from the project record (nucleus#2034). Rust verifies responsible planners under Spec 070 rulings 8 and 23. |

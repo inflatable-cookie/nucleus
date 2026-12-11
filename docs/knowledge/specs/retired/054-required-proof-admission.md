@@ -1,6 +1,6 @@
 # 054 — Required proof when a repository overrides validation policy
 
-Status: implemented
+Status: retired 2026-12-11 (Spec 070 ruling 28); current evidence and acceptance live in the orchestration contract (Merge and closeout)
 
 > 2026-11-09 (task 985): the per-repository validation policy — the override
 > this spec's incident turned on — is retired (Tom). The repository's
@@ -14,17 +14,17 @@ Created: 2026-10-24
 Decision owner: operator (Tom). Promoting papercut `1b003af5-4bea-4c7f-84fa-25719db66429`
 was tracking, not a ruling on the policy below. The later operator ruling is
 recorded here.
-Governing refs: [Spec 037](retired/037-structured-review-verdicts.md)
+Governing refs: [Spec 037](037-structured-review-verdicts.md)
 (retired 2026-11-02; verdicts remain ordinary reviewer evidence),
-[Spec 040](retired/040-merge-hold-release-prompts.md) and
-[Spec 046](retired/046-self-lifting-merge-holds.md) (holds),
-[Spec 018](018-queue-owned-closeout-and-durable-outcomes.md) (immutable
-outcomes), [orchestration contract](../contracts/orchestration.md) (validation
-rule), [Spec 033](033-formal-pr-reviews.md) (review identity).
+[Spec 040](040-merge-hold-release-prompts.md) and
+[Spec 046](046-self-lifting-merge-holds.md) (holds),
+[Spec 018](../018-queue-owned-closeout-and-durable-outcomes.md) (immutable
+outcomes), [orchestration contract](../../contracts/orchestration.md) (validation
+rule), [Spec 033](../033-formal-pr-reviews.md) (review identity).
 
 The fixed prompt instruction renders outside the repository's policy text. It is
 prose guidance only: no schema, setting, refusal code, proof field or control
-follows from it. [Spec 058 cutover 2](058-responsible-tasks.md) (2026-11-02)
+follows from it. [Spec 058 cutover 2](../058-responsible-tasks.md) (2026-11-02)
 retired the structured brief keys: `queue.reviewVerdicts` and
 `queue.reviewPassGate` are refused at submission and `amend_brief` with the
 replacement named — the outcome and acceptance belong in the brief's prose, and

@@ -1,15 +1,15 @@
 # 057 — Retained change review and source approval awaiting proof
 
-Status: ordinary-task cut implemented; ordinary pinned advancement remains B later
+Status: retired 2026-12-11; retained review lives in Spec 058 and vision; the awaiting-proof protocol retired with Spec 070 ruling 28
 Owner: Nucleus runtime maintainers
 Created: 2026-10-31
-Decision: [vision — Retained reviewers review changes](../vision.md#retained-reviewers-review-changes)
-Governing refs: [Spec 037](retired/037-structured-review-verdicts.md)
+Decision: [vision — Retained reviewers review changes](../../vision.md#retained-reviewers-review-changes)
+Governing refs: [Spec 037](037-structured-review-verdicts.md)
 (retired 2026-11-02; verdicts remain ordinary reviewer evidence),
-[Spec 050](050-owner-task-controls.md) (owner verbs),
+[Spec 050](../050-owner-task-controls.md) (owner verbs),
 [Spec 054](054-required-proof-admission.md) and
-[Spec 055](055-source-immutable-proof-executor.md) (required proof),
-[orchestration contract](../contracts/orchestration.md).
+[Spec 055](../055-source-immutable-proof-executor.md) (required proof),
+[orchestration contract](../../contracts/orchestration.md).
 
 ## Problem
 
@@ -49,7 +49,7 @@ sends the next review to the reviewer agent that issued it.
 - **When it is fresh instead.** Tom's 2026-11-17 ruling supersedes the former
   three-round rotation: one reviewer stays with the task. A replacement is for
   a reader proved gone, a changed profile binding or exhausted context. Model
-  choice follows [Spec 070 ruling 64](070-small-engine.md#rulings). A temporarily unavailable, busy or unobservable reader is held,
+  choice follows [Spec 070 ruling 64](../070-small-engine.md#rulings). A temporarily unavailable, busy or unobservable reader is held,
   and a missing report is recovered from that same reader.
   A swap by any of these conditions records which one failed — `round`,
   `participant`, `runtime`, `context` or `error` — with the observed evidence in
@@ -93,7 +93,7 @@ reason the author cannot fix (owner-gated, an external capability) reports
 carries the route that can produce it, and Nucleus sends it there before this
 wait: an author-tagged proof returns to the author, an environment-tagged one
 gets one clean retry, and only an external proof parks here
-([Spec 058](058-responsible-tasks.md) slice 8).
+([Spec 058](../058-responsible-tasks.md) slice 8).
 
 - Nucleus records the source approval at that exact head and parks the task in
   one typed stop, `awaiting_proof`, with one notice to the project owner
@@ -182,7 +182,7 @@ its recorded author branch after release; dirty, moved or still-owned source ref
 (Spec 068 §4 supersedes the detach: a follow-up round reads its exact head in the
 task checkout on its own branch, and one reattach step returns a checkout an
 earlier round left detached to its branch — see
-[Spec 068](retired/068-self-healing.md).)
+[Spec 068](068-self-healing.md).)
 A bound ordinary reader is not archived just because its verdict was applied.
 A positively closed reader gets a fresh replacement. An errored reader is held
 until its availability is known. These rules replace the old archive-after-verdict

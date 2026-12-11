@@ -1,6 +1,6 @@
 # 038 — Bounded uncertain-merge reconciliation
 
-Status: implemented
+Status: retired 2026-12-11; lost-merge readback, retry and operator handoff live in the orchestration contract (Lost merge responses) and Spec 070 rulings 13, 77 and 83
 
 ## Context
 
