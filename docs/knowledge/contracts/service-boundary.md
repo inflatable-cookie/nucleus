@@ -365,7 +365,7 @@ or a new pairing. A successful refresh clears the error; each project publishes
 independently as its read settles, and older reads cannot replace newer results
 or diagnostics. A stalled project plan read does not hold later Planning pushes
 or another project’s save and editing controls. Pending saves are scoped to
-their project; committed writes win over reads started before them. A committed
+their project; committed writes win over reads started before them. A board plan save sends the version its draft was based on; on a conflict the board keeps the draft and offers Reapply or Reload. A committed
 board `plan.set` acknowledges the PUT revision and canonical order without
 waiting for registry or session verification; cache publication checks the same
 pairing and project access and leaves failed publication to a later refresh,
