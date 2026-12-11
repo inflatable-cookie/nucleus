@@ -4,6 +4,10 @@ import { projectSettings as contract_projectSettings } from "../shared/board-con
 import { plans as contract_plans, planSet as contract_planSet } from "../shared/board-contracts";
 import { projects as contract_projects } from "../shared/board-contracts";
 import { leadBoard as contract_leadBoard } from "../shared/board-contracts";
+import {
+  itemClosed as contract_itemClosed,
+  itemGet as contract_itemGet,
+} from "../shared/board-contracts";
 import { decisionList as contract_decisionList } from "../shared/board-contracts";
 import {
   laneDocumentEdit as contract_laneDocumentEdit,
@@ -30,6 +34,51 @@ import { rustProjectArchive } from "../client/rust-contracts";
 import { z } from "zod";
 import type { RustLane } from "../client/web/rust-api";
 import { engine, projectKey, buildBoardBundle } from "./support/rust-board-engine";
+import { planningEngine } from "./support/rust-planning-engine";
+
+void test("card and Closed reads stay bounded while detail reads one full item through project scope", async () => {
+  const fake = planningEngine();
+  const body = "x".repeat(279) + "😀" + "secret tail";
+  const open = {
+    id: "open",
+    kind: "lead" as const,
+    author: "planner",
+    title: "Open",
+    body,
+    lanes: [],
+    state: "open" as const,
+  };
+  fake.seed("nucleus", open, { actor: "planner", atMs: 10 });
+  fake.seed(
+    "nucleus",
+    { ...open, id: "closed", state: "dropped", disposition: "completed", reason: null },
+    { actor: "planner", atMs: 20 },
+  );
+  const reads: string[] = [];
+  const fetcher: typeof fetch = async (url, init) => {
+    reads.push(`${init?.method ?? "GET"} ${String(url)}`);
+    if (String(url).includes("/planning/alder/"))
+      return Response.json({ error: "forbidden" }, { status: 403 });
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const cards = await adapter.rpc(contract_leadBoard, {});
+  assert.equal(cards.cards.find((card) => card.id === "open")?.preview, "x".repeat(279));
+  const closed = await adapter.rpc(contract_itemClosed, { kind: "lead" });
+  assert.equal(closed.find((entry) => entry.id === "closed")?.disposition, "completed");
+  const detail = await adapter.rpc(contract_itemGet, {
+    project: projectKey("nucleus"),
+    id: "open",
+  });
+  assert.equal(detail.body, body);
+  assert.ok(reads.some((path) => path.endsWith("/planning/nucleus/item-cards")));
+  assert.ok(reads.some((path) => path.endsWith("/planning/nucleus/items/open")));
+  assert.ok(!reads.some((path) => path.endsWith("/planning/nucleus/items")));
+  await assert.rejects(
+    adapter.rpc(contract_itemGet, { project: projectKey("alder"), id: "open" }),
+    /accessible projects/,
+  );
+});
 
 void test("board and Planning reads finish without Storage, even when its inventory is slow or down", async () => {
   const fake = engine();
@@ -1019,7 +1068,7 @@ void test("retained items preserve all valid native lane keys", async () => {
   const adapter = createRustAdapter(
     createRustApi(async (url, init) => {
       const response = await fake.fetcher(url, init);
-      if (!String(url).endsWith("/planning/lantern/items")) return response;
+      if (!String(url).endsWith("/planning/lantern/item-cards")) return response;
       const items = await response.json();
       items[0].lanes = lanes;
       return Response.json(items);

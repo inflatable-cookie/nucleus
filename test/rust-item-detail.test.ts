@@ -743,7 +743,7 @@ void test("an acknowledged drop retries only the failed detail refresh", async (
 });
 
 /**
- * The item's reads after an acknowledged write: the item list and the item's history.
+ * The item's reads after an acknowledged write: the item and its history.
  * `lose` answers 503 once the write to `suffix` (`""` for an edit) has been acknowledged,
  * until the test restores them. Writes are never answered twice.
  */
@@ -755,7 +755,7 @@ function readsLostAfter(engine: ReturnType<typeof planningEngine>, id: string, s
     if (
       method === "GET" &&
       outage.down &&
-      (path.endsWith("/planning/nucleus/items") || path.endsWith(`/history/item/${id}`))
+      (path.endsWith(`/planning/nucleus/items/${id}`) || path.endsWith(`/history/item/${id}`))
     )
       return new Response("unavailable", { status: 503 });
     const response = await engine.fetcher(input, init);
@@ -972,7 +972,8 @@ void test("an unconfirmed park response with a lost item read offers only a read
     if (
       method === "GET" &&
       lost.reads &&
-      (path.endsWith("/planning/nucleus/items") || path.endsWith("/history/item/i-unconfirmed"))
+      (path.endsWith("/planning/nucleus/items/i-unconfirmed") ||
+        path.endsWith("/history/item/i-unconfirmed"))
     )
       return new Response("unavailable", { status: 503 });
     const response = await engine.fetcher(input, init);

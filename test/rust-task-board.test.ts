@@ -2405,8 +2405,11 @@ void test("the standalone bundle is the shared web board on the Rust routes and 
       });
       return Response.json(laneDocument);
     }
-    if (path === "/api/engine/planning/fixture/items")
-      return Response.json([
+    if (
+      path === "/api/engine/planning/fixture/item-cards" ||
+      (init?.method !== "PUT" && path.startsWith("/api/engine/planning/fixture/items/"))
+    ) {
+      const items = [
         leadItem("unbound", longLead, "example/board-fixture"),
         {
           ...leadItem("parked-lead", parkedLead, boundRepository),
@@ -2432,7 +2435,15 @@ void test("the standalone bundle is the shared web board on the Rust routes and 
           version: 21,
         },
         editableCut,
-      ]);
+      ];
+      if (path.endsWith("/item-cards"))
+        return Response.json(
+          items.map(({ body, ...item }) => ({ ...item, preview: body.slice(0, 280) })),
+        );
+      const id = decodeURIComponent(path.slice(path.lastIndexOf("/") + 1));
+      const item = items.find((entry) => entry.id === id);
+      return item ? Response.json(item) : Response.json({ error: "missing" }, { status: 404 });
+    }
     if (path.startsWith("/api/engine/planning/fixture/history/item/")) return Response.json([]);
     if (init?.method === "PUT" && path.startsWith("/api/engine/planning/fixture/items/")) {
       const body = JSON.parse(String(init.body));
@@ -2506,7 +2517,7 @@ void test("the standalone bundle is the shared web board on the Rust routes and 
     "planning and decision counts settle before any navigation",
   );
   assert.ok(stream, "the board subscribed to engine changes");
-  const initialPlanningReads = ["decisions?pending=true", "items", "milestones", "plan"].map(
+  const initialPlanningReads = ["decisions?pending=true", "item-cards", "milestones", "plan"].map(
     (key) => `/api/engine/planning/fixture/${key}`,
   );
   assert.deepEqual(
@@ -3458,14 +3469,14 @@ void test("the standalone bundle is the shared web board on the Rust routes and 
       detail: "Lead detail",
       view: "Leads, 4",
       event: "planning",
-      route: itemRoute,
+      route: itemRoute + "/unbound",
       card: () => selector(`Lead: ${longLead}, Status: Open`),
     },
     {
       detail: "Papercut detail",
       view: "Papercuts, 3",
       event: "planning",
-      route: itemRoute,
+      route: itemRoute + "/cut",
       card: () => selector(`Papercut: ${papercut}, Status: Open`),
     },
     {
@@ -3502,7 +3513,8 @@ void test("the standalone bundle is the shared web board on the Rust routes and 
       await eventually(() => Boolean(selector("Decision detail")), "the decision reopens");
     }
 
-    const collectionRoute = event === "decisions" ? route + "?pending=true" : route;
+    const collectionRoute =
+      event === "decisions" ? route + "?pending=true" : "/planning/fixture/item-cards";
     const beforeIdle = count(route);
     const beforeList = count(collectionRoute);
     await advanceRecordClock();
