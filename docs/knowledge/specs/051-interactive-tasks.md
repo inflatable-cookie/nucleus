@@ -5,7 +5,7 @@ Owner: Nucleus runtime maintainers
 Created: 2026-10-18
 Decision owner: operator (Tom, 2026-10-18: "build this into the queue as a priority")
 Governing refs: [Spec 050](050-owner-task-controls.md) (stops and owner verbs),
-[Spec 020](020-briefs-stored-in-queue.md) (brief frontmatter),
+[Spec 020](retired/020-briefs-stored-in-queue.md) (brief frontmatter),
 [orchestration contract](../contracts/orchestration.md)
 
 ## Problem

@@ -1,6 +1,6 @@
 # 003 - Post-dispatch task disposition
 
-Status: implemented
+Status: retired 2026-12-11; previously implemented
 Owner: operator and Chatterbox
 Created: 2026-09-13
 Governing refs: `docs/knowledge/contracts/working-rules.md`,
