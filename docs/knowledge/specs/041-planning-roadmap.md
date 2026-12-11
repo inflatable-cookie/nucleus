@@ -146,7 +146,10 @@ Replaces the Plan column in Spec 026's Planning tab.
   2026-11-22: "lanes as columns"). A card shows the title with a "N need you"
   pill and a Drained flag with its age, the aim clamped to three lines, live tasks
   as a bar by phase with the counts in words and the finished count, and "Done
-  when" (a `now` or `next` card without one says it is not set). The roadmap's
+  when" (a `now` or `next` card without one says it is not set). The counts come
+  from the engine task list, never the plan read: until that list is read the card
+  says "Loading task counts", and after a failed read with nothing kept "Task
+  counts unavailable", so a zero is always a real zero (nucleus#2105). The roadmap's
   Focus is the first Now lane's aim (Tom: "Just go with first lane"). Spec 026's
   "Planning tab" owns the rest of the read view. Side by side (`planningRead.columnsMin`
   and wider) the header and Focus stay in place, each column scrolls its own lanes

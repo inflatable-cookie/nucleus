@@ -97,6 +97,15 @@ function pullRequestNumber(url: string | null | undefined): number | null {
 }
 
 /**
+ * Why a lane's task counts are not known: the task list is still loading, or its
+ * read failed with nothing kept. Absent means the counts come from a read task list,
+ * so a zero is a real zero. The plan read carries no counts of its own.
+ */
+export type LaneCountsUnavailable = "loading" | "error";
+/** A lane on the board, with its counts joined from the Rust task list. */
+export type BoardLaneView = api.LaneView & { countsUnavailable?: LaneCountsUnavailable };
+
+/**
  * The Planning tab's reads: the projects it lists, the open lane, its document
  * and task list, and the lane's leads.
  */
@@ -106,6 +115,7 @@ export function usePlanningData({
   tab,
   records,
   rustTasks,
+  rustTasksError,
   onLeaveLane,
 }: {
   scope: ProjectScope;
@@ -113,13 +123,20 @@ export function usePlanningData({
   tab: BoardTab;
   records: RecordQueries;
   rustTasks?: RustTask[];
+  /** The task list's read failure; with no list kept, lane counts are unavailable rather than zero. */
+  rustTasksError?: unknown;
   onLeaveLane: () => void;
 }) {
   const fetchLaneDocument = useRpc(api.laneDocumentGet);
   const { planQuery, boardLeads } = records;
   const { lanes, members, taskCounts } = useMemo(() => {
+    const countsUnavailable: LaneCountsUnavailable | undefined = rustTasks
+      ? undefined
+      : rustTasksError
+        ? "error"
+        : "loading";
     const phases = new Map((rustTasks ?? []).map((task) => [task.identity.id, task.phase]));
-    const members = new Map<api.LaneView, RustTask[]>();
+    const members = new Map<BoardLaneView, RustTask[]>();
     const taskCounts = new Map<string, { live: number; attention: number }>();
     const lanes = (planQuery.data ?? []).flatMap((plan) => {
       const project = projects?.find((candidate) => candidate.key === plan.project);
@@ -162,7 +179,7 @@ export function usePlanningData({
           }
         }
         recentOutcomes.sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
-        const view = {
+        const view: BoardLaneView = {
           ...lane,
           ...(lane.runway && {
             runway: {
@@ -177,13 +194,14 @@ export function usePlanningData({
           attentionCount: live.filter(needsAttention).length,
           terminalCount: recentOutcomes.length,
           recentOutcomes,
+          ...(countsUnavailable && { countsUnavailable }),
         };
         if (rustTasks) members.set(view, live);
         return view;
       });
     });
     return { lanes, members, taskCounts };
-  }, [planQuery.data, projects, rustTasks]);
+  }, [planQuery.data, projects, rustTasks, rustTasksError]);
   const planningProjects = effectiveSelection(projects ?? [], scope.projects).length
     ? scopedProjects(projects ?? [], scope.projects)
     : [...(projects ?? [])].sort((a, b) => a.name.localeCompare(b.name));

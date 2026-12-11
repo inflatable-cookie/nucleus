@@ -11,6 +11,9 @@ import { mount, required, installNativeStubs, type HostNode } from "./support/re
 import { planningFixture } from "./support/planning-fixture";
 import { planningEntry } from "./support/inbox";
 import type { BoardTheme } from "../client/shell/types";
+import { itemGet, plans } from "../shared/board-contracts";
+import { rustPlanningProjects } from "../client/rust-contracts";
+import type { ProjectBadge } from "../shared/t3/project-badge";
 
 /**
  * nucleus#1531: Planning reads projects, lanes, plans, tasks and leads from
@@ -29,6 +32,8 @@ async function mountBoard(
   compact: boolean,
   setup?: (fixture: Awaited<ReturnType<typeof planningFixture>>) => void,
   colors: BoardTheme["colors"] = c,
+  /** The Rust task list read: served rows, a read that never settles, or a failed read. */
+  taskRead: "rows" | "pending" | "error" = "rows",
 ) {
   const fixture = planningFixture();
   setup?.(fixture);
@@ -45,8 +50,11 @@ async function mountBoard(
     )[0],
     "the first fixture task row",
   );
-  const boardTransport = createRustBoardTransport(async () =>
-    Response.json(
+  const boardTransport = createRustBoardTransport(async () => {
+    if (taskRead === "pending") return new Promise<Response>(() => {});
+    if (taskRead === "error")
+      return Response.json({ error: { message: "Task engine unavailable" } }, { status: 503 });
+    return Response.json(
       fixture.tasks
         .map((task) => ({
           ...base,
@@ -93,8 +101,8 @@ async function mountBoard(
             lifecycle: { ...base.lifecycle, finishedAtMs: Date.parse(outcome.finishedAt) },
           })),
         ),
-    ),
-  );
+    );
+  });
   const ui = mount(
     h(QueryClientProvider, {
       client,
@@ -439,6 +447,132 @@ void test("1531 medium: the roadmap opens in place of the list, and the lane pag
       colors.surface2,
       "the narrow light board keeps the raised lane card when the former list fill equaled the section shade",
     );
+  } finally {
+    board.close();
+  }
+});
+
+type Invoke = Parameters<typeof PluginRpcProvider>[0]["invoke"];
+
+/** A lane card's progress label, which carries its counts or why they are missing. */
+const progressLabel = (ui: { query: (label: RegExp) => HostNode | undefined }, title: string) => {
+  const label: unknown = ui.query(new RegExp(`^Progress for ${title}: `))?.props.accessibilityLabel;
+  return typeof label === "string" ? label : undefined;
+};
+
+/** The Rust adapter's lane views carry no counts (`boardLane`): the board joins them from the task list. */
+function withWireLaneCounts(fixture: Awaited<ReturnType<typeof planningFixture>>) {
+  const invoke = fixture.invoke;
+  const wireCounts: Invoke = async (method: string, input: unknown) => {
+    const reply = await invoke(method, input);
+    if (method !== "queue.plans") return reply;
+    return plans.output.parse(reply).map((plan) => ({
+      ...plan,
+      laneViews: plan.laneViews?.map((lane) => ({
+        ...lane,
+        liveByPhase: {},
+        terminalCount: 0,
+        recentOutcomes: [],
+      })),
+    }));
+  };
+  Object.assign(fixture, { invoke: wireCounts });
+}
+
+void test("2105 wide: an unread or failed task list shows lane counts as unavailable, and a read list shows real zeros", async () => {
+  for (const [taskRead, word] of [
+    ["pending", "loading task counts"],
+    ["error", "task counts unavailable"],
+  ] as const) {
+    const board = await mountBoard(false, withWireLaneCounts, c, taskRead);
+    const { ui, waitFor } = board;
+    try {
+      await waitFor(planningEntry);
+      ui.press(planningEntry);
+      // Without the task list no project has activity, so the roadmap is picked by hand.
+      await waitFor("Project row roadmap");
+      ui.press("Project row roadmap");
+      await waitFor(`Progress for Queue reliability: ${word}`);
+      assert.equal(progressLabel(ui, "Activity types"), `Progress for Activity types: ${word}`);
+      assert.doesNotMatch(
+        textOf(ui.get("Roadmap")),
+        /\d+ finished/,
+        `${taskRead}: an unread task list never prints a count`,
+      );
+    } finally {
+      board.close();
+    }
+  }
+  const board = await mountBoard(false, withWireLaneCounts);
+  const { ui, waitFor } = board;
+  try {
+    await waitFor(planningEntry);
+    ui.press(planningEntry);
+    await waitFor(/^Progress for Queue reliability: .*2 finished$/);
+    assert.equal(
+      progressLabel(ui, "Activity types"),
+      "Progress for Activity types: 0 finished",
+      "a lane with no tasks in a read list is a real zero",
+    );
+    assert.doesNotMatch(textOf(ui.get("Roadmap")), /task counts/i);
+  } finally {
+    board.close();
+  }
+});
+
+void test("2105 wide: a lead opened from Planning shows the project's assigned badge", async () => {
+  const badge: ProjectBadge = { monogram: "ZQ", color: "blue" };
+  const lead = itemGet.output.parse({
+    id: "lead-reliability",
+    kind: "lead",
+    projectKey: "roadmap",
+    projectName: "roadmap",
+    title: "Show the stuck cause on every card",
+    body: "Every stuck card should say why.",
+    lanes: ["reliability"],
+    repositories: [{ origin: "fixture/roadmap", bound: true }],
+    author: "planner",
+    state: "open",
+    reason: null,
+    disposition: null,
+    briefComplexity: null,
+    revisitAt: null,
+    taskId: null,
+    version: 1,
+    createdAtMs: null,
+    updatedAtMs: null,
+    history: [],
+  });
+  const board = await mountBoard(false, (fixture) => {
+    const invoke = fixture.invoke;
+    const withBadges: Invoke = async (method: string, input: unknown) => {
+      if (method === "item.get") return lead;
+      const reply = await invoke(method, input);
+      // Planning reads its projects and badges apart from the board state, which has none.
+      return method === "rust.planning-projects"
+        ? {
+            ...rustPlanningProjects.output.parse(reply),
+            repositoryBadges: { "/fixture/roadmap": badge },
+          }
+        : reply;
+    };
+    Object.assign(fixture, { invoke: withBadges });
+  });
+  const { ui, waitFor } = board;
+  const marks = (monogram: string) =>
+    ui
+      .ofType("Text")
+      .filter((node) => node.props.accessibilityElementsHidden && textOf(node) === monogram);
+  try {
+    await waitFor(planningEntry);
+    ui.press(planningEntry);
+    await waitFor("Open lane Queue reliability");
+    ui.press("Open lane Queue reliability");
+    await waitFor("Open lead Show the stuck cause on every card");
+    ui.press("Open lead Show the stuck cause on every card");
+    await waitFor(/^State: /);
+    assert.ok(marks("ZQ").length > 0, "the assigned badge is drawn");
+    assert.equal(marks("RP").length, 0, "the lead never falls back to the generated badge");
   } finally {
     board.close();
   }
