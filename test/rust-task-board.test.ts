@@ -1287,51 +1287,6 @@ void test("the paired Board tracks Rust task changes and uses the next command c
       stream.write('event: invalidate\ndata: {"taskId":"running","version":7}\n\n');
   };
 
-  const rustListOrderSchema = z.object({
-    view: z.string(),
-    column: z.string().optional(),
-    hideProject: z.boolean(),
-    tasks: z.array(
-      z.object({
-        id: z.string(),
-        version: z.number(),
-        queuePriority: z.enum(["normal", "promoted"]),
-      }),
-    ),
-  });
-  type RustListOrderDetail = z.infer<typeof rustListOrderSchema>;
-  const orderEvents: RustListOrderDetail[] = [];
-  const orderListeners = new Set<() => void>();
-  dom.window.addEventListener("nucleus:rust-list-order", (event: Event & { detail?: unknown }) => {
-    const parsed = rustListOrderSchema.safeParse(event.detail);
-    if (!parsed.success) return;
-    orderEvents.push(parsed.data);
-    for (const notify of orderListeners) notify();
-  });
-  const nextOrder = (
-    afterCount: number,
-    match: (detail: RustListOrderDetail) => boolean,
-    message: string,
-  ) =>
-    new Promise<RustListOrderDetail>((resolve, reject) => {
-      const check = () => {
-        const found = orderEvents.slice(afterCount).find(match);
-        if (!found) return false;
-        clearTimeout(timer);
-        orderListeners.delete(listener);
-        resolve(found);
-        return true;
-      };
-      const listener = () => {
-        void check();
-      };
-      const timer = setTimeout(() => {
-        orderListeners.delete(listener);
-        reject(new Error(`Timed out waiting for ordering signal: ${message}`));
-      }, HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS);
-      if (check()) return;
-      orderListeners.add(listener);
-    });
   const waitForSelector = (query: string, message: string) =>
     new Promise<HTMLElement>((resolve, reject) => {
       const root = dom.window.document.body;
@@ -1516,30 +1471,18 @@ void test("the paired Board tracks Rust task changes and uses the next command c
     path: "/api/engine/tasks/closing/commands",
     command: { recheck: 7 },
   });
-  const beforeHistoryFirst = orderEvents.length;
   await click("History, 26");
   const historyCards = () =>
     Array.from(
       dom.window.document.querySelectorAll('[aria-label^="history-"], [aria-label^="past-"]'),
       (card) => card.getAttribute("aria-label"),
     );
-  const historyFirst = await nextOrder(
-    beforeHistoryFirst,
-    (detail) => detail.view === "history" && !detail.hideProject,
-    "History first page",
-  );
-  assert.equal(historyFirst.tasks.length, 25);
+  await eventually(() => historyCards().length === 25, "History first page");
   assert.equal(historyCards().length, 25);
   assert.deepEqual(historyCards().slice(0, 3), ["history-newest", "history-middle", "past-22"]);
   assert.ok(!historyCards().includes("history-oldest"));
-  const beforeHistorySecond = orderEvents.length;
   await click("Show 1 more task");
-  const historySecond = await nextOrder(
-    beforeHistorySecond,
-    (detail) => detail.view === "history" && !detail.hideProject && detail.tasks.length > 25,
-    "History second page",
-  );
-  assert.equal(historySecond.tasks.length, 26);
+  await eventually(() => historyCards().length === 26, "History second page");
   assert.equal(historyCards().length, 26);
   assert.deepEqual(
     historyCards().filter((label) => label?.startsWith("history-")),
@@ -1548,69 +1491,41 @@ void test("the paired Board tracks Rust task changes and uses the next command c
   assert.equal(historyCards().at(-1), "history-oldest");
 
   assert.equal(posts.length, 8);
-  const beforeQueue = orderEvents.length;
   await click("Queue, 26");
-  const queueInitial = await nextOrder(
-    beforeQueue,
-    (detail) => detail.view === "queue" && !detail.hideProject,
-    "Queue view settles",
-  );
-  const initialQueuedVersion = required(
-    queueInitial.tasks.find((entry) => entry.id === "queued-0")?.version,
-    "queued-0 initial version",
-  );
+  const queueCards = () =>
+    Array.from(dom.window.document.querySelectorAll('[aria-label^="queued-"]'), (card) =>
+      card.getAttribute("aria-label"),
+    );
+  await eventually(() => queueCards().includes("queued-10"), "Queue view settles");
+  const initialOrder = queueCards();
+  assert.notEqual(initialOrder[0], "queued-10");
   const promoteControl = await waitForSelector(
-    '[aria-label="Promote queued-0"][data-testid="rust-priority-queued-0-promote-armed"]',
+    '[aria-label="Promote queued-10"][data-testid="rust-priority-queued-10-promote-armed"]',
     "Promote control is armed",
   );
-  const beforePromote = orderEvents.length;
   promoteControl.click();
-  const promotedOrder = await nextOrder(
-    beforePromote,
-    (detail) =>
-      detail.view === "queue" &&
-      !detail.hideProject &&
-      detail.tasks.some((entry) => entry.id === "queued-0" && entry.version > initialQueuedVersion),
-    "promoted label and demote control appear on the queued card",
-  );
-  const promotedVersion = required(
-    promotedOrder.tasks.find((entry) => entry.id === "queued-0")?.version,
-    "queued-0 promoted version",
-  );
-  assert.equal(
-    promotedOrder.tasks.find((entry) => entry.id === "queued-0")?.queuePriority,
-    "promoted",
-  );
+  await eventually(() => queueCards()[0] === "queued-10", "promoted card moves to the front");
   assert.ok(text().includes("Promoted"));
   const demoteControl = await waitForSelector(
-    '[aria-label="Demote queued-0"][data-testid="rust-priority-queued-0-demote-armed"]',
+    '[aria-label="Demote queued-10"][data-testid="rust-priority-queued-10-demote-armed"]',
     "Demote control is armed",
   );
   assert.deepEqual(posts[8], {
-    path: "/api/engine/tasks/queued-0/commands",
+    path: "/api/engine/tasks/queued-10/commands",
     command: { promote: null },
   });
-  const beforeDemote = orderEvents.length;
   demoteControl.click();
-  const demotedOrder = await nextOrder(
-    beforeDemote,
-    (detail) =>
-      detail.view === "queue" &&
-      !detail.hideProject &&
-      detail.tasks.some((entry) => entry.id === "queued-0" && entry.version > promotedVersion),
-    "demote returns the queued card to normal order",
-  );
-  assert.equal(
-    demotedOrder.tasks.find((entry) => entry.id === "queued-0")?.queuePriority,
-    "normal",
+  await eventually(
+    () => JSON.stringify(queueCards()) === JSON.stringify(initialOrder),
+    "demoted card returns to its original order",
   );
   assert.ok(!text().includes("Promoted"));
   await waitForSelector(
-    '[aria-label="Promote queued-0"][data-testid="rust-priority-queued-0-promote-armed"]',
+    '[aria-label="Promote queued-10"][data-testid="rust-priority-queued-10-promote-armed"]',
     "Promote control returns after demote",
   );
   assert.deepEqual(posts[9], {
-    path: "/api/engine/tasks/queued-0/commands",
+    path: "/api/engine/tasks/queued-10/commands",
     command: { demote: null },
   });
   authorityCold = true;

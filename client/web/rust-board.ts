@@ -904,35 +904,6 @@ export async function listenForRustChanges(
   }
 }
 
-const RUST_LIST_ORDER_EVENT = "nucleus:rust-list-order";
-
-const rustListOrderDetail = z.object({
-  view: z.string(),
-  column: z
-    .enum(["needs", "queue", "working", "review", "merging", "closing", "history"])
-    .optional(),
-  hideProject: z.boolean(),
-  tasks: z.array(
-    z.object({
-      id: z.string(),
-      version: revision,
-      queuePriority: z.enum(["normal", "promoted"]),
-    }),
-  ),
-});
-
-type RustListOrderDetail = z.infer<typeof rustListOrderDetail>;
-
-/** Emit a browser signal once a Rust task list commits its ordered visible rows. */
-export function emitRustListOrder(detail: RustListOrderDetail): void {
-  if (
-    typeof window !== "undefined" &&
-    typeof window.dispatchEvent === "function" &&
-    typeof CustomEvent === "function"
-  )
-    window.dispatchEvent(new CustomEvent(RUST_LIST_ORDER_EVENT, { detail }));
-}
-
 export type RustExtraView = Extract<RustBoardView, "merging" | "history">;
 
 export function groupRustTasks(
