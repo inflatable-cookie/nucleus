@@ -167,8 +167,10 @@ delayed retry cannot pass another gate.
 After an uncertain response, the Board reads the runway directly before offering
 another attempt. No new header items.
 
-The **skill**'s lane-sequence section shrinks to about 15 lines covering one
-path. It changes only after the Board shows runways.
+The **skill** documents these operations in its Planning section: reading
+and replacing the runway, advancing a phase, pausing and resuming, passing
+an operator gate with `--relayed`, and dispatching work with
+`task.add --lane`.
 
 ## Migration and retirement
 
@@ -198,27 +200,26 @@ The following retired, together with their CLI, HTTP and MCP surfaces and tables
 Leads remain a plain backlog promoted with `item.promote`. A promoted lead
 can name its lane.
 
-[Spec 075](075-milestones.md) keeps using `lane.status done` as the lane
-completion fact. Its references to sequence state move to this spec in the
-retirement batch.
+### Delivery history
 
-## Delivery
+Delivery shipped in five batches. Each batch covered its migration, restart
+and concurrency boundary, with tests using real stored shapes.
 
-Each batch covers its migration, restart and concurrency boundary, with tests
-using real stored shapes.
-
-1. **Store.** Runway items, lane runway state, history, task lane and phase
-   links, and the migration that converts the four live sequences. Spec 074
-   tables stay readable until batch 5 drops them.
-2. **Commands.** Service, HTTP, CLI and MCP for `lane.runway.get` and `set`,
-   `lane.phase.done`, `lane.resume`, `lane.pause` and `task.add --lane`,
-   including activation and gate refusal.
-3. **Wave loop.** The wake triggers, the digest, re-wake and stalled marking,
-   and the churn flag, on the existing lane-wakeup delivery.
-4. **Board.** The lane card, lane detail, history and gate resume on the
-   existing screens.
-5. **Retirement.** Remove Spec 074's engine paths, surfaces and tables. Rewrite
-   the skill section. Update Specs 072 and 075. Move Spec 074 to `retired/`.
+1. **Store.** Added runway items, lane runway state, history, task lane and
+   phase links, and the migration that converted the four live sequences.
+   Spec 074 tables stayed readable until batch 5 dropped them.
+2. **Commands.** Added service, HTTP, CLI and MCP for `lane.runway.get` and
+   `set`, `lane.phase.done`, `lane.resume`, `lane.pause` and
+   `task.add --lane`, including activation and gate refusal.
+3. **Wave loop.** Added the wake triggers, the digest, re-wake and stalled
+   marking, and the churn flag, on the existing lane-wakeup delivery.
+4. **Board.** Added the lane card, lane detail, history and gate resume on
+   the existing screens.
+5. **Retirement.** Removed Spec 074's engine paths, surfaces and tables,
+   rewrote the skill section, updated Specs 072 and 075, and moved Spec 074
+   to `retired/`. Spec 075 keeps using `lane.status done` as the lane
+   completion fact ([Lane completion](#lane-completion)); its former
+   sequence-state references now point here.
 
 ## Acceptance
 
