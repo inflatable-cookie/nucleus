@@ -2069,9 +2069,9 @@ void test("mounted Settings renders every section from captured Rust wire and sa
 
     ui.press("Storage");
     await waitFor(
-      () => ui.text().includes("/e/work") && ui.text().includes("/e/backups"),
+      () => ui.text().includes("/e/work") && ui.text().includes("/e/scratch"),
       HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
-      "Storage tab renders captured Rust work and backup roots",
+      "Storage tab renders captured Rust work and scratch roots",
     );
   } finally {
     ui.update(React.createElement(React.Fragment));
