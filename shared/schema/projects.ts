@@ -114,8 +114,11 @@ export const projectUpsertInputSchema = z
   })
   .strict()
   .refine(
-    (project) => project.repositories.length === 1 || Boolean(project.primary),
-    "Primary repository is required for a project with several repositories",
+    (project) =>
+      project.repositories.length === 0
+        ? project.primary === undefined
+        : project.repositories.length === 1 || Boolean(project.primary),
+    "Primary repository is required for a project with several repositories, and a project with none has no primary",
   );
 
 export type ProjectUpsertInput = z.infer<typeof projectUpsertInputSchema>;

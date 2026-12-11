@@ -37,6 +37,8 @@ nothing.
   lanes and settings where they are, because all of them key on the repository.
 - **Primary selection:** `project.upsert` requires `primary` when several
   repositories are listed. A single-repository project defaults to its member.
+  A project with no repositories has no primary: its upsert omits `primary`,
+  and naming one is refused (nucleus#2114).
   `primary` must name a listed repository. Existing defaults gain their sole
   member as primary; existing named projects gain their first listed member.
   Upsert returns the primary first. Removing the primary requires naming a
