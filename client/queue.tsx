@@ -285,7 +285,7 @@ export function MainSurface({
     ],
   );
   const laneCards = new Set(planningLeads);
-  // The list's tag filter, pages and held-back queue reads outlive a visit to another view.
+  // The list's pages and held-back queue reads outlive a visit to another view.
   const pipeline = usePipelineState();
   const { act, busy, error, setError } = useBoardAct({
     recordProject,
@@ -350,7 +350,6 @@ export function MainSurface({
     lanes,
     boardLeads,
     decisions: decisionsQuery.data,
-    triageTag: pipeline.triageTag,
     rustTasks: rustTasks.data,
   });
   /** A read or save failure's message; undefined when there was no failure. */

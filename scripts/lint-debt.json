@@ -212,7 +212,6 @@
   "test/board-state.test.ts:eslint(no-promise-executor-return)": 1,
   "test/board-state.test.ts:quality(no-unknown-returns)": 3,
   "test/board-state.test.ts:typescript(no-unsafe-call)": 1,
-  "test/board-state.test.ts:typescript(no-unsafe-return)": 1,
   "test/board-state.test.ts:typescript(no-unsafe-type-assertion)": 9,
   "test/board-state.test.ts:unicorn(consistent-function-scoping)": 2,
   "test/board-surfaces.test.ts:typescript(no-unsafe-call)": 6,

@@ -183,7 +183,6 @@ void test("Rust board loads scoped collections on entry and shares them across v
       selection: [],
       boardLeads: records.boardLeads,
       decisions: records.decisionsQuery.data,
-      triageTag: null,
     });
     return h(
       "result",

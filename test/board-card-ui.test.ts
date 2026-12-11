@@ -397,19 +397,15 @@ void test("Leads load the next page near the end and keep the real total", async
   }
 });
 
-void test("Leads fill a tall pane, and changing the tag or view resets the page", async (t) => {
+void test("Leads fill a tall pane, and changing view resets the page", async (t) => {
   await load();
   const pager = pagingObserver(t);
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
     const leads = [
+      ...Array.from({ length: 30 }, (_, index) => triageLead(`idea-${index}`, `Idea ${index}`)),
       ...Array.from({ length: 30 }, (_, index) =>
-        triageLead(`idea-${index}`, `Idea ${index}`, { tags: ["idea"] }),
-      ),
-      ...Array.from({ length: 30 }, (_, index) =>
-        triageLead(`research-${index}`, `Research ${index}`, {
-          tags: ["research"],
-        }),
+        triageLead(`research-${index}`, `Research ${index}`),
       ),
     ];
     mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
@@ -424,10 +420,11 @@ void test("Leads fill a tall pane, and changing the tag or view resets the page"
     // A tall pane reads the end as it comes into view, page after page.
     pager.fillTall(tree);
     assert.equal(tree.raw.all(/^(?:Lead|Papercut): /).length, 60);
-    tree.press("Filter leads by tag, All tags (60)");
-    tree.press("Filter leads by tag: idea (30)");
-    await settle(() => tree.raw.all(/^(?:Lead|Papercut): Idea /).length === 25);
-    assert.equal(tree.raw.all(/^(?:Lead|Papercut): Idea /).length, 25);
+    assert.equal(
+      tree.raw.query(/^Filter leads by tag/),
+      undefined,
+      "the Leads list has no tag filter",
+    );
     openView(tree, "Papercuts");
     openView(tree, "Leads");
     assert.equal(
@@ -471,14 +468,11 @@ void test("switching views at a tall viewport fills a short list without a new l
   }
 });
 
-void test("the Leads tag filter sits in the list header row, beside the title and the item count", async () => {
+void test("the Leads header row holds the title and the item count, with no tag filter", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
-    const leads = [
-      triageLead("idea-one", "Idea one", { tags: ["idea"] }),
-      triageLead("idea-two", "Idea two", { tags: ["idea"] }),
-    ];
+    const leads = [triageLead("idea-one", "Idea one"), triageLead("idea-two", "Idea two")];
     mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 2")));
@@ -490,9 +484,8 @@ void test("the Leads tag filter sits in the list header row, beside the title an
       String(candidate.props.accessibilityLabel ?? "").startsWith(prefix);
     const texted = (value: string) => (candidate: HostNode) =>
       candidate.type === "Text" && candidate.children.join("") === value;
-    // The header row lists the title as its own child, and the item count and the filter
-    // sit inside that same row (the count and filter share one child group). A filter on a
-    // row of its own below the title fails: the title row would not hold it.
+    // The header row lists the title as its own child, and the item count sits
+    // inside that same row. No tag filter stands in the row or anywhere else.
     const titleChild = (row: HostNode) =>
       row.children.some((child) => typeof child !== "string" && texted("Leads")(child));
     const headerRow = tree.raw
@@ -502,50 +495,53 @@ void test("the Leads tag filter sits in the list header row, beside the title an
         (row) =>
           titleChild(row) &&
           contains(row, texted("2 items")) &&
-          contains(row, labelled("Filter leads by tag, All tags (2)")) &&
+          !contains(row, labelled("Filter leads by tag")) &&
           !contains(row, labelled("Lead: ")),
       );
     assert.ok(
       headerRow,
-      "one row holds the Leads title, the 2 items count and the tag filter, with no card in it",
+      "one row holds the Leads title and the 2 items count, with no tag filter and no card in it",
+    );
+    assert.equal(
+      tree.raw.query(/^Filter leads by tag/),
+      undefined,
+      "the Leads list has no tag filter",
     );
   } finally {
     mounted?.update(h("View", null));
   }
 });
 
-void test("the Leads tag filter narrows the list; papercuts have no filter and the menu count stays the inbox total", async () => {
+void test("Leads and Papercuts list their own kinds with no tag filter; menu counts stay the inbox totals", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
     const leads = [
       ...triagePapercuts(10),
-      triageLead("idea-lead", "Idea lead", { tags: ["idea"] }),
-      triageLead("plain-lead", "Plain lead", { tags: ["research"] }),
+      triageLead("idea-lead", "Idea lead"),
+      triageLead("plain-lead", "Plain lead"),
     ];
     mounted = mountBoard(invokeWith(board(), async () => ({ tasks: [], hasMore: false }), leads));
     const tree = mounted;
     await settle(() => Boolean(tree.query("Leads, 2")));
     openView(tree, "Leads");
-    // The reserved papercut tag is not offered: papercuts are their own list (Tom, 2026-11-21).
-    tree.press("Filter leads by tag, All tags (2)");
-    assert.equal(tree.query("Filter leads by tag: Papercut (10)"), undefined);
-    tree.press("Filter leads by tag: idea (1)");
-    await settle(() => Boolean(tree.query(/^(?:Lead|Papercut): Idea lead, Status: /)));
     assert.equal(
-      tree.all(/^(?:Lead|Papercut): (Papercut|Plain)/).length,
-      0,
-      "the idea tag narrows the leads to the idea lead",
+      tree.raw.query(/^Filter leads by tag/),
+      undefined,
+      "the Leads list has no tag filter",
     );
-    assert.ok(tree.query("Leads, 2"), "the menu count ignores the list filter");
-    // Papercuts keep every card, with no filter header (Tom, 2026-11-21).
+    await settle(() => Boolean(tree.query(/^(?:Lead|Papercut): Idea lead, Status: /)));
+    assert.ok(tree.query(/^(?:Lead|Papercut): Plain lead, Status: /), "the second lead is listed");
+    assert.equal(tree.raw.all(/^(?:Lead|Papercut): Papercut /).length, 0, "no papercut in Leads");
+    assert.ok(tree.query("Leads, 2"), "the menu count is the inbox total");
+    // Papercuts keep every card, with no filter header.
     openView(tree, "Papercuts");
     assert.equal(
       tree.raw.query(/^Filter leads by tag/),
       undefined,
       "the papercut list has no tag filter",
     );
-    assert.ok(tree.query("Papercuts, 10"), "the papercut total is unaffected by the Leads filter");
+    assert.ok(tree.query("Papercuts, 10"), "the papercut total is the inbox total");
     assert.equal(
       tree.all(/^(?:Lead|Papercut): Papercut /).length,
       10,
@@ -556,14 +552,14 @@ void test("the Leads tag filter narrows the list; papercuts have no filter and t
   }
 });
 
-void test("the Leads tag survives view changes while triage pages reset", async () => {
+void test("triage pages reset on view changes", async () => {
   await load();
   let mounted: ReturnType<typeof mountBoard> | undefined;
   try {
     const leads = [
       ...triagePapercuts(10),
-      triageLead("idea-lead", "Idea lead", { tags: ["idea"] }),
-      triageLead("plain-lead", "Plain lead", { tags: ["research"] }),
+      triageLead("idea-lead", "Idea lead"),
+      triageLead("plain-lead", "Plain lead"),
     ];
     mounted = mountBoard(invokeWith(board(), async () => ({}), leads));
     const tree = mounted;
@@ -578,16 +574,19 @@ void test("the Leads tag survives view changes while triage pages reset", async 
       10,
       "the Papercuts page resets on a view change",
     );
-    // The Leads filter is kept too.
+    // Returning to Leads starts at its first page, with every lead listed.
     openView(tree, "Leads");
-    tree.press("Filter leads by tag, All tags (2)");
-    tree.press("Filter leads by tag: idea (1)");
-    await settle(() => tree.raw.all(/^(?:Lead|Papercut): Plain /).length === 0);
+    assert.ok(tree.query(/^(?:Lead|Papercut): Idea lead, Status: /), "the first lead is listed");
+    assert.ok(tree.query(/^(?:Lead|Papercut): Plain lead, Status: /), "the second lead is listed");
     openPlanning(tree);
     await settle(() => !tree.raw.query("Leads list"));
     openView(tree, "Leads");
     await settle(() => Boolean(tree.raw.query("Leads list")));
-    assert.ok(tree.raw.query("Filter leads by tag, idea (1)"), "the Leads tag filter is kept");
+    assert.equal(
+      tree.raw.query(/^Filter leads by tag/),
+      undefined,
+      "the Leads list has no tag filter to keep",
+    );
   } finally {
     mounted?.update(h("View", null));
   }
