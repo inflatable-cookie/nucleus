@@ -57,7 +57,9 @@ async function screen(
     h(QueryClientProvider, {
       client,
       children: h(PluginRpcProvider, {
-        invoke: invoke as never,
+        // The stored profile list on its real wire shape: an empty store.
+        invoke: ((method: string) =>
+          method === "profile.list" ? Promise.resolve({ profiles: [] }) : invoke(method)) as never,
         children: h(QueueSettingsScreen as never, {
           theme: { colors },
           layout: { compact: layoutCompact, platform: "ios" },
@@ -89,7 +91,9 @@ const invokeBoard = async (method: string) =>
       ? board
       : method === "queue.capacity-state"
         ? capacity
-        : missing();
+        : method === "profile.list"
+          ? { profiles: [] }
+          : missing();
 
 type Node = {
   type: string;
