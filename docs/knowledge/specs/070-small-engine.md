@@ -1170,10 +1170,9 @@ Profile selection has its own waits for an unavailable required profile and an e
 
 ### Time between role turns
 
-A slot is held from a run's send until the task is done, cancelled or its run is
-settled, so the time between role turns limits throughput. The engine records,
-for each task which has sent a run, what it waits on while no role works and
-whether it holds a slot then. Causes are the task's wait reasons, plus
+Time a task spends between role turns in a slot limits throughput (ruling 94).
+The engine records, for each task which has sent a run, what it waits on while no
+role works and whether Dispatch counts it against a slot then. Causes are the task's wait reasons, plus
 `turn_settling` (reported, not yet settled), `parent_delivery` (a T3 task-turn
 send is outstanding) and `engine_step` (nothing blocks the next step). A role's
 own turn is not counted, unless T3 shows it stopped for a person or without a
