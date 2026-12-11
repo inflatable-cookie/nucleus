@@ -30,7 +30,11 @@ import { LaneMilestoneList } from "./lane-milestone-list";
 import { LaneRunwayProgress } from "./lane-runway";
 import { cardRow, planningRead, radius, roles, space, toneSurface, toneWash, type } from "./design";
 import { ProjectBadgeMark } from "./board/cards";
-import type { BoardLaneView, LaneCountsUnavailable } from "./board/use-board-data";
+import {
+  LANE_COUNTS_MISSING_WORDS,
+  type BoardLaneView,
+  type LaneCountsUnavailable,
+} from "../shared/lane-counts";
 import { Icon } from "./shell";
 
 /**
@@ -220,8 +224,7 @@ function LaneCountsMissing({
   lane: Pick<BoardLaneView, "title"> & { countsUnavailable: LaneCountsUnavailable };
   c: Colors;
 }) {
-  const text =
-    lane.countsUnavailable === "loading" ? "Loading task counts" : "Task counts unavailable";
+  const text = LANE_COUNTS_MISSING_WORDS[lane.countsUnavailable];
   return (
     <Text
       accessibilityLabel={`Progress for ${lane.title}: ${text.toLowerCase()}`}

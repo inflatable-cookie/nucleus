@@ -30,6 +30,7 @@ import {
   type RoadmapStep,
 } from "../shared/planning-tab";
 import { decisionAge } from "../shared/pipeline-board";
+import { LANE_COUNTS_MISSING_WORDS } from "../shared/lane-counts";
 import {
   ActionButton,
   Button,
@@ -174,8 +175,12 @@ function PlanEditor({
     lanes,
     leads,
   });
-  const counts = (item: RoadmapStep) =>
-    `${item.tasksDone} done · ${item.tasksLive} live · ${item.openLeads} open leads`;
+  const counts = (item: RoadmapStep) => {
+    const tasks = item.counts.known
+      ? `${item.counts.finished} done · ${item.counts.live} live`
+      : LANE_COUNTS_MISSING_WORDS[item.counts.unavailable];
+    return `${tasks} · ${item.openLeads} open leads`;
+  };
   const doneWhen = (item: RoadmapStep) =>
     item.doneWhenMissing ? (
       <Text
@@ -633,6 +638,7 @@ function PlanEditor({
                 roadmap.unplanned.find((item) => item.lane === confirmLane)?.title ?? confirmLane,
               repositories: [],
               liveByPhase: {},
+              terminalCount: 0,
             }
           }
           projects={projects}

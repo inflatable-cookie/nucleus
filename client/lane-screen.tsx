@@ -8,6 +8,7 @@ import type {
   Project,
   ProjectPlan,
 } from "../shared/board-contracts";
+import { laneCounts, LANE_COUNTS_MISSING_WORDS, type BoardLaneView } from "../shared/lane-counts";
 import { formatLocalDateTime } from "../shared/date-time";
 import { decisionAge } from "../shared/pipeline-board";
 import { lanePlaces } from "../shared/lane-finder";
@@ -73,9 +74,6 @@ function lanePreview(text: string): {
 
 /** Papercuts are leads tagged `papercut`; the lane screen lists them apart from other leads. */
 export const isPapercut = (lead: Pick<BoardLead, "tags">) => lead.tags.includes("papercut");
-/** Live tasks across every phase. The server computes these from the whole lane, so the total is complete. */
-const liveTaskCount = (lane: Pick<LaneView, "liveByPhase">) =>
-  Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0);
 
 const statusWord: Record<LaneView["status"], string> = {
   active: "Active",
@@ -227,7 +225,7 @@ export function LaneScreen({
   onRunwayRefresh,
   c,
 }: {
-  lane: LaneView;
+  lane: BoardLaneView;
   /** The plan the lane was opened from: its horizon, note and finish line show. */
   project?: string | null;
   compact: boolean;
@@ -373,7 +371,7 @@ export function LaneScreen({
     setPastVersion(null);
   };
 
-  const liveTotal = liveTaskCount(lane);
+  const counts = laneCounts(lane);
   const attention = laneAttention(lane);
   const leadItems = leads.items?.filter((lead) => !isPapercut(lead));
   const cutItems = leads.items?.filter(isPapercut);
@@ -409,9 +407,15 @@ export function LaneScreen({
     <View accessibilityLabel="In flight" style={{ gap: space.xs }}>
       {sectionTitle(
         "In flight",
-        tasks.total === undefined ? undefined : (
-          <Text style={meta}>
-            {tasks.total} {tasks.total === 1 ? "task" : "tasks"}
+        counts.known ? (
+          tasks.total === undefined ? undefined : (
+            <Text style={meta}>
+              {tasks.total} {tasks.total === 1 ? "task" : "tasks"}
+            </Text>
+          )
+        ) : (
+          <Text style={{ ...meta, ...(counts.unavailable === "error" && { color: r.warning }) }}>
+            {LANE_COUNTS_MISSING_WORDS[counts.unavailable]}
           </Text>
         ),
       )}
@@ -486,25 +490,31 @@ export function LaneScreen({
     ? lane.recentOutcomes
     : lane.recentOutcomes.slice(0, LANE_FINISHED_PREVIEW);
   const moreFinished =
+    counts.known &&
     !seeAllFinished &&
-    (lane.recentOutcomes.length > LANE_FINISHED_PREVIEW ||
-      lane.terminalCount > finishedShown.length);
+    (lane.recentOutcomes.length > LANE_FINISHED_PREVIEW || counts.finished > finishedShown.length);
   const finished = (
     <View accessibilityLabel="Recently finished" style={{ gap: space.xs }}>
       {sectionTitle(
         "Recently finished",
-        <View style={{ flexDirection: "row", gap: space.xxs }}>
-          <Text style={meta}>{lane.terminalCount.toLocaleString()} in total</Text>
-          {moreFinished && (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={`See all finished work in ${name}`}
-              onPress={() => setSeeAllFinished(true)}
-            >
-              <Text style={{ ...meta, color: r.accent }}>· See all</Text>
-            </Pressable>
-          )}
-        </View>,
+        counts.known ? (
+          <View style={{ flexDirection: "row", gap: space.xxs }}>
+            <Text style={meta}>{counts.finished.toLocaleString()} in total</Text>
+            {moreFinished && (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={`See all finished work in ${name}`}
+                onPress={() => setSeeAllFinished(true)}
+              >
+                <Text style={{ ...meta, color: r.accent }}>· See all</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : (
+          <Text style={{ ...meta, ...(counts.unavailable === "error" && { color: r.warning }) }}>
+            {LANE_COUNTS_MISSING_WORDS[counts.unavailable]}
+          </Text>
+        ),
       )}
       <View
         style={{
@@ -527,10 +537,10 @@ export function LaneScreen({
             </Text>
           </View>
         ))}
-        {!lane.terminalCount && <Text style={meta}>Nothing finished yet.</Text>}
-        {seeAllFinished && finishedShown.length < lane.terminalCount && (
+        {counts.known && !counts.finished && <Text style={meta}>Nothing finished yet.</Text>}
+        {counts.known && seeAllFinished && finishedShown.length < counts.finished && (
           <Text style={meta}>
-            The last {finishedShown.length} of {lane.terminalCount} finished.
+            The last {finishedShown.length} of {counts.finished} finished.
           </Text>
         )}
       </View>
@@ -651,9 +661,17 @@ export function LaneScreen({
   const atAGlance = (
     <View accessibilityLabel="At a glance" style={box}>
       <Text style={{ ...text, fontWeight: "600" }}>At a glance</Text>
-      {glance("Live tasks", String(liveTotal))}
-      {attention > 0 && glance("Need you", String(attention))}
-      {glance("Finished", lane.terminalCount.toLocaleString())}
+      {counts.known ? (
+        <>
+          {glance("Live tasks", String(counts.live))}
+          {attention > 0 && glance("Need you", String(attention))}
+          {glance("Finished", counts.finished.toLocaleString())}
+        </>
+      ) : (
+        <Text style={{ ...meta, ...(counts.unavailable === "error" && { color: r.warning }) }}>
+          {LANE_COUNTS_MISSING_WORDS[counts.unavailable]}
+        </Text>
+      )}
       {glance("Leads waiting", leadItems === undefined ? "…" : String(leadItems.length))}
       {glance("Papercuts waiting", cutItems === undefined ? "…" : String(cutItems.length))}
     </View>

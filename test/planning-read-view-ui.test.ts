@@ -577,3 +577,54 @@ void test("2105 wide: a lead opened from Planning shows the project's assigned b
     board.close();
   }
 });
+
+void test("2136 wide: an unread task list leaves the plan editor, lane page and mark-done saying the counts are missing", async () => {
+  for (const [taskRead, word] of [
+    ["pending", "Loading task counts"],
+    ["error", "Task counts unavailable"],
+  ] as const) {
+    const board = await mountBoard(false, withWireLaneCounts, c, taskRead);
+    const { ui, waitFor } = board;
+    try {
+      await waitFor(planningEntry);
+      ui.press(planningEntry);
+      await waitFor("Project row roadmap");
+      ui.press("Project row roadmap");
+      await waitFor("Plan for roadmap");
+      // A step names why its counts are missing instead of printing "0 done · 0 live".
+      ui.press("Edit roadmap plan");
+      await waitFor("Draft plan for roadmap");
+      const now = textOf(ui.get("Now band"));
+      assert.match(now, new RegExp(`${word} · \\d+ open leads`));
+      assert.doesNotMatch(now, /\d+ done · \d+ live/);
+    } finally {
+      board.close();
+    }
+  }
+
+  const board = await mountBoard(false, withWireLaneCounts, c, "error");
+  const { ui, waitFor } = board;
+  try {
+    await waitFor(planningEntry);
+    ui.press(planningEntry);
+    await waitFor("Project row roadmap");
+    ui.press("Project row roadmap");
+    await waitFor("Open lane Queue reliability");
+    ui.press("Open lane Queue reliability");
+    await waitFor("Lane Queue reliability");
+    const page = textOf(ui.get("Lane Queue reliability"));
+    assert.match(textOf(ui.get("At a glance")), /Task counts unavailable/);
+    assert.match(textOf(ui.get("In flight")), /Task counts unavailable/);
+    assert.match(textOf(ui.get("Recently finished")), /Task counts unavailable/);
+    assert.doesNotMatch(page, /Live tasks: 0|Finished: 0|0 in total|Nothing finished yet\./);
+    ui.press("Mark done Queue reliability");
+    const confirm = ui
+      .all(/^Mark Queue reliability done confirmation$/)
+      .map(textOf)
+      .join(" ");
+    assert.match(confirm, /Task counts unavailable/);
+    assert.doesNotMatch(confirm, /live task/);
+  } finally {
+    board.close();
+  }
+});
