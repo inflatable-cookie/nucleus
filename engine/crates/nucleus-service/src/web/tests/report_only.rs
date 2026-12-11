@@ -1312,10 +1312,17 @@ impl ReportFixture {
             "activeRunId":null,"pendingRuntimeRequest":null})
     }
 
-    pub(super) fn observe_worker(&self, row: &Value) {
-        self.service.host.fixture_held_shell(&json!({
+    /// The shell frame that reports `row` as the retained worker.
+    pub(super) fn worker_shell(&self, row: &Value) -> Value {
+        json!({
             "kind":"snapshot","snapshot":{"projects":[{"id":HOST_PROJECT,"workspaceRoot":self.service.fixture().checkout}],"threads":[row],"snapshotSequence":9}
-        }));
+        })
+    }
+
+    pub(super) fn observe_worker(&self, row: &Value) {
+        self.service
+            .host
+            .fixture_held_shell(&self.worker_shell(row));
     }
 
     fn observe_archived(&self, task: &Task) {
