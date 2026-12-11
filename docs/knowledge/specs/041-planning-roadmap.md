@@ -157,7 +157,10 @@ Replaces the Plan column in Spec 026's Planning tab.
   stacked, the pane scrolls as one (nucleus#1599). Reading shows no controls. **Edit plan** opens a draft, the only place that
   reorders steps or changes a horizon: accessible Up and Down, Move to Now /
   Next / Later, Add to plan for unplanned lanes, a visible draft with Save plan
-  and Cancel (Tom, 2026-11-07: no drag-only ordering). A save writes a plan
+  and Cancel (Tom, 2026-11-07: no drag-only ordering). Each step's line counts
+  finished, live and open-lead work; its task counts come from the same engine
+  task-list join the cards read, so an unread list says "Loading task counts" or
+  "Task counts unavailable" there instead of zeros (nucleus#2136). A save writes a plan
   version against the version the draft was based on. The board acknowledges the
   version returned by the committed write. A later refresh is a separate read;
   its failure keeps the committed version and never retries the write. An overlapping

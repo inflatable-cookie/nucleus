@@ -2,6 +2,7 @@ import type { LaneView } from "./schema/lanes";
 import type { Project } from "./schema/projects";
 import type { ProjectPlan } from "./schema/plans";
 import type { LeadListFacts } from "./schema/leads";
+import { laneCounts, type BoardLaneView, type LaneCounts } from "./lane-counts";
 
 export type PlanningTask = {
   id?: string;
@@ -166,8 +167,8 @@ export type RoadmapStep = {
   doneWhen: string;
   /** A `now` or `next` step without `doneWhen` saves, and the tab marks it. */
   doneWhenMissing: boolean;
-  tasksDone: number;
-  tasksLive: number;
+  /** The step's task counts, or why the engine task list could not supply them. */
+  counts: LaneCounts;
   openLeads: number;
 };
 type RoadmapDone = {
@@ -190,7 +191,7 @@ export function roadmapView(input: {
   entries: PlanEntry[];
   unplanned: PlanEntry[];
   done?: ProjectPlan["done"];
-  lanes: LaneView[];
+  lanes: BoardLaneView[];
   leads: readonly LeadListFacts[];
 }): Roadmap {
   const step = (entry: PlanEntry): RoadmapStep => {
@@ -203,8 +204,9 @@ export function roadmapView(input: {
       horizon: entry.horizon,
       doneWhen: entry.doneWhen ?? "",
       doneWhenMissing: entry.horizon !== "later" && !entry.doneWhen?.trim(),
-      tasksDone: lane?.terminalCount ?? 0,
-      tasksLive: lane ? Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0) : 0,
+      // A step no lane record lists keeps the zero counts the plan read knows nothing about;
+      // an unread task list is named rather than counted.
+      counts: lane ? laneCounts(lane) : { known: true, live: 0, finished: 0 },
       openLeads: input.leads.filter(
         (lead) =>
           lead.state === "open" &&

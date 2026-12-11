@@ -1,4 +1,5 @@
 import type { LaneView } from "../shared/schema/lanes";
+import type { BoardLaneView } from "../shared/lane-counts";
 import type { LeadListFacts } from "../shared/schema/leads";
 import type { ProjectPlan } from "../shared/schema/plans";
 import { test } from "node:test";
@@ -22,6 +23,24 @@ const plan = (version: number, entries: ProjectPlan["entries"]): ProjectPlan => 
   entries,
   author: null,
   createdAt: null,
+});
+
+/** A lane whose task counts cannot be known, as the board marks an unread engine task list. */
+const unreadLane = (key: string, countsUnavailable: "loading" | "error"): BoardLaneView => ({
+  id: key,
+  key,
+  title: `T ${key}`,
+  aim: `Aim ${key}`,
+  status: "active",
+  note: "",
+  repositories: [],
+  createdAt: "",
+  updatedAt: "",
+  closedAt: null,
+  liveByPhase: {},
+  terminalCount: 0,
+  recentOutcomes: [],
+  countsUnavailable,
 });
 
 void test("Planning groups the current plan even when the saved-membership read lags", () => {
@@ -128,7 +147,10 @@ void test("041-1 roadmap view splits bands, counts tasks and leads, and keeps th
   );
   const [firstNow] = view.now;
   assert.ok(firstNow);
-  assert.deepEqual([firstNow.tasksLive, firstNow.tasksDone, firstNow.openLeads], [2, 5, 1]);
+  assert.deepEqual(
+    [firstNow.counts, firstNow.openLeads],
+    [{ known: true, live: 2, finished: 5 }, 1],
+  );
   assert.deepEqual(
     view.now.map((s) => s.doneWhenMissing),
     [false, true],
@@ -148,6 +170,23 @@ void test("041-1 roadmap view splits bands, counts tasks and leads, and keeps th
   assert.deepEqual(
     view.unplanned.map((s) => s.lane),
     ["u"],
+  );
+});
+
+void test("2136 roadmap steps carry why their counts are missing, and never a zero", () => {
+  const view = roadmapView({
+    entries: [entry("a"), entry("b", "next")],
+    unplanned: [],
+    lanes: [unreadLane("a", "error"), unreadLane("b", "loading")],
+    leads: [],
+  });
+  assert.deepEqual(
+    view.now.map((step) => step.counts),
+    [{ known: false, unavailable: "error" }],
+  );
+  assert.deepEqual(
+    view.next.map((step) => step.counts),
+    [{ known: false, unavailable: "loading" }],
   );
 });
 

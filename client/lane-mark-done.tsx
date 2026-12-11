@@ -1,18 +1,21 @@
 import { useRef, useState } from "react";
 import { Text, View, type ViewInstance } from "react-native";
 import type { LaneView, Project, ProjectPlan } from "../shared/board-contracts";
+import {
+  laneCounts,
+  LANE_COUNTS_MISSING_WORDS,
+  type LaneCountsUnavailable,
+} from "../shared/lane-counts";
 import { lanePlaces } from "../shared/lane-finder";
 import { horizonTitle } from "../shared/planning-read";
 import { Button, Dialog, Field, HelpPopover, HelpTip, row, type Colors } from "./controls";
 import { roles, type } from "./design";
 
-/** The lane facts a mark-done confirmation needs: its plans and its live work. */
-export type MarkDoneLane = Pick<LaneView, "key" | "title" | "repositories" | "liveByPhase">;
-
-/** Live tasks summed across phases, the count the confirmation names. */
-function markDoneLiveTasks(lane: Pick<LaneView, "liveByPhase">): number {
-  return Object.values(lane.liveByPhase).reduce((sum, count) => sum + count, 0);
-}
+/** The lane facts a mark-done confirmation needs: its plans and its live work, or why it is unknown. */
+export type MarkDoneLane = Pick<
+  LaneView,
+  "key" | "title" | "repositories" | "liveByPhase" | "terminalCount"
+> & { countsUnavailable?: LaneCountsUnavailable };
 
 /**
  * The small confirmation before a lane is marked done (nucleus#1536): it names
@@ -47,7 +50,7 @@ export function MarkDoneConfirm({
     lineHeight: type.body.lineHeight,
   } as const;
   const listed = lanePlaces(lane, projects, plans).filter((place) => place.horizon);
-  const live = markDoneLiveTasks(lane);
+  const counts = laneCounts(lane);
   return (
     <Dialog
       c={c}
@@ -92,10 +95,14 @@ export function MarkDoneConfirm({
           : "No plan lists this lane yet."}
       </Text>
       <Field c={c} label="Closing note" value={note} onChange={setNote} />
-      {live > 0 && (
-        <Text style={body}>
-          {live} {live === 1 ? "live task" : "live tasks"}.
-        </Text>
+      {counts.known ? (
+        counts.live > 0 && (
+          <Text style={body}>
+            {counts.live} {counts.live === 1 ? "live task" : "live tasks"}.
+          </Text>
+        )
+      ) : (
+        <Text style={body}>{LANE_COUNTS_MISSING_WORDS[counts.unavailable]}</Text>
       )}
     </Dialog>
   );

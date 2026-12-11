@@ -945,7 +945,10 @@ lanes as columns 2. Just go with first lane 3. Land the read view first"):
   plans it is in with their horizons. Opening the document gives the readable full text
   with earlier versions and the version-safe editor of `client/lane-screen.tsx`. Leads
   and papercuts come from every project that lists the lane, so their counts are the
-  lane's own; counts show only from complete reads. Lane key, repositories and status
+  lane's own; counts show only from complete reads. The counts at a glance, the in-flight
+  and recently-finished totals and Mark done's live-task line all come from the engine
+  task list, so an unread one says there whether the counts are loading or unavailable
+  rather than showing zeros (nucleus#2136). Lane key, repositories and status
   actions sit behind Details.
 
 The list fills the list pane and the roadmap or lane page the detail pane. Without a

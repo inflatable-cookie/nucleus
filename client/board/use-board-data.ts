@@ -16,6 +16,7 @@ import { useRetainedRead } from "../retained-read";
 import { errorText } from "../error-text";
 import { usePlanningLane } from "../project-scope-controls";
 import type { RecordNoticeValue } from "../task/parts";
+import type { BoardLaneView, LaneCountsUnavailable } from "../../shared/lane-counts";
 
 /** The board's tabs. #866 folded Lanes into Planning; PR #403 removed QA runs. */
 export type BoardTab = "queue" | "planning";
@@ -97,13 +98,9 @@ function pullRequestNumber(url: string | null | undefined): number | null {
 }
 
 /**
- * Why a lane's task counts are not known: the task list is still loading, or its
- * read failed with nothing kept. Absent means the counts come from a read task list,
- * so a zero is a real zero. The plan read carries no counts of its own.
+ * The lane view, its counts and why they are missing: `shared/lane-counts.ts` owns the
+ * shape every Planning view reads, so an unread task list never prints a zero.
  */
-export type LaneCountsUnavailable = "loading" | "error";
-/** A lane on the board, with its counts joined from the Rust task list. */
-export type BoardLaneView = api.LaneView & { countsUnavailable?: LaneCountsUnavailable };
 
 /**
  * The Planning tab's reads: the projects it lists, the open lane, its document
