@@ -272,13 +272,13 @@ async fn done_refuses_open_pr_unmerged_branch_and_running_role() {
     fixture.admit_ordinary().await;
     let original = fixture.service.task(TASK).await.unwrap();
     let command = json!({"done":{"reason":"Audit complete"}});
-    assert!(fixture.offers_done().await);
+    assert_eq!(fixture.done_preflight().await.as_deref(), Some("pending"));
     fixture.open_pr.store(true, Ordering::Relaxed);
-    assert!(!fixture.offers_done().await);
+    assert_eq!(fixture.done_preflight().await.as_deref(), Some("pending"));
     assert_done_refusal(fixture.command(command.clone()).await, "open pull request").await;
     fixture.open_pr.store(false, Ordering::Relaxed);
     *fixture.task_branch.lock().unwrap() = Some("a".repeat(40).parse().unwrap());
-    assert!(!fixture.offers_done().await);
+    assert_eq!(fixture.done_preflight().await.as_deref(), Some("pending"));
     assert_done_refusal(
         fixture.command(command.clone()).await,
         "commits outside its base",
@@ -287,8 +287,54 @@ async fn done_refuses_open_pr_unmerged_branch_and_running_role() {
     assert_eq!(fixture.service.task(TASK).await.unwrap(), original);
     *fixture.task_branch.lock().unwrap() = None;
     fixture.reserve().await;
-    assert!(!fixture.offers_done().await);
+    assert_eq!(fixture.done_preflight().await, None);
     assert_done_refusal(fixture.command(command).await, "role has not settled").await;
+}
+
+#[tokio::test]
+async fn board_next_returns_local_controls_while_done_waits_for_github() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit_ordinary().await;
+    let original = fixture.service.task(TASK).await.unwrap();
+    let assets = fixture.home.path().join("board");
+    std::fs::create_dir(&assets).unwrap();
+    std::fs::write(assets.join("index.html"), "Fixture Board").unwrap();
+    std::fs::write(assets.join("app.js"), "").unwrap();
+    let api = router_with_board(
+        Arc::clone(&fixture.service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "operator".into(),
+            },
+        }],
+        &assets,
+    )
+    .unwrap();
+    let cookie = pair_board(&api, &BOARD_KEY).await;
+    let path = format!("/api/engine/tasks/{TASK}");
+    let commands = format!("{path}/commands");
+    let done = json!({"done":{"reason":"Audit complete"}});
+    fixture.open_pr.store(true, Ordering::Relaxed);
+
+    let refused = fixture
+        .pr_gate
+        .race(
+            browser_request(&api, Method::POST, &commands, Some(&cookie), Some(&done)),
+            async {
+                let detail = read_paired_task(&api, &path, &cookie).await;
+                let next = read_paired_task(&api, &format!("{path}/next"), &cookie).await;
+                assert_eq!(detail["version"], original.version);
+                assert_eq!(next["version"], detail["version"]);
+                expect_command(&next, "done", None, "pending");
+                expect_command(&next, "hold", None, "ready");
+                expect_command(&next, "cancel", None, "ready");
+                assert_eq!(fixture.pr_reads.load(Ordering::Relaxed), 1);
+            },
+        )
+        .await;
+    assert_done_refusal(refused, "open pull request").await;
+    assert_eq!(fixture.service.task(TASK).await.unwrap(), original);
 }
 
 #[tokio::test]
@@ -315,22 +361,7 @@ async fn done_discards_forge_evidence_after_a_task_or_project_change() {
     );
     let original = fixture.service.task(TASK).await.unwrap();
 
-    let next = format!("/v1/tasks/{TASK}/next");
-    let stale = fixture
-        .pr_gate
-        .race(
-            get_as(&fixture.api, &next, &BOARD_KEY),
-            fixture.archive_project(true),
-        )
-        .await;
-    assert_eq!(stale.status(), StatusCode::OK);
-    assert!(
-        json_body(stale).await["commands"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .all(|command| command["name"] != "done")
-    );
+    fixture.archive_project(true).await;
     let stale = fixture
         .pr_gate
         .race(
@@ -354,6 +385,7 @@ async fn done_records_reason_actor_and_last_worker_summary_and_retires_checkout(
     worker["activeRunId"] = json!("native-run");
     fixture.observe_worker(&worker);
     let command = json!({"done":{"reason":" Audit accepted "}});
+    assert_eq!(fixture.done_preflight().await, None);
     assert_done_refusal(
         fixture.command(command.clone()).await,
         "role has not settled",
@@ -362,7 +394,7 @@ async fn done_records_reason_actor_and_last_worker_summary_and_retires_checkout(
     worker["activeRunId"] = Value::Null;
     worker["pendingBackgroundTasks"] = json!([]);
     fixture.observe_worker(&worker);
-    assert!(fixture.offers_done().await);
+    assert_eq!(fixture.done_preflight().await.as_deref(), Some("pending"));
     let response = fixture.command(command).await;
     assert_eq!(response.status(), StatusCode::OK);
     let done = fixture.service.task(TASK).await.unwrap();
@@ -1077,7 +1109,7 @@ async fn revised_report_gets_its_own_exact_rejection_retry() {
 }
 
 struct ReportFixture {
-    _home: tempfile::TempDir,
+    home: tempfile::TempDir,
     service: Arc<Service>,
     api: Router,
     head: Head,
@@ -1085,6 +1117,7 @@ struct ReportFixture {
     task_branch: Arc<Mutex<Option<Head>>>,
     open_pr: Arc<AtomicBool>,
     pr_gate: Arc<ForgeGate>,
+    pr_reads: Arc<AtomicUsize>,
     notices: Arc<Mutex<NoticeFixture>>,
     checkout: std::path::PathBuf,
     forge: tokio::task::JoinHandle<()>,
@@ -1139,6 +1172,8 @@ impl ReportFixture {
         let prs = Arc::clone(&open_pr);
         let pr_gate = Arc::new(ForgeGate::default());
         let gate = Arc::clone(&pr_gate);
+        let pr_reads = Arc::new(AtomicUsize::new(0));
+        let reads = Arc::clone(&pr_reads);
         let closed_head = head.clone();
         let (forge, forge_server) = serve_forge(Router::new()
             .route(&format!("/repos/{REPOSITORY}/branches/main"), get(move || async move {
@@ -1164,6 +1199,7 @@ impl ReportFixture {
             .route("/graphql", post(move |Json(request): Json<Value>| async move {
                 assert_eq!(request["variables"]["head"], format!("ns-{TASK}"));
                 assert!(request["query"].as_str().expect("query").contains("headRefName:$head,states:OPEN"));
+                reads.fetch_add(1, Ordering::Relaxed);
                 gate.pass().await;
                 Json(json!({"data":{"repository":{"pullRequests":{"totalCount":u8::from(prs.load(Ordering::Relaxed))}}}}))
             }))
@@ -1240,7 +1276,7 @@ impl ReportFixture {
             assert_eq!(response.status(), StatusCode::OK);
         }
         Self {
-            _home: home,
+            home,
             service,
             api,
             head,
@@ -1248,6 +1284,7 @@ impl ReportFixture {
             task_branch,
             open_pr,
             pr_gate,
+            pr_reads,
             notices,
             checkout,
             forge: forge_server,
@@ -1287,14 +1324,15 @@ impl ReportFixture {
         assert_eq!(response.status(), StatusCode::CREATED);
     }
 
-    async fn offers_done(&self) -> bool {
+    async fn done_preflight(&self) -> Option<String> {
         let next =
             json_body(get_as(&self.api, &format!("/v1/tasks/{TASK}/next"), &BOARD_KEY).await).await;
         next["commands"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|command| command["name"] == "done" && command["preflight"] == "ready")
+            .find(|command| command["name"] == "done")
+            .map(|command| command["preflight"].as_str().unwrap().to_owned())
     }
 
     async fn archive_project(&self, archived: bool) {

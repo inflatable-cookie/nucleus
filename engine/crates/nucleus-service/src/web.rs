@@ -999,6 +999,13 @@ pub(crate) async fn task_next_for(
         service.uses_operator_inbox(),
     )?;
     let may_command = state.command_authority(authority).is_ok();
+    if may_command && service.done_needs_proof(&state, &row, authority) {
+        view.commands.push(CommandView {
+            name: "done",
+            preflight: CommandReadiness::Pending,
+            phase: None,
+        });
+    }
     drop(state);
     if may_command
         && let Ok(Some(standing)) = service
@@ -1011,13 +1018,6 @@ pub(crate) async fn task_next_for(
                 command.preflight = CommandReadiness::Ready;
             }
         }
-    }
-    if may_command && service.done_available(&row, authority).await {
-        view.commands.push(CommandView {
-            name: "done",
-            preflight: CommandReadiness::Ready,
-            phase: None,
-        });
     }
     if may_command && row.task.can_declare_author_models() {
         view.commands.push(CommandView {

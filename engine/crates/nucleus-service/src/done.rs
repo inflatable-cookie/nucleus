@@ -82,33 +82,22 @@ impl Service {
         })
     }
 
-    pub(super) async fn done_available(&self, row: &TaskRow, authority: &Authority) -> bool {
-        let id = &row.task.identity().id;
-        let gate = {
-            let state = self.state.lock().await;
-            if state.store.is_batch(id).unwrap_or(true) || row.task.check_done().is_err() {
-                return false;
-            }
-            let Ok(gate) = self.done_gate(&state, row, authority) else {
-                return false;
-            };
-            gate
-        };
-        if self.verify_done_owner(&row.task, authority).await.is_err()
-            || self.verify_done(&row.task).await.is_err()
-        {
-            return false;
-        }
-        let Ok(_fence) = self.command_fence(id, true).await else {
-            return false;
-        };
-        let _projects = self.project_writes.read().await;
-        let state = self.state.lock().await;
-        self.lookup(&state, id).is_ok_and(|current| current == *row)
-            && state.command_authority(authority).is_ok()
+    /// Local eligibility from the same task snapshot as Next. The command
+    /// proves planner standing and forge evidence before taking its write fence.
+    pub(super) fn done_needs_proof(
+        &self,
+        state: &State,
+        row: &TaskRow,
+        authority: &Authority,
+    ) -> bool {
+        row.task.check_done().is_ok()
+            && state
+                .store
+                .is_batch(&row.task.identity().id)
+                .is_ok_and(|batch| !batch)
             && self
-                .require_current_done_gate(&state, row, authority, &gate)
-                .is_ok()
+                .done_gate(state, row, authority)
+                .is_ok_and(|gate| self.require_idle_done_roles(&row.task, &gate.route).is_ok())
     }
 
     fn done_gate(

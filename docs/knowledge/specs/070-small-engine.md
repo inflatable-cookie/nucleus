@@ -1073,9 +1073,15 @@ warning once per name. It validates the readiness of each recognized command.
 | `set_dependencies` | `nucleus set-dependencies REF --version V [--reason TEXT] [PREREQUISITE ...]` | Replaces prerequisites before dispatch or changes a dependency wait after dispatch; after dispatch, `--reason` is required. |
 | `declare_author_models` | `nucleus declare-author-models REF --author-model PROVIDER/MODEL` | Records the author models for an unlaunched review-entry task. |
 
-`nucleus next REF` gives the exact command list and readiness at the current
-version. For
-prerequisites, use `set-dependencies` before or after dispatch (with `--reason` after dispatch). See [milestone report acceptance](../contracts/milestone-qa.md).
+`nucleus next REF` gives the command list and readiness at the current version.
+Next lists ordinary `done` as `pending` when local task, authority and role
+checks allow it. Submitting Done verifies responsible-planner standing when
+required and checks GitHub for an open or merged PR and pushed task commits
+outside the base branch. The write rechecks the task, project route,
+authority, observed forge state and idle roles under its write fence.
+
+For prerequisites, use `set-dependencies` before or after dispatch (with
+`--reason` after dispatch). See [milestone report acceptance](../contracts/milestone-qa.md).
 
 ### Hard gates
 
