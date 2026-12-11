@@ -19,8 +19,6 @@ const decisionAskerSchema = z
 const decisionLinksSchema = z
   .object({
     tasks: z.array(z.string().min(1).max(160)).max(100).default([]),
-    leads: z.array(z.string().min(1).max(160)).max(100).default([]),
-    papercuts: z.array(z.string().min(1).max(160)).max(100).default([]),
   })
   .strict();
 
@@ -30,18 +28,7 @@ const decisionAnswerSchema = z
     answeredBy: z.string().min(1).max(240),
     answeredAt: z.string(),
     relayed: z.string().min(1).max(48000).nullable().default(null),
-    note: z.string().max(4000).default(""),
-    overtakes: z.array(z.string().min(1).max(160)).max(100).optional(),
-  })
-  .strict();
-
-const decisionOvertakingReferenceSchema = z
-  .object({
-    kind: z.enum(["brief_amendment", "decision_answer", "planner_answer"]),
-    id: z.string().min(1).max(160),
-    sourceId: z.string().min(1).max(160).optional(),
-    label: z.string().min(1).max(240),
-    at: z.string(),
+    note: z.string().default(""),
   })
   .strict();
 
@@ -75,7 +62,6 @@ const decisionSchema = z
       .optional(),
     recommended: z.string().trim().min(1).max(120).optional(),
     details: z.string().max(48000).nullable().optional(),
-    overtakenBy: z.array(decisionOvertakingReferenceSchema).max(100).optional(),
     askedBy: decisionAskerSchema,
     links: decisionLinksSchema,
     status: decisionStateSchema,

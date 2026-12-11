@@ -269,7 +269,7 @@
   "test/native-plan-round-trip.test.ts:unicorn(consistent-function-scoping)": 2,
   "test/pipeline-board.test.ts:quality(no-chained-type-assertions)": 1,
   "test/pipeline-board.test.ts:quality(no-unsafe-dictionary-type)": 2,
-  "test/pipeline-board.test.ts:typescript(no-unsafe-type-assertion)": 16,
+  "test/pipeline-board.test.ts:typescript(no-unsafe-type-assertion)": 15,
   "test/pipeline-board.test.ts:unicorn(consistent-function-scoping)": 1,
   "test/pipeline-visual.test.ts:quality(no-unknown-returns)": 2,
   "test/pipeline-visual.test.ts:quality(no-unsafe-dictionary-type)": 4,

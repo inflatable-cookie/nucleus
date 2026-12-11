@@ -563,7 +563,6 @@ export function MainSurface({
       act={act}
       recordNotice={recordNotice}
       setRecordNotice={setRecordNotice}
-      onOpenDecision={(id) => selectDecision(id, recordProject)}
       taskLinkLabel={(id) => {
         const task = rustTasks.data?.find(({ identity }) => identity.id === id);
         if (!task) return null;

@@ -181,39 +181,17 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
       lanes: value.lanes,
       value,
     }));
-  // Linked work supplies lanes. Native decisions scope by their project key;
-  // older decisions scope by links, then the asker's repository. General
-  // decisions without a key follow every filter.
-  if (input.decisions?.length) {
-    const leadById = new Map(input.leads.map((lead) => [lead.id, lead]));
-    for (const decision of input.decisions) {
-      if (decision.status !== "open") continue;
-      const lanes = new Set<string>();
-      let linked = false,
-        linkedInScope = false;
-      for (const id of [...decision.links.leads, ...decision.links.papercuts]) {
-        const lead = leadById.get(id);
-        if (!lead) continue;
-        linked = true;
-        for (const lane of lead.lanes) lanes.add(lane);
-        if (leadInScope(lead)) linkedInScope = true;
-      }
-      if (
-        decision.projectKey !== null
-          ? all || selection.includes(decision.projectKey)
-          : decision.askedBy.project === null ||
-            (linked
-              ? linkedInScope
-              : decision.askedBy.project
-                ? inScope(decision.askedBy.project.origin, decision.askedBy.project.path)
-                : true)
-      )
-        cards.push({
-          kind: "decision",
-          id: decision.id,
-          lanes: [...lanes],
-          value: decision,
-        });
+  // Native decisions use their project key; older records fall back to the
+  // asker's repository. General decisions follow every filter.
+  for (const decision of input.decisions ?? []) {
+    if (decision.status !== "open") continue;
+    if (
+      decision.projectKey !== null
+        ? all || selection.includes(decision.projectKey)
+        : decision.askedBy.project === null ||
+          inScope(decision.askedBy.project.origin, decision.askedBy.project.path)
+    ) {
+      cards.push({ kind: "decision", id: decision.id, lanes: [], value: decision });
     }
   }
   return cards;

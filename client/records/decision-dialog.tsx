@@ -27,7 +27,7 @@ import {
   type RecordNoticeValue,
 } from "../task/parts";
 import { RecordModal } from "./record-modal";
-import { type as typeScale, pillSurface, space, radius, roles, toneWash } from "../design";
+import { type as typeScale, pillSurface, space, radius } from "../design";
 
 /**
  * The decision dialog (Spec 032). It owns its answer, withdraw reason, pending option and
@@ -42,7 +42,6 @@ export function DecisionDialog({
   act,
   recordNotice,
   setRecordNotice,
-  onOpenDecision,
   onOpenTask,
   taskLinkLabel = () => null,
   onClose,
@@ -61,7 +60,6 @@ export function DecisionDialog({
   act: BoardAct;
   recordNotice: RecordNoticeValue | null;
   setRecordNotice: (notice: RecordNoticeValue | null) => void;
-  onOpenDecision: (id: string) => void;
   onOpenTask: (id: string) => void;
   onClose: () => void;
   c: Colors;
@@ -131,10 +129,7 @@ export function DecisionDialog({
       await answerDecision({
         ...scope,
         id: decisionDetail.id,
-        version: decisionDetail.version,
         ...answer,
-        answeredBy: "operator (board)",
-        relayed: false,
         note: "",
       });
       setRecordNotice({ kind: "ok", text: "Answered" });
@@ -371,52 +366,7 @@ export function DecisionDialog({
           {recordedAnswer?.relayed && (
             <Text style={muted(c)}>Relayed: {recordedAnswer.relayed}</Text>
           )}
-          {(decisionDetail.overtakenBy?.length ?? 0) > 0 && (
-            <View
-              style={{
-                gap: space.xs,
-                padding: space.sm,
-                borderRadius: radius.card,
-                backgroundColor: toneWash(c.statusWarning, roles(c).section),
-              }}
-            >
-              <Text
-                style={{
-                  color: c.statusWarning,
-                  fontWeight: "600",
-                  fontSize: typeScale.body.fontSize,
-                }}
-              >
-                Probably overtaken
-              </Text>
-              {decisionDetail.overtakenBy?.map((ref) => (
-                <Pressable
-                  key={`${ref.kind}:${ref.id}:${ref.sourceId ?? ""}`}
-                  accessibilityRole="link"
-                  accessibilityLabel={`View citing ${ref.kind === "brief_amendment" ? "brief amendment" : ref.kind === "planner_answer" ? "planner answer" : "answer"}: ${ref.label}`}
-                  onPress={() => {
-                    if (ref.kind === "decision_answer") onOpenDecision(ref.id);
-                    else onOpenTask(ref.id);
-                  }}
-                >
-                  <Text
-                    style={{
-                      color: c.accent,
-                      fontSize: typeScale.metadata.fontSize,
-                      lineHeight: typeScale.metadata.lineHeight,
-                    }}
-                  >
-                    {ref.label}
-                    {ref.sourceId ? ` · ${ref.sourceId}` : ` · ${ref.id}`}
-                  </Text>
-                </Pressable>
-              ))}
-            </View>
-          )}
-          {decisionDetail.links.tasks.length +
-            decisionDetail.links.leads.length +
-            decisionDetail.links.papercuts.length >
-            0 && (
+          {decisionDetail.links.tasks.length > 0 && (
             <DetailSection title="Links" c={c}>
               {decisionDetail.links.tasks.map((id) => {
                 const label = taskLinkLabel(id);
@@ -450,24 +400,6 @@ export function DecisionDialog({
                   </Text>
                 );
               })}
-              {decisionDetail.links.leads.map((id) => (
-                <Text
-                  key={`lead-${id}`}
-                  selectable
-                  style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}
-                >
-                  Lead · {id}
-                </Text>
-              ))}
-              {decisionDetail.links.papercuts.map((id) => (
-                <Text
-                  key={`cut-${id}`}
-                  selectable
-                  style={{ ...muted(c), fontSize: typeScale.metadata.fontSize }}
-                >
-                  Papercut · {id}
-                </Text>
-              ))}
             </DetailSection>
           )}
           {decisionDetail.status === "withdrawn" && (

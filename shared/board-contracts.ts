@@ -206,11 +206,7 @@ export const decisionList = defineRpc({
   input: z
     .object({
       status: decisionStateFilterSchema,
-      asker: z.string().min(1).optional(),
       project: z.string().min(1).optional(),
-      task: z.string().min(1).optional(),
-      lead: z.string().min(1).optional(),
-      papercut: z.string().min(1).optional(),
     })
     .strict(),
   output: z.array(decisionViewSchema),
@@ -219,11 +215,7 @@ export const decisionList = defineRpc({
 const answerFields = {
   project: z.string().min(1).optional(),
   id: z.string().min(1),
-  version: z.number().int().positive(),
-  answeredBy: z.string().min(1).max(240),
-  relayed: z.boolean().default(true),
   note: z.string().default(""),
-  overtakes: z.array(z.string().min(1).max(160)).max(100).default([]),
 };
 
 export const decisionAnswer = defineRpc({

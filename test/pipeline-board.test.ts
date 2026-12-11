@@ -219,7 +219,7 @@ void test("026-14b a saved selection naming a removed project shows all, as the 
 
 const decision = (
   id: string,
-  links: { tasks?: string[]; leads?: string[]; papercuts?: string[] },
+  links: { tasks?: string[] },
   extra: Record<string, unknown> = {},
   project: { origin: string; path: string } = {
     origin: repo.origin,
@@ -233,8 +233,6 @@ const decision = (
   askedBy: { agentId: "agent-asker", project },
   links: {
     tasks: links.tasks ?? [],
-    leads: links.leads ?? [],
-    papercuts: links.papercuts ?? [],
   },
   status: "open",
   answer: null,
@@ -248,7 +246,7 @@ const decision = (
 void test("032 the decisions column holds agent decisions only", () => {
   const view = board({
     leads: [lead("live", ["first"])],
-    decisions: [decision("d1", { leads: ["live"] }), decision("d2", {})] as Input["decisions"],
+    decisions: [decision("d1", {}), decision("d2", {})] as Input["decisions"],
   });
   assert.deepEqual(
     view.cards.Decisions.map((card) => card.id),
@@ -262,26 +260,7 @@ void test("032 the decisions column holds agent decisions only", () => {
   assert.equal(view.counts.Decisions, 2);
 });
 
-void test("032 a decision carries the lanes of its linked leads and papercuts; an unlinked decision has none", () => {
-  const view = board({
-    leads: [lead("lead-1", ["first"]), { ...lead("cut-1", ["second"]), tags: ["papercut"] }],
-    decisions: [
-      decision("d1", { leads: ["lead-1"], papercuts: ["cut-1"] }),
-      decision("d2", {}),
-      decision("d3", { papercuts: ["cut-1"] }),
-    ] as Input["decisions"],
-  });
-  const lanesOf = (id: string) => view.cards.Decisions.find((card) => card.id === id)!.lanes.sort();
-  assert.deepEqual(
-    lanesOf("d1"),
-    ["first", "second"],
-    "a linked lead's and papercut's lanes carry the decision",
-  );
-  assert.deepEqual(lanesOf("d3"), ["second"], "a linked papercut's lanes carry the decision too");
-  assert.deepEqual(lanesOf("d2"), [], "an unlinked decision has no lanes");
-});
-
-void test("032 decisions scope by their links, then by the asker's project, and answered ones leave the board", () => {
+void test("032 decisions scope by the asker's project, and answered ones leave the board", () => {
   const other = { origin: "owner/other", path: "/other" };
   const otherProject = {
     key: "other",
@@ -291,9 +270,9 @@ void test("032 decisions scope by their links, then by the asker's project, and 
     repositories: [other],
     primary: other,
   };
-  const inApp = decision("in-app", { leads: ["live"] });
+  const inApp = decision("in-app", {});
   const byAsker = decision("by-asker", {}, {});
-  const answered = decision("answered", { leads: ["live"] }, { status: "answered" });
+  const answered = decision("answered", {}, { status: "answered" });
   const rows = board({
     selection: ["app"],
     leads: [lead("live", ["first"])],
@@ -312,7 +291,7 @@ void test("032 decisions scope by their links, then by the asker's project, and 
     projects: [project, otherProject],
   });
   assert.equal(filtered.cards.Decisions.length, 0, "another project's decision stays out");
-  const unknown = decision("unknown", { leads: ["missing"] });
+  const unknown = decision("unknown", {});
   (unknown.askedBy as { project: unknown }).project = null;
   const unclaimed = board({
     selection: ["app"],
@@ -326,7 +305,7 @@ void test("032 decisions scope by their links, then by the asker's project, and 
   );
 });
 
-void test("032 General decisions stay visible under a project filter when linked leads belong elsewhere", () => {
+void test("032 General decisions stay visible under a project filter", () => {
   const other = { origin: "owner/project-d", path: "/project-d" };
   const otherProject = {
     key: "project-d",
@@ -336,7 +315,7 @@ void test("032 General decisions stay visible under a project filter when linked
     repositories: [other],
     primary: other,
   };
-  const general = decision("general", { leads: ["project-d-lead"] });
+  const general = decision("general", {});
   (general.askedBy as { project: unknown }).project = null;
   const rows = board({
     selection: ["app"],
@@ -347,11 +326,7 @@ void test("032 General decisions stay visible under a project filter when linked
     rows.cards.Decisions.map((card) => card.id),
     ["general"],
   );
-  assert.equal(
-    rows.counts.Decisions,
-    1,
-    "the General decision stays countable with its linked project filtered out",
-  );
+  assert.equal(rows.counts.Decisions, 1, "the General decision stays countable");
 });
 
 void test("032 the age label stays coarse", async () => {

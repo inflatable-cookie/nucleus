@@ -14,7 +14,7 @@ function parseDecisionView(question: string, details: string | null = null) {
     question,
     details,
     askedBy: { agentId: "planner", project: null },
-    links: { tasks: [], leads: [], papercuts: [] },
+    links: { tasks: [] },
     status: "open",
     createdAt: "2026-10-01T00:00:00.000Z",
     updatedAt: "2026-10-01T00:00:00.000Z",
