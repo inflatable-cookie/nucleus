@@ -795,6 +795,18 @@ impl Prompt<'_> {
         } else {
             text.push_str("Report your findings as text.\n");
         }
+        if !report.baselines.is_empty() {
+            let project = shell_quote(&report.project);
+            for baseline in &report.baselines {
+                let lane = shell_quote(&baseline.key);
+                let read = self.bound_command(&format!("lane.get {project} {lane}"));
+                let _ = writeln!(
+                    text,
+                    "Read-only pinned baseline {} (version {}, digest {}): `{read}`.",
+                    baseline.key, baseline.version, baseline.digest
+                );
+            }
+        }
         write_report_only_shapes(text, report.lane.as_deref());
     }
 

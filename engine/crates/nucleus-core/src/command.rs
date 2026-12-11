@@ -376,7 +376,13 @@ impl Task {
         let next = BriefPolicy::parse(&text).ok();
         let delivery = |policy: Option<&BriefPolicy>| {
             policy
-                .map(|policy| (policy.report_only, policy.report_lane.clone()))
+                .map(|policy| {
+                    (
+                        policy.report_only,
+                        policy.report_lane.clone(),
+                        policy.baselines().to_vec(),
+                    )
+                })
                 .unwrap_or_default()
         };
         if delivery(previous.as_ref()) != delivery(next.as_ref())

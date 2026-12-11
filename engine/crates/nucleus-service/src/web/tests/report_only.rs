@@ -2139,3 +2139,175 @@ async fn report_lane_alone_admits_report_only_task_with_delivery_lane() {
         ["qa"]
     );
 }
+
+async fn seed_prev_qa_versions(fixture: &ReportFixture) {
+    for (version, document) in [(0, "part-a: 7\npart-b: 8"), (1, "part-a: 8\npart-b: 9")] {
+        let saved = put_as(
+            &fixture.api,
+            &format!("/v1/planning/{PROJECT}/lanes/prev-qa"),
+            &BOARD_KEY,
+            &json!({
+                "version": version, "title": "Previous QA", "aim": "Baseline", "document": document
+            }),
+        )
+        .await;
+        assert_eq!(saved.status(), StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn report_only_ticket_reads_pinned_baseline_while_keeping_writes_on_report_lane() {
+    let fixture = ReportFixture::new().await;
+    seed_prev_qa_versions(&fixture).await;
+
+    let tasks = format!("/v1/planning/{PROJECT}/tasks");
+    let brief = "---\ntitle: Re-score\nqueue:\n  complexity: low\n  lanes: [qa, notes]\n  reportOnly: true\n  reportLane: qa\n  baselineLane: prev-qa\n---\nScore independently first, then compare with prev-qa.";
+    let admitted = post_as(
+        &fixture.api,
+        &tasks,
+        &BOARD_KEY,
+        &json!({"id": TASK, "brief": brief, "planningCommit": fixture.head}),
+    )
+    .await;
+    assert_eq!(admitted.status(), StatusCode::CREATED);
+
+    let row = fixture.service.task(TASK).await.unwrap();
+    let pinned = &row.task.report_task().unwrap().baselines;
+    assert_eq!(pinned.len(), 1);
+    assert_eq!((pinned[0].key.as_str(), pinned[0].version), ("prev-qa", 2));
+
+    // Advance `prev-qa` to v3 while the report task is underway; the ticket keeps v2.
+    let v3 = put_as(
+        &fixture.api,
+        &format!("/v1/planning/{PROJECT}/lanes/prev-qa"),
+        &BOARD_KEY,
+        &json!({
+            "version": 2, "title": "Previous QA", "aim": "Baseline", "document": "part-a: 10\npart-b: 10"
+        }),
+    )
+    .await;
+    assert_eq!(v3.status(), StatusCode::OK);
+
+    let turn = fixture.reserve().await;
+    let prompt = fixture
+        .service
+        .task(TASK)
+        .await
+        .unwrap()
+        .task
+        .run()
+        .unwrap()
+        .launch()
+        .input
+        .clone();
+    assert!(prompt.contains("Read-only pinned baseline prev-qa (version 2, digest"));
+    assert!(prompt.contains(&format!("lane.get '{PROJECT}' 'prev-qa' --ticket")));
+    assert!(!prompt.contains("part-a: 8"));
+
+    let delivery = fixture.write(&turn, 1, "independent part-a: 9").await;
+    assert_eq!(delivery["version"], 2);
+
+    let baseline_json =
+        json_body(get_as(&fixture.api, &turn.lane("prev-qa"), turn.key()).await).await;
+    assert_eq!(baseline_json["version"], 2);
+    assert_eq!(baseline_json["document"], "part-a: 8\npart-b: 9");
+    assert_eq!(baseline_json["artifact"]["key"], "prev-qa");
+    assert_eq!(baseline_json["artifact"]["version"], 2);
+
+    let write_baseline = put_as(
+        &fixture.api,
+        &turn.lane("prev-qa"),
+        turn.key(),
+        &json!({"version": 2, "document": "tampered"}),
+    )
+    .await;
+    assert_eq!(write_baseline.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_body(write_baseline).await["error"],
+        "writes are bound to the report lane; baseline lanes are read-only"
+    );
+    assert_eq!(
+        get_as(&fixture.api, &turn.lane("notes"), turn.key())
+            .await
+            .status(),
+        StatusCode::UNAUTHORIZED
+    );
+
+    let detail =
+        json_body(get_as(&fixture.api, &format!("/v1/tasks/{TASK}"), &BOARD_KEY).await).await;
+    assert_eq!(detail["report"]["baselines"][0]["key"], "prev-qa");
+    assert_eq!(detail["report"]["baselines"][0]["version"], 2);
+}
+
+#[tokio::test]
+async fn report_only_admission_validates_baseline_pins_and_text_reports() {
+    let fixture = ReportFixture::new().await;
+    seed_prev_qa_versions(&fixture).await;
+
+    let tasks = format!("/v1/planning/{PROJECT}/tasks");
+    for (bad_baseline, expected) in [
+        ("missing-lane", "not in the task's project"),
+        (
+            "{key: prev-qa, version: 99}",
+            "version 99 is not in the task's project",
+        ),
+        (
+            &format!("{{key: prev-qa, version: 1, digest: {}}}", "0".repeat(64)),
+            "digest does not match pin",
+        ),
+        ("qa", "cannot match"),
+    ] {
+        let brief = format!(
+            "---\nqueue:\n  complexity: low\n  reportLane: qa\n  baselineLane: {bad_baseline}\n---\nScore fresh, then compare.",
+        );
+        let refused = post_as(&fixture.api, &tasks, &BOARD_KEY, &json!({"brief": brief})).await;
+        assert_eq!(refused.status(), StatusCode::BAD_REQUEST, "{bad_baseline}");
+        assert!(
+            json_body(refused).await["error"]
+                .as_str()
+                .unwrap()
+                .contains(expected),
+            "{bad_baseline}"
+        );
+    }
+
+    let explicit_digest = fixture
+        .service
+        .state
+        .lock()
+        .await
+        .store
+        .lane_version(PROJECT, "prev-qa", 1)
+        .unwrap()
+        .unwrap()
+        .artifact()
+        .digest;
+    let text_brief = format!(
+        "---\nqueue:\n  complexity: low\n  reportOnly: true\n  baselineLane:\n    key: prev-qa\n    version: 1\n    digest: {explicit_digest}\n---\nCompare against v1.",
+    );
+    let admitted = post_as(
+        &fixture.api,
+        &tasks,
+        &BOARD_KEY,
+        &json!({"id": TASK, "brief": text_brief}),
+    )
+    .await;
+    assert_eq!(admitted.status(), StatusCode::CREATED);
+    let row = fixture.service.task(TASK).await.unwrap();
+    assert_eq!(row.task.report_task().unwrap().baselines[0].version, 1);
+
+    let turn = fixture.reserve().await;
+    let read = get_as(&fixture.api, &turn.lane("prev-qa"), turn.key()).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let body = json_body(read).await;
+    assert_eq!(body["version"], 1);
+    assert_eq!(body["document"], "part-a: 7\npart-b: 8");
+    let write = put_as(
+        &fixture.api,
+        &turn.lane("prev-qa"),
+        turn.key(),
+        &json!({"version": 1, "document": "tampered"}),
+    )
+    .await;
+    assert_eq!(write.status(), StatusCode::BAD_REQUEST);
+}

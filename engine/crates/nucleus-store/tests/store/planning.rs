@@ -2592,3 +2592,67 @@ fn put_lane_with_options_updates_plan_fields_per_field_without_plan_version() {
         Err(StoreError::PlanningInput)
     ));
 }
+
+#[test]
+fn compaction_preserves_pinned_baseline_versions_while_report_task_is_open() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).expect("store");
+    let mut document = LaneDocument {
+        title: "Quality".into(),
+        aim: "Scorecard".into(),
+        document: "scorecard v1".into(),
+    };
+    for version in 0..25 {
+        document.document = format!("scorecard v{}", version + 1);
+        store
+            .put_lane(
+                "project",
+                "quality-v1",
+                version,
+                document.clone(),
+                WriteAt {
+                    actor: "planner",
+                    at_ms: 1,
+                },
+            )
+            .unwrap();
+    }
+    let pinned = store
+        .lane_version("project", "quality-v1", 1)
+        .unwrap()
+        .unwrap();
+
+    let mut report = Task::new_report_only(
+        Identity {
+            id: "t-baseline-retain".into(),
+            reference: "repo#1".into(),
+            repository: "fixture/repo".into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: None,
+        },
+        "---\nqueue:\n  complexity: low\n  reportLane: quality-v2\n  baselineLane: quality-v1\n---\nCompare."
+            .into(),
+        "project".into(),
+        Some(("quality-v2".into(), "1".repeat(40).parse().unwrap())),
+    );
+    report.set_report_baselines(vec![pinned.artifact()]);
+    store
+        .create_with_facts(&report, &event("admitted"), TaskAdmissionFacts::default())
+        .unwrap();
+
+    Store::compact_planning_history(storage.database(), i64::MAX, 60 * 86_400_000).unwrap();
+    let retained = store
+        .lane_version("project", "quality-v1", 1)
+        .unwrap()
+        .expect("pinned baseline v1 survives compaction while report task is open");
+    assert_eq!(retained.document.document, "scorecard v1");
+    assert!(
+        store
+            .lane_version("project", "quality-v1", 2)
+            .unwrap()
+            .is_none(),
+        "unpinned old versions beyond retention window are trimmed"
+    );
+}

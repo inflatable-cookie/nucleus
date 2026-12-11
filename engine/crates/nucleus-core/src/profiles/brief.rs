@@ -28,6 +28,8 @@ pub struct BriefPolicy {
     pub report_only: Option<bool>,
     #[serde(default, deserialize_with = "optional_text")]
     pub report_lane: Option<String>,
+    #[serde(default)]
+    baseline_lane: Option<BaselineSelection>,
     lane: Option<LaneSelection>,
     #[serde(default, deserialize_with = "optional_lane_keys")]
     lanes: Option<Vec<String>>,
@@ -97,6 +99,43 @@ impl Default for ExceptionSweep {
 enum LaneSelection {
     Key(#[serde(deserialize_with = "text_scalar")] String),
     Keys(#[serde(deserialize_with = "lane_keys")] Vec<String>),
+}
+
+/// A baseline lane reference in a report-only brief's `queue` frontmatter.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum BaselineSpec {
+    Key(#[serde(deserialize_with = "text_scalar")] String),
+    Pinned(PinnedBaseline),
+}
+
+impl BaselineSpec {
+    /// Return the referenced lane key.
+    #[must_use]
+    pub fn key(&self) -> &str {
+        match self {
+            Self::Key(key) => key,
+            Self::Pinned(pinned) => &pinned.key,
+        }
+    }
+}
+
+/// A baseline lane pinned to an explicit version (and optional SHA-256 digest).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PinnedBaseline {
+    #[serde(deserialize_with = "text_scalar")]
+    pub key: String,
+    pub version: u64,
+    #[serde(default, deserialize_with = "optional_text")]
+    pub digest: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+enum BaselineSelection {
+    One(BaselineSpec),
+    Many(Vec<BaselineSpec>),
 }
 
 fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<()>, D::Error> {
@@ -342,6 +381,46 @@ impl BriefPolicy {
                 ));
             }
         }
+        if !self.baselines().is_empty() {
+            if self.report_only != Some(true) {
+                return Err(BriefPolicyError::ReportPolicy(
+                    "queue.baselineLane requires queue.reportOnly: true",
+                ));
+            }
+            let mut seen = std::collections::BTreeSet::new();
+            for spec in self.baselines() {
+                let key = spec.key();
+                if key.trim().is_empty() || key.trim() != key {
+                    return Err(BriefPolicyError::ReportPolicy(
+                        "queue.baselineLane keys must be non-empty",
+                    ));
+                }
+                if !seen.insert(key) {
+                    return Err(BriefPolicyError::ReportPolicy(
+                        "queue.baselineLane keys must be distinct",
+                    ));
+                }
+                if Some(key) == self.report_lane.as_deref() {
+                    return Err(BriefPolicyError::ReportPolicy(
+                        "queue.baselineLane cannot match queue.reportLane",
+                    ));
+                }
+                if let BaselineSpec::Pinned(pinned) = spec {
+                    if pinned.version == 0 {
+                        return Err(BriefPolicyError::ReportPolicy(
+                            "queue.baselineLane version must be at least 1",
+                        ));
+                    }
+                    if let Some(digest) = &pinned.digest
+                        && (digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()))
+                    {
+                        return Err(BriefPolicyError::ReportPolicy(
+                            "queue.baselineLane digest must be a 64-character hex SHA-256",
+                        ));
+                    }
+                }
+            }
+        }
         Ok(self)
     }
 
@@ -489,6 +568,16 @@ impl BriefPolicy {
             Some(LaneSelection::Keys(keys)) => keys,
             None => &[],
         })
+    }
+
+    /// Return the baseline lane references declared in held queue frontmatter.
+    #[must_use]
+    pub fn baselines(&self) -> &[BaselineSpec] {
+        match &self.baseline_lane {
+            Some(BaselineSelection::One(spec)) => std::slice::from_ref(spec),
+            Some(BaselineSelection::Many(specs)) => specs,
+            None => &[],
+        }
     }
 
     #[must_use]
@@ -818,5 +907,57 @@ mod cleanup_c3_tests {
                 .unwrap()
                 .required
         );
+    }
+
+    #[test]
+    fn baseline_lane_validates_report_only_pins_and_distinct_keys() {
+        let single = BriefPolicy::submitted(
+            "---\nqueue:\n  complexity: low\n  reportLane: qa-r2\n  baselineLane: qa-r1\n---\nCompare.",
+        )
+        .unwrap();
+        assert_eq!(single.baselines(), [BaselineSpec::Key("qa-r1".into())]);
+
+        let digest = "a".repeat(64);
+        let pinned = BriefPolicy::submitted(&format!(
+            "---\nqueue:\n  complexity: low\n  reportOnly: true\n  baselineLane:\n    - qa-r1\n    - key: docs-r1\n      version: 3\n      digest: {digest}\n---\nCompare.",
+        ))
+        .unwrap();
+        assert_eq!(
+            pinned.baselines(),
+            [
+                BaselineSpec::Key("qa-r1".into()),
+                BaselineSpec::Pinned(PinnedBaseline {
+                    key: "docs-r1".into(),
+                    version: 3,
+                    digest: Some(digest),
+                }),
+            ]
+        );
+
+        for (yaml, expected) in [
+            (
+                "---\nqueue:\n  complexity: low\n  baselineLane: qa-r1\n---\nNo reportOnly.",
+                "requires queue.reportOnly: true",
+            ),
+            (
+                "---\nqueue:\n  complexity: low\n  reportLane: qa-r2\n  baselineLane: qa-r2\n---\nSame lane.",
+                "cannot match queue.reportLane",
+            ),
+            (
+                "---\nqueue:\n  complexity: low\n  reportLane: qa-r2\n  baselineLane: [qa-r1, qa-r1]\n---\nDuplicate.",
+                "must be distinct",
+            ),
+            (
+                "---\nqueue:\n  complexity: low\n  reportLane: qa-r2\n  baselineLane: {key: qa-r1, version: 0}\n---\nZero version.",
+                "version must be at least 1",
+            ),
+            (
+                "---\nqueue:\n  complexity: low\n  reportLane: qa-r2\n  baselineLane: {key: qa-r1, version: 1, digest: bad}\n---\nBad digest.",
+                "64-character hex SHA-256",
+            ),
+        ] {
+            let err = BriefPolicy::submitted(yaml).unwrap_err().to_string();
+            assert!(err.contains(expected), "{yaml}: {err}");
+        }
     }
 }

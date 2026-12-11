@@ -705,7 +705,7 @@ async fn mounted_lane_recently_finished_projects_retained_pr_and_no_pr_outcomes(
         )
         .await
         .unwrap();
-    let report_ready = run_routed_report(
+    let report_ready = Box::pin(run_routed_report(
         &service,
         report_row,
         &obs_report_work,
@@ -729,7 +729,7 @@ async fn mounted_lane_recently_finished_projects_retained_pr_and_no_pr_outcomes(
                 head: Some(head.clone()),
             }),
         ),
-    )
+    ))
     .await;
     assert_eq!(report_ready.task.phase(), Phase::ReportReady);
     let completed_report = board_call(
@@ -800,7 +800,7 @@ async fn mounted_lane_recently_finished_projects_retained_pr_and_no_pr_outcomes(
         )
         .await
         .unwrap();
-    let pr_row = run_routed_report(
+    let pr_row = Box::pin(run_routed_report(
         &service,
         pr_row,
         &obs_pr_work,
@@ -819,7 +819,7 @@ async fn mounted_lane_recently_finished_projects_retained_pr_and_no_pr_outcomes(
                 summary: Some("Implemented PR fixture".into()),
             }),
         ),
-    )
+    ))
     .await;
     let obs_pr_review = Observation {
         forge: Observed::Known(Forge::Open {
@@ -832,7 +832,7 @@ async fn mounted_lane_recently_finished_projects_retained_pr_and_no_pr_outcomes(
         }),
         workspace: Observed::Known(nucleus_core::Workspace::Clean(head.clone())),
     };
-    let pr_row = run_routed_report(
+    let pr_row = Box::pin(run_routed_report(
         &service,
         pr_row,
         &obs_pr_review,
@@ -853,7 +853,7 @@ async fn mounted_lane_recently_finished_projects_retained_pr_and_no_pr_outcomes(
                 no_code_defect: false,
             },
         ),
-    )
+    ))
     .await;
     let obs_merged = Observation {
         forge: Observed::Known(Forge::Merged {

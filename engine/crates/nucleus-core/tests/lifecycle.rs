@@ -1,8 +1,9 @@
 use nucleus_core::{
     Action, Answer, Authority, CallbackCredential, CheckState, CloseWorkspace, Command,
     CommandError, Entry, Forge, Head, Host, Identity, Launch, LaunchInputs, Observation, Observed,
-    Phase, PreStartCancelled, PullRequest, Question, QueuePriority, Repair, Report, RetainedThread,
-    Review, Role, Run, RunState, Task, Verdict, WaitReason, WorkflowRunRef, Workspace, decide,
+    Phase, PreStartCancelled, PullRequest, Question, QueuePriority, Repair, Report, ReportArtifact,
+    RetainedThread, Review, Role, Run, RunState, Task, Verdict, WaitReason, WorkflowRunRef,
+    Workspace, decide,
 };
 
 const SEED: [u8; 32] = [7; 32];
@@ -1898,6 +1899,57 @@ fn amend_rejects_a_changed_queue_priority_while_allowing_unrelated_amendments() 
         .expect("keeping queue.priority allows amend");
     assert_eq!(promoted.brief().version, 2);
     assert_eq!(promoted.queue_priority(), QueuePriority::Promoted);
+}
+
+#[test]
+fn amend_rejects_a_changed_baseline_lane_on_a_report_only_task() {
+    let obs = observation();
+    let head = sha('1');
+    let mut report = Task::new_report_only(
+        task(Entry::Brief).identity().clone(),
+        "---\nqueue:\n  complexity: low\n  reportLane: qa-r2\n  baselineLane: qa-r1\n---\n# Assess"
+            .into(),
+        "fixture".into(),
+        Some(("qa-r2".into(), head)),
+    );
+    report.set_report_baselines(vec![ReportArtifact {
+        key: "qa-r1".into(),
+        version: 2,
+        digest: "b".repeat(64),
+    }]);
+
+    assert_eq!(
+        report.command(
+            Command::Amend(
+                "---\nqueue:\n  complexity: low\n  reportLane: qa-r2\n  baselineLane: qa-other\n---\n# Assess"
+                    .into(),
+            ),
+            &planner(),
+            &obs,
+        ),
+        Err(CommandError::ReportPolicyChanged)
+    );
+    assert_eq!(
+        report.command(
+            Command::Amend(
+                "---\nqueue:\n  complexity: low\n  reportLane: qa-r2\n---\n# Assess".into(),
+            ),
+            &planner(),
+            &obs,
+        ),
+        Err(CommandError::ReportPolicyChanged)
+    );
+    report
+        .command(
+            Command::Amend(
+                "---\nqueue:\n  complexity: low\n  reportLane: qa-r2\n  baselineLane: [qa-r1]\n---\n# Clarified"
+                    .into(),
+            ),
+            &planner(),
+            &obs,
+        )
+        .expect("keeping the same baselineLane allows prose amend");
+    assert_eq!(report.brief().version, 2);
 }
 
 #[test]

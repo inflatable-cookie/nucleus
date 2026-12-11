@@ -10,7 +10,8 @@ use std::cmp::Ordering;
 use serde::{Deserialize, Serialize};
 
 pub use brief::{
-    BatchPolicy, BatchReviewMode, BriefPolicy, BriefPolicyError, ExceptionSweep, ProfileRequest,
+    BaselineSpec, BatchPolicy, BatchReviewMode, BriefPolicy, BriefPolicyError, ExceptionSweep,
+    PinnedBaseline, ProfileRequest,
 };
 pub(crate) use launch::{BoundProfile, applied_changes, model_key};
 pub use launch::{

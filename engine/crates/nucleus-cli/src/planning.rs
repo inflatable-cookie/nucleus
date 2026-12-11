@@ -283,7 +283,7 @@ pub(super) enum PlanLaneAction {
         #[arg(required = true, num_args = 1..=2, hide = true)]
         args: Vec<String>,
     },
-    /// Read the run's report lane, or a lane its held brief names, with the run's ticket.
+    /// Read the run's report lane, a pinned baseline lane, or a lane its held brief names, with the run's ticket.
     #[command(name = "lane.get")]
     LaneGet {
         project: String,

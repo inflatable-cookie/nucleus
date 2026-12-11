@@ -544,6 +544,8 @@ pub struct ReportTask {
     pub lane: Option<String>,
     #[serde(default)]
     pub planning_base: Option<Head>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub baselines: Vec<ReportArtifact>,
     #[serde(default)]
     pub instruction: Option<String>,
     #[serde(default)]
@@ -1168,6 +1170,7 @@ impl Task {
             project,
             lane,
             planning_base,
+            baselines: Vec::new(),
             instruction: None,
             delivery: None,
             failure: None,
@@ -1177,6 +1180,13 @@ impl Task {
             receipts: Vec::new(),
         });
         task
+    }
+
+    /// Record the pinned read-only baseline artifacts admitted with a report-only task.
+    pub fn set_report_baselines(&mut self, baselines: Vec<ReportArtifact>) {
+        if let Some(report) = &mut self.report_state {
+            report.baselines = baselines;
+        }
     }
 
     /// The instruction to freeze in the next code worker assignment.
