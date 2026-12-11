@@ -2593,6 +2593,43 @@ async fn mounted_report_session_accepts_the_exact_delivered_artifact() {
     // Acceptance needs the retained worker in the shell, as a real worker is.
     fixture.observe_worker(&fixture.idle_worker());
 
+    let output =
+        run_mounted_report_board(&fixture, "test/support/mounted-report-session.mjs", None).await;
+    assert!(
+        output.status.success(),
+        "mounted report session failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // The board sent the delivered artifact; the engine stored exactly that artifact.
+    let accepted = fixture.service.task(REPORT_TASK).await.unwrap();
+    assert_eq!(accepted.task.phase(), Phase::Done);
+    let acceptance = accepted
+        .task
+        .report_task()
+        .and_then(|report| report.acceptance.as_ref())
+        .expect("the mounted session recorded an acceptance");
+    assert_eq!(
+        serde_json::to_value(&acceptance.artifact).unwrap(),
+        delivered
+    );
+    assert_eq!(acceptance.version, ready.version);
+    assert_eq!(acceptance.owner.reason, "Accepted from the mounted board");
+    assert!(
+        matches!(&acceptance.owner.authority, Authority::Operator { actor } if actor == "fixture")
+    );
+}
+
+/// Serves the fixture's board on a real listener and runs one mounted driver
+/// against it with the cookie a paired browser keeps. When `reconnect` is set, the
+/// retained worker's shell returns to that frame as the board hears the first
+/// refused command, so the board's next command meets a readable shell.
+async fn run_mounted_report_board(
+    fixture: &ReportFixture,
+    script: &str,
+    reconnect: Option<Value>,
+) -> std::process::Output {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let assets = tempfile::tempdir().unwrap();
@@ -2654,33 +2691,82 @@ async fn mounted_report_session_accepts_the_exact_delivered_artifact() {
         .unwrap()
         .to_owned();
     let board = api.layer(axum::middleware::from_fn(as_engine_callback));
+    let board = match reconnect {
+        None => board,
+        Some(shell) => {
+            let service = Arc::clone(&fixture.service);
+            let refused = Arc::new(AtomicBool::new(false));
+            board.layer(axum::middleware::from_fn(
+                move |request: axum::extract::Request, next: axum::middleware::Next| {
+                    let (service, shell, refused) =
+                        (Arc::clone(&service), shell.clone(), Arc::clone(&refused));
+                    async move {
+                        let is_command = request.uri().path().ends_with("/commands");
+                        let response = next.run(request).await;
+                        if is_command
+                            && response.status() == StatusCode::SERVICE_UNAVAILABLE
+                            && !refused.swap(true, Ordering::Relaxed)
+                        {
+                            service.host.fixture_held_shell(&shell);
+                        }
+                        response
+                    }
+                },
+            ))
+        }
+    };
     let server = tokio::spawn(async move { axum::serve(listener, board).await.unwrap() });
-    let output =
-        run_mounted_board("test/support/mounted-report-session.mjs", address, &cookie).await;
+    let output = run_mounted_board(script, address, &cookie).await;
     server.abort();
+    output
+}
+
+#[tokio::test]
+async fn mounted_report_session_refuses_an_unknown_shell_then_accepts_after_it_reconnects() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit().await;
+    let turn = fixture.reserve().await;
+    let written = fixture.write(&turn, 1, "slice 1").await;
+    let delivered = written["artifact"].clone();
+    let ready = fixture
+        .deliver(&turn, &ReportTurn::report(&delivered, &fixture.head))
+        .await;
+    assert_eq!(ready.task.phase(), Phase::ReportReady);
+    // The shell has lost the retained worker's turn state, so acceptance is refused.
+    let idle = fixture.idle_worker();
+    let mut unknown = idle.clone();
+    unknown.as_object_mut().unwrap().remove("activeRunId");
+    fixture.observe_worker(&unknown);
+
+    let output = run_mounted_report_board(
+        &fixture,
+        "test/support/mounted-shell-refusal.mjs",
+        Some(fixture.worker_shell(&idle)),
+    )
+    .await;
     assert!(
         output.status.success(),
-        "mounted report session failed:\n{}\n{}",
+        "mounted shell refusal failed:\n{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // The board sent the delivered artifact; the engine stored exactly that artifact.
+    // The retried acceptance is the one the engine stores, for the version on screen.
     let accepted = fixture.service.task(REPORT_TASK).await.unwrap();
     assert_eq!(accepted.task.phase(), Phase::Done);
     let acceptance = accepted
         .task
         .report_task()
         .and_then(|report| report.acceptance.as_ref())
-        .expect("the mounted session recorded an acceptance");
+        .expect("the retried acceptance was recorded");
     assert_eq!(
         serde_json::to_value(&acceptance.artifact).unwrap(),
         delivered
     );
     assert_eq!(acceptance.version, ready.version);
-    assert_eq!(acceptance.owner.reason, "Accepted from the mounted board");
-    assert!(
-        matches!(&acceptance.owner.authority, Authority::Operator { actor } if actor == "fixture")
+    assert_eq!(
+        acceptance.owner.reason,
+        "Accepted after the shell reconnected"
     );
 }
 
