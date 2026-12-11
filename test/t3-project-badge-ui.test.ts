@@ -141,6 +141,44 @@ const leadCard = (
   version: 1,
 });
 
+void test("a lead without repositories keeps its project mark from projectKey", async () => {
+  await load();
+  const projectKey = "build-lab";
+  const expected = generatedProjectBadge(projectKey);
+  const ui = mount(
+    h(leads.TriageLeadCard, {
+      lead: {
+        id: "lead-no-repos",
+        projectKey,
+        title: "Repository-less lead",
+        preview: "",
+        repositories: [],
+        lanes: [],
+        tags: [],
+        state: "open",
+        version: 1,
+        parked: null,
+        promotedTaskId: null,
+        dispatchedTask: null,
+      },
+      selected: false,
+      c: dark,
+      onSelectLead: () => {},
+      onSelectPapercut: () => {},
+    }),
+  );
+  try {
+    assert.ok(monogramNode(ui, expected.monogram), "the project badge is drawn from its key");
+    assert.match(ui.text(), /build-lab/, "the project key remains visible as the label");
+    assert.equal(
+      ui.ofType("Icon").some((node) => node.props.name === "Folder"),
+      false,
+    );
+  } finally {
+    ui.update(h("View", null));
+  }
+});
+
 void test("lead and papercut cards share the project line's badge rendering in dark and light surfaces and keep opening actions", async () => {
   await load();
   const repoPath = "/synthetic/repos/biock-aase";
