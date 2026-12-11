@@ -32,10 +32,21 @@ and a batch cannot be report-only or a review entry.
 
 ## Admission
 
-`nucleus task.add [PROJECT] --manifest PATH` admits the batch, with the brief on
-stdin. Each JSON manifest has `version: 1` and a nonempty `items` array. Every
-item needs a unique `id` and JSON `payload`; optional `shardKey` keeps related
-items on one shard. MCP `task_add` takes the same object in `manifest`.
+`nucleus task.add [PROJECT] --manifest PATH` admits the batch by posting the
+stdin brief and the complete manifest JSON together in one request. MCP
+`task_add` sends the same `manifest` object inline in one JSON-RPC request. Each
+JSON manifest has `version: 1` and a nonempty `items` array. Every item needs a
+unique `id` (up to 256 UTF-8 bytes) and JSON `payload` (up to 64 KiB serialized
+JSON); optional `shardKey` keeps related items on one shard.
+
+Item count is independent of shard slots and `waveSize` paging, but the full
+admission request—brief, task metadata, complete `manifest` and any MCP JSON-RPC
+wrapper—must fit within the **24,065,536-byte** HTTP/MCP planning request limit
+(`413 Payload Too Large` when exceeded). Keep each `payload` compact
+(identifiers or paths rather than large file contents), and split corpora whose
+admission payload exceeds 24,065,536 bytes across multiple batch tasks. Once
+admitted, workers receive only one bounded `wave.json` slice per wave rather
+than the full manifest.
 
 ```json
 {"version":1,"items":[{"id":"docs/a.md","shardKey":"docs","payload":{"path":"docs/a.md"}}]}

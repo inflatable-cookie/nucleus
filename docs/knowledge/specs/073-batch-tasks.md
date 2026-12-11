@@ -27,9 +27,11 @@ end-of-shard exception sweep.
 
 Goals:
 
-- **Unbounded corpus, bounded concurrency:** Accept manifests of arbitrary item
-  counts while occupying at most `S` active dispatch slots (one per active
-  shard) and `S` shard worktrees.
+- **Large corpus, bounded concurrency and admission envelope:** Scale manifest
+  item counts independently of the `S` active dispatch slots (one per active
+  shard) and `S` shard worktrees, bounded at admission by the 24,065,536-byte
+  HTTP/MCP planning request body limit while executing the stored corpus in
+  bounded paged waves.
 - **Constant-size prompts:** Never embed the manifest or full wave payloads in
   role assignments; pass each wave's bounded slice through a read-only JSON file
   in run scratch.
@@ -131,13 +133,30 @@ original manifest order (`ordinal`).
 ### Admission via CLI and MCP
 
 - **CLI (`nucleus task.add`):** Accepts `--manifest <FILE>`. Reads the brief
-  from stdin and the manifest JSON from `<FILE>`, and sends both in the
-  planning/task admission payload (`POST /v1/planning/{project}/tasks`). Refuses
-  `--manifest` together with `--review` or `--planning-commit`.
+  from stdin and the complete manifest JSON from `<FILE>`, and posts both in one
+  JSON request body to task admission (`POST /v1/planning/{project}/tasks`,
+  `POST /v1/planning-current/tasks` or `POST /v1/planning/tasks`; the paired
+  board posts to `POST /api/engine/tasks`). Refuses `--manifest` together with
+  `--review` or `--planning-commit`.
 - **MCP (`task_add`):** Extends the [Spec 072](072-mcp-server.md) `task_add`
-  tool arguments with an optional `manifest` object matching the schema above,
-  applying the exact same validation, actor attribution (`mcp-client:<id>:<name>`) and
-  atomic persistence.
+  tool arguments with an optional `manifest` object sent inline in the JSON-RPC
+  `tools/call` request to `/mcp` (including over the `nucleus mcp` stdio
+  bridge), applying the exact same validation, actor attribution
+  (`mcp-client:<id>:<name>`) and atomic persistence.
+- **Admission request bound vs. paged execution:** Manifest item count has no
+  separate schema cap and scales independently of shard slots (`1..=32`) and
+  wave paging (`waveSize`). Because the CLI and MCP send the complete manifest
+  in one admission request, both the HTTP planning admission routes
+  (`PLANNING_BODY_LIMIT`) and `/mcp` (`MCP_BODY_LIMIT`) enforce a
+  **24,065,536-byte** (`6 * MAX_TEXT_BYTES + 64 KiB`) JSON request body limit
+  and reject oversized payloads with HTTP `413 Payload Too Large` before
+  buffering the full body. The brief (`65,536` UTF-8 bytes max), task metadata,
+  complete `manifest` (each item `payload` capped at `64 KiB`) and any MCP
+  JSON-RPC wrapper must fit together within that 24,065,536-byte request
+  envelope. Once admitted into `batch_items`, [paged wave
+  execution](#wave-paging-and-thread-rotation) never resends the full manifest;
+  each wave materialises at most `waveSize` items to `wave.json` in run
+  scratch.
 
 The engine validates the brief, manifest and repository route before inserting
 `tasks`, `batch_configs`, `batch_shards` and `batch_items` in one SQLite
@@ -698,10 +717,12 @@ wave-receipt state live in `batch_executions` and `batch_wave_receipts`
 
 ## Acceptance oracle
 
-- A manifest with 1,000+ items admits via `nucleus task.add --manifest` or MCP
-  `task_add` without inflating `tasks.brief` or hitting T3 assignment limits;
-  each wave materialises `<= waveSize` items to `wave.json` (`0o444`) in run
-  scratch.
+- A manifest within the 24,065,536-byte HTTP/MCP admission request envelope
+  (for example 1,000+ compact items) admits via `nucleus task.add --manifest` or
+  MCP `task_add` without inflating `tasks.brief` or hitting T3 assignment limits,
+  while oversized admission requests fail with `413 Payload Too Large`;
+  independently, each executed wave materialises `<= waveSize` items to
+  `wave.json` (`0o444`) in run scratch.
 - Items sharing a `shardKey` always land on the same shard; a `S`-shard task
   runs at most `S` concurrent slots and honours project, heavy and fair-share
   slot limits; mixed shard phases map deterministically onto `tasks.phase`
