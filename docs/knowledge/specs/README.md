@@ -30,15 +30,15 @@ implementation it describes.
 | [021 — Task numbers](retired/021-task-numbers.md) | retired 2026-12-11; task references and titles live in Spec 070 rulings 22 and 87 and Commands |
 | [022 — Nucleus projects without manifests](retired/022-queue-projects-without-manifests.md) | retired 2026-12-11; historical project settings and the no-manifest default live in the repository-hooks contract (Project settings and the no-manifest default (Spec 022)); current merge gates live in Spec 070 rulings 13 and 70 and the orchestration contract (Merge and closeout), and milestone QA in the milestone-qa contract |
 | [024 — Papercuts in Nucleus](retired/024-papercuts.md) | retired 2026-12-11; Rust items and `item.*` live in Spec 070 (Planning model) and Spec 071 (Leads and papercuts), and run papercuts in Spec 070 ruling 89 and the service boundary |
-| [025 — Outcome query](025-outcome-query.md) | historical TypeScript implementation; not part of the Rust engine |
+| [025 — Outcome query](retired/025-outcome-query.md) | retired 2026-12-11; historical TypeScript outcome query; outcome search retired with Spec 070 ruling 28 |
 | [026 — Planning records in Nucleus](retired/026-planning-records.md) | retired 2026-12-11; Rust planning records, plan projections and project activity live in Spec 070 (Planning model), board transport and planning read failures in the service boundary, item views in Spec 071 and runways in Spec 076 |
 | [027 — Multi-repository projects](retired/027-multi-repository-projects.md) | retired 2026-12-11; Rust project registry and removal preview fencing live in the service boundary (Planner actions), cleanup obligations in the orchestration contract (Terminal workspace cleanup), and multi-repository projects in Spec 070 ruling 8 and the Planning model |
-| [028 — Fresh sibling checkouts](028-fresh-sibling-checkouts.md) | historical TypeScript implementation; not part of the Rust engine |
-| [028 — Store backups](028-store-backups.md) | historical TypeScript store record; the Rust capture in the file owns current backups |
+| [028 — Fresh sibling checkouts](retired/028-fresh-sibling-checkouts.md) | retired 2026-12-11; historical TypeScript sibling-checkout refresh; sibling sources stay pinned per Spec 070 ruling 33 |
+| [028 — Store backups](retired/028-store-backups.md) | retired 2026-12-11; historical TypeScript store record; current backups live in the file's Rust engine capture, Spec 070 ruling 17 and the restore runbook |
 | [030 — Changing a task's routing without superseding it](retired/030-routing-changes.md) | retired 2026-12-11; the Rust engine has no routing-change control. Brief changes go through `amend` in Spec 070 Commands, and model overlap follows Spec 070 rulings 64 and 74 |
 | [032 — Operator decisions](retired/032-operator-decisions.md) | retired 2026-12-11; Rust decisions live in Spec 070 (Planning model, rulings 18, 26 and 52) and Inbox answers in the service boundary (Planner actions) |
 | [033 — Formal PR reviews under a separate reviewer identity](033-formal-pr-reviews.md) | implemented (TypeScript reference). Rust exact-head review follows Spec 070. |
-| [035 — Host run scheduler (Nucleus's side)](035-host-run-scheduler.md) | historical TypeScript implementation. Contract 010 describes the Effigy boundary. |
+| [035 — Host run scheduler (Nucleus's side)](retired/035-host-run-scheduler.md) | retired 2026-12-11; historical TypeScript host-run scheduler; the Effigy boundary lives in contract 010 (host-run-scheduling-010) |
 | [036 — Operator role reassignment after worker intent](036-role-reassignment.md) | historical TypeScript implementation; not part of the Rust engine |
 | [037 — Structured review findings](retired/037-structured-review-verdicts.md) | retired 2026-11-02 (Spec 058 cutover 2); verdicts stay ordinary reviewer evidence |
 | [038 — Bounded uncertain-merge reconciliation](retired/038-bounded-uncertain-merge-reconciliation.md) | retired 2026-12-11; lost-merge readback, retry and operator handoff live in the orchestration contract (Lost merge responses) and Spec 070 rulings 13, 77 and 83 |
@@ -51,14 +51,14 @@ implementation it describes.
 | [052 — Usage level](052-usage-level.md) | implemented |
 | [053 — Demand-based profile selection](053-demand-based-selection.md) | implemented |
 | [054 — Required proof when a repository overrides validation policy](retired/054-required-proof-admission.md) | retired 2026-12-11 (Spec 070 ruling 28); current evidence and acceptance live in the orchestration contract (Merge and closeout) |
-| [055 — Source-immutable author-side proof execution](055-source-immutable-proof-executor.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
-| [056 — Repository namespace re-key](056-repository-namespace-rekey.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
+| [055 — Source-immutable author-side proof execution](retired/055-source-immutable-proof-executor.md) | retired 2026-12-11; author-side proof execution retired at the Rust cutover by Spec 070 ruling 28; current evidence and acceptance live in the orchestration contract (Merge and closeout) |
+| [056 — Repository namespace re-key](retired/056-repository-namespace-rekey.md) | retired 2026-12-11; repository re-key retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
 | [057 — Retained change review and source approval awaiting proof](retired/057-retained-change-review.md) | retired 2026-12-11; retained review lives in Spec 058 and vision; the awaiting-proof protocol retired with Spec 070 ruling 28 |
 | [058 — Responsible tasks](058-responsible-tasks.md) | approved (listed slices and rollout steps installed); TypeScript lifecycle history. Spec 070 owns current planner and recovery behavior. |
 | [059 — Subscription usage pressure gauge](retired/059-usage-gauge.md) | retired 2026-11-17 (task 1302); subscription usage belongs to host apps and their plugins |
 | [060 — Named project agents](060-named-project-agents.md) | implemented (TypeScript); the stored agents list is retired from the project record (nucleus#2034). Rust verifies responsible planners under Spec 070 rulings 8 and 23. |
-| [061 — Author proof files reach the retained reviewer](061-worker-proof-files.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
-| [062 — BB host adapter](062-bb-host-adapter.md) | historical; the TypeScript BB integration retired under Spec 070 ruling 5 |
+| [061 — Author proof files reach the retained reviewer](retired/061-worker-proof-files.md) | retired 2026-12-11; author proof files retired at the Rust cutover by Spec 070 ruling 28; retained review lives in Spec 058 |
+| [062 — BB host adapter](retired/062-bb-host-adapter.md) | retired 2026-12-11; historical BB adapter; BB retired as a Nucleus host by Spec 070 ruling 5; T3 is the current operating host (vision) |
 | [065 — A host-agnostic ACP task session](065-acp-task-session.md) | historical TypeScript implementation; the Rust engine retains the ACP session design. Spec 070 owns Rust lifecycle behavior. |
 | [066 — One reconciler](retired/066-one-reconciler.md) | retired 2026-12-10 (red-pen); Spec 070 replaced it (the model, decision table and observations) |
 | [067 — Explicit resolution](retired/067-explicit-resolution.md) | retired 2026-12-10 (red-pen); TypeScript controls. Rust task commands are Spec 070 Commands; source acceptance is the orchestration contract |
@@ -80,8 +80,8 @@ adapter holds its turn while its role threads are active and releases it
 between them.
 
 T3 is the current native host. The [architecture](../architecture.md#modules)
-points to its Rust adapter. The [earlier T3 adapter](t3code-host-adapter.md) and
-[BB adapter](062-bb-host-adapter.md) retain the TypeScript implementation record.
+points to its Rust adapter. The [earlier T3 adapter](retired/t3code-host-adapter.md) and
+[BB adapter](retired/062-bb-host-adapter.md) retain the TypeScript implementation record.
 
 ## Retired specs
 

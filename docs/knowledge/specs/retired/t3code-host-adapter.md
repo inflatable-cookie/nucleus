@@ -1,8 +1,8 @@
 # T3Code host adapter
 
-Status: historical TypeScript adapter. This document records the former
+Status: retired 2026-12-11; see the specs index; historical TypeScript adapter. This document records the former
 `nucleus` provider, plugin settings and `nucleus-acp.mjs` launcher.
-For the current `nucleus-rust` provider use the [T3 setup guide](../../../engine/README.md#set-up-t3).
+For the current `nucleus-rust` provider use the [T3 setup guide](../../../../engine/README.md#set-up-t3).
 The Rust CLI manages its `nucleus-rust-acp` launcher under the engine home.
 
 Owner: Nucleus runtime maintainers
@@ -597,7 +597,7 @@ the notice path's own reason and the fence keeps that `deliveryFault`, so the ro
 is shown and the fault with it. Ordinary reads, sweeps, unchanged state and
 callback noise are not an answer. Nothing here releases, lifts, keeps or changes a
 hold because a timer fired: only the planner's own `release` or `keep_hold` answers
-it, and a self-lifting hold ([Spec 046](retired/046-self-lifting-merge-holds.md)) names its
+it, and a self-lifting hold ([Spec 046](046-self-lifting-merge-holds.md)) names its
 own end so it is never measured by this window.
 
 A settled thread starts no run, and T3 does not clear a manual settle on
@@ -1626,7 +1626,7 @@ it for the task's whole life, and it starts every role session as a native child
 of that parent thread. A cwd-rooted process proof would read both as a live tool
 and block review or closeout, so one host-qualified recognition owns them
 (nucleus#1377; [orchestration
-contract](../contracts/orchestration.md), the owned-tool process proof): the
+contract](../../contracts/orchestration.md), the owned-tool process proof): the
 connected T3 server is the pid its own runtime descriptor records under the
 stored connection's base directory, the ACP parent is its direct child running
 `nucleus-acp.mjs` whose binding names this task, and its role sessions are its
@@ -1644,7 +1644,7 @@ provider's code-mode runtime host such as `node_repl` — as its direct children
 with the thread's workspace as their cwd, so a cwd-rooted proof read them as work
 in whichever worktree they were started for and refused review. One recognition
 owns them with the ACP parent set ([orchestration
-contract](../contracts/orchestration.md), the owned-tool process proof): a live
+contract](../../contracts/orchestration.md), the owned-tool process proof): a live
 `app-server`-mode child of the connected server is runtime, and so is each of its
 live, non-shell, `mcp`-mode or runtime-host direct children. A basename alone,
 anything below those direct children and a same-shaped app-server whose parent is
@@ -1940,7 +1940,7 @@ fork ancestor) and any transport or timeout error stays transient and leaves
 the lookup unanswered.
 
 The
-[uncertain-creation contract](../contracts/orchestration.md#uncertain-creation-and-explicit-exits)
+[uncertain-creation contract](../../contracts/orchestration.md#uncertain-creation-and-explicit-exits)
 owns the grace and producer checks that allow a replacement.
 
 ## Operator install route
@@ -1950,7 +1950,7 @@ One command connects an environment, and the same route reports and removes it
 require people using this to set up the nucleus acp directly.. can we build a
 `nucleus t3 install` / `status` / `uninstall` suite like for bb?"). The three
 commands are `nucleus t3 install`, `nucleus t3 status` and `nucleus t3 uninstall`.
-The [host setup ruling in Spec 070](070-small-engine.md#rulings) covers the
+The [host setup ruling in Spec 070](../070-small-engine.md#rulings) covers the
 installed Rust commands. The protocol below records the earlier TypeScript
 install route.
 
@@ -1999,7 +1999,7 @@ host list are read over the local service socket; the route never starts a
 service.
 
 **Cold start.** The TypeScript ACP launcher no longer starts a daemon or roll
-owner. The Rust Inbox launcher ensures its engine under [Spec 070 ruling 30](070-small-engine.md#rulings).
+owner. The Rust Inbox launcher ensures its engine under [Spec 070 ruling 30](../070-small-engine.md#rulings).
 
 Readiness is T3's own verdict. The nightly probes an unbound directory; the
 agent opens an inert session advertising `nucleus` and `nucleus-quiet` without

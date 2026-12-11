@@ -1,6 +1,6 @@
 # 055 — Source-immutable author-side proof execution
 
-Status: retired at the Rust cutover ([Spec 070](070-small-engine.md) ruling 28); the TypeScript implementation below is history
+Status: retired 2026-12-11; see the specs index; retired at the Rust cutover ([Spec 070](../070-small-engine.md) ruling 28); the TypeScript implementation below is history
 Owner: Nucleus runtime maintainers
 Created: 2026-10-24
 Decision owner: operator (Tom, 2026-10-24): answered decision
@@ -8,10 +8,10 @@ Decision owner: operator (Tom, 2026-10-24): answered decision
 feature", relayed Supervisor `5164bf37-8e95-4d2b-82f1-8fcc6d367146` in
 `80751f25-e514-4685-a140-1fe7c6165a19`.
 Governing refs: [orchestration contract](https://github.com/inflatable-cookie/nucleus/blob/737246d22bcb7590e5819da41449d28131ed1b3d/docs/knowledge/contracts/orchestration.md#source-immutable-proof-executor-ruling),
-[050](050-owner-task-controls.md) (owner verbs), [054](retired/054-required-proof-admission.md)
-(required proof stays an admission subject), [017](retired/017-external-pr-review-entry.md)
-(external review entry), [036](036-role-reassignment.md) (review independence),
-[013](013-standalone-queue-service.md) (durable operations).
+[050](../050-owner-task-controls.md) (owner verbs), [054](054-required-proof-admission.md)
+(required proof stays an admission subject), [017](017-external-pr-review-entry.md)
+(external review entry), [036](../036-role-reassignment.md) (review independence),
+[013](../013-standalone-queue-service.md) (durable operations).
 
 ## Problem
 
@@ -78,7 +78,7 @@ invoking the selector. Nucleus supplies recorded evidence only; the executor
 cannot invent missing authorization.
 
 The proof-only release GO question goes straight to the operator as a
-[Spec 032 decision](retired/032-operator-decisions.md), with direct answers accepted
+[Spec 032 decision](032-operator-decisions.md), with direct answers accepted
 from the board or authenticated T3 sessions. While the question is open the task
 waits on the operator. The blocker
 ladder neither consults nor escalates the GO-gate reviewer's blocked report, and
@@ -124,7 +124,7 @@ for other providers. The selector timeout itself does not extend a provider shel
 
 The brief's declaration and the task's operative `queue.proofExecution` are the
 same subject, and the ordinary owner amendment binds them. `amend_brief`
-([Spec 050](050-owner-task-controls.md)) parses the amended brief with the
+([Spec 050](../050-owner-task-controls.md)) parses the amended brief with the
 task's normal schema and approval provenance, and in that **same versioned
 write** sets the task's operative declaration from the accepted brief — before
 any executor reservation exists. That includes a task whose previous brief
@@ -258,7 +258,7 @@ authorisation and its result. The source-author declaration on the review entry
 is never changed. Reviewer selection and `verifyReview` exclude agents that
 executed the proof or authored the source. Selection prefers a usable reviewer
 on a different model from the executor and source author. Shared-model
-fallbacks and required requests follow [Spec 070 ruling 64](070-small-engine.md#rulings).
+fallbacks and required requests follow [Spec 070 ruling 64](../070-small-engine.md#rulings).
 
 An executor run that is superseded after it actually ran keeps its execution
 record (task 560). When its agent's late report arrives, the reported status,

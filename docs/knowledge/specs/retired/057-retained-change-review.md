@@ -8,7 +8,7 @@ Governing refs: [Spec 037](037-structured-review-verdicts.md)
 (retired 2026-11-02; verdicts remain ordinary reviewer evidence),
 [Spec 050](../050-owner-task-controls.md) (owner verbs),
 [Spec 054](054-required-proof-admission.md) and
-[Spec 055](../055-source-immutable-proof-executor.md) (required proof),
+[Spec 055](055-source-immutable-proof-executor.md) (required proof),
 [orchestration contract](../../contracts/orchestration.md).
 
 ## Problem

@@ -1,10 +1,10 @@
 # 028 — Fresh sibling checkouts
 
-Status: historical TypeScript implementation; not part of the current Rust engine.
+Status: retired 2026-12-11; see the specs index; historical TypeScript implementation; not part of the current Rust engine.
 Owner: Nucleus runtime maintainers
 Created: 2026-09-26
 Decision owner: Tom
-Governing refs: [Spec 027](retired/027-multi-repository-projects.md) (Nucleus-owned sibling
+Governing refs: [Spec 027](027-multi-repository-projects.md) (Nucleus-owned sibling
 worktrees under the data directory are a different surface), papercut `b64aa02e`.
 
 ## Problem

@@ -60,7 +60,7 @@ table, not from a `queue.detail` window.
   per-PID targets after a start-identity check, hooks signaled the occurrence's
   recorded group, and milestone QA stopped its own step group then reaped its
   own escapees per PID with a re-proven identity
-  ([spec 035](../specs/035-host-run-scheduler.md)). That later source audit does
+  ([spec 035](../specs/retired/035-host-run-scheduler.md)). That later source audit does
   not identify a sender on 2026-10-20.
 - **Effigy 0.14.1 candidate paths.** Real code, unproven involvement. The
   retained signature (four session groups killed, the binary untouched) is

@@ -31,7 +31,7 @@ SIGKILLed a timed-out milestone QA run, and Effigy's lease stayed
 admission owner were different systems.
 
 The shared contract is Nucleus contract 010 "Host run scheduling" (nucleus
-`c5591ac`), and Queue's side is [Spec 035](../035-host-run-scheduler.md). Tom
+`c5591ac`), and Queue's side is [Spec 035](035-host-run-scheduler.md). Tom
 ruled on 2026-09-30 that heavy runs fail closed when the scheduler is
 unreachable; light runs still execute and an operator override is recorded.
 

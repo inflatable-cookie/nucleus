@@ -705,7 +705,7 @@ Later decisions carry their own attribution.
       out.
     - Scheduled database backups retain 24 six-hourly copies, 14 daily copies
       and eight weekly copies. These quotas are fixed. See
-      [Rust engine capture](028-store-backups.md#rust-engine-capture).
+      [Rust engine capture](retired/028-store-backups.md#rust-engine-capture).
 
 44. **GitHub requests are throttled.** Tom, 2026-11-25, after a burst of
     closing tasks tripped GitHub's secondary rate limit: "We need to throttle
