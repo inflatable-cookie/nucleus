@@ -30,6 +30,7 @@ import { LaneMilestoneList } from "./lane-milestone-list";
 import { LaneRunwayProgress } from "./lane-runway";
 import { cardRow, planningRead, radius, roles, space, toneSurface, toneWash, type } from "./design";
 import { ProjectBadgeMark } from "./board/cards";
+import type { BoardLaneView, LaneCountsUnavailable } from "./board/use-board-data";
 import { Icon } from "./shell";
 
 /**
@@ -208,6 +209,32 @@ function LaneProgress({
   );
 }
 
+/**
+ * A lane whose task list is unread: say why its counts are missing, never "0 finished".
+ * A failed read keeps its error in the board's read notice and the project row.
+ */
+function LaneCountsMissing({
+  lane,
+  c,
+}: {
+  lane: Pick<BoardLaneView, "title"> & { countsUnavailable: LaneCountsUnavailable };
+  c: Colors;
+}) {
+  const text =
+    lane.countsUnavailable === "loading" ? "Loading task counts" : "Task counts unavailable";
+  return (
+    <Text
+      accessibilityLabel={`Progress for ${lane.title}: ${text.toLowerCase()}`}
+      style={{
+        ...meta(c),
+        ...(lane.countsUnavailable === "error" && { color: roles(c).warning }),
+      }}
+    >
+      {text}
+    </Text>
+  );
+}
+
 /** One lane on the roadmap: its title and attention, its aim, its live work and its finish line. */
 function LaneCard({
   step,
@@ -217,7 +244,7 @@ function LaneCard({
   c,
 }: {
   step: RoadmapStep;
-  lane?: LaneView;
+  lane?: BoardLaneView;
   onOpen: () => void;
   onOpenTask?: (id: string) => void;
   c: Colors;
@@ -271,7 +298,16 @@ function LaneCard({
           {step.aim}
         </Text>
       )}
-      {lane && !lane.runway && <LaneProgress lane={lane} c={c} />}
+      {lane &&
+        !lane.runway &&
+        (lane.countsUnavailable ? (
+          <LaneCountsMissing
+            lane={{ title: lane.title, countsUnavailable: lane.countsUnavailable }}
+            c={c}
+          />
+        ) : (
+          <LaneProgress lane={lane} c={c} />
+        ))}
       {(step.doneWhen || step.doneWhenMissing) && (
         <View style={{ paddingTop: space.xxs }}>
           {step.doneWhen ? (
@@ -726,7 +762,8 @@ export function ProjectRoadmapView({
   savedVersion?: number;
   group: ProjectGroup;
   badge?: ProjectBadge | null;
-  lanes: LaneView[];
+  /** Lanes with counts joined from the task list; `countsUnavailable` marks an unread list. */
+  lanes: BoardLaneView[];
   leads: readonly LeadListFacts[];
   /** The pane's measured width; columns stack into one below `planningRead.columnsMin`. 0 is unmeasured. */
   width: number;

@@ -252,6 +252,7 @@ export function MainSurface({
     tab: view === "projects" ? "planning" : tab,
     records,
     rustTasks: rustTasks.data,
+    rustTasksError: rustTasks.error,
     onLeaveLane: () => setLaneDraft(null),
   });
   const overviewColumns = useMemo(
@@ -388,15 +389,19 @@ export function MainSurface({
         lane.key === key &&
         laneProjects(lane, scopeProjects).some((owner) => owner.key === project),
     )?.title ?? key;
-  /** A project's T3 badge, from its first repository with one. */
+  /**
+   * A project's T3 badge, from its first repository with one. Planning reads its own
+   * projects and badges, so the lookup and the result use the same badge map.
+   */
   const itemBadge = (key: string) => {
     const project = (planningActive ? planningProjectRows : state?.projects)?.find(
       (candidate) => candidate.key === key,
     );
-    const path = project?.repositories.find(
-      (repo) => repo.path && repositoryBadges?.[repo.path],
-    )?.path;
-    return (path && state?.repositoryBadges?.[path]) || null;
+    return (
+      project?.repositories
+        .map((repo) => (repo.path ? repositoryBadges?.[repo.path] : undefined))
+        .find(Boolean) ?? null
+    );
   };
   const inset = space.md;
   // The first failed board read, in plain words: which read failed and why.
