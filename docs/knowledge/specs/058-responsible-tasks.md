@@ -731,7 +731,7 @@ Busy time consumes the existing answer window.
   reason creates the board decision, which shows that reason and the recommended answer. A delegate
   timeout, unusable answer or unknown delivery does not classify the question for the operator.
   Nucleus-originated operator questions retain their own routing. Proof-only release GO goes
-  directly to the operator as a [Spec 032 decision](032-operator-decisions.md). The planner prompt (or decider start)
+  directly to the operator as a [Spec 032 decision](retired/032-operator-decisions.md). The planner prompt (or decider start)
   is sent and the ask is visible in task activity even when the tool already returned pending.
   The release GO decision is linked to the task. The operator's answer settles the waiting call and resumes the agent.
   A delegate that classifies a question as the operator's escalates it the same way, with its

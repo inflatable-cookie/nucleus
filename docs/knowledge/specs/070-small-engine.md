@@ -1344,6 +1344,37 @@ Rust items have `kind` (`lead` or `papercut`) and no arbitrary tags; the board
 receives only a synthetic `papercut` discriminator for `kind: papercut` and shows
 no free-form tag filter.
 
+**Projects.** A project keeps a stable key and display name and its list of
+repositories; a repository origin belongs to exactly one project, so assigning
+it to a second project is refused. First-contact registration creates the
+project for a new origin with that repository (ruling 23). An existing project
+can have no repositories after its last repository is reassigned elsewhere; it
+stays in place until it is removed. A task changes one repository of its
+project, and task numbers stay per repository (ruling 22). The board filter
+and the plan key on the project, and a decision filters by its project key
+even when that project currently has no repositories. Removal follows
+ruling 8 and the service boundary's preview and digest fencing
+([Planner actions](../contracts/service-boundary.md#planner-actions), with
+cleanup obligations in
+[Terminal workspace cleanup](../contracts/orchestration.md#terminal-workspace-cleanup)).
+The Rust project record has no primary repository, parking verb or visibility
+field; those stayed in the TypeScript engine (retired
+[Spec 027](retired/027-multi-repository-projects.md)).
+
+**Decisions in Rust.** A decision carries its project key, a question, at
+least two options with unique ids and labels, the verified author binding and
+the creation time, an optional task target pinning the task, its version and
+its kind, the answer when given (a chosen option, or free text only for a
+decision with no task target; the answer's author and time, and the operator's
+verbatim quote when a planner relays a chat answer under ruling 67), and a
+withdrawn mark. There is no version history, supersession, headline choice
+set, lead or papercut link graph, or overtaken detection; that record shape
+stayed in the TypeScript engine (retired
+[Spec 032](retired/032-operator-decisions.md)). Answers arrive from the board,
+the pinned Inbox (rulings 18 and 26) or `decision.answer`
+([Planner actions](../contracts/service-boundary.md#planner-actions)) and
+notify the asking planner under ruling 52. There is no Paseo composer pill.
+
 **Project activity and dormancy.** A project is active when at least two
 distinct substantive work items have activity less than three days old or are
 executing (`dispatching`, `working`, `reviewing`, `verifying`, `syncing`,

@@ -78,7 +78,7 @@ invoking the selector. Nucleus supplies recorded evidence only; the executor
 cannot invent missing authorization.
 
 The proof-only release GO question goes straight to the operator as a
-[Spec 032 decision](032-operator-decisions.md), with direct answers accepted
+[Spec 032 decision](retired/032-operator-decisions.md), with direct answers accepted
 from the board or authenticated T3 sessions. While the question is open the task
 waits on the operator. The blocker
 ladder neither consults nor escalates the GO-gate reviewer's blocked report, and
