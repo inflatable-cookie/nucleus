@@ -73,10 +73,10 @@ question, commands), and Tom and the planner describe a task the same way.
 | Changes | nobody | the findings that sent it back, which round | none; Hold if looping |
 | Merging · checks | nobody | PR, approved head, checks, next check time | none |
 | Merging/Closing · GitHub, workspace | nobody until it persists | the cause and next check time | Recheck once fixed |
-| Repair question / Blocked / Error | planner or Tom | plain cause, what failed, attempts | fix, then Recheck (ruling 48) |
+| Repair question / Blocked / Error | planner or Tom | plain cause, what failed, attempts | fix, then Recheck (ruling 48); Return to work where the engine offers it |
 | Held (· Tom / · planner) | the holder | the reason and who held it | Release |
 | Declined | planner | the decline | Move or Cancel |
-| Report ready (report-only) | planner or Tom | the delivery summary and artifact | Complete or Return to work |
+| Report ready (report-only) | planner or Tom | the delivery summary and artifact | Complete (the one exact acceptance, for an artifact delivery) or Return to work |
 | Done | nobody | merged commit, PR, rounds, total time | none |
 | Cancelled | nobody | when, from which phase | none |
 
@@ -115,8 +115,10 @@ question, commands), and Tom and the planner describe a task the same way.
 8. **Footer.** Hold or Release, Move (dropdown) and Promoted (toggle,
    ruling 50) on the left. Cancel sits alone on the right as quiet red text
    and opens an inline confirm ("Cancel this task?" / Cancel task / Keep).
-   Recheck appears in the attention panel, not the footer. Done and
-   Cancelled show no footer.
+   Recheck appears in the attention panel, not the footer. The footer's
+   Done (finish without a PR) is for ordinary work only; a report-only
+   task finishes through Complete, or on its callback for a text-only
+   report. Done and Cancelled show no footer.
 
 Done reorders: the PR card (merged, final verdict) comes before progress,
 because the outcome is what matters.

@@ -1,0 +1,1 @@
+- The task view offers a delivered report one acceptance (Complete) instead of also showing an ordinary Done the engine refuses, and Return to work now appears wherever the engine offers it, including blocked or failed report tasks with no delivered artifact.
