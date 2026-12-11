@@ -44,10 +44,10 @@ The board, `next` and the native task row read the same durable task facts and
 current attention state. The operator sees actions that require the operator.
 Planner questions, capacity and scheduled retries keep their own waits.
 Ordinary task and planning reads use local state. Preflight describes the
-available action. Two conditional preflights read external evidence when
-`next` opens: for an ordinary task that can be marked Done, opening `next`
-verifies the Done gate (including forge and host evidence) before offering
-`done`; and for a planner whose authority needs merge-hold standing (a
+available action. Ordinary `done` is offered as `pending` from local task,
+authority and role checks; submitting it verifies planner standing and forge
+evidence. One conditional preflight reads external evidence when `next`
+opens: for a planner whose authority needs merge-hold standing (a
 planner-owned merge hold, and the caller is not the origin planner), `next`
 resolves the responsible planner, which may exact-read the origin thread
 from the host when that thread is absent from the held shell.
@@ -194,12 +194,9 @@ retries at most once every five minutes and when the planner route changes.
 An uncertain delivery stays claimed and is never resent blindly, including
 after a service restart. Fresh progress permits a later notice. This is
 advisory: it does not stop, retry or replace the run, and an unavailable or
-incomplete host observation is not proof of inactivity. The quiet transition
-only marks attention, wakes titles and publishes board and batch facts; it
-sends no planner notice. Spec 070 ruling 93 approves a planner notice on this
-transition but it is not shipped yet, so do not rely on one. See
+incomplete host observation is not proof of inactivity. See
 [attention](../../../engine/crates/nucleus-service/src/attention.rs) and
-[Spec 070 ruling 88](../specs/070-small-engine.md#rulings).
+Spec 070 rulings [88 and 93](../specs/070-small-engine.md#rulings).
 
 ### Orphan worktree after a timed-out create
 
