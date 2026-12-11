@@ -172,6 +172,8 @@ export function ProfilesPanel({
   }, [created, profilesQuery.data]);
   const panelBusy = busy || Boolean(removing);
   const visibleProfileIds = live.map((profile) => profile.id);
+  // The engine caches the catalog T3 last published; this re-reads that cache
+  // and never asks T3 for a new one, so the control says reload, not refresh.
   async function refreshCatalog() {
     setRefreshing(true);
     setRefreshError("");
@@ -179,7 +181,7 @@ export function ProfilesPanel({
     try {
       const catalog = await fetchCatalog({ refresh: true });
       queryClient.setQueryData(["nucleus", "profile-vocabulary", ""], catalog);
-      setRefreshStatus("Providers and models refreshed.");
+      setRefreshStatus("Reloaded the catalog T3 last published.");
       await queryClient.invalidateQueries({
         queryKey: ["nucleus", "profiles", "compatibility"],
       });
@@ -203,10 +205,10 @@ export function ProfilesPanel({
           : "T3’s provider catalog is temporarily unavailable."
         : refreshStatus;
   const refreshText = refreshing
-    ? "Refreshing providers and models…"
+    ? "Reloading cached providers and models…"
     : age
-      ? `Refresh providers and models · ${age}`
-      : "Refresh providers and models";
+      ? `Reload cached providers and models · ${age}`
+      : "Reload cached providers and models";
   const refreshProfiles = () =>
     queryClient.invalidateQueries({ queryKey: ["nucleus", "profiles"] });
   async function duplicate(profile: NucleusProfile | Profile) {
@@ -278,7 +280,7 @@ export function ProfilesPanel({
             fontSize: typeScale.metadata.fontSize,
           }}
         >
-          Refresh failed: {refreshError}.{age && " Showing the last catalog."}
+          Reload failed: {refreshError}.{age && " Showing the last catalog."}
         </Text>
       )}
       {!refreshError && !refreshing && catalogNotice && (
@@ -300,17 +302,6 @@ export function ProfilesPanel({
           The providers and models could not be read: {failureText(catalogQuery.error)}
         </Text>
       )}
-      {profilesQuery.error && (
-        <Text
-          accessibilityRole="alert"
-          style={{
-            color: c.statusWarning,
-            fontSize: typeScale.metadata.fontSize,
-          }}
-        >
-          Could not read profiles: {failureText(profilesQuery.error)}
-        </Text>
-      )}
       <Section
         c={c}
         title="Profiles"
@@ -323,7 +314,7 @@ export function ProfilesPanel({
               c={c}
               action="refresh"
               tip={refreshText}
-              label="Refresh providers and models"
+              label="Reload cached providers and models"
               busy={refreshing}
               onPress={() => void refreshCatalog()}
             />
@@ -404,8 +395,22 @@ export function ProfilesPanel({
             />
           );
         })}
+        {profilesQuery.error && (
+          <View style={{ ...row, flexWrap: "wrap" }}>
+            <Text accessibilityRole="alert" style={{ color: c.statusWarning, flexShrink: 1 }}>
+              Could not read profiles: {failureText(profilesQuery.error)}
+            </Text>
+            <Button
+              small
+              c={c}
+              text={profilesQuery.isFetching ? "Retrying…" : "Retry"}
+              disabled={profilesQuery.isFetching}
+              onPress={() => void profilesQuery.refetch()}
+            />
+          </View>
+        )}
         {profilesQuery.isPending && !live.length && <Text style={muted(c)}>Reading profiles…</Text>}
-        {!live.length && !profilesQuery.isPending && editor !== "new" && (
+        {!live.length && profilesQuery.isSuccess && editor !== "new" && (
           <Text style={muted(c)}>No profiles yet. Add one from what your hosts can run.</Text>
         )}
       </Section>

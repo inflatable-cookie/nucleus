@@ -164,6 +164,7 @@ function screenTree(
       };
     }
     if (method === "backup.list") return { snapshots: [], localError: null };
+    if (method === "profile.list") return { profiles: [] };
     if (method === "queue.profile") {
       onPool?.(input);
       return { ok: true, entry: input };
@@ -795,7 +796,7 @@ void test("Dispatch limits keeps explanations behind (?): hidden until hovered o
   // The descriptions are no longer on the page.
   for (const text of [
     "Each run starts at the usage level's tier",
-    "Parked tasks hold no slot",
+    "A task holds its slot from its first send",
     "A project's own slot limit",
     "Runs need what the task needs",
   ])
@@ -811,7 +812,7 @@ void test("Dispatch limits keeps explanations behind (?): hidden until hovered o
   // Pressing pins it open; pressing again closes it. Hover opens it too.
   ui.press("Task slots help");
   await settle(() => Boolean(ui.query("Task slots help text")));
-  assert.match(ui.text(), /Parked tasks hold no slot/);
+  assert.match(ui.text(), /A task holds its slot from its first send/);
   ui.press("Task slots help");
   await settle(() => !ui.query("Task slots help text"));
   ui.get("Project overrides help").props.onHoverIn();
