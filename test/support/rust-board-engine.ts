@@ -41,7 +41,10 @@ export const projectKey = (id: string) =>
  * including a field this client does not know, and records every write.
  */
 
-export function engine(laneByProject: Record<string, RustLane> = {}) {
+export function engine(
+  laneByProject: Record<string, RustLane> = {},
+  options: { emptyProject?: boolean } = {},
+) {
   const questions = new Map<string, string>();
   let session: RustBrowserSession = {
     id: "operator-session",
@@ -124,6 +127,10 @@ export function engine(laneByProject: Record<string, RustLane> = {}) {
           },
         ],
       },
+      // An active project with no repositories: the engine stores no primary for it (nucleus#2114).
+      ...(options.emptyProject
+        ? { harbor: { name: "Harbor", archived: false, repositories: [] } }
+        : null),
     },
     // The domain's own value carries removal receipts, which this client never writes.
     removed: { retired: { reason: "Retired" } },

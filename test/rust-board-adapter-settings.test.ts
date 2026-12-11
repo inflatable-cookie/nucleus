@@ -2222,3 +2222,67 @@ void test("a timed Settings pause resumes early and leaves the provider limit in
   );
   assert.ok(ui.query("Clear team pause"), "its fallback-clear control is still offered");
 });
+
+const repo = (name: string) => ({ origin: `example/${name}`, path: `/work/${name}` });
+
+// nucleus#2114: an active project with no repositories is the native empty shape. The Settings editor and
+// the board chooser both save it through project.upsert without a primary, through the adapter's guarded route.
+void test("an active project with no repositories saves a rename through the Rust guard without a primary", async () => {
+  const fake = engine({}, { emptyProject: true });
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const key = projectKey("harbor");
+
+  const saved = await adapter.rpc(contract_projectUpsert, {
+    key,
+    name: "Harbor renamed",
+    repositories: [],
+  });
+  assert.equal(saved.name, "Harbor renamed");
+  assert.deepEqual(saved.repositories, []);
+  assert.equal(contract_projectSchema.safeParse(saved).success, true);
+
+  const writes = fake.writes.filter((write) => write.domain === "projects");
+  assert.equal(writes.length, 1);
+  const stored = z
+    .object({ projects: z.object({ harbor: z.looseObject({ name: z.string() }) }) })
+    .parse(writes[0]?.body.value);
+  assert.equal(stored.projects.harbor.name, "Harbor renamed");
+  assert.equal("primary" in stored.projects.harbor, false);
+
+  const [entry] = (await adapter.rpc(contract_projectSettings, { project: key })).projects;
+  assert.equal(entry?.project.name, "Harbor renamed");
+  assert.deepEqual(entry?.project.repositories, []);
+});
+
+void test("the Rust guard keeps the primary rule: none for one or an empty project, required for several", async () => {
+  const fake = engine({}, { emptyProject: true });
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+
+  // One repository still saves without a primary, as the chooser and editor omit it.
+  await adapter.rpc(contract_projectUpsert, {
+    key: projectKey("lantern"),
+    name: "Lantern",
+    repositories: [repo("lantern")],
+  });
+  // Several repositories still need one.
+  await assert.rejects(
+    adapter.rpc(contract_projectUpsert, {
+      key: projectKey("lantern"),
+      name: "Lantern",
+      repositories: [repo("lantern"), repo("lantern-docs")],
+    }),
+    /Primary repository is required/,
+  );
+  // An empty project refuses a primary it cannot have.
+  await assert.rejects(
+    adapter.rpc(contract_projectUpsert, {
+      key: projectKey("harbor"),
+      name: "Harbor",
+      repositories: [],
+      primary: repo("harbor"),
+    }),
+    /a project with none has no primary/,
+  );
+  // Only the one-repository save reached the engine.
+  assert.equal(fake.writes.filter((write) => write.domain === "projects").length, 1);
+});
