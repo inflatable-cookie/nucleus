@@ -819,6 +819,8 @@ void test("2031 a dispatched item stays in the Papercuts list while the task fac
         tags: ["papercut"],
         state: "promoted",
         promotedTaskId: "task-live",
+        // Just promoted: within the window an unobserved task still reads dispatched.
+        updatedAt: new Date().toISOString(),
       }),
       triageLead("open-cut", "Open cut", { tags: ["papercut"] }),
     ];

@@ -91,18 +91,37 @@ export type LiveTaskFacts = {
 };
 
 /**
- * Join a promoted item's task facts. Only an observed terminal phase removes
- * it; missing facts leave the card neutral until the task can be read.
+ * How long a promoted item whose task is absent from a loaded task list still
+ * reads as dispatched. It covers the gap between a promotion and the task list
+ * carrying the task; older absent items (the task predates this store) leave the
+ * lists, as promoted items did before nucleus#2031.
+ */
+const UNOBSERVED_DISPATCH_MS = 10 * 60_000;
+
+/**
+ * Join a promoted item's task facts. A null list means the list is unavailable
+ * (loading or failed with nothing kept): the card stays neutral until the task
+ * can be read. A loaded map carrying the task stamps a live card and drops it
+ * on an observed terminal phase. A loaded map missing the task keeps the card
+ * only within UNOBSERVED_DISPATCH_MS of its promotion, the gap before the list
+ * carries a new task, and otherwise drops it.
  */
 export function withDispatchedTask(
   lead: BoardLead,
   tasksById: ReadonlyMap<string, LiveTaskFacts> | null,
+  now: number = Date.now(),
 ): BoardLead | null {
   if (!lead.promotedTaskId) return lead;
-  const task = tasksById?.get(lead.promotedTaskId);
-  if (!task) return { ...lead, dispatchedTask: null };
+  if (tasksById === null) return { ...lead, dispatchedTask: null };
+  const task = tasksById.get(lead.promotedTaskId);
+  if (!task) return recentlyPromoted(lead, now) ? lead : null;
   if (task.finished) return null;
   return { ...lead, dispatchedTask: { reference: task.reference, phaseLabel: task.phaseLabel } };
+}
+
+function recentlyPromoted(lead: BoardLead, now: number): boolean {
+  const at = Date.parse(lead.updatedAt ?? lead.createdAt ?? "");
+  return Number.isFinite(at) && now - at < UNOBSERVED_DISPATCH_MS;
 }
 
 /**
