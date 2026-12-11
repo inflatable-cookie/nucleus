@@ -27,3 +27,9 @@ Product documentation lives outside `docs/knowledge/`:
 For approval and task admission, see the [held brief and instruction contract](contracts/orchestration.md#submission-and-instruction-source).
 [Spec 070](specs/070-small-engine.md) governs the Rust engine. Use older specs
 as design and migration evidence for their original implementations.
+
+Current docs name current commands and source paths. `effigy qa:docs` checks
+this with `scripts/check-doc-currency.mjs`: it skips `retired/` folders and
+changelog history, and a line that labels itself removed or historical may keep
+a retired name or missing path. Other missing paths in active specs are recorded
+in `scripts/doc-currency-baseline.json`, which may only shrink.

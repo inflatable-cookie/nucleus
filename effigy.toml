@@ -8,14 +8,18 @@ alias = "nucleus"
 run = "effigy docs check links && node scripts/check-doc-anchors.mjs"
 visibility = "internal"
 
+[tasks."qa:docs:currency"]
+run = "node scripts/check-doc-currency.mjs"
+visibility = "internal"
+
 [tasks."qa:docs:agent-defaults"]
 run = "effigy docs check forbidden AGENTS.md README.md docs/README.md --forbid '--repo .'"
 visibility = "internal"
 
 [tasks."qa:docs"]
-run = [{ task = "qa:docs:links" }, { task = "qa:docs:agent-defaults" }]
+run = [{ task = "qa:docs:links" }, { task = "qa:docs:currency" }, { task = "qa:docs:agent-defaults" }]
 visibility = "public"
-description = "Checks documentation links and repository instructions"
+description = "Checks documentation links, current names and repository instructions"
 group = "docs"
 
 # The lean Northstar spine: orientation, knowledge index, plan and release.
