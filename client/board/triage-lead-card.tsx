@@ -35,13 +35,23 @@ function sameProjectBadge(a: ProjectBadge | null, b: ProjectBadge | null): boole
  * project can always draw its own generated badge, regardless of repo order.
  */
 function leadProjectEntries(
-  repositories: BoardLead["repositories"],
+  lead: Pick<BoardLead, "repositories" | "projectKey">,
   projectForRepository: (
     repoPath: string,
     origin?: string | null,
   ) => (Pick<Project, "name"> & Partial<Pick<Project, "key">>) | undefined,
   repositoryBadges?: Readonly<Record<string, ProjectBadge>>,
 ): LeadProjectEntry[] {
+  const { repositories, projectKey } = lead;
+  if (repositories.length === 0 && projectKey) {
+    return [
+      {
+        id: `project:${projectKey}`,
+        name: projectKey,
+        badge: generatedProjectBadge(projectKey),
+      },
+    ];
+  }
   const groups = new Map<
     string,
     { name: string; key?: string; repos: BoardLead["repositories"] }
@@ -76,12 +86,12 @@ const MAX_PROJECT_MARKS = 2;
 
 /** Project eyebrow for lead and papercut cards, drawn with `ProjectBadgeMark` like a task row's project. */
 function LeadProjectEyebrow({
-  repositories,
+  lead,
   projectForRepository,
   repositoryBadges,
   c,
 }: {
-  repositories: BoardLead["repositories"];
+  lead: BoardLead;
   projectForRepository: (
     repoPath: string,
     origin?: string | null,
@@ -89,7 +99,7 @@ function LeadProjectEyebrow({
   repositoryBadges?: Readonly<Record<string, ProjectBadge>>;
   c: Colors;
 }) {
-  const entries = leadProjectEntries(repositories, projectForRepository, repositoryBadges);
+  const entries = leadProjectEntries(lead, projectForRepository, repositoryBadges);
   const labelStyle = {
     color: cardLabelColor(c),
     fontSize: typeScale.metadata.fontSize,
@@ -179,7 +189,7 @@ export function TriageLeadCard({
       project={
         hideProject ? undefined : (
           <LeadProjectEyebrow
-            repositories={lead.repositories}
+            lead={lead}
             projectForRepository={projectForRepository ?? (() => undefined)}
             repositoryBadges={repositoryBadges}
             c={c}
