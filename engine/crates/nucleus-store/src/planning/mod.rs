@@ -1041,12 +1041,12 @@ fn bound_preview(text: &str) -> String {
 
 fn item_card_view(row: &rusqlite::Row<'_>) -> rusqlite::Result<ItemCard> {
     let snapshot: ItemCardSnapshot = decode(row, 0)?;
-    let raw_preview = row.get_ref(1)?.as_str()?;
+    let raw_preview: Option<String> = row.get(1)?;
     Ok(ItemCard {
         id: snapshot.id,
         kind: snapshot.kind,
         title: snapshot.title,
-        preview: bound_preview(raw_preview),
+        preview: bound_preview(raw_preview.as_deref().unwrap_or_default()),
         lanes: snapshot.lanes,
         repositories: snapshot.repositories,
         task_links: snapshot.task_links,
