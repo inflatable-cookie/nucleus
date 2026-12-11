@@ -448,6 +448,7 @@ struct State {
     waits: BTreeMap<String, TaskWait>,
     role_observations: BTreeMap<String, (String, nucleus_core::RunState)>,
     quiet_roles: BTreeMap<String, String>,
+    quiet_notices: BTreeMap<String, attention::QuietNotice>,
     capacity_waiters: schedule::CapacityWaiters,
     /// In-memory dispatch slot reservations for tasks admitted to launch before
     /// their first durable send timestamp commits.
@@ -677,6 +678,7 @@ impl Service {
                 waits: BTreeMap::new(),
                 role_observations: BTreeMap::new(),
                 quiet_roles: BTreeMap::new(),
+                quiet_notices: BTreeMap::new(),
                 capacity_waiters: BTreeSet::new(),
                 slot_reservations: BTreeMap::new(),
                 group_waits: BTreeMap::new(),
@@ -2594,13 +2596,16 @@ impl State {
                 .run()
                 .and_then(nucleus_core::Run::last_send_at_ms)
                 .is_some();
-        if task.run().is_none_or(nucleus_core::Run::revoked)
+        if task
+            .run()
+            .is_none_or(|run| run.revoked() || run.report().is_some())
             || task.run().map(|run| &run.launch().instance)
                 != prior.run().map(|run| &run.launch().instance)
             || sent_now
         {
             self.role_observations.remove(id);
             self.quiet_roles.remove(id);
+            self.quiet_notices.remove(id);
         }
     }
 

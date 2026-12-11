@@ -1,12 +1,21 @@
 //! One local read model for the board, next and native task rows.
 
 use nucleus_core::{Host, Observed, Phase, Role, RunState, Task, WaitReason};
-use nucleus_hosts::{NoticeOutcome, T3};
-use nucleus_store::TaskRow;
+use nucleus_hosts::{HostError, NoticeOutcome, T3};
+use nucleus_store::{EventDraft, TaskRow};
+use tokio::time::{Duration, Instant};
 
 use crate::{Service, ServiceError, State};
 
 pub(super) use nucleus_core::batch::TaskAttention;
+
+const QUIET_NOTICE_RETRY: Duration = Duration::from_mins(5);
+
+pub(super) struct QuietNotice {
+    instance: String,
+    since: u64,
+    pub(super) due: Instant,
+}
 
 pub(super) fn waiting_for_person(task: &Task, wait: Option<WaitReason>) -> bool {
     (task.operator_decline().is_none() && task.question().is_some())
@@ -273,12 +282,70 @@ impl Service {
             self.publish(id, row.version);
             self.publish_batch_progress(&mut state, id)?;
         }
+        if !quiet {
+            state.quiet_notices.remove(id);
+        } else if changed && let Some((sent, updated)) = run.last_send_at_ms().zip(progress) {
+            let since = sent.max(updated);
+            let detail = quiet_notice_detail(&run.launch().instance, since);
+            if !state.store.task_effect_recorded_after(
+                id,
+                "role_quiet_notified",
+                &detail,
+                "role_quiet_notice_not_sent",
+            )? {
+                let elapsed = state
+                    .store
+                    .last_task_effect_at(id, "role_quiet_notice_attempt", &detail)?
+                    .map_or(u64::MAX, |at| {
+                        crate::now_ms().saturating_sub(u64::try_from(at).unwrap_or(0))
+                    });
+                let remaining = 300_000_u64.saturating_sub(elapsed);
+                let due = Instant::now() + Duration::from_millis(remaining);
+                state.quiet_notices.insert(
+                    id.clone(),
+                    QuietNotice {
+                        instance: run.launch().instance.clone(),
+                        since,
+                        due,
+                    },
+                );
+                state
+                    .schedule
+                    .wake(id, due, crate::schedule::Priority::Wake);
+                self.wake.notify_one();
+            }
+        }
+        let now = Instant::now();
+        let attempt = state.quiet_notices.get_mut(id).and_then(|notice| {
+            if quiet && notice.instance == run.launch().instance && notice.due <= now {
+                notice.due = now + QUIET_NOTICE_RETRY;
+                Some((notice.since, notice.due))
+            } else {
+                None
+            }
+        });
+        if let Some((since, due)) = attempt {
+            let mut audit = crate::event("role_quiet_notice_attempt");
+            audit.detail = quiet_notice_detail(&run.launch().instance, since);
+            state.store.record_task_effect(id, &audit)?;
+            state
+                .schedule
+                .wake(id, due, crate::schedule::Priority::Wake);
+            self.wake.notify_one();
+        }
         drop(state);
-        if changed && quiet {
-            // A quiet observation always has both timestamps, as checked by role_quiet.
-            let since = run.last_send_at_ms().zip(progress).map(|(a, b)| a.max(b));
-            if let Some(since) = since {
-                self.notify_quiet_role(row, run, since).await?;
+        if let Some((since, _)) = attempt {
+            match self.notify_quiet_role(row, run, since).await {
+                Ok(true) => {
+                    let mut state = self.state.lock().await;
+                    if state.quiet_notices.get(id).is_some_and(|notice| {
+                        notice.instance == run.launch().instance && notice.since == since
+                    }) {
+                        state.quiet_notices.remove(id);
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => service_log!("{id}: quiet role notice deferred: {error}"),
             }
         }
         Ok(())
@@ -289,23 +356,22 @@ impl Service {
         row: &TaskRow,
         run: &nucleus_core::Run,
         since: u64,
-    ) -> Result<(), ServiceError> {
+    ) -> Result<bool, ServiceError> {
         let _fence = self.effect(row).await?;
         let id = &row.task.identity().id;
         let instance = &run.launch().instance;
         let mut audit = crate::event("role_quiet_notified");
-        audit.detail = serde_json::json!({"instance": instance, "since": since}).to_string();
-        if self
-            .state
-            .lock()
-            .await
-            .store
-            .task_effect_recorded(id, &audit.kind, &audit.detail)?
-        {
-            return Ok(());
+        audit.detail = quiet_notice_detail(instance, since);
+        if self.state.lock().await.store.task_effect_recorded_after(
+            id,
+            &audit.kind,
+            &audit.detail,
+            "role_quiet_notice_not_sent",
+        )? {
+            return Ok(true);
         }
-        let Some(thread) = self.planner_notice_target(&row.task).await? else {
-            return Ok(());
+        let Some(thread) = self.responsible_planner(&row.task).await? else {
+            return Ok(false);
         };
         let (role, phase) = match run.launch().role {
             Role::Worker => ("worker", "working"),
@@ -321,11 +387,15 @@ impl Service {
             row.reference(),
             crate::titles::brief_title(&row.task)
         );
-        let command = format!("task-{id}-quiet-{instance}-{since}");
+        // A proven rejection needs a fresh command ID; an uncertain write remains claimed.
+        let command = format!(
+            "task-{id}-quiet-{instance}-{since}-{}",
+            crate::planning::new_id("notice")?
+        );
         let mut attempt = T3::prepare_notice(thread, command, &text)?;
         let Some((authorization, _permit)) = self.prepare_planner_notice(row, &attempt).await?
         else {
-            return Ok(());
+            return Ok(false);
         };
         let dispatch = authorization.record(&mut attempt)?;
         if self
@@ -333,32 +403,41 @@ impl Service {
             .lock()
             .await
             .store
-            .claim_task_effect(id, &audit, false)?
+            .claim_task_effect_after(id, &audit, false, Some("role_quiet_notice_not_sent"))?
             .is_some()
         {
             // Claim before the write: an uncertain delivery must never be retried blindly.
             let outcome = self.send_notice_preserving_snooze(Some(id), dispatch).await;
-            let kind = match &outcome {
-                Ok(NoticeOutcome::NotSent(_)) => Some("role_quiet_notice_not_sent"),
-                Ok(NoticeOutcome::Rejected) => Some("role_quiet_notice_rejected"),
-                Ok(NoticeOutcome::Accepted) | Err(_) => None,
-            };
-            if let Some(kind) = kind {
-                let mut refusal = crate::event(kind);
-                refusal.detail.clone_from(&audit.detail);
-                self.state
-                    .lock()
-                    .await
-                    .store
-                    .record_task_effect(id, &refusal)?;
-            }
-            if let Ok(NoticeOutcome::NotSent(error)) = outcome {
-                return Err(error.into());
-            }
-            outcome?;
+            return self.finish_quiet_notice(id, &audit, outcome).await;
         }
-        Ok(())
+        Ok(true)
     }
+
+    async fn finish_quiet_notice(
+        &self,
+        id: &str,
+        audit: &EventDraft,
+        outcome: Result<NoticeOutcome, HostError>,
+    ) -> Result<bool, ServiceError> {
+        if matches!(
+            outcome,
+            Ok(NoticeOutcome::NotSent(_) | NoticeOutcome::Rejected)
+        ) {
+            let mut refusal = crate::event("role_quiet_notice_not_sent");
+            refusal.detail.clone_from(&audit.detail);
+            self.state
+                .lock()
+                .await
+                .store
+                .record_task_effect(id, &refusal)?;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+}
+
+fn quiet_notice_detail(instance: &str, since: u64) -> String {
+    serde_json::json!({"instance": instance, "since": since}).to_string()
 }
 
 fn role_quiet(
@@ -381,6 +460,75 @@ fn role_quiet(
 mod quiet_tests {
     use super::*;
     use nucleus_core::{Entry, Head};
+
+    #[tokio::test]
+    async fn proven_unsent_reopens_the_durable_claim_but_uncertain_delivery_does_not() {
+        let (_home, service) =
+            crate::tests::fixture(nucleus_forge::GitHub::new("fixture").unwrap());
+        let (task, _, _) =
+            crate::tests::reservation("quiet-outcome", Entry::Brief, &service.fixture().start);
+        let id = &task.identity().id;
+        let mut audit = crate::event("role_quiet_notified");
+        audit.detail = "quiet-spell".into();
+        {
+            let mut state = service.state.lock().await;
+            state
+                .store
+                .create_with_facts(
+                    &task,
+                    &crate::event("fixture"),
+                    nucleus_store::TaskAdmissionFacts::default(),
+                )
+                .unwrap();
+            assert!(
+                state
+                    .store
+                    .claim_task_effect(id, &audit, false)
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert!(
+            !service
+                .finish_quiet_notice(
+                    id,
+                    &audit,
+                    Ok(NoticeOutcome::NotSent(HostError::Unavailable))
+                )
+                .await
+                .unwrap()
+        );
+        {
+            let mut state = service.state.lock().await;
+            assert!(
+                state
+                    .store
+                    .claim_task_effect_after(id, &audit, false, Some("role_quiet_notice_not_sent"))
+                    .unwrap()
+                    .is_some()
+            );
+        }
+        assert!(
+            service
+                .finish_quiet_notice(id, &audit, Err(HostError::Unavailable))
+                .await
+                .unwrap()
+        );
+        assert!(
+            service
+                .state
+                .lock()
+                .await
+                .store
+                .task_effect_recorded_after(
+                    id,
+                    &audit.kind,
+                    &audit.detail,
+                    "role_quiet_notice_not_sent"
+                )
+                .unwrap()
+        );
+    }
 
     #[test]
     fn quiet_requires_exact_running_observation_and_resets_on_progress() {

@@ -1033,6 +1033,209 @@ pub(super) mod tests {
         server.abort();
     }
 
+    async fn seed_quiet(service: &Service, id: &str) -> (TaskRow, Observed<Host>, u64) {
+        let old = crate::now_ms() - 7_200_000;
+        let (mut task, _, _) =
+            crate::tests::reservation_at(id, Entry::Brief, &service.fixture().start, old);
+        let instance = task.run().unwrap().launch().instance.clone();
+        task.record_send(&instance, old).unwrap();
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .create_with_facts(
+                &task,
+                &event("fixture"),
+                nucleus_store::TaskAdmissionFacts::default(),
+            )
+            .unwrap();
+        let row = service.task(id).await.unwrap();
+        (
+            row,
+            Observed::Known(Host::Current {
+                instance,
+                state: RunState::Running,
+            }),
+            old,
+        )
+    }
+
+    fn quiet_retry_reply(request: &Value, checkout: &Path, log: &Mutex<Vec<Value>>) -> Value {
+        if request["tag"] != "orchestration.dispatchCommand" {
+            return snapshot_reply(request, "planner", checkout);
+        }
+        let mut sent = log.lock().unwrap();
+        sent.push(request["payload"].clone());
+        if sent.len() == 1 {
+            let command = request["payload"]["commandId"].as_str().unwrap();
+            json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Failure","cause":[
+                {"_tag":"Fail","error":{"_tag":"OrchestrationV2DispatchCommandError", "commandId":command,
+                "commandType":"message.dispatch", "cause":{"name":"OrchestratorCommandPreviouslyRejectedError", "message":format!("Command {command} was previously rejected: fixture.")}}}
+            ]}})
+        } else {
+            json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Success","value":{"sequence":3}}})
+        }
+    }
+
+    #[tokio::test]
+    async fn quiet_notice_retries_no_route_and_rejection_without_per_pass_sends() {
+        let (home, mut service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let checkout = service.fixture().checkout.clone();
+        let sends = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let log = Arc::clone(&sends);
+        let (host, server) =
+            native_fixture(move |request| quiet_retry_reply(request, &checkout, &log)).await;
+        service.host = host;
+        register_planners(&service, &[]).await;
+        service.set_fixture_acp_provider("fixture-acp");
+        let (row, observed, old) = seed_quiet(&service, "quiet-retry").await;
+        let task = &row.task;
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old))
+            .await
+            .unwrap();
+        assert!(
+            service
+                .state
+                .lock()
+                .await
+                .quiet_notices
+                .contains_key("quiet-retry")
+        );
+        register_planners(&service, &["planner"]).await;
+        // A normal pass before the deadline does not send, even with a route available.
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old))
+            .await
+            .unwrap();
+        assert!(sends.lock().unwrap().is_empty());
+        {
+            let mut state = service.state.lock().await;
+            service.planner_routes_changed(&mut state);
+        }
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old))
+            .await
+            .unwrap();
+        assert_eq!(sends.lock().unwrap().len(), 1);
+        let history = service.history("quiet-retry", None, 20).await.unwrap();
+        assert!(
+            history
+                .iter()
+                .any(|entry| entry.content.kind == "role_quiet_notice_not_sent")
+        );
+        let host = service.host.clone();
+        drop(service);
+        let settings = crate::SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
+        let service = Service::open_projects(
+            settings.lock_profile().unwrap(),
+            "fixture-acp".into(),
+            host,
+            GitHub::new("fixture").unwrap(),
+            "127.0.0.1:9".parse().unwrap(),
+            std::env::current_exe().unwrap(),
+        )
+        .unwrap();
+        // Restart restores the remaining delay for a proven refusal.
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old))
+            .await
+            .unwrap();
+        assert_eq!(sends.lock().unwrap().len(), 1);
+        assert!(
+            service
+                .state
+                .lock()
+                .await
+                .quiet_notices
+                .get("quiet-retry")
+                .unwrap()
+                .due
+                > tokio::time::Instant::now() + std::time::Duration::from_mins(4)
+        );
+        service
+            .state
+            .lock()
+            .await
+            .quiet_notices
+            .get_mut("quiet-retry")
+            .unwrap()
+            .due = tokio::time::Instant::now();
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old))
+            .await
+            .unwrap();
+        let sent = sends.lock().unwrap().clone();
+        assert_eq!(sent.len(), 2);
+        assert_ne!(sent[0]["commandId"], sent[1]["commandId"]);
+        assert!(
+            !service
+                .state
+                .lock()
+                .await
+                .quiet_notices
+                .contains_key("quiet-retry")
+        );
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn quiet_notice_retries_after_host_error_and_stops_on_progress() {
+        let (_home, mut service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let checkout = service.fixture().checkout.clone();
+        let failed_read = Arc::new(AtomicBool::new(false));
+        let failed = Arc::clone(&failed_read);
+        let (host, server) = native_fixture(move |request| {
+            if request["tag"] == "orchestration.subscribeThread"
+                && request["payload"]["threadId"] == "unverified"
+            {
+                failed.store(true, Ordering::Relaxed);
+            }
+            snapshot_reply(request, "unverified", &checkout)
+        })
+        .await;
+        service.host = host;
+        register_planners(&service, &["unverified"]).await;
+        service.set_fixture_acp_provider("fixture-acp");
+        let (row, observed, old) = seed_quiet(&service, "quiet-error").await;
+        let task = &row.task;
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old))
+            .await
+            .unwrap();
+        assert!(failed_read.load(Ordering::Relaxed));
+        assert!(
+            service
+                .state
+                .lock()
+                .await
+                .quiet_notices
+                .contains_key("quiet-error")
+        );
+        assert!(
+            !service
+                .history("quiet-error", None, 20)
+                .await
+                .unwrap()
+                .iter()
+                .any(|entry| entry.content.kind == "role_quiet_notified")
+        );
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(crate::now_ms()))
+            .await
+            .unwrap();
+        assert!(
+            !service
+                .state
+                .lock()
+                .await
+                .quiet_notices
+                .contains_key("quiet-error")
+        );
+        server.abort();
+    }
+
     fn snapshot_reply(req: &Value, strongest: &str, checkout: &Path) -> Value {
         let mut projection = match req["tag"].as_str() {
             Some("orchestration.subscribeShell") => json!({"snapshot": {
