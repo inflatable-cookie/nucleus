@@ -841,3 +841,21 @@ async fn a_hold_waits_for_busy_task_state_and_sends_as_soon_as_it_is_free() {
     // The send check also journaled the operator's snooze.
     pending_delivery_snooze(service).await;
 }
+
+#[tokio::test]
+async fn a_send_gives_up_on_task_state_that_is_never_freed() {
+    let task = pending_task();
+    let fixture = Fixture::new(&task).await;
+    let service = &fixture.service;
+    let mut journal = service.delivery_snooze_journal(None);
+    let _stuck = service.state.lock().await;
+    tokio::time::pause();
+
+    // The wait ends, so the host's one in-flight call is not held forever.
+    let _lease = journal.ready().await;
+
+    assert!(matches!(
+        journal.authorize(None, |_| Ok(())),
+        Err(nucleus_hosts::HostError::Uncertain)
+    ));
+}

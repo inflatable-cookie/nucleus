@@ -1191,9 +1191,10 @@ exhausted delivery and its history event together. Parent holds are not stored
 ones, and drops the unused refresh table.
 
 The last check before a native send reads the task state. Once the connection is
-open, it waits for the state lock, however busy the service is, and holds it
-only for that check. A check that gave up on a busy lock refused the send and
-left the task idle in its slot.
+open, it waits up to 10 seconds for the state lock and holds it only for that
+check. A check that gave up on a busy lock at once refused the send and left the
+task idle in its slot. The limit exists because the send holds the host's one
+in-flight call while it waits.
 
 The delivery snooze journal records the destination, message and future
 operator horizon before a send. It includes pending parent-only records

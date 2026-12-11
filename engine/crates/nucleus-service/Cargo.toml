@@ -44,6 +44,7 @@ nucleus-forge = { path = "../nucleus-forge", features = ["loopback-fixture"] }
 nucleus-hosts = { path = "../nucleus-hosts", features = ["loopback-fixture"] }
 nucleus-store = { path = "../nucleus-store", features = ["test-util"] }
 rusqlite.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
 
 [lints]

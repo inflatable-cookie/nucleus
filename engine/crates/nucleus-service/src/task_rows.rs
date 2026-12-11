@@ -2,8 +2,6 @@
 
 use std::{future::Future, sync::Arc, time::Duration};
 
-use tokio::sync::OwnedMutexGuard;
-
 use nucleus_core::{Role, Task, WaitReason};
 use nucleus_hosts::{
     DeliverySnooze, HostError, NoticeDispatch, NoticeOutcome, ParentSendError, RowChange,
@@ -11,7 +9,9 @@ use nucleus_hosts::{
 };
 use nucleus_store::{RowSnooze, SnoozeOutcome, TaskRow};
 
-use crate::{Service, ServiceError, State, now_ms, pass::DispatchTarget};
+use crate::{
+    Service, ServiceError, State, diagnostics::OwnedStateGuard, now_ms, pass::DispatchTarget,
+};
 
 const HORIZON_MS: u64 = 48 * 60 * 60 * 1_000;
 const RENEW_BEFORE_MS: u64 = HORIZON_MS / 2;
@@ -134,7 +134,11 @@ fn confirm_snooze(receipt: &mut RowSnooze, shown: Option<u64>) -> bool {
     true
 }
 
-type HeldState = Arc<std::sync::Mutex<Option<OwnedMutexGuard<State>>>>;
+type HeldState = Arc<std::sync::Mutex<Option<OwnedStateGuard>>>;
+
+/// The longest a send waits for the state. It holds the host's one in-flight
+/// call meanwhile, so a stuck state holder must not keep that call forever.
+const SEND_STATE_WAIT: Duration = Duration::from_secs(10);
 
 /// The state held for one send check. Dropping it releases the state, whether
 /// or not the check recorded anything.
@@ -160,13 +164,15 @@ pub(super) struct DeliverySnoozeJournal<'a> {
 impl DeliverySnoozeJournal<'_> {
     /// Wait for the state the send check needs. The check can't wait itself, and
     /// refusing a send while another caller held the state stalled the handoff.
+    #[track_caller]
     pub(super) fn ready(&self) -> impl Future<Output = StateLease> + Send + use<> {
         let (state, held) = (self.service.state.lock_owned(), Arc::clone(&self.held));
         async move {
-            let state = state.await;
+            // Past the wait the check finds no state and the send is not made.
+            let state = tokio::time::timeout(SEND_STATE_WAIT, state).await.ok();
             *held
                 .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(state);
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = state;
             StateLease(held)
         }
     }
