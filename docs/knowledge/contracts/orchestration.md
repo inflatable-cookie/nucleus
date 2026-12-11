@@ -44,9 +44,13 @@ The board, `next` and the native task row read the same durable task facts and
 current attention state. The operator sees actions that require the operator.
 Planner questions, capacity and scheduled retries keep their own waits.
 Ordinary task and planning reads use local state. Preflight describes the
-available action. One preflight reads external evidence when `next` opens:
-for an ordinary task that can be marked Done, opening `next` verifies the
-Done gate (including forge and host evidence) before offering `done`.
+available action. Two conditional preflights read external evidence when
+`next` opens: for an ordinary task that can be marked Done, opening `next`
+verifies the Done gate (including forge and host evidence) before offering
+`done`; and for a planner whose authority needs merge-hold standing (a
+planner-owned merge hold, and the caller is not the origin planner), `next`
+resolves the responsible planner, which may exact-read the origin thread
+from the host when that thread is absent from the held shell.
 Applying a command still rechecks the current record and any required
 external evidence at the effect boundary. See [attention](../../../engine/crates/nucleus-service/src/attention.rs),
 [task rows](../../../engine/crates/nucleus-service/src/task_rows.rs) and

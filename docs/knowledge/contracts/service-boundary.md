@@ -333,9 +333,12 @@ stream's refresh frame (including the first one after subscribing), which
 re-reads the session before the board renders or refreshes. Reconnection
 resynchronizes open views and stops those periodic reads. A browser view,
 Settings read or ordinary planning read consumes the store and cached host
-facts. The one read exception is lifecycle preflight: opening `next` for an
-ordinary task that can be marked Done verifies the Done gate, including forge
-and host evidence, before offering the command. See
+facts. Lifecycle preflight has two conditional read exceptions when `next`
+opens: for an ordinary task that can be marked Done, it verifies the Done
+gate, including forge and host evidence, before offering the command; and
+for a planner needing merge-hold standing, it resolves the responsible
+planner, which may exact-read the origin thread from the host when that
+thread is absent from the held shell. See
 [orchestration](orchestration.md#shared-task-reads).
 Opening a view does not refresh native threads. The typed browser adapter keeps
 shared views behind the Rust boundary. A failed or malformed project plan read
@@ -420,8 +423,9 @@ both pages. A failed read leaves both pages eligible for the next pass. The
 active scan pages through actionable task states and outstanding prerequisite
 records in admission order, so its read cost stays flat as settled history grows.
 
-Read and render from local state. The scheduler owns bounded calls to T3 and
-GitHub. Per host, it shares a held shell and cached observations across tasks,
+Read and render from local state. Apart from the two conditional `next`
+preflights above, the scheduler owns bounded calls to T3 and GitHub. Per
+host, it shares a held shell and cached observations across tasks,
 reads a precise thread only for a due decision or safety fence, and keeps an
 unavailable host on its next due time. A request that times out or returns
 incomplete evidence remains unknown. Rechecking it respects the same host
