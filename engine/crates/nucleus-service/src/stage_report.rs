@@ -3,6 +3,30 @@ use serde::Serialize;
 
 use crate::{Service, ServiceError, State};
 
+struct ReportScope {
+    earlier: Vec<(String, i64)>,
+    prerequisites: Vec<String>,
+}
+
+impl ReportScope {
+    fn read(state: &State, task_id: &str) -> Result<Self, ServiceError> {
+        Ok(Self {
+            earlier: state
+                .store
+                .earlier_phase_tasks(task_id)?
+                .into_iter()
+                .map(|task| (task.task_id, task.position))
+                .collect(),
+            prerequisites: state.store.dependencies(task_id)?.before_dispatch,
+        })
+    }
+
+    fn contains(&self, id: &str) -> bool {
+        self.earlier.iter().any(|(task, _)| task == id)
+            || self.prerequisites.iter().any(|task| task == id)
+    }
+}
+
 /// The delivered report of an earlier phase or prerequisite of the caller.
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -67,34 +91,49 @@ impl Service {
         state: &State,
         task: &Task,
     ) -> Result<Vec<String>, ServiceError> {
-        let earlier = state.store.earlier_phase_tasks(&task.identity().id)?;
+        let scope = ReportScope::read(state, &task.identity().id)?;
         let mut references = Vec::new();
         let mut group = None;
-        for phase_task in &earlier {
-            if group != Some(phase_task.position) {
+        for (id, position) in &scope.earlier {
+            if group != Some(*position) {
                 // Stop at the first phase with a delivered report.
                 if !references.is_empty() {
                     break;
                 }
-                group = Some(phase_task.position);
+                group = Some(*position);
             }
-            let predecessor = self.lookup(state, &phase_task.task_id)?;
-            if delivered(state, &predecessor.task)?.is_some() {
-                references.push(predecessor.reference().into_owned());
+            if let Some(reference) = self.readable_reference(state, task, &scope, id)? {
+                references.push(reference);
             }
         }
-        for id in state
-            .store
-            .dependencies(&task.identity().id)?
-            .before_dispatch
-        {
-            let prerequisite = self.lookup(state, &id)?;
-            let reference = prerequisite.reference().into_owned();
-            if !references.contains(&reference) && delivered(state, &prerequisite.task)?.is_some() {
+        for id in &scope.prerequisites {
+            if let Some(reference) = self.readable_reference(state, task, &scope, id)?
+                && !references.contains(&reference)
+            {
                 references.push(reference);
             }
         }
         Ok(references)
+    }
+
+    fn readable_reference(
+        &self,
+        state: &State,
+        caller: &Task,
+        scope: &ReportScope,
+        id: &str,
+    ) -> Result<Option<String>, ServiceError> {
+        let row = self.lookup(state, id)?;
+        let reference = row.reference().into_owned();
+        let resolved =
+            self.resolve_watch_reference(state, &reference, Some(&caller.identity().repository));
+        if resolved.as_deref().ok() != Some(id)
+            || !scope.contains(id)
+            || delivered(state, &row.task)?.is_none()
+        {
+            return Ok(None);
+        }
+        Ok(Some(reference))
     }
 
     /// Read a delivered report from an earlier phase or a recorded prerequisite.
@@ -115,11 +154,8 @@ impl Service {
         let id = self
             .resolve_watch_reference(&state, selector, Some(default_repo))
             .map_err(|_| ServiceError::StageReportScope)?;
-        let earlier = state.store.earlier_phase_tasks(task_id)?;
-        let dependencies = state.store.dependencies(task_id)?;
-        if !earlier.iter().any(|phase_task| phase_task.task_id == id)
-            && !dependencies.before_dispatch.contains(&id)
-        {
+        let scope = ReportScope::read(&state, task_id)?;
+        if !scope.contains(&id) {
             return Err(ServiceError::StageReportScope);
         }
         let row = self.lookup(&state, &id)?;

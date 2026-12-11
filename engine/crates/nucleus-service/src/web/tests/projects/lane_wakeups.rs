@@ -165,7 +165,7 @@ async fn admit_stage(
     let id = format!("{lead}-task");
     let identity = nucleus_core::Identity {
         id: id.clone(),
-        reference: id.clone(),
+        reference: format!("legacy-{id}#999999"),
         repository: ALPHA_REPO.into(),
         base: "main".into(),
         entry: nucleus_core::Entry::Brief,
@@ -476,6 +476,149 @@ async fn assert_prerequisite_reports(
     }
 }
 
+async fn assert_prompt_report_scope(
+    registry: &Registry,
+    project: &str,
+    second: &str,
+    second_key: &[u8; 32],
+    first: &str,
+    side: &str,
+) {
+    let (other, other_key) = admit_stage(registry, project, "unrelated", "other", true).await;
+    deliver_stage_report(registry, &other, "unrelated", "Other findings", &other_key).await;
+    accept_stage_report(registry, &other, "unrelated").await;
+    // Leave the earlier phase out of before_dispatch for this prompt.
+    {
+        let mut state = registry.service.state.lock().await;
+        let row = state.store.row(second).unwrap().unwrap();
+        state
+            .store
+            .edit_dependencies(
+                second,
+                row.version,
+                nucleus_store::DependencyEdit::BeforeDispatch(&[side.to_owned()]),
+                &event("dependencies_changed"),
+                &mut |_| false,
+            )
+            .unwrap();
+    }
+    let (text, references) = report_prompt(registry, second, &[first, side, &other]).await;
+    let (prerequisites, earlier) = text.split_once("\nEarlier phase reports\n").unwrap();
+    assert!(prerequisites.contains(&format!(" stage-report '{}'", references[1])));
+    assert!(!prerequisites.contains(&format!(" stage-report '{}'", references[0])));
+    assert!(earlier.contains(&format!(" stage-report '{}'", references[0])));
+    assert!(!earlier.contains(&format!(" stage-report '{}'", references[1])));
+    assert_eq!(text.matches(" stage-report ").count(), 2);
+    let instance = instance_of(registry, second).await;
+    for (reference, expected) in
+        references
+            .iter()
+            .zip([StatusCode::OK, StatusCode::OK, StatusCode::FORBIDDEN])
+    {
+        assert_eq!(
+            text.contains(&format!(" stage-report '{reference}'")),
+            expected == StatusCode::OK
+        );
+        let response = post_as(
+            &registry.api,
+            &format!("/v1/runs/{second}/{instance}/stage-report"),
+            second_key,
+            &json!({"task": reference}),
+        )
+        .await;
+        assert_eq!(response.status(), expected, "{reference}");
+    }
+}
+
+async fn report_prompt(registry: &Registry, caller: &str, ids: &[&str]) -> (String, Vec<String>) {
+    let (text, references) = {
+        let state = registry.service.state.lock().await;
+        let row = state.store.row(caller).unwrap().unwrap();
+        let dependencies =
+            crate::DependencyStatus::read(&state, &row, &crate::ControllerScope::default())
+                .unwrap();
+        let readable = registry
+            .service
+            .readable_predecessors(&state, &row.task)
+            .unwrap();
+        let references: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                registry
+                    .service
+                    .lookup(&state, id)
+                    .unwrap()
+                    .reference()
+                    .into_owned()
+            })
+            .collect();
+        let lanes = crate::prompt::LaneContext::default();
+        let prompt = crate::prompt::Prompt {
+            row: &row,
+            target: crate::prompt::LaunchTarget::worker(&row.task, None, None),
+            via: &nucleus_core::Launch::Create,
+            replaced_thread: None,
+            instance: "fixture-run",
+            checkout: std::path::Path::new("/fixture/checkout"),
+            scratch: std::path::Path::new("/fixture/scratch"),
+            test_temp: std::path::Path::new("/fixture/temp"),
+            branch: "fixture",
+            pr_description: None,
+            model: "fixture",
+            shared_model: None,
+            lanes: &lanes,
+            dependencies: &dependencies,
+            readable_reports: &readable,
+            command: std::path::Path::new("/bin/nucleus"),
+            ticket: std::path::Path::new("/fixture/ticket"),
+        };
+        (prompt.render().text, references)
+    };
+    (text, references)
+}
+
+async fn assert_unresolvable_report_omitted(
+    registry: &Registry,
+    caller: &str,
+    key: &[u8; 32],
+    earlier: &str,
+    prerequisite: &str,
+) {
+    // Model a legacy unseeded row whose stored reference is not resolvable.
+    let db = rusqlite::Connection::open(
+        registry
+            .service
+            .storage
+            .database()
+            .path()
+            .join("engine.sqlite"),
+    )
+    .unwrap();
+    assert_eq!(
+        db.execute("DELETE FROM task_numbers WHERE task_id=?1", [earlier])
+            .unwrap(),
+        1
+    );
+    let (text, references) = report_prompt(registry, caller, &[earlier, prerequisite]).await;
+    assert_eq!(text.matches(" stage-report ").count(), 1);
+    assert!(!text.contains(&format!(" stage-report '{}'", references[0])));
+    assert!(text.contains(&format!(" stage-report '{}'", references[1])));
+    let instance = instance_of(registry, caller).await;
+    for (selector, expected) in [
+        (&references[0][..], StatusCode::FORBIDDEN),
+        (earlier, StatusCode::OK),
+    ] {
+        let response = post_as(
+            &registry.api,
+            &format!("/v1/runs/{caller}/{instance}/stage-report"),
+            key,
+            &json!({"task": selector}),
+        )
+        .await;
+        assert_eq!(response.status(), expected, "{selector}");
+    }
+}
+
 #[tokio::test]
 async fn stage_report_reads_only_an_earlier_delivered_stage_in_its_own_lane() {
     let (forge, forge_server) = serve_forge(Router::new().route(
@@ -490,6 +633,7 @@ async fn stage_report_reads_only_an_earlier_delivered_stage_in_its_own_lane() {
     let lane = "delivery";
     plan_stages(&registry, &project, lane, &[("one", true), ("two", true)]).await;
     plan_stages(&registry, &project, "side", &[("side", true)]).await;
+    plan_stages(&registry, &project, "unrelated", &[("other", true)]).await;
 
     let (first, first_key) = admit_stage(&registry, &project, lane, "one", true).await;
     deliver_stage_report(
@@ -549,6 +693,9 @@ async fn stage_report_reads_only_an_earlier_delivered_stage_in_its_own_lane() {
     }
 
     assert_prerequisite_reports(&registry, &second, &second_key, &first, &side, &side_key).await;
+
+    assert_prompt_report_scope(&registry, &project, &second, &second_key, &first, &side).await;
+    assert_unresolvable_report_omitted(&registry, &second, &second_key, &first, &side).await;
 
     let instance = instance_of(&registry, &second).await;
     let unauthorized = post_as(
