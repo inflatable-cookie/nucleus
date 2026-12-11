@@ -501,22 +501,33 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
   );
   const transport = createRustBoardTransport(fetcher);
   // A loaded list that does not carry the task yet (queries refresh independently)
-  // also retains it unstamped; the observed-finished task still leaves.
+  // retains a just-promoted item unstamped; the observed-finished task still leaves.
   const withoutLive = rustTaskFactsById(
     (await transport.list(new AbortController().signal)).filter(
       (task) => task.identity.id !== "task-live",
     ),
   );
+  // The fixture promotions are at 200 and 300 ms; a board read just after them
+  // is inside the ten-minute window.
+  const justAfter = 1_000;
   assert.deepEqual(
     (await lanternCards()).flatMap((card) => {
-      const lead = withDispatchedTask(card, withoutLive);
+      const lead = withDispatchedTask(card, withoutLive, justAfter);
       return lead ? [[lead.id, lead.dispatchedTask]] : [];
     }),
     [
       ["open-1", null],
       ["cut-live", null],
     ],
-    "missing from a loaded list retains the dispatched item unstamped",
+    "missing from a loaded list retains a just-promoted item unstamped",
+  );
+  assert.deepEqual(
+    (await lanternCards()).flatMap((card) => {
+      const lead = withDispatchedTask(card, withoutLive, Date.now());
+      return lead ? [lead.id] : [];
+    }),
+    ["open-1"],
+    "an old promotion absent from a loaded list is dropped",
   );
   const joined = async () => {
     const facts = rustTaskFactsById(await transport.list(new AbortController().signal));
