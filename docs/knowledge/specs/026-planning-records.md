@@ -912,7 +912,8 @@ lanes as columns 2. Just go with first lane 3. Land the read view first"):
   column in a narrow pane. A lane card shows its title with a "N need you" pill, its aim
   clamped to three lines, a bar of live tasks by phase with the counts in words and the
   finished count (done, cancelled and superseded alike, so it says "finished", not
-  "done"), and "Done when". An empty column says "Nothing here". Finished lanes sit
+  "done"), and "Done when". A Now or Next lane without `doneWhen` can be saved,
+  and its card says "done-when not set". An empty column says "Nothing here". Finished lanes sit
   in a collapsed row at the bottom, each with Reopen. History reads each save exactly as stored with
   `plan.get` (the latest included, never the live projection of lanes that joined or
   closed since), opening on the latest and paging back through every earlier version. A
@@ -927,6 +928,19 @@ lanes as columns 2. Just go with first lane 3. Land the read view first"):
   write; an overlapping older read cannot replace it, while a newer read can.
   Task counts on cards and in the editor come from the engine task list: an
   unread or failed read says counts are loading or unavailable, never zero.
+- **Find lanes:** searches lane records within the header's project selection or
+  the labelled all-projects scope. Opening a result keeps the originating plan
+  context, including for a lane outside the selected projects. Loading, failed
+  and stale reads remain distinct from an empty result; an incomplete read does
+  not clear the selection or present a first page as a total. See the historical
+  [Planning tab](retired/041-planning-roadmap.md#planning-tab).
+- **Plan read failures:** an unreadable plan shows an error with Retry, never an
+  empty plan. A failed refresh keeps the last readable version, marked possibly
+  out of date, with Retry; Edit plan, Reopen, Mark done and Save wait for a fresh
+  read while the draft stays. The retained version is scoped per project and
+  pairing, and is dropped on expired authorization, an archived or removed
+  project, or a new pairing. Each project publishes independently as its read
+  settles; a late older read cannot replace a newer result.
 - **Lane page:** opens in the detail pane from a lane card, with the breadcrumb
   Planning › Project › Lane. The header has the title and chips for its horizon in the
   plan it was opened from, open or closed, and the other plans that list it, with Mark

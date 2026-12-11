@@ -1321,6 +1321,12 @@ Planning is plain record-keeping in the Rust service. It never calls a host (rul
 | Item | kind `lead` or `papercut`, title, body, lanes, state `open`, `parked` (with a reason and an optional revisit date), `promoted` (with the task ID) or `dropped` (completed or deprecated, with an optional note), and the author |
 | Decision | an operator question with options and the answer, shown in the Inbox |
 
+A plan has no step-count cap. The store checks the expected version, known
+lane keys, no duplicate keys and each `doneWhen`; the request is also subject
+to the byte bound. `doneWhen` may be empty, but otherwise is a single line
+without CR or LF, capped at 300 UTF-16 code units. See the historical
+[roadmap ruling](retired/041-planning-roadmap.md#roadmap).
+
 The board and `item.drop --disposition completed|deprecated` preserve the closing
 disposition and the separate reason. The CLI accepts an optional expected
 `--version` for item edit, drop, reopen and promote. Older dropped records and
