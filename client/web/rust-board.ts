@@ -9,6 +9,7 @@ import { batchShardViewSchema, batchSummarySchema } from "../../shared/schema/ba
 import {
   useInfiniteQuery,
   useQuery,
+  useQueryClient,
   type QueryClient,
   type QueryFilters,
 } from "@tanstack/react-query";
@@ -31,6 +32,7 @@ export type { RustBoardView } from "./rust-task-order";
 const api = "/api/engine";
 const root = ["rust-board"];
 export const rustTaskListKey = [...root, "list"];
+const rustTaskListDiagnosticKey = [...root, "list-diagnostic"];
 const taskKey = (id: string) => [...root, "task", id];
 const historyPageSize = 30;
 const revision = z.number().int().nonnegative();
@@ -421,23 +423,85 @@ const history = z.array(
     presentation: historyPresentation,
   }),
 );
+const MAX_UNREADABLE_TASK_DIAGNOSTICS = 3;
 const warnedUnparsedTasks = new Set<string>();
-// One row the board cannot read is dropped alone, so the list keeps its other tasks.
-const summaries = z.array(z.unknown()).transform((rows) =>
-  rows.flatMap((row) => {
+
+type UnreadableTaskSummary = {
+  label: string;
+  field: string | null;
+};
+
+function nonEmptyLabel(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim().length > 0 ? value.trim() : undefined;
+}
+
+function unreadableTaskSummary(
+  row: unknown,
+  index: number,
+  issues: readonly { path: readonly PropertyKey[] }[],
+): UnreadableTaskSummary {
+  const reference =
+    typeof row === "object" && row !== null && "reference" in row
+      ? nonEmptyLabel(row.reference)
+      : undefined;
+  const identity =
+    typeof row === "object" && row !== null && "identity" in row ? row.identity : undefined;
+  const identityReference =
+    typeof identity === "object" && identity !== null && "reference" in identity
+      ? nonEmptyLabel((identity as { reference?: unknown }).reference)
+      : undefined;
+  const id =
+    typeof identity === "object" && identity !== null && "id" in identity
+      ? nonEmptyLabel((identity as { id?: unknown }).id)
+      : undefined;
+  const shownReference = reference ?? identityReference;
+  const label =
+    shownReference && id && shownReference !== id
+      ? `${shownReference} · ${id}`
+      : (shownReference ?? id ?? `row #${index + 1}`);
+  const field = issues[0]?.path.map(String).join(".") || null;
+  return { label, field };
+}
+
+function formatUnreadableTaskDiagnostic(
+  unreadable: readonly UnreadableTaskSummary[],
+): string | null {
+  if (unreadable.length === 0) return null;
+  const noun = unreadable.length === 1 ? "unreadable task row" : "unreadable task rows";
+  const shown = unreadable
+    .slice(0, MAX_UNREADABLE_TASK_DIAGNOSTICS)
+    .map(({ label, field }) => (field ? `${label}: ${field}` : label));
+  const extra = unreadable.length - shown.length;
+  const list = extra > 0 ? [...shown, `+${extra} more`].join(", ") : shown.join(", ");
+  return `Task list partial: ${unreadable.length} ${noun} (${list}).`;
+}
+
+type RustTaskListResult = {
+  tasks: RustTask[];
+  unreadable: UnreadableTaskSummary[];
+  diagnostic: string | null;
+};
+
+// One row the board cannot read is dropped alone, so the list keeps its other tasks and reports a partial list.
+const summaryList = z.array(z.unknown()).transform((rows): RustTaskListResult => {
+  const tasks: RustTask[] = [];
+  const unreadable: UnreadableTaskSummary[] = [];
+  rows.forEach((row, index) => {
     const parsed = summary.safeParse(row);
-    if (parsed.success) return [parsed.data];
-    const identity =
-      typeof row === "object" && row !== null && "identity" in row ? row.identity : undefined;
-    const id =
-      typeof identity === "object" && identity !== null && "id" in identity
-        ? (identity as { id?: unknown }).id
-        : undefined;
-    const label = typeof id === "string" ? id : "unknown";
-    warnOnceUnreadable(warnedUnparsedTasks, label, "Ignoring unreadable Rust board task");
-    return [];
-  }),
-);
+    if (parsed.success) {
+      tasks.push(parsed.data);
+      return;
+    }
+    const entry = unreadableTaskSummary(row, index, parsed.error.issues);
+    unreadable.push(entry);
+    warnOnceUnreadable(warnedUnparsedTasks, entry.label, "Ignoring unreadable Rust board task");
+  });
+  return {
+    tasks,
+    unreadable,
+    diagnostic: formatUnreadableTaskDiagnostic(unreadable),
+  };
+});
 const applied = z.union([summary, z.object({ status: z.literal("pending"), version: revision })]);
 const change = z.object({
   taskId: z.string(),
@@ -524,7 +588,10 @@ export function createRustBoardTransport(fetcher: typeof fetch = fetch) {
 
   return {
     read,
-    list: (signal: AbortSignal) => read(summaries, "/tasks", { signal }),
+    list: async (signal: AbortSignal): Promise<RustTask[]> =>
+      (await read(summaryList, "/tasks", { signal })).tasks,
+    listResult: (signal: AbortSignal): Promise<RustTaskListResult> =>
+      read(summaryList, "/tasks", { signal }),
     detail: (id: string, signal: AbortSignal) => read(detail, taskPath(id), { signal }),
     next: (id: string, signal: AbortSignal) => read(next, taskPath(id) + "/next", { signal }),
     history: (id: string, before: number | undefined, signal: AbortSignal) => {
@@ -620,11 +687,30 @@ export function rustSelectorCounts(
 export type RustBoardTransport = ReturnType<typeof createRustBoardTransport>;
 
 export function useRustTasks(boardTransport: RustBoardTransport = transport) {
-  return useQuery({
+  const client = useQueryClient();
+  const query = useQuery({
     ...pushQuery,
     queryKey: rustTaskListKey,
-    queryFn: ({ signal }) => boardTransport.list(signal),
+    queryFn: async ({ signal }) => {
+      const result = await boardTransport.listResult(signal);
+      if (!signal.aborted) client.setQueryData(rustTaskListDiagnosticKey, result.diagnostic);
+      return result.tasks;
+    },
   });
+  const diagnostic = useQuery<string | null>({
+    queryKey: rustTaskListDiagnosticKey,
+    queryFn: () => null,
+    enabled: false,
+    initialData: null,
+    staleTime: Infinity,
+  });
+  return {
+    data: query.data,
+    error: query.error,
+    isLoading: query.isLoading,
+    refetch: query.refetch,
+    diagnostic: diagnostic.data,
+  };
 }
 
 export function useRustDetail(id: string, showHistory: boolean) {
