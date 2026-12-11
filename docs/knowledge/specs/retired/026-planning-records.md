@@ -449,7 +449,7 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   and the admitted version, digest and repository. The admitted approval retains
   its base and head; later checks, approvals or metadata edits cannot admit that
   version again. A refusal records the fresh check and admits nothing. That recheck includes the independent-review routing
-  preflight ([Spec 030](../030-routing-changes.md)): a required worker/reviewer pair
+  preflight ([Spec 030](030-routing-changes.md)): a required worker/reviewer pair
   that shares a profile or the same normalized model fails the lead check before
   Ready and fails promotion before any task is bound. A promoted lead task keeps the selected base branch through
   worker dispatch, PR identity, exact-head review, merge verification and sync.

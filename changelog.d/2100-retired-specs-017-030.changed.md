@@ -1,0 +1,1 @@
+Retired Specs 017 and 030 into `docs/knowledge/specs/retired/`. The specs index now names the current owners: Rust review entry in the orchestration contract (Review-entry admission and author models) and Spec 070 rulings 15, 23 and 74, and routing-change commands in Spec 070 Commands and the Nucleus skill.

@@ -32,7 +32,7 @@ A submission carries a `brief`. A committed `handoffPath` is refused (nucleus#13
   the planning commit is v5 (Spec 018), or there is no manifest. v1–v4 lifecycle
   hooks predate brief mode, so brief mode on them is refused at dry run and
   at submission. Lead checks and brief admission also run the independent-review
-  routing preflight ([Spec 030](030-routing-changes.md)) so a required
+  routing preflight ([Spec 030](retired/030-routing-changes.md)) so a required
   worker/reviewer pair that shares a model fails before Ready and before any
   task is created.
 - **Submission helper.** `nucleus-submit --brief <file>` (named `northstar-submit` before the 2026-11 rename) reads a local Markdown

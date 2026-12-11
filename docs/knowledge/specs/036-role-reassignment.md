@@ -4,7 +4,7 @@ Status: historical TypeScript implementation; not part of the current Rust engin
 Owner: Nucleus runtime maintainers
 Created: 2026-10-01
 Decision owner: Tom
-Governing refs: [Spec 030](030-routing-changes.md) (routing before dispatch),
+Governing refs: [Spec 030](retired/030-routing-changes.md) (routing before dispatch),
 [Spec 033](033-formal-pr-reviews.md) (formal reviews)
 
 ## Ruling

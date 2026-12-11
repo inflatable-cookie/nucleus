@@ -7,7 +7,7 @@ Decision owner: Tom
 Governing refs: [Spec 033](../033-formal-pr-reviews.md) (formal review identity),
 [Spec 036](../036-role-reassignment.md) (reviewer independence),
 [Spec 037](037-structured-review-verdicts.md) (immutable review records),
-[Spec 017](../017-external-pr-review-entry.md) (review entry)
+[Spec 017](017-external-pr-review-entry.md) (review entry)
 
 ## Problem
 

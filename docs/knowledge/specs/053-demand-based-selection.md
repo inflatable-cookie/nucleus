@@ -7,7 +7,7 @@ Decision owner: operator (Tom, 2026-10-21: "remove the 'worker, reviewer,
 coordinator' role switches and lean more into capability and cost metrics …
 base the choice off the complexity of the task, the position of the slider and
 the relative cost of the options"; "Continue with the demand formula")
-Governing refs: [Spec 030](030-routing-changes.md) (routing, capability fit),
+Governing refs: [Spec 030](retired/030-routing-changes.md) (routing, capability fit),
 [Spec 052](052-usage-level.md) (usage level, brackets, explicit requests),
 [Spec 070](070-small-engine.md) rulings 1, 5, 51 and 64,
 [orchestration contract](../contracts/orchestration.md) (profile eligibility)

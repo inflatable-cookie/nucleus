@@ -10,7 +10,7 @@ Created: 2026-10-18
 Decision owner: operator (Tom, 2026-10-18: "slide the slider all the way to the
 right and the Queue will pick those models by default without having to ask for
 it")
-Governing refs: [Spec 030](030-routing-changes.md) (routing, cost and capability),
+Governing refs: [Spec 030](retired/030-routing-changes.md) (routing, cost and capability),
 [Spec 053](053-demand-based-selection.md) (demand and rotation),
 [Spec 070](070-small-engine.md) rulings 5, 8, 28 and 51,
 [orchestration contract](../contracts/orchestration.md) (dispatch)
