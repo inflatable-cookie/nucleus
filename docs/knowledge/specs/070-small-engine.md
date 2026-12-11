@@ -1168,6 +1168,19 @@ Host request failures defer reads for 15 seconds, doubling up to four minutes. S
 
 Profile selection has its own waits for an unavailable required profile and an empty eligible pool. Missing author models never wait ([ruling 74](#rulings)). Profile refusals describe the blocking profile or eligibility rules and notify the task's responsible planner. Dispatch pauses and workspace limits have separate waits.
 
+### Time between role turns
+
+A slot is held from a run's send until the task is done, cancelled or its run is
+settled, so the time between role turns limits throughput. The engine records,
+for each task which has sent a run, what it waits on while no role works and
+whether it holds a slot then. Causes are the task's wait reasons, plus
+`turn_settling` (reported, not yet settled), `parent_delivery` (a T3 task-turn
+send is outstanding) and `engine_step` (nothing blocks the next step). A role's
+own turn is not counted, unless T3 shows it stopped for a person or without a
+report. `nucleus idle [--hours N]` reports counts and p50, p90 and maximum
+durations by cause and by whole slot-holding stretch. Segments are kept for two
+weeks. This is display only and never decides dispatch.
+
 ### Parent delivery storage and upgrade
 
 The database records only a task thread's first message: its command, frozen
@@ -1177,6 +1190,11 @@ restarts. The store commits an
 exhausted delivery and its history event together. Parent holds are not stored
 (ruling 92). Schema 35 deletes stored hold rows, including pending and blocked
 ones, and drops the unused refresh table.
+
+The last check before a native send reads the task state. Once the connection is
+open, it waits for the state lock, however busy the service is, and holds it
+only for that check. A check that gave up on a busy lock refused the send and
+left the task idle in its slot.
 
 The delivery snooze journal records the destination, message and future
 operator horizon before a send. It includes pending parent-only records

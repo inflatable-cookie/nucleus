@@ -443,23 +443,40 @@ impl Rpc {
         read: Read,
         check: impl FnOnce() -> Result<bool, HostError> + Send,
     ) -> Result<Reply, CallError> {
+        self.call_write_when(method, payload, read, std::future::ready(()), check)
+            .await
+    }
+
+    /// A write whose send check needs state the caller must first wait for.
+    /// `ready` is awaited once the connection is open, and its value is held
+    /// only while `check` runs. The check itself cannot wait, so a check that
+    /// tried for that state instead would refuse the send whenever it was busy.
+    pub(crate) async fn call_write_when<L: Send>(
+        &self,
+        method: &'static str,
+        payload: impl Serialize + Send,
+        read: Read,
+        ready: impl Future<Output = L> + Send,
+        check: impl FnOnce() -> Result<bool, HostError> + Send,
+    ) -> Result<Reply, CallError> {
         self.check_retry().map_err(CallError::NotSent)?;
         let _admission = self
             .admission
             .enter(!matches!(read, Read::Background))
             .await
             .map_err(CallError::NotSent)?;
-        Box::pin(self.call_locked_tracked(method, payload, read, check)).await
+        Box::pin(self.call_locked_tracked(method, payload, read, ready, check)).await
     }
 
-    pub(crate) async fn write_guarded(
+    pub(crate) async fn write_guarded<L: Send>(
         &self,
         method: &'static str,
         payload: Value,
         class: Read,
+        ready: impl Future<Output = L> + Send,
         check: impl FnOnce() -> Result<(), HostError> + Send,
     ) -> Result<Reply, ParentSendError> {
-        self.call_write(method, payload, class, || {
+        self.call_write_when(method, payload, class, ready, || {
             check()?;
             Ok(true)
         })
@@ -478,11 +495,12 @@ impl Rpc {
         }
     }
 
-    async fn call_locked_tracked(
+    async fn call_locked_tracked<L: Send>(
         &self,
         method: &'static str,
         payload: impl Serialize + Send,
         read: Read,
+        ready: impl Future<Output = L> + Send,
         check: impl FnOnce() -> Result<bool, HostError> + Send,
     ) -> Result<Reply, CallError> {
         self.check_retry().map_err(CallError::NotSent)?;
@@ -507,7 +525,9 @@ impl Rpc {
             .await
             .inspect_err(|error| self.record_timeout(method, target, *error))
             .map_err(CallError::NotSent)?;
+        let lease = ready.await;
         let admission = self.check_retry().and_then(|()| check());
+        drop(lease);
         if !matches!(admission, Ok(true)) {
             *self.socket.lock().expect("request socket") = Some(socket);
             return Err(CallError::NotSent(
@@ -639,6 +659,7 @@ impl Rpc {
             json!({"threadId":id,"requestCompletionMarker":true,"acceptBoundedSnapshot":true,
                 "acceptCompactTurnItems":true,"acceptDedupedBodies":true}),
             Read::Thread,
+            std::future::ready(()),
             || {
                 self.check_thread_read(self.thread_row(id).as_deref(), policy)?;
                 self.traffic.record_thread_read(reason);

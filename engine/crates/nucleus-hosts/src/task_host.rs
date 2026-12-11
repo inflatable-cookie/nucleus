@@ -326,30 +326,37 @@ impl TaskHost for T3Pass<'_> {
         }
     }
 
-    async fn send(
+    async fn send<L: Send>(
         &self,
         dispatch: RunDispatch,
+        ready: impl Future<Output = L> + Send,
         mut record_snooze: impl FnMut(SnoozeUpdate) -> Result<(), HostError> + Send,
     ) -> Result<SendOutcome, HostError> {
         let wire = dispatch.wire;
         let reply = self
             .host
             .rpc
-            .call_write(wire.method.rpc(), wire.payload.as_ref(), Read::One, || {
-                if dispatch.queued_continuation && self.host.rpc.uses_held_shell() {
-                    self.host.verify_retained_target(&wire, &dispatch.thread)?;
-                }
-                if wire.method == Method::Continue
-                    && let Some(update) = self.host.capture_snooze(
-                        &dispatch.thread,
-                        &dispatch.instance,
-                        &wire.message_id(&dispatch.instance),
-                    )?
-                {
-                    record_snooze(update)?;
-                }
-                Ok(true)
-            })
+            .call_write_when(
+                wire.method.rpc(),
+                wire.payload.as_ref(),
+                Read::One,
+                ready,
+                || {
+                    if dispatch.queued_continuation && self.host.rpc.uses_held_shell() {
+                        self.host.verify_retained_target(&wire, &dispatch.thread)?;
+                    }
+                    if wire.method == Method::Continue
+                        && let Some(update) = self.host.capture_snooze(
+                            &dispatch.thread,
+                            &dispatch.instance,
+                            &wire.message_id(&dispatch.instance),
+                        )?
+                    {
+                        record_snooze(update)?;
+                    }
+                    Ok(true)
+                },
+            )
             .await;
         match &reply {
             Ok(Reply::Failure(cause)) => host_log!(

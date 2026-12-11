@@ -512,7 +512,7 @@ impl Service {
         let mut journal = self.delivery_snooze_journal(Some(id));
         let result = self
             .host
-            .write_parent(write, |update| {
+            .write_parent(write, journal.ready(), |update| {
                 journal
                     .authorize(update, |state| {
                         let dispatch = state.dispatch_mode();

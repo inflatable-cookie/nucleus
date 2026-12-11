@@ -127,7 +127,9 @@ see [batch tasks](batch.md).
 
 ## Tasks
 
-`tasks`, `task REF` and `history REF` read tasks. Start decisions with `next
+`tasks`, `task REF` and `history REF` read tasks. `idle [--hours N]` shows how
+long tasks sat between role turns and on what; use it when slots are full but few
+agents are running. Start decisions with `next
 REF`, the public reference such as `'repo#42'`, and follow its wait and command
 preflight. For batch tasks, `next` also reports `batch.shardStates` counts for
 running, waiting for capacity, queued, in review, done (including cancelled),

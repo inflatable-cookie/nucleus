@@ -21,6 +21,7 @@ mod dependencies;
 mod events;
 mod github_accounts;
 mod housekeeping;
+mod idle;
 mod inbox;
 mod mcp_tokens;
 mod merge_attempt;
@@ -62,6 +63,7 @@ pub use dependencies::{
 pub use events::{CriticalReviewFallback, Event, EventDraft, UNPREPARED_CHILD_LAUNCH};
 pub use github_accounts::{GITHUB_HOST, GitHubAccount, GitHubAccountSettings};
 pub use housekeeping::PruneOwners;
+pub use idle::IdleSegment;
 pub use merge_attempt::{
     MERGE_RETRY_AUTHORIZED, MergeAnswer, MergeAttempts, MergeBinding, MergeBlock, MergeClaim,
     MergeRetryClearance, MergeRetryQuestion,

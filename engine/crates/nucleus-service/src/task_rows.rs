@@ -1,6 +1,8 @@
 //! Reconcile native visibility independently of dispatch and API reads.
 
-use std::time::Duration;
+use std::{future::Future, sync::Arc, time::Duration};
+
+use tokio::sync::OwnedMutexGuard;
 
 use nucleus_core::{Role, Task, WaitReason};
 use nucleus_hosts::{
@@ -132,14 +134,43 @@ fn confirm_snooze(receipt: &mut RowSnooze, shown: Option<u64>) -> bool {
     true
 }
 
+type HeldState = Arc<std::sync::Mutex<Option<OwnedMutexGuard<State>>>>;
+
+/// The state held for one send check. Dropping it releases the state, whether
+/// or not the check recorded anything.
+pub(super) struct StateLease(HeldState);
+
+impl Drop for StateLease {
+    fn drop(&mut self) {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+    }
+}
+
 pub(super) struct DeliverySnoozeJournal<'a> {
     service: &'a Service,
+    held: HeldState,
     task: Option<&'a str>,
     settlement: Option<SnoozeUpdate>,
     woke_owned: bool,
 }
 
 impl DeliverySnoozeJournal<'_> {
+    /// Wait for the state the send check needs. The check can't wait itself, and
+    /// refusing a send while another caller held the state stalled the handoff.
+    pub(super) fn ready(&self) -> impl Future<Output = StateLease> + Send + use<> {
+        let (state, held) = (self.service.state.lock_owned(), Arc::clone(&self.held));
+        async move {
+            let state = state.await;
+            *held
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(state);
+            StateLease(held)
+        }
+    }
+
     pub(super) fn record(&mut self, update: SnoozeUpdate) -> Result<(), HostError> {
         self.authorize(Some(update), |_| Ok(()))
     }
@@ -157,10 +188,11 @@ impl DeliverySnoozeJournal<'_> {
             return Ok(());
         }
         let state = self
-            .service
-            .state
-            .try_lock()
-            .map_err(|_| HostError::Uncertain)?;
+            .held
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+            .ok_or(HostError::Uncertain)?;
         check(&state)?;
         let Some(SnoozeUpdate::Record(command, intent)) = update else {
             return Ok(());
@@ -268,6 +300,7 @@ impl Service {
     ) -> DeliverySnoozeJournal<'a> {
         DeliverySnoozeJournal {
             service: self,
+            held: HeldState::default(),
             task,
             settlement: None,
             woke_owned: false,
@@ -282,7 +315,7 @@ impl Service {
         let mut journal = self.delivery_snooze_journal(task);
         let result = self
             .host
-            .send_notice(dispatch, |update| journal.record(update))
+            .send_notice(dispatch, journal.ready(), |update| journal.record(update))
             .await;
         journal.settle().await;
         result

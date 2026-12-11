@@ -173,6 +173,12 @@ enum TaskQueryAction {
         #[arg(long)]
         ticket: Option<PathBuf>,
     },
+    /// Read how long tasks sat between role turns, by what each waited on.
+    Idle {
+        /// How far back to look, up to 336 hours.
+        #[arg(long, default_value_t = 24)]
+        hours: u32,
+    },
     /// Read the task's recent activity.
     History { id: String },
     /// Attach to a task over ACP with read-only access.
@@ -1047,6 +1053,7 @@ impl TaskQueryAction {
     fn request(self) -> Result<(Method, String, Option<Value>)> {
         match self {
             Self::Tasks => Ok((Method::GET, "/v1/tasks".into(), None)),
+            Self::Idle { hours } => Ok((Method::GET, format!("/v1/idle?hours={hours}"), None)),
             Self::Task { id } => Ok((
                 Method::GET,
                 format!("/v1/tasks/{}", task_segment(&id)?),

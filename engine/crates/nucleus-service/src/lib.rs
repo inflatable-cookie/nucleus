@@ -26,6 +26,7 @@ mod enrollment;
 pub mod github_accounts;
 mod host_watch;
 mod housekeeping;
+mod idle;
 mod inbox;
 mod lane_wake;
 pub mod mcp;
@@ -1264,6 +1265,9 @@ impl Service {
             if state.release_slot(id) {
                 state.wake_capacity(Instant::now());
             }
+            state
+                .store
+                .record_idle(id, None, i64::try_from(now_ms()).unwrap_or(i64::MAX))?;
             if state.observe_wait(&current.task, None)? {
                 self.title_wake.notify_one();
                 self.publish(id, current.version);
@@ -1446,6 +1450,14 @@ impl Service {
         }
         let prior_wait = state.wait_reason(id);
         let changed = state.observe_wait_detail(&row.task, wait, detail)?;
+        // A commit during the pass already recorded the newer task.
+        if current.version == row.version {
+            let parent_delivery = matches!(
+                result,
+                Err(ServiceError::ParentRetry { .. } | ServiceError::ParentNotSent { .. })
+            );
+            state.observe_idle(&current.task, wait, parent_delivery)?;
+        }
         if (owner_action || prior_wait == Some(WaitReason::Capacity)) && prior_wait != wait {
             state.wake_capacity(now);
             self.wake.notify_one();
@@ -2248,6 +2260,9 @@ impl Service {
             self.merges.landed(task.identity().clone(), commit);
         }
         self.track(state, task);
+        if let Err(error) = state.observe_idle(task, state.wait_reason(id), false) {
+            service_log!("{id}: idle time: {error}");
+        }
         state.clear_stale_role_observation(&prior.task, task);
         let shard = self.publish_batch_progress(state, id).unwrap_or(false);
         if shard

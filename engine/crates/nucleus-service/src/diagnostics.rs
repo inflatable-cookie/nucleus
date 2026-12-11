@@ -3,12 +3,12 @@ use std::{
     io::Write as _,
     ops::{Deref, DerefMut},
     panic::Location,
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
     time::Instant,
 };
 
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, MutexGuard, TryLockError};
+use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, TryLockError};
 
 use crate::State;
 
@@ -50,11 +50,16 @@ pub(super) fn record(event: &Value) {
     line(format_args!("nucleus_diagnostic {event}"));
 }
 
-pub(super) struct StateMutex(Mutex<State>);
+pub(super) struct StateMutex(Arc<Mutex<State>>);
 
 impl StateMutex {
     pub(super) fn new(state: State) -> Self {
-        Self(Mutex::new(state))
+        Self(Arc::new(Mutex::new(state)))
+    }
+
+    /// A guard with no borrow, for a lock that travels into a host call.
+    pub(super) fn lock_owned(&self) -> impl Future<Output = OwnedMutexGuard<State>> + Send + use<> {
+        Arc::clone(&self.0).lock_owned()
     }
 
     #[track_caller]

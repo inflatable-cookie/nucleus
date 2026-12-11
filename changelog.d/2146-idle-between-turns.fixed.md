@@ -1,0 +1,1 @@
+- Tasks no longer stall between role turns when T3 sends collide with other engine work, and `nucleus idle` shows how long tasks wait between turns and why.
