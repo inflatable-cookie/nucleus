@@ -10,7 +10,7 @@ and no live owner record is dormant. This document is history.
 Owner: Queue runtime and UI maintainers
 Created: 2026-10-03
 Decision owner: Tom
-Governing refs: [Spec 041](../041-planning-roadmap.md) (drain prompts, next aim),
+Governing refs: [Spec 041](041-planning-roadmap.md) (drain prompts, next aim),
 [Spec 027](../027-multi-repository-projects.md) (projects),
 [Spec 040](040-merge-hold-release-prompts.md) (owner prompts),
 [Spec 058](../058-responsible-tasks.md) ("Project ownership retires")

@@ -4,17 +4,17 @@ Status: implemented
 Owner: Nucleus runtime and UI maintainers
 Created: 2026-10-03
 Decision owner: Tom
-Governing refs: [Spec 026](026-planning-records.md) (lane documents, project
+Governing refs: [Spec 026](../026-planning-records.md) (lane documents, project
 plan, Planning tab), [Spec 019](019-lanes.md) (lanes),
-[Spec 040](retired/040-merge-hold-release-prompts.md) (owner prompts and escalation),
-[Spec 032](032-operator-decisions.md) (decisions in the Tasks pipeline)
+[Spec 040](040-merge-hold-release-prompts.md) (owner prompts and escalation),
+[Spec 032](../032-operator-decisions.md) (decisions in the Tasks pipeline)
 
 > **Close-out — historical TypeScript behavior.** The Rust cutover retired the
 > time-based lane-drain episodes, including `lane.keep` and escalation, and
 > the project next-aim notices described here. Runway drain wakes are current;
 > runways and explicit lane completion are owned by
-> [Spec 076](076-lane-runways.md#lane-completion), and milestone QA by
-> [Spec 075](075-milestones.md).
+> [Spec 076](../076-lane-runways.md#lane-completion), and milestone QA by
+> [Spec 075](../075-milestones.md).
 >
 > **Idle mark retired (nucleus#2053, 2026-12-09).** The plan `idle` mark and
 > the Planning tab's **Idle on purpose** group below are retired: nothing
@@ -185,7 +185,7 @@ Replaces the Plan column in Spec 026's Planning tab.
   read never replaces a newer result. Loading shows its own state.
 - **Done:** the "Finished lanes" row, collapsed, with a count, newest first.
 - Milestone qualifications live in the task's lane document
-  ([milestone QA](../contracts/milestone-qa.md)).
+  ([milestone QA](../../contracts/milestone-qa.md)).
 - Lanes that list the project's repositories but sit outside the plan are named
   under History; Edit plan lists them behind "N unplanned lanes", each with Add to
   plan and Close.

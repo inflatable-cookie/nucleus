@@ -849,7 +849,7 @@ Later decisions carry their own attribution.
 
     Tom added a quality gate for 0.2.0 on 2026-12-02. The final source revision must score at least 8/10 across every assessed part and integration before release certification.
 
-    On 2026-12-03 Tom chose to repair the remaining plan-save acknowledgment failure before publishing 0.2.0 (decision `d-4887e60675cb27c23c9a304ee754a2f5`). The acceptance review at `aa98e78d` reproduced a failed project-registry read after the service had committed the plan. Verify the committed-write behavior in [Spec 041](041-planning-roadmap.md) at the repaired source and run full milestone QA at the same pin before release certification.
+    On 2026-12-03 Tom chose to repair the remaining plan-save acknowledgment failure before publishing 0.2.0 (decision `d-4887e60675cb27c23c9a304ee754a2f5`). The acceptance review at `aa98e78d` reproduced a failed project-registry read after the service had committed the plan. Verify the committed-write behavior in [Spec 026](026-planning-records.md#planning-tab) at the repaired source and run full milestone QA at the same pin before release certification.
 
 74. **Author models never need the operator.** Tom, 2026-12-01, after a planner asked him to confirm a declaration for a PR its own thread submitted: "Why do planners keep asking me for a declaration? [A project] just asked for one for me to confirm it was that thread submitting the task? It's utterly redundant and a waste of time?" Since ruling 64 a shared model never blocks a review, so author models only steer reviewer selection. The planner submitting a review entry records the author models itself at admission, on its own authority, and Nucleus stores them as that planner's attestation. When none are given, Nucleus reads them from the PR's commit trailers where it can. Otherwise the review launches on the best usable profile with the ruling 64 notice. Missing author models never raise an operator Inbox decision or hold a launch. An agent that contributed to the work still can't review it. This supersedes ruling 72 and Spec 017's operator-attestation boundary for author models.
 
@@ -1320,6 +1320,12 @@ Planning is plain record-keeping in the Rust service. It never calls a host (rul
 | Plan | the project's ordered lane keys, each with horizon `now`, `next` or `later`, a "done when" line and a status note |
 | Item | kind `lead` or `papercut`, title, body, lanes, state `open`, `parked` (with a reason and an optional revisit date), `promoted` (with the task ID) or `dropped` (completed or deprecated, with an optional note), and the author |
 | Decision | an operator question with options and the answer, shown in the Inbox |
+
+A plan has no step-count cap. The store checks the expected version, known
+lane keys, no duplicate keys and each `doneWhen`; the request is also subject
+to the byte bound. `doneWhen` may be empty, but otherwise is a single line
+without CR or LF, capped at 300 UTF-16 code units. See the historical
+[roadmap ruling](retired/041-planning-roadmap.md#roadmap).
 
 The board and `item.drop --disposition completed|deprecated` preserve the closing
 disposition and the separate reason. The CLI accepts an optional expected

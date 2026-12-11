@@ -5,7 +5,7 @@ Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-26
 Decision owner: Tom
 Governing refs: nucleus `docs/knowledge/contracts/002-core-requirements.md#planning-records`
-and `006-bb-workspace-experience.md#direction` (main 7029b40), [Spec 019](019-lanes.md)
+and `006-bb-workspace-experience.md#direction` (main 7029b40), [Spec 019](retired/019-lanes.md)
 (lanes, many-to-many since its 2026-09-26 revision), [Spec 023](retired/023-brief-drafts.md)
 (drafts, approval, promotion), [Spec 024](024-papercuts.md) (papercuts),
 [Spec 025](025-outcome-query.md) (outcome search). Nucleus piloted this for the separate retired Nucleus system.
@@ -875,7 +875,7 @@ shells. That screen was retired in nucleus#1941 after it became unreachable. The
 
 ## Planning tab
 
-> Superseded in part by [Spec 041](041-planning-roadmap.md) (Tom, 2026-10-03): Now/Next/Later, `doneWhen`, the plan editor and lane close-out prompts. The read view below is nucleus#1531's.
+> [Spec 041](retired/041-planning-roadmap.md) records the historical roadmap and lane close-out design. Current planning records are owned by [Spec 070](070-small-engine.md#planning-model), and runway wakes and lane completion by [Spec 076](076-lane-runways.md).
 >
 > **Idle on purpose retired (nucleus#2053, 2026-12-09).** The plan `idle` mark
 > and the **Idle on purpose** group below are retired: nothing produced the
@@ -912,15 +912,35 @@ lanes as columns 2. Just go with first lane 3. Land the read view first"):
   column in a narrow pane. A lane card shows its title with a "N need you" pill, its aim
   clamped to three lines, a bar of live tasks by phase with the counts in words and the
   finished count (done, cancelled and superseded alike, so it says "finished", not
-  "done"), and "Done when". An empty column says "Nothing here". Finished lanes sit
+  "done"), and "Done when". A Now or Next lane without `doneWhen` can be saved,
+  and its card says "done-when not set". An empty column says "Nothing here". Finished lanes sit
   in a collapsed row at the bottom, each with Reopen. History reads each save exactly as stored with
   `plan.get` (the latest included, never the live projection of lanes that joined or
   closed since), opening on the latest and paging back through every earlier version. A
   version shows who saved it and when, its idle mark, and its Now, Next and Later lanes
   with the note and finish line saved for each; the latest also names the open lanes its
   save does not list yet, including any that joined the live plan since. Each project's
-  History opens on that project's latest save. Edit plan opens
-  the plan editor unchanged ([Spec 041](041-planning-roadmap.md)).
+  History opens on that project's latest save. Edit plan opens a draft with accessible
+  Up and Down, Move to Now / Next / Later, Add to plan, Save plan and Cancel.
+  A save uses the version the draft was based on; a conflict keeps the draft and
+  offers Reapply or Reload. The board acknowledges the version returned by a
+  committed save. A failed later refresh keeps that version and never retries the
+  write; an overlapping older read cannot replace it, while a newer read can.
+  Task counts on cards and in the editor come from the engine task list: an
+  unread or failed read says counts are loading or unavailable, never zero.
+- **Find lanes:** searches lane records within the header's project selection or
+  the labelled all-projects scope. Opening a result keeps the originating plan
+  context, including for a lane outside the selected projects. Loading, failed
+  and stale reads remain distinct from an empty result; an incomplete read does
+  not clear the selection or present a first page as a total. See the historical
+  [Planning tab](retired/041-planning-roadmap.md#planning-tab).
+- **Plan read failures:** an unreadable plan shows an error with Retry, never an
+  empty plan. A failed refresh keeps the last readable version, marked possibly
+  out of date, with Retry; Edit plan, Reopen, Mark done and Save wait for a fresh
+  read while the draft stays. The retained version is scoped per project and
+  pairing, and is dropped on expired authorization, an archived or removed
+  project, or a new pairing. Each project publishes independently as its read
+  settles; a late older read cannot replace a newer result.
 - **Lane page:** opens in the detail pane from a lane card, with the breadcrumb
   Planning › Project › Lane. The header has the title and chips for its horizon in the
   plan it was opened from, open or closed, and the other plans that list it, with Mark
