@@ -12,6 +12,7 @@
   "test/check-doc-anchors.test.ts",
   "test/client-bundle.test.ts",
   "test/client-design-tokens.test.ts",
+  "test/compile-roots.test.ts",
   "test/contracts-boundaries.test.ts",
   "test/date-time-dst.test.ts",
   "test/date-time-field.test.ts",

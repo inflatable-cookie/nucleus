@@ -4,8 +4,6 @@
   "entry": [
     "client/web/engine-index.tsx",
     "scripts/**/*.{mjs,ts,mts}",
-    // TypeScript declaration companion for shared/scratch-root.mjs, imported by scripts and tests.
-    "shared/scratch-root.d.mts",
     "test/**/*.test.ts",
     // Bound as a module namespace through bindBoardShell(), so its hooks are used at run time.
     "test/support/board-shell.ts",
