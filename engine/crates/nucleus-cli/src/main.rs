@@ -207,13 +207,29 @@ enum TaskControlAction {
         id: String,
         #[arg(long)]
         reason: String,
-        #[arg(long, requires_all = ["lane", "artifact_version", "digest"])]
+        #[arg(
+            long,
+            requires_all = ["lane", "artifact_version", "digest"],
+            help = "For accepting a lane-backed report; use with --lane, --artifact-version and --digest. Ordinary work uses only --reason."
+        )]
         version: Option<i64>,
-        #[arg(long, requires = "version")]
+        #[arg(
+            long,
+            requires = "version",
+            help = "For accepting a lane-backed report; use with --version, --artifact-version and --digest. Ordinary work uses only --reason."
+        )]
         lane: Option<String>,
-        #[arg(long, requires = "version")]
+        #[arg(
+            long,
+            requires = "version",
+            help = "For accepting a lane-backed report; use with --version, --lane and --digest. Ordinary work uses only --reason."
+        )]
         artifact_version: Option<u64>,
-        #[arg(long, requires = "version")]
+        #[arg(
+            long,
+            requires = "version",
+            help = "For accepting a lane-backed report; use with --version, --lane and --artifact-version. Ordinary work uses only --reason."
+        )]
         digest: Option<String>,
     },
     /// Answer the current question.
