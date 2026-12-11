@@ -80,6 +80,44 @@ const draftOf = (state: WorkStorageState): Record<string, string> =>
     classesOf(state).map((item) => [item.field, state.overrides[item.field] ?? ""]),
   );
 
+function inventoryFreshnessNote(
+  state: WorkStorageState | undefined,
+  loadError: unknown,
+): { alert: boolean; text: string } | null {
+  if (loadError && state) {
+    return {
+      alert: true,
+      text: `Backup inventory could not be refreshed: ${errorText(loadError)}`,
+    };
+  }
+  const status = state?.inventoryStatus;
+  if (!status) return null;
+  if (status.state === "unavailable") {
+    return {
+      alert: true,
+      text: status.error
+        ? `Backup inventory could not be refreshed: ${status.error}`
+        : "Backup inventory could not be refreshed.",
+    };
+  }
+  if (status.state === "incomplete") {
+    return {
+      alert: false,
+      text: "Backup inventory scan was incomplete; counts may be partial.",
+    };
+  }
+  if (status.state === "stale") {
+    return {
+      alert: false,
+      text:
+        state?.backups || state?.configBackups
+          ? "Backup inventory was not refreshed with this save; showing the previous check."
+          : "Backup inventory was not refreshed with this save.",
+    };
+  }
+  return null;
+}
+
 /** Storage edits saved path overrides and shows the roots in use by the service. */
 export function StoragePanel({
   c,
@@ -109,6 +147,13 @@ export function StoragePanel({
   // field, so saving cannot make a variable's value durable.
   const loaded = useRef<WorkStorageState | undefined>(undefined);
   const [savedAt, setSavedAt] = useState<WorkStorageState | undefined>(undefined);
+  // Holds the domain state acknowledged by a save until the parent supplies
+  // a fresh `state` prop, so a standalone panel shows the committed write at once.
+  const [acknowledged, setAcknowledged] = useState<{
+    forState: WorkStorageState | undefined;
+    next: WorkStorageState;
+  } | null>(null);
+  const shown = acknowledged && acknowledged.forState === state ? acknowledged.next : state;
   // Adopt `next` as the saved baseline. A field the operator has edited since
   // that baseline keeps its draft until a save includes it (`savedFields`) or
   // the operator edits it back, so a refresh or an unrelated save (placement)
@@ -146,9 +191,11 @@ export function StoragePanel({
       ));
   const invalid = CLASSES.find((item) => failure.includes(item.setting));
   const problem =
-    failure || (loadError ? `Couldn't load the storage paths: ${errorText(loadError)}` : null);
-  const workLabel = state?.home ? "Worktrees" : "Work root";
-  const placementHelp = state?.placement
+    failure ||
+    (!shown && loadError ? `Couldn't load the storage paths: ${errorText(loadError)}` : null);
+  const inventoryNote = inventoryFreshnessNote(shown, loadError);
+  const workLabel = shown?.home ? "Worktrees" : "Work root";
+  const placementHelp = shown?.placement
     ? "Placement sets the defaults for worktrees, scratch and build output. Internal uses the platform defaults. With Barge, each default comes from its storage class. "
     : "";
   const help =
@@ -161,7 +208,18 @@ export function StoragePanel({
     setSaved(false);
     try {
       const next = await save(input);
-      adopt(next, new Set(Object.keys(input)));
+      let adopted = next;
+      if (
+        next.backups === undefined &&
+        next.configBackups === undefined &&
+        (shown?.backups !== undefined || shown?.configBackups !== undefined)
+      ) {
+        adopted = { ...next, inventoryStatus: next.inventoryStatus ?? { state: "stale" } };
+        if (shown.backups) adopted.backups = shown.backups;
+        if (shown.configBackups) adopted.configBackups = shown.configBackups;
+      }
+      adopt(adopted, new Set(Object.keys(input)));
+      setAcknowledged({ forState: state, next: adopted });
       setSaved(true);
     } catch (error) {
       setFailure(errorText(error));
@@ -222,14 +280,14 @@ export function StoragePanel({
           c={c}
           small
           text="Reset paths"
-          disabled={saving || !state}
+          disabled={saving || !shown}
           hint="Clear individual path overrides"
           onPress={() => void reset()}
         />
       </View>
       {helpOpen && <HelpPopover c={c} anchor={anchor} label="Storage" text={help} />}
       <Text style={muted(c)}>Changes apply when the Nucleus service next starts.</Text>
-      {!state && loading && <Text style={muted(c)}>Loading storage paths…</Text>}
+      {!shown && loading && <Text style={muted(c)}>Loading storage paths…</Text>}
       {problem && (
         <Text
           accessibilityRole="alert"
@@ -243,7 +301,7 @@ export function StoragePanel({
           {problem}
         </Text>
       )}
-      {state && (
+      {shown && (
         <>
           <Field
             c={c}
@@ -253,19 +311,19 @@ export function StoragePanel({
               setWorkRoot(value);
               setSaved(false);
             }}
-            placeholder={state.workRoot}
+            placeholder={shown.workRoot}
             disabled={saving}
             invalid={failure.includes("workRoot")}
             detail={
-              state.home
-                ? `In force: ${state.workRoot}`
-                : `The volume mount every other path sits inside · in force now: ${state.workRoot}`
+              shown.home
+                ? `In force: ${shown.workRoot}`
+                : `The volume mount every other path sits inside · in force now: ${shown.workRoot}`
             }
           />
-          {classesOf(state).map((item) => {
-            const stored = state.overrides[item.field];
-            const fallback = state.defaults?.[item.field];
-            const inForce = fallback !== undefined && state[item.field] !== (stored ?? fallback);
+          {classesOf(shown).map((item) => {
+            const stored = shown.overrides[item.field];
+            const fallback = shown.defaults?.[item.field];
+            const inForce = fallback !== undefined && shown[item.field] !== (stored ?? fallback);
             return (
               <Field
                 key={item.field}
@@ -276,13 +334,13 @@ export function StoragePanel({
                   setDrafts((current) => ({ ...current, [item.field]: value }));
                   setSaved(false);
                 }}
-                placeholder={state[item.field]}
-                disabled={saving || fixed(state, item)}
+                placeholder={shown[item.field]}
+                disabled={saving || fixed(shown, item)}
                 invalid={invalid === item}
                 detail={
                   fallback === undefined
-                    ? `In force: ${state[item.field]}`
-                    : `Default: ${fallback}${inForce ? ` · environment override in force: ${state[item.field]}` : ""}`
+                    ? `In force: ${shown[item.field]}`
+                    : `Default: ${fallback}${inForce ? ` · environment override in force: ${shown[item.field]}` : ""}`
                 }
               />
             );
@@ -297,11 +355,11 @@ export function StoragePanel({
             />
             {saved && <Text style={muted(c)}>Saved. Applies on the next service start.</Text>}
           </View>
-          {state.placement && (
+          {shown.placement && (
             <DropdownSelect
               c={c}
               label="Placement"
-              value={state.placement}
+              value={shown.placement}
               disabled={saving}
               options={[
                 { value: "internal", label: "Internal" },
@@ -314,13 +372,13 @@ export function StoragePanel({
               }
             />
           )}
-          {(state.activePlacement || state.home) && (
+          {(shown.activePlacement || shown.home) && (
             <Text style={muted(c)} accessibilityLabel="Placement in force">
               {[
-                state.activePlacement
-                  ? `In force: ${state.activePlacement === "barge" ? "Barge" : "Internal"}`
+                shown.activePlacement
+                  ? `In force: ${shown.activePlacement === "barge" ? "Barge" : "Internal"}`
                   : null,
-                state.home ? `home ${state.home}` : null,
+                shown.home ? `home ${shown.home}` : null,
               ]
                 .filter(Boolean)
                 .join(" · ")}
@@ -328,12 +386,12 @@ export function StoragePanel({
           )}
           {(
             [
-              ["Database backups", state.backups, "24 six-hourly · 14 daily · 8 weekly"],
+              ["Database backups", shown.backups, "24 six-hourly · 14 daily · 8 weekly"],
               [
                 "Configuration backups",
-                state.configBackups,
-                state.retention
-                  ? `keeps the newest ${state.retention.keepNewest}${state.retention.maxAgeDays === null ? "" : `, up to ${state.retention.maxAgeDays} days old`}`
+                shown.configBackups,
+                shown.retention
+                  ? `keeps the newest ${shown.retention.keepNewest}${shown.retention.maxAgeDays === null ? "" : `, up to ${shown.retention.maxAgeDays} days old`}`
                   : null,
               ],
             ] as const
@@ -351,6 +409,24 @@ export function StoragePanel({
                     .join(" · ")}
                 </Text>
               ),
+          )}
+          {inventoryNote && (
+            <Text
+              accessibilityRole={inventoryNote.alert ? "alert" : undefined}
+              accessibilityLabel="Backup inventory freshness"
+              selectable={inventoryNote.alert}
+              style={
+                inventoryNote.alert
+                  ? {
+                      color: c.statusWarning,
+                      fontSize: type.body.fontSize,
+                      lineHeight: type.body.lineHeight,
+                    }
+                  : muted(c)
+              }
+            >
+              {inventoryNote.text}
+            </Text>
           )}
         </>
       )}
