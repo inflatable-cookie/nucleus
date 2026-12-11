@@ -287,7 +287,7 @@ void test("unreadable planning records leave healthy siblings readable in lists 
     if (path.endsWith("/plan")) {
       data.documents.unshift({ key: "bad-lane", document: null });
       if (badStep) data.lanes.push({ key: "bad-step", horizon: "unknown" });
-    } else if (path.endsWith("/items")) {
+    } else if (path.endsWith("/item-cards")) {
       data.unshift({ ...data[0], id: "bad-item", lanes: ["invalid/key"] });
     } else if (path.endsWith("/decisions")) {
       data.unshift({ ...data[0], id: "bad-decision", options: null });
@@ -346,7 +346,7 @@ void test("a board click and action address the selected project's colliding dec
   const fetcher: typeof fetch = async (url, init) => {
     const path = String(url);
     const match =
-      /\/planning\/([^/]+)\/(decisions|items)(?:\/(shared|cut)\/(answer|drop|park|assess))?(?:\?pending=true)?$/.exec(
+      /\/planning\/([^/]+)\/(decisions|items|item-cards)(?:\/(shared|cut)(?:\/(answer|drop|park|assess))?)?(?:\?pending=true)?$/.exec(
         path,
       );
     if (!match) return fake.fetcher(url, init);
@@ -404,7 +404,11 @@ void test("a board click and action address the selected project's colliding dec
       reason: parked.has(project) ? "Later" : null,
       ...dropped.get(project),
     };
-    return Response.json(match[4] ? cut : [item, cut]);
+    if (match[2] === "item-cards")
+      return Response.json(
+        [item, cut].map(({ body, ...record }) => ({ ...record, preview: body })),
+      );
+    return Response.json(match[3] === "shared" ? item : cut);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
   installNativeStubs();

@@ -224,7 +224,7 @@ void test("Rust board loads scoped collections on entry and shares them across v
   );
   const scopedReads = [
     "GET /planning/Orbit_Main/decisions?pending=true",
-    "GET /planning/Orbit_Main/items",
+    "GET /planning/Orbit_Main/item-cards",
     "GET /planning/Orbit_Main/milestones",
     "GET /planning/Orbit_Main/plan",
   ];
@@ -308,14 +308,23 @@ void test("a fresh Rust board opens promoted and dropped items from the Closed f
       dropped = false;
       return Response.json({ ...droppedCut, state: "open", version: 31 });
     }
-    if (path === "/api/engine/planning/lantern/items") {
+    if (path === "/api/engine/planning/lantern/items/dropped-cut" && !init?.method)
+      return Response.json(dropped ? droppedCut : { ...droppedCut, state: "open", version: 31 });
+    if (path === "/api/engine/planning/lantern/item-cards") {
       const response = await fake.fetcher(url, init);
       const items = (await response.json()) as unknown[];
       return Response.json([
         ...items,
         dropped
-          ? droppedCut
-          : { ...droppedCut, state: "open", disposition: undefined, reason: null, version: 31 },
+          ? { ...droppedCut, preview: droppedCut.body }
+          : {
+              ...droppedCut,
+              preview: droppedCut.body,
+              state: "open",
+              disposition: undefined,
+              reason: null,
+              version: 31,
+            },
       ]);
     }
     return fake.fetcher(url, init);
@@ -422,14 +431,14 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
         { ...rustTaskCard("task-done", "done", "lantern#2020", "example/lantern"), number: 2020 },
       ]);
     }
-    if (path === "/api/engine/planning/lantern/items") {
+    if (path === "/api/engine/planning/lantern/item-cards") {
       return Response.json([
         {
           id: "open-1",
           kind: "lead",
           author: "planner",
           title: "Open idea",
-          body: "An open idea",
+          preview: "An open idea",
           lanes: [],
           state: "open",
           version: 1,
@@ -441,7 +450,7 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
           kind: "papercut",
           author: "planner",
           title: "Live cut",
-          body: "Being fixed",
+          preview: "Being fixed",
           lanes: [],
           state: "promoted",
           taskId: "task-live",
@@ -454,7 +463,7 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
           kind: "papercut",
           author: "planner",
           title: "Done cut",
-          body: "Fixed",
+          preview: "Fixed",
           lanes: [],
           state: "promoted",
           taskId: "task-done",
@@ -681,8 +690,11 @@ void test("the mounted Rust board counts parked leads and papercuts like their A
   ];
   const fetcher: typeof fetch = async (url, init) => {
     const path = String(url);
-    if (path === "/api/engine/planning/Orbit_Main/items") return Response.json(items);
-    if (path === "/api/engine/planning/lantern/items") return Response.json([]);
+    if (path === "/api/engine/planning/Orbit_Main/item-cards")
+      return Response.json(
+        items.map(({ body, ...item }) => ({ ...item, preview: body, version: 1 })),
+      );
+    if (path === "/api/engine/planning/lantern/item-cards") return Response.json([]);
     return fake.fetcher(url, init);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));

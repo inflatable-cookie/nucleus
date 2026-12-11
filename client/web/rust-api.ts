@@ -291,6 +291,9 @@ export const item = z.object({
   /** A lead's brief complexity, parsed by the engine's brief policy (board reads only). */
   complexity: z.enum(capabilityLevels).optional(),
 });
+export const itemCard = item
+  .omit({ author: true, authorLabel: true, body: true })
+  .extend({ preview: z.string().max(280), version: z.number().int().positive() });
 export const decision = z.object({
   authorLabel: z.string().default("Agent thread"),
   id: z.string(),
@@ -333,6 +336,7 @@ export type RustPlanView = z.infer<typeof planView>;
 type RustPlan = z.infer<typeof plan>;
 export type RustLane = z.infer<typeof lane>;
 export type RustItem = z.infer<typeof item>;
+export type RustItemCard = z.infer<typeof itemCard>;
 export type RustDecision = z.infer<typeof decision>;
 
 type SettingsDomain = "profiles" | "dispatch" | "projects" | "hosts" | "storage";

@@ -344,9 +344,10 @@ export function engine(
       revisions[domain] = (revisions[domain] ?? 1) + 1;
     }
     if (domain) return readView(domain);
-    const [, project, collection] =
-      /^\/planning\/([^/]+)\/(plan|items|decisions|milestones)$/.exec(path.split("?")[0] ?? "") ??
-      [];
+    const [, project, collection, itemId] =
+      /^\/planning\/([^/]+)\/(plan|items|item-cards|decisions|milestones)(?:\/([^/]+))?$/.exec(
+        path.split("?")[0] ?? "",
+      ) ?? [];
     if (project && denied.has(project)) {
       return Response.json(
         { error: "controller is not authorized for this project" },
@@ -408,8 +409,8 @@ export function engine(
         ],
         idle: false,
       });
-    if (collection === "items")
-      return json([
+    if (collection === "items" || collection === "item-cards") {
+      const items = [
         {
           id: `i-${project}`,
           kind: "lead",
@@ -435,7 +436,23 @@ export function engine(
           updatedAtMs: 200,
           version: 17,
         },
-      ]);
+      ];
+      if (collection === "items") {
+        if (itemId) {
+          const item = items.find((entry) => entry.id === decodeURIComponent(itemId));
+          return item
+            ? json(item)
+            : Response.json({ error: "planning record missing" }, { status: 404 });
+        }
+        return json(items);
+      }
+      return json(
+        items.map(({ body, author, ...card }) => {
+          void author;
+          return { ...card, preview: body.slice(0, 280) };
+        }),
+      );
+    }
     if (collection === "decisions")
       return json([
         {

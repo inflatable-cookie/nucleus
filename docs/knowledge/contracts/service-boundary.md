@@ -326,7 +326,11 @@ checks the caller's authority. Item card reads (`GET /item-cards`) project
 every item state, including promoted and dropped items, with a preview bounded
 to 280 UTF-16 code units without loading full bodies, while single-item reads
 (`GET /items/{id}`) and full-item list reads (`GET /items`) preserve complete
-item records for detail views and controller callers. The browser subscribes to engine invalidations and
+item records for detail views and controller callers.
+The board uses card reads for its planning and Closed lists, and reads an
+individual full item when opening or acting on it. Project scope is checked on
+both paths; an unscoped item lookup still refuses ambiguous IDs.
+The browser subscribes to engine invalidations and
 re-reads affected data. List refreshes reuse finished cards until the task version,
 journal sequence or board timestamp changes. Prerequisites use current task
 states on every read. Open planning records use periodic reads while the

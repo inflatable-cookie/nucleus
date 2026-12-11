@@ -256,7 +256,7 @@ export function planningEngine(now: () => number = Date.now) {
       return json(Object.entries(settings(projectSettings)).find(([key]) => key === domain)?.[1]);
     if (path === "/tasks") return json([]);
     const match =
-      /^\/planning\/([^/]+)\/(items|history\/item)(?:\/([^/]+))?(?:\/(park|drop|reopen|assess))?$/.exec(
+      /^\/planning\/([^/]+)\/(items|item-cards|history\/item)(?:\/([^/]+))?(?:\/(park|drop|reopen|assess))?$/.exec(
         path,
       );
     if (!match) return json({ error: `no route ${path}` }, 404);
@@ -293,6 +293,23 @@ export function planningEngine(now: () => number = Date.now) {
             };
           }),
       );
+    if (collection === "item-cards")
+      return json(
+        [...items.values()].flatMap((entry) => {
+          if (entry.project !== project) return [];
+          const { body, author, authorLabel, authorProjectId, complexity, ...card } = withTimes(
+            project,
+            entry.item.id,
+          );
+          void [author, authorLabel, authorProjectId, complexity];
+          let preview = "";
+          for (const char of body) {
+            if (preview.length + char.length > 280) break;
+            preview += char;
+          }
+          return [{ ...card, preview }];
+        }),
+      );
     if (!id)
       return json(
         [...items.values()]
@@ -301,6 +318,7 @@ export function planningEngine(now: () => number = Date.now) {
       );
     const entry = items.get(key(project, id));
     if (!entry) return json({ error: "planning record missing" }, 404);
+    if (method === "GET" && !action) return json(withTimes(project, id));
     const body = init?.body ? JSON.parse(String(init.body)) : null;
     writes.push({ method, path, body });
     const at = now();

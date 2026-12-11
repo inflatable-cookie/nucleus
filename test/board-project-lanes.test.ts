@@ -142,20 +142,22 @@ void test("built board keeps same-key lanes and item labels in their project", a
               ]
             : [],
         );
-      if (route === "items")
-        return Response.json([
-          {
-            id: `${id}-item`,
-            title: `${title} item`,
-            repositories: [`example/${id}`],
-            kind: "lead",
-            author: "Fixture",
-            body: "Body",
-            lanes: ["shared"],
-            state: "open",
-            version: 1,
-          },
-        ]);
+      if (route === "item-cards" || route === `items/${id}-item`) {
+        const item = {
+          id: `${id}-item`,
+          title: `${title} item`,
+          repositories: [`example/${id}`],
+          kind: "lead",
+          author: "Fixture",
+          body: "Body",
+          lanes: ["shared"],
+          state: "open",
+          version: 1,
+        };
+        const { body, author, ...card } = item;
+        void author;
+        return Response.json(route === "item-cards" ? [{ ...card, preview: body }] : item);
+      }
       if (route.startsWith("decisions")) return Response.json([]);
       if (route.startsWith("history/item/")) return Response.json([]);
     }

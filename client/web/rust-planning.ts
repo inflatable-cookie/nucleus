@@ -5,13 +5,14 @@ import * as api from "../../shared/board-contracts";
 import { z, type output } from "zod";
 import { laneDocumentVersionSchema } from "../../shared/schema/lanes";
 import { projectPlanSchema } from "../../shared/schema/plans";
-import { decision, item, lane, plan, planView } from "./rust-api";
+import { decision, item, itemCard, lane, plan, planView } from "./rust-api";
 import { errorText } from "../error-text";
 import type {
   RustApi,
   RustBrowserSession,
   RustDecision,
   RustItem,
+  RustItemCard,
   RustLane,
   RustPlanView,
   RustProject,
@@ -37,7 +38,6 @@ type ProjectRow = {
 };
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const PREVIEW = 280;
 
 /** The engine's lane disposition as the board's lane status. */
 const laneStatus = {
@@ -130,13 +130,17 @@ function boardPlan(
   };
 }
 
-function boardItem(item: RustItem, project: RustProject, projectKey: string): api.BoardLead | null {
+function boardItem(
+  item: RustItemCard,
+  project: RustProject,
+  projectKey: string,
+): api.BoardLead | null {
   if (item.state !== "open" && item.state !== "parked" && item.state !== "promoted") return null;
   return {
     id: item.id,
     projectKey,
     title: item.title,
-    preview: item.body.slice(0, PREVIEW),
+    preview: item.preview,
     repositories: repositories(project, item.repositories),
     lanes: item.lanes,
     // The board tells papercuts from leads by tag (Spec 070: one surface, a type).
@@ -558,8 +562,24 @@ export function createRustPlanning(
   }
 
   /** An item action addresses the project the view opened it from. */
-  function itemOwner(input: { id: string; project: string }) {
-    return recordOwner("items", item, input.id, input.project);
+  async function itemOwner(input: { id: string; project?: string }) {
+    let match: { row: ProjectRow; record: RustItem } | undefined;
+    for (const row of await projects()) {
+      if (input.project !== undefined && row.board.key !== input.project) continue;
+      let record: RustItem | undefined;
+      try {
+        record = await planningRead(row, `items/${encodeURIComponent(input.id)}`, item);
+      } catch (error) {
+        if (!isRustHttpError(error, 404)) throw error;
+      }
+      if (!record) continue;
+      if (record.id !== input.id)
+        throw new Error(`The engine returned a different item for ${input.id}.`);
+      if (match) throw new Error(`Record ${input.id} is ambiguous across projects.`);
+      match = { row, record };
+    }
+    if (!match) throw new Error(`Could not identify ${input.id} in the accessible projects.`);
+    return match;
   }
 
   /**
@@ -855,9 +875,9 @@ export function createRustPlanning(
     ),
     "lead.board": route(api.leadBoard.input, async () => {
       const items = await collectProjects("Items", async (row, issues) => {
-        const raw = await planningRead(row, "items", rawList);
+        const raw = await planningRead(row, "item-cards", rawList);
         return collectRows(raw ?? [], `${row.id} item`, issues, (value) => {
-          const record = item.parse(value);
+          const record = itemCard.parse(value);
           const card = boardItem(record, row.project, row.board.key);
           const at = record.updatedAtMs ?? record.createdAtMs;
           return {
@@ -926,9 +946,9 @@ export function createRustPlanning(
     ),
     "item.closed": route(api.itemClosed.input, async (input: { kind: "lead" | "papercut" }) => {
       const closed = await collectProjects("Items", async (row, issues) => {
-        const raw = await planningRead(row, "items", rawList);
+        const raw = await planningRead(row, "item-cards", rawList);
         return collectRows(raw ?? [], `${row.id} item`, issues, (value) =>
-          item.parse(value),
+          itemCard.parse(value),
         ).flatMap((record): api.ClosedItem[] =>
           record.kind === input.kind && (record.state === "promoted" || record.state === "dropped")
             ? [
@@ -952,7 +972,7 @@ export function createRustPlanning(
       return closed.sort((a, b) => (b.atMs ?? 0) - (a.atMs ?? 0));
     }),
     "item.get": route(api.itemGet.input, async (input: { project?: string; id: string }) => {
-      const { row, record } = await recordOwner("items", item, input.id, input.project);
+      const { row, record } = await itemOwner(input);
       return itemDetail(row, record);
     }),
     "item.edit": route(api.itemEdit.input, async (input: output<typeof api.itemEdit.input>) => {

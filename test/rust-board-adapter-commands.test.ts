@@ -295,7 +295,7 @@ void test("the board reads, edits, and closes the selected project's lane when k
         };
         return Response.json(settings);
       }
-      const owner = /\/planning\/(\w+)\/items$/.exec(path)?.[1];
+      const owner = /\/planning\/(\w+)\/item-cards$/.exec(path)?.[1];
       if (owner && response.ok)
         return Response.json([
           {
@@ -303,10 +303,11 @@ void test("the board reads, edits, and closes the selected project's lane when k
             author: "planner",
             kind: "lead",
             title: owner + " idea",
-            body: "Work to plan",
+            preview: "Work to plan",
             state: "open",
             lanes: ["Delivery_Q4"],
             createdAtMs: 10,
+            version: 1,
           },
         ]);
       return response;
@@ -568,7 +569,7 @@ void test("the selected item's project scopes detail, drop, reopen and assessmen
   const writes: Array<{ path: string; body: unknown }> = [];
   const fetcher: typeof fetch = async (url, init) => {
     const path = String(url);
-    const match = /\/planning\/([^/]+)\/items(?:\/shared\/(drop|reopen|assess))?$/.exec(path);
+    const match = /\/planning\/([^/]+)\/items\/shared(?:\/(drop|reopen|assess))?$/.exec(path);
     if (!match) return fake.fetcher(url, init);
     const item = {
       id: "shared",
@@ -581,7 +582,7 @@ void test("the selected item's project scopes detail, drop, reopen and assessmen
       version: 1,
       createdAtMs: 10,
     };
-    if (!match[2]) return Response.json([item]);
+    if (!match[2]) return Response.json(item);
     writes.push({ path, body: JSON.parse(String(init?.body)) });
     if (match[2] === "reopen" || match[2] === "assess")
       return Response.json({ ...item, version: 9 });
