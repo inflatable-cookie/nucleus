@@ -1,7 +1,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -125,6 +133,32 @@ void test("a path named relative to a test directory selects the test", () => {
     selected(selectAffected({ changed: ["test/fixtures/data.json"], files, sources })),
     ["test/relative.test.ts"],
   );
+});
+
+void test("each Rust wire fixture selects the wire parser test that loads it by literal path", () => {
+  // The real wire test, not a copy: if it ever builds fixture paths by template
+  // again, no fixture change selects it and this fails.
+  const wireTest = readFileSync(new URL("./rust-wire-fixtures.test.ts", import.meta.url), "utf8");
+  const fixtures = ["list", "detail", "history", "planning", "settings"].map(
+    (name) => `test/fixtures/rust-${name}.json`,
+  );
+  const files = {
+    "test/rust-wire-fixtures.test.ts": wireTest,
+    ...Object.fromEntries(fixtures.map((path) => [path, "{}"])),
+  };
+  const { files: known, sources } = tree(files);
+  for (const path of fixtures) {
+    const result = selectAffected({ changed: [path], files: known, sources });
+    assert.ok(
+      selected(result).includes("test/rust-wire-fixtures.test.ts"),
+      `${path} selects the wire parser test`,
+    );
+    assert.deepEqual(
+      result.tests.find((entry) => entry.file === "test/rust-wire-fixtures.test.ts")?.reasons,
+      [`names ${path}`],
+      `${path} is selected by its literal path`,
+    );
+  }
 });
 
 void test("a test that walks a directory is selected by the directory literal", () => {
