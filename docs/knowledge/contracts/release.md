@@ -38,21 +38,41 @@ sidecar obtained through a trusted channel.
 
 ## Local staging and activation
 
-A roll is three steps:
+From a clean checkout of the intended revision with web dependencies installed,
+export `NUCLEUS_SCRATCH_ROOT` to an existing scratch directory, then run
+`effigy engine:stage -- /absolute/builds-root`. Pass the active builds root shown
+in Storage. This is the Barge builds class when placement is enabled and no
+explicit override is set. The builds root must already exist. Staging builds a
+temporary archive and installs an inactive release without changing running
+processes or launcher definitions.
 
-1. Run the [engine staging command](../../../engine/README.md#stage-an-engine-release)
-   to build a temporary archive and install it into the configured builds root.
-2. Run `<builds-root>/releases/<sha>/nucleus release activate <sha>`.
-3. Check the board. After a UI change, check it in the operator’s dark theme.
+To install an existing package, keep its `.sha256` sidecar beside it and run
+`effigy engine:install -- /absolute/archive.tar.gz /absolute/builds-root`.
+With Node.js and Python 3 available, the equivalent direct command is
+`node scripts/install-engine-release.mjs /absolute/archive.tar.gz /absolute/builds-root`.
+Both use the [release format and checks](#engine-release-packages) and install
+under `<builds-root>/releases/<git-sha>/`.
+
+For a roll, an authorized operator activates the staged release with
+`<builds-root>/releases/<sha>/nucleus release activate <sha>`, then checks the
+board. After a UI change, check it in the operator's dark theme. Add `--home` for a
+non-default engine home. The engine address, ACP key path and serve launcher
+path come from the installed ACP launcher; follow [T3 setup](../../../engine/README.md#set-up-t3)
+first. Configure each provider to discover the managed skill link
+`<engine-home>/skills/nucleus` once. Assignments carry the worker and reviewer
+run protocol; the skill covers planning. The engine upgrades a schema 14 or
+later database and refuses an older one by name. Schema upgrades follow the
+[forward-only recovery policy](../specs/070-small-engine.md#parent-delivery-storage-and-upgrade).
 
 Run [milestone QA](milestone-qa.md) against a published main commit. Keep
 artifacts and private validation evidence in the configured scratch location.
-Installation writes only to the builds root. An authorized operator activates.
+Installation writes only to the builds root.
 
 The engine owns activation
 ([Spec 070 ruling 92](../specs/070-small-engine.md#rulings)). `release activate`
 checks the release, pauses Dispatch, regenerates both launchers, swaps the
-runtime and skill links, restarts through `ensure`, checks the listener, schema
+`bin/nucleus-engine-runtime` runtime link and managed skill link, restarts
+through `ensure`, checks the listener, schema
 and board assets, then restores the earlier Dispatch mode. A failure before the
 restart puts the earlier launchers and links back. A failure after it leaves
 Dispatch paused and says what is linked and listening. Interrupted runs are

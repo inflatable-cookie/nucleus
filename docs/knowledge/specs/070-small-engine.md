@@ -601,7 +601,7 @@ Later decisions carry their own attribution.
       is ready for other people to use.
     - Each archive carries a SHA-256 sidecar. Apple signing and notarisation
       wait for outside users. Local builds sign with the stable local identity
-      described in the [engine README](../../../engine/README.md#stage-an-engine-release).
+      described in the [release contract](../contracts/release.md#engine-release-packages).
     - Effigy's `release:run` pipeline certifies a commit with Nucleus's gates
       (QA, dependency checks and one exact-source manual CI run) and stops for
       one operator approval before it tags and publishes. The Rust workspace is
