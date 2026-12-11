@@ -1,6 +1,6 @@
 # 012 — Durable asynchronous Nucleus operations
 
-Status: implemented
+Status: retired 2026-12-11; previously implemented
 Owner: Nucleus runtime and protocol maintainers
 Created: 2026-09-15
 Governing refs: `docs/knowledge/contracts/orchestration.md`,

@@ -10,7 +10,7 @@ implementation it describes.
 | --- | --- |
 | [001 — Generic repository hooks](retired/001-generic-repository-hooks.md) | retired 2026-12-11; historical hooks live in the repository-hooks contract; current merge gates live in Spec 070 ruling 13 and the orchestration contract (Merge and closeout) |
 | [002 — Durable hook retry and isolated integration writes](retired/002-durable-hook-retry-and-isolated-writes.md) | retired 2026-12-11; historical hook retry lives in the repository-hooks contract; current effect recovery lives in Spec 070 (Faults) and the orchestration contract |
-| [003 — Post-dispatch task disposition](retired/003-post-dispatch-task-disposition.md) | retired 2026-12-11; cancellation and workspace preservation live in the orchestration contract (Cancellation and Terminal workspace cleanup) and Spec 070 Commands |
+| [003 — Post-dispatch task disposition](retired/003-post-dispatch-task-disposition.md) | retired 2026-12-11; cancellation and workspace preservation live in the orchestration contract (Terminal workspace cleanup) and Spec 070 Commands (cancel) |
 | [004 — Trusted host hook runners](004-trusted-host-hook-runners.md) | retired 2026-11-08; hooks name host tools without an approval registry |
 | [005 — Nucleus lifecycle telemetry](005-queue-telemetry.md) | historical TypeScript implementation; not part of the Rust engine |
 | [006 — Terminal closeout projection convergence](retired/006-terminal-closeout-projection-convergence.md) | retired 2026-12-11; historical hook closeout lives in the repository-hooks contract; engine closeout lives in the orchestration contract (Merge and closeout) |
@@ -27,7 +27,7 @@ implementation it describes.
 | [018 — Nucleus-owned closeout and durable outcomes](retired/018-queue-owned-closeout-and-durable-outcomes.md) | retired 2026-12-11; historical Nucleus-owned closeout and durable outcomes live in the repository-hooks contract (Nucleus-owned closeout (v5)); engine closeout and terminal cleanup live in the orchestration contract (Merge and closeout), and outcome search retired with Spec 070 ruling 28 |
 | [019 — Lanes](retired/019-lanes.md) | retired 2026-12-11; lane membership lives in Spec 070 Planning model and completion in Spec 076 |
 | [020 — Briefs stored in Nucleus](retired/020-briefs-stored-in-queue.md) | retired 2026-12-11; brief identity and delivery live in the orchestration contract (Submission and instruction source) and amendment in Spec 070 Commands |
-| [021 — Task numbers](retired/021-task-numbers.md) | retired 2026-12-11; task references and titles live in Spec 070 rulings 22, 32 and 87 and Commands |
+| [021 — Task numbers](retired/021-task-numbers.md) | retired 2026-12-11; task references and titles live in Spec 070 rulings 22 and 87 and Commands |
 | [022 — Nucleus projects without manifests](retired/022-queue-projects-without-manifests.md) | retired 2026-12-11; historical project settings and the no-manifest default live in the repository-hooks contract (Project settings and the no-manifest default (Spec 022)); current merge gates live in Spec 070 rulings 13 and 70 and the orchestration contract (Merge and closeout), and milestone QA in the milestone-qa contract |
 | [024 — Papercuts in Nucleus](retired/024-papercuts.md) | retired 2026-12-11; Rust items and `item.*` live in Spec 070 (Planning model) and Spec 071 (Leads and papercuts), and run papercuts in Spec 070 ruling 89 and the service boundary |
 | [025 — Outcome query](025-outcome-query.md) | historical TypeScript implementation; not part of the Rust engine |

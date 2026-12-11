@@ -1,6 +1,6 @@
 # 020 — Briefs stored in Nucleus
 
-Status: implemented. Committed-handoff mode is retired (nucleus#1368); the handoff columns and rows below record the contract before that.
+Status: retired 2026-12-11; previously implemented. Committed-handoff mode is retired (nucleus#1368); the handoff columns and rows below record the contract before that.
 Owner: Nucleus runtime and protocol maintainers
 Created: 2026-09-26
 Decision owner: Tom

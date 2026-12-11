@@ -1,6 +1,6 @@
 # 021 — Task numbers
 
-Status: implemented
+Status: retired 2026-12-11; previously implemented
 Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-26
 Decision owner: Tom

@@ -1,6 +1,6 @@
 # 016 — Live evidence before a recovery decision
 
-Status: implemented
+Status: retired 2026-12-11; previously implemented
 Owner: Nucleus runtime and recovery maintainers
 Created: 2026-09-17
 Governing refs: `docs/knowledge/contracts/orchestration.md`,
