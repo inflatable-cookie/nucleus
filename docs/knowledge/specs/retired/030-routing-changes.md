@@ -1,15 +1,16 @@
 # 030 — Changing a task's routing without superseding it
 
-Status: implemented
+Status: retired 2026-12-11; see the specs index
 Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-28
 Decision owner: Tom (request relayed by the Nucleus Chatterbox, 2026-09-28)
-Governing refs: [orchestration](../contracts/orchestration.md), [Spec 003
-disposition](003-post-dispatch-task-disposition.md), [Spec 026 planning
-records](retired/026-planning-records.md), nucleus contract 002 (mirrors this spec)
+Governing refs: [orchestration](../../contracts/orchestration.md), [Spec 003
+disposition](../003-post-dispatch-task-disposition.md), [Spec 026 planning
+records](../026-planning-records.md), nucleus contract 002 (mirrors this spec)
 
-After worker intent, routing changes go through `reassign_roles`
-([Spec 036](036-role-reassignment.md)).
+Retired 2026-12-11. The Rust engine has no routing-change control and no `reassign_roles`
+(see [Spec 036](../036-role-reassignment.md), historical). Brief changes go through `amend`, and
+launch and model evidence follow [Spec 070](../070-small-engine.md) Commands and rulings 64 and 74.
 
 ## Problem
 
@@ -43,7 +44,7 @@ cannot be steered to a stronger model (nucleus#033, 2026-09-27).
 - **Validation matches submission:** every named profile exists in the live
   catalog and is enabled in the pool (Spec 053 retired the role and scope
   checks). A request needs a non-empty reason (the by-request flag is retired,
-  [Spec 052](052-usage-level.md)). From the CLI, `note` is required and names the
+  [Spec 052](../052-usage-level.md)). From the CLI, `note` is required and names the
   operator's authorization; it is recorded as relayed, as `lead.approve` is. The
   board's action is the operator's own. An unavailable group is allowed, since
   availability changes; the change is recorded with a warning.
@@ -92,11 +93,11 @@ cannot be steered to a stronger model (nucleus#033, 2026-09-27).
 
 ## Model overlap
 
-[Spec 070 ruling 64](070-small-engine.md#rulings) governs model choice at dispatch.
+[Spec 070 ruling 64](../070-small-engine.md#rulings) governs model choice at dispatch.
 A required worker and reviewer can name the same model or profile. A worker
 `profileRequests` entry takes precedence over a legacy preference. A review
 entry needs no external author declaration
-([ruling 74](070-small-engine.md#rulings)).
+([ruling 74](../070-small-engine.md#rulings)).
 
 ## Capability ratings and task complexity (Tom, 2026-10-12)
 
@@ -106,7 +107,7 @@ model choice weighted so the rated capability sits close to that complexity.
 The owner interpretation recorded with the request renames the existing field:
 the task-type scalar was `capability` and the pool list `capabilities`; those
 names became available for the ordinal rating. The task field became `scope`
-and `capability` became the new five-level rating. [Spec 053](053-demand-based-selection.md)
+and `capability` became the new five-level rating. [Spec 053](../053-demand-based-selection.md)
 retired the matching pool field.
 
 - **Fields.** `capabilityLevelSchema` is `very_low | low | medium | high |
@@ -115,7 +116,7 @@ retired the matching pool field.
   the same values. Ratings are never inferred from a model name, cost or
   notes, and live profiles are never rated automatically. `cost` stays purely
   informational and never becomes a routing price.
-- **Scoring policy** (retired 2026-10-21 by [Spec 053](053-demand-based-selection.md), which rotates among every profile meeting the run's demand, leaning toward cheaper ones instead). After hard eligibility and before automatic choice, each
+- **Scoring policy** (retired 2026-10-21 by [Spec 053](../053-demand-based-selection.md), which rotates among every profile meeting the run's demand, leaning toward cheaper ones instead). After hard eligibility and before automatic choice, each
   candidate's effective weight is multiplied by a documented linear fit:
   `capabilityFitMultiplier(complexity, capability) = 1 + 1 − (1 + 0.5) ×
   distance/4` — an exact fit doubles the effective weight (×2), the farthest

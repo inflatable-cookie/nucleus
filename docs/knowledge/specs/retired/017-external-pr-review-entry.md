@@ -1,14 +1,14 @@
 # 017 — Review entry for externally authored PRs
 
-Status: implemented
+Status: retired 2026-12-11; see the specs index
 Owner: Nucleus runtime and protocol maintainers
 Created: 2026-09-21
 Decision owner: Tom
-Governing refs: [orchestration](../contracts/orchestration.md),
-[repository hooks](../contracts/repository-hooks.md),
-[service boundary](../contracts/service-boundary.md),
-[durable operations](012-durable-asynchronous-operations.md),
-[prospective merge](015-prospective-merge-pre-merge-hooks.md)
+Governing refs: [orchestration](../../contracts/orchestration.md),
+[repository hooks](../../contracts/repository-hooks.md),
+[service boundary](../../contracts/service-boundary.md),
+[durable operations](../012-durable-asynchronous-operations.md),
+[prospective merge](../015-prospective-merge-pre-merge-hooks.md)
 
 ## Problem and authorization
 
@@ -50,8 +50,8 @@ closeout protections are unchanged.
 
 - The first task agent is the canonical reviewer, with authenticated
   reporting credentials. Missing external author models never hold its launch
-  ([Spec 070 ruling 74](070-small-engine.md#rulings)). Reviewer selection
-  follows [ruling 64](070-small-engine.md#rulings).
+  ([Spec 070 ruling 74](../070-small-engine.md#rulings)). Reviewer selection
+  follows [ruling 64](../070-small-engine.md#rulings).
 - Acceptance and execution are separate. An active or uncertain source writer -
   the origin author finishing the turn that produced the PR, in the selected
   workspace or elsewhere, or another thread mid-turn in that workspace - never
@@ -86,8 +86,9 @@ closeout protections are unchanged.
   visibility. No new native intake wizard or general-purpose PR import belongs here.
 
 If the external checkout/workspace no longer exists, the approved-lead CLI may
-prepare a `checkout-pr` workspace before preview; direct API callers must arrange
-an existing workspace first. A local path alone cannot substitute for an
+prepare a `checkout-pr` workspace before preview. Historical: direct API callers had to
+arrange an existing workspace first. The Rust engine takes no workspace input; admission
+verifies the registered repository and the exact head ([orchestration contract](../../contracts/orchestration.md), Review-entry admission). A local path alone cannot substitute for an
 inspected workspace identity on the selected host. V1 accepts branches in the canonical
 repository's origin, not fork PRs or alternate push remotes. `workspaceMode` is
 optional and defaults to `isolated`. `shared_canonical` is unsupported until
@@ -108,8 +109,8 @@ and a strictly validated payload:
 | `expectedBranch` | Exact existing source branch; becomes immutable `task.branch`. It need not have Nucleus's generated branch prefix. |
 | `expectedHead` | Full commit ID; must equal clean local HEAD, remote branch and PR head. |
 | `expectedBaseCommit` | Full current integration-tip commit at intake, not the historical fork point. Local integration tip and remote target tip must equal it during binding. |
-| `authority` | Required operator takeover instruction, bounded by the existing operator-authority limit. |
-| `authorDeclaration` | Required `models` list, `githubAuthor`, `authoringSystem`, `attestedBy` and nonempty `provenance` explaining the declaration. |
+| `authority` | Retired. The Rust engine derives authority at admission; no takeover instruction is required. |
+| `authorDeclaration` | Optional. A `models` list of concrete `provider/model` identifiers, `githubAuthor`, `authoringSystem`, `attestedBy` and nonempty `provenance`. Rust takes it as `task.add --review PR_URL HEAD --author-declaration FILE`. |
 
 Reuse existing bounded strings, commit-ID syntax and payload/frame limits. Model
 IDs must be concrete provider/model identities; `unknown`, `default`, tool names
@@ -396,7 +397,7 @@ the prohibition on creating a workspace concerns the imported task workspace.
 ## Independence and first revision worker
 
 Author models only steer reviewer selection, so they never need the operator
-and never hold a launch ([Spec 070 ruling 74](070-small-engine.md#rulings)).
+and never hold a launch ([Spec 070 ruling 74](../070-small-engine.md#rulings)).
 Nucleus takes them from the first of these sources:
 
 1. The planner submitting the review entry supplies a declaration:
@@ -428,7 +429,7 @@ as no longer needed.
 Selection prefers a reviewer whose model differs from every known author model,
 external or recorded for a Nucleus revision. A declared author stays one after
 the head moves. Required requests and shared-model notices follow
-[ruling 64](070-small-engine.md#rulings). Prompts identify imported provenance,
+[ruling 64](../070-small-engine.md#rulings). Prompts identify imported provenance,
 and reviews use the usual exact-head and reporting requirements. An agent that
 contributed to the work cannot review it.
 
@@ -436,7 +437,7 @@ On authenticated `changes_required` for the current reviewer and head, wait
 for the reviewer to release the run. Select a revision worker through the
 normal pool and availability gates. Prefer a different model from the
 retained reviewer's and record any overlap under
-[Spec 070 ruling 64](070-small-engine.md#rulings). Record one durable revision
+[Spec 070 ruling 64](../070-small-engine.md#rulings). Record one durable revision
 run/agent intent, bind its reporting credentials and launch in the exact same
 workspace/branch/PR. Confirmed creation binds the task's worker agent/profile/model
 fields, never its coordinator identity. PR lookup uses immutable review-entry

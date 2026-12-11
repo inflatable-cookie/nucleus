@@ -137,6 +137,10 @@ to the selected repository, and records the branch for later review and merge.
 If the base cannot be verified, admission fails. If the PR is retargeted later,
 the task waits and reports the base change.
 
+Review-entry author models come from the planner's declaration at admission (`task.add --review PR_URL HEAD --author-declaration FILE`, or `declare-author-models` while the task is unlaunched). With none, Nucleus reads `Co-Authored-By` trailers from the PR's commits at the first reviewer launch. Only a trailer naming one versioned Claude, GPT or Gemini model counts, and a failed read counts as no models. A declaration needs one to sixteen concrete `provider/model` identifiers. Missing models never hold the launch ([Spec 070 ruling 74](../specs/070-small-engine.md#rulings)).
+
+A review-entry task keeps its intake identity and workspace, and requested changes start the revision worker there. A workerless task whose PR head has moved cannot record the new head itself. It goes through work (`nucleus move <task> working`), and no owner or operator path changes the recorded head.
+
 Review-entry tasks start at their recorded head. Nucleus verifies the
 registered checkout against its configured branch. Lane-backed report-only
 tasks start at their pinned planning commit; report-only tasks without a lane

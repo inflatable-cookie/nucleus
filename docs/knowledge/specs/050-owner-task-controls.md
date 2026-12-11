@@ -685,7 +685,7 @@ replacement.
   A colliding declared external author, missing or opaque author evidence, a real
   Nucleus author whose current model is unrecorded, an unknown or drifted reviewer
   runtime and a later recorded contributor collision each send nothing
-  ([Spec 017](017-external-pr-review-entry.md#independence-and-first-revision-worker)).
+  ([Spec 017](retired/017-external-pr-review-entry.md#independence-and-first-revision-worker)).
 - Each verb writes one `owner_control` event naming its caller.
 - The eight-retirement ceiling stops automatic replacement and ordinary owner
   replacement. `route role=worker now` cannot pass it. An operator-issued or

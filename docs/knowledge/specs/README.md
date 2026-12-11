@@ -23,7 +23,7 @@ implementation it describes.
 | [013 — Standalone Nucleus service and thin Paseo bridge](013-standalone-queue-service.md) | implemented (TypeScript service and Paseo bridge history). The Rust service boundary owns current transport. |
 | [015 — Prospective-merge pre-merge hooks](015-prospective-merge-pre-merge-hooks.md) | retired at the Rust cutover by Spec 070 ruling 13; TypeScript implementation is history |
 | [016 — Live evidence before a recovery decision](016-live-evidence-before-recovery.md) | implemented |
-| [017 — Review entry for externally authored PRs](017-external-pr-review-entry.md) | implemented |
+| [017 — Review entry for externally authored PRs](retired/017-external-pr-review-entry.md) | retired 2026-12-11; Rust review entry lives in the orchestration contract (Review-entry admission and External merge), Spec 070 rulings 15, 23 and 74, and the Nucleus skill (`task.add --review`) |
 | [018 — Nucleus-owned closeout and durable outcomes](018-queue-owned-closeout-and-durable-outcomes.md) | implemented |
 | [019 — Lanes](retired/019-lanes.md) | retired 2026-12-11; lane membership lives in Spec 070 Planning model and completion in Spec 076 |
 | [020 — Briefs stored in Nucleus](020-briefs-stored-in-queue.md) | implemented |
@@ -35,7 +35,7 @@ implementation it describes.
 | [027 — Multi-repository projects](retired/027-multi-repository-projects.md) | retired 2026-12-11; Rust project registry and removal preview fencing live in the service boundary (Planner actions), cleanup obligations in the orchestration contract (Terminal workspace cleanup), and multi-repository projects in Spec 070 ruling 8 and the Planning model |
 | [028 — Fresh sibling checkouts](028-fresh-sibling-checkouts.md) | historical TypeScript implementation; not part of the Rust engine |
 | [028 — Store backups](028-store-backups.md) | historical TypeScript store record; the Rust capture in the file owns current backups |
-| [030 — Changing a task's routing without superseding it](030-routing-changes.md) | implemented |
+| [030 — Changing a task's routing without superseding it](retired/030-routing-changes.md) | retired 2026-12-11; the Rust engine has no routing-change control. Brief changes go through `amend` in Spec 070 Commands, and model overlap follows Spec 070 rulings 64 and 74 |
 | [032 — Operator decisions](retired/032-operator-decisions.md) | retired 2026-12-11; Rust decisions live in Spec 070 (Planning model, rulings 18, 26 and 52) and Inbox answers in the service boundary (Planner actions) |
 | [033 — Formal PR reviews under a separate reviewer identity](033-formal-pr-reviews.md) | implemented (TypeScript reference). Rust exact-head review follows Spec 070. |
 | [035 — Host run scheduler (Nucleus's side)](035-host-run-scheduler.md) | historical TypeScript implementation. Contract 010 describes the Effigy boundary. |
