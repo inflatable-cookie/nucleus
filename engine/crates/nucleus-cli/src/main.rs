@@ -1974,6 +1974,34 @@ mod tests {
     }
 
     #[test]
+    fn amend_version_alone_names_the_hold_path_and_the_brief_guard() {
+        use super::amend_command;
+        // The exact mistake from the report: the planner means the brief version
+        // but reaches for `--version`, which selects the merge-hold path.
+        let error = amend_command(
+            "repo#1",
+            "brief".into(),
+            None,
+            None,
+            Some(3),
+            None,
+            None,
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        for flag in [
+            "--relayed",
+            "--hold-version",
+            "--hold-id",
+            "--reason",
+            "--brief-version",
+        ] {
+            assert!(error.contains(flag), "error names {flag}: {error}");
+        }
+    }
+
+    #[test]
     fn amend_conflicting_hold_versions_are_refused() {
         use super::amend_command;
         let error = amend_command(
