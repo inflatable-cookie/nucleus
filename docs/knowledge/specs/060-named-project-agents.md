@@ -113,7 +113,7 @@ participant-ticket rules. Clearing the hint leaves the named agent registered.
 
 A thread the operator settled by hand is a live candidate like any other: the
 shortlist keeps it, and the ranking is unchanged. Delivery to it goes through the T3
-delivery gate (see the [T3 adapter spec](t3code-host-adapter.md)), which unsettles it,
+delivery gate (see the [T3 adapter spec](retired/t3code-host-adapter.md)), which unsettles it,
 reads it back and then sends. A gate refusal before send (still settled after the
 read-back, or an unsettle awaiting its next read) is named for its route ("Project
 message", "Task role message") and the message stays queued for the next pass. A

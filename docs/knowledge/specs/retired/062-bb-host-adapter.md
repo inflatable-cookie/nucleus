@@ -1,10 +1,10 @@
 # 062 — BB host adapter
 
-Status: historical. [Spec 070 ruling 5](070-small-engine.md#rulings) retired BB as a Nucleus host. The phases, package and maintenance commands below record the earlier implementation. Phases 0–7 were implemented. Phase 0 (the transport spike) is proved, phase 1 (host
+Status: retired 2026-12-11; see the specs index; historical. [Spec 070 ruling 5](../070-small-engine.md#rulings) retired BB as a Nucleus host. The phases, package and maintenance commands below record the earlier implementation. Phases 0–7 were implemented. Phase 0 (the transport spike) is proved, phase 1 (host
 registration, identity and health), phase 2 (workspace custody), phase 3 (worker runs, observation
 presentation), phase 4 (delivery, questions and the support roles), phase 5 (the forked sidebar and
 the task group header) and phase 6 (the boards, settings, pills and the planner terminal) are in
-place, and phase 7 records its parity table and evidence; the phase 7 trial below was the described prerequisite for the move to T3 under the superseded Nov 17 target, and the operator's parity call on it is superseded by the current operating-host ruling in [vision](../vision.md) (Tom, 2026-11-19/20: T3 is the current operating host; see [phase 7](#phase-7--trial-and-parity-call)). This document is the design and the phased
+place, and phase 7 records its parity table and evidence; the phase 7 trial below was the described prerequisite for the move to T3 under the superseded Nov 17 target, and the operator's parity call on it is superseded by the current operating-host ruling in [vision](../../vision.md) (Tom, 2026-11-19/20: T3 is the current operating host; see [phase 7](#phase-7--trial-and-parity-call)). This document is the design and the phased
 plan, and [phase 0 evidence](#phase-0-evidence-2026-11-16) answers its eight assumptions. Amended
 2026-11-16: decision 5 now carries the forked sidebar, the two boards and BB usage left to BB's card
 plus the operator's Usage Pace plugin, and the experimental inventory and the plan from phase 5 on
@@ -18,7 +18,7 @@ Owner: Nucleus runtime maintainers
 BB ([getbb.app](https://getbb.app)) is a third Nucleus host beside Paseo and T3Code (Tom,
 2026-11-16: "push this forward", "dispatch any work on the repo via Nucleus"). One BB workspace per
 task, each task's workspace nested under its planner thread in BB's sidebar. Paseo stayed the primary
-host at the time (superseded 2026-11-20: T3 is the current operating host, see [vision](../vision.md)); BB is opt-in per repository, like T3Code.
+host at the time (superseded 2026-11-20: T3 is the current operating host, see [vision](../../vision.md)); BB is opt-in per repository, like T3Code.
 
 ## Boundary
 
@@ -1372,7 +1372,7 @@ connection, sidebar read and board signal phases 0–5 landed:
   `queue.service-state` method reads `service.health` over the same authenticated connection and
   projects the typed state response. `via: "bb"` is the
   BB Settings surface for the Settings-only capacity rule: the server accepts it only on a
-  connection that holds the host-executor role ([service boundary](../contracts/service-boundary.md#settings-only-capacity-writes-tom-2026-10-25)),
+  connection that holds the host-executor role ([service boundary](../../contracts/service-boundary.md#settings-only-capacity-writes-tom-2026-10-25)),
   and a capacity change records `surface: "bb"`.
 - **The board bundle.** BB builds a plugin from its own directory with an esbuild that has no
   react-native alias, so `scripts/bb/build-board.mjs` (`effigy bb:board-build`) bundles
@@ -1458,7 +1458,7 @@ written back into this document. Tom's 2026-11-17 target — "T3 dispatches, BB 
 that evidence: the workflow's rules, from a T3 planner thread submitting the brief to the closeout
 notice returning to it, are proven on the runtime layer over recorded BB rows, its two gaps are named,
 and its execution on the isolated server is recorded as missing rather than implied. A switch from
-Paseo stayed Tom's call at the time (superseded 2026-11-20: T3 is the current operating host, see [vision](../vision.md)).
+Paseo stayed Tom's call at the time (superseded 2026-11-20: T3 is the current operating host, see [vision](../../vision.md)).
 
 **Acceptance.** Each bullet is named here with its evidence.
 
@@ -1476,7 +1476,7 @@ Paseo stayed Tom's call at the time (superseded 2026-11-20: T3 is the current op
    vendored-manifest test at the pin; no newer release tag exists yet, so the evidence is the routine
    re-run at the pin plus the drift report against a newer upstream ref.
 4. **The operator's call** was recorded pending: the planner answered on Tom's behalf on 2026-11-17 that
-   he had not made it and the merge hold stayed until he did (superseded 2026-11-20: T3 is the current operating host, see [vision](../vision.md)).
+   he had not made it and the merge hold stayed until he did (superseded 2026-11-20: T3 is the current operating host, see [vision](../../vision.md)).
 
 **Dependencies.** Phases 0–6 and the operator install route.
 
@@ -1607,7 +1607,7 @@ What was proved instead, through the routine in [the archived patch record](http
 Tom had not decided whether BB becomes a supported host (planner, 2026-11-17). This document recorded
 the call as **pending** and assumed nothing: BB stayed an opt-in host per repository beside Paseo and
 T3Code, Paseo stayed the primary host (vision.md), and the task's merge hold stood until Tom decided.
-That pending call is superseded by the current operating-host ruling in [vision](../vision.md) (Tom,
+That pending call is superseded by the current operating-host ruling in [vision](../../vision.md) (Tom,
 2026-11-19/20: T3 is the current operating host). BB stays an opt-in host per repository with its
 recorded evidence above; the parity table and trial evidence below are retained as history.
 The evidence above is what the decision reads: operator parity is in place on every surface, the
@@ -1633,7 +1633,7 @@ layer and not on the isolated server, and the trial in Tom's own BB is his insta
 ### The operator install route (landed 2026-11-17)
 
 The packaging and install flow below is historical. The package stopped shipping
-BB under [Spec 070 ruling 5](070-small-engine.md#rulings).
+BB under [Spec 070 ruling 5](../070-small-engine.md#rulings).
 
 The plugin installed into the operator's own BB: it ships in the Nucleus package, one command installs it,
 and it is pinned to the service build it came from.

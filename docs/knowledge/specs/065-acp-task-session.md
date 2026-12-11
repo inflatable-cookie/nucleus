@@ -8,7 +8,7 @@ Created: 2026-11-17
 Decision: 5e9a3193 (a generic ACP agent in core, parenting per host) and
 f590582a (build T3+ACP), Tom 2026-11-17.
 Governing refs: [Spec 058](058-responsible-tasks.md) (responsible tasks),
-[t3code host adapter](t3code-host-adapter.md) (the host that first needs it),
+[t3code host adapter](retired/t3code-host-adapter.md) (the host that first needs it),
 [service boundary](../contracts/service-boundary.md) (the callback socket and the
 catalogue), [orchestration contract](../contracts/orchestration.md) (unknown
 delivery, owner verbs).
@@ -158,7 +158,7 @@ socket, authenticated by the minted token:
 - `POST /acp-answer` authenticates a task or host-scoped inbox session, checks the
   offered decision and version, and records an operator answer or the operator's own
   dismissal receipt. A cancellation a host makes for a card whose turn ended is not
-  the operator's and records nothing (see [T3 decisions](t3code-host-adapter.md#operator-decisions-on-t3)).
+  the operator's and records nothing (see [T3 decisions](retired/t3code-host-adapter.md#operator-decisions-on-t3)).
 - `POST /acp-message` `{taskId, sessionId, eventId, text}` records the
   operator's text through the existing message route and answers its receipt.
 
@@ -353,7 +353,7 @@ fresh delivery. A cancel is recorded as the operator's dismissal only when it
 arrives for a card the held turn raised; a card a client settles after its turn
 ended is a settlement and records nothing. T3-specific thread creation, card
 settlement and restart behavior belong to the
-[T3 adapter](t3code-host-adapter.md#operator-decisions-on-t3).
+[T3 adapter](retired/t3code-host-adapter.md#operator-decisions-on-t3).
 
 In the Rust engine, the Inbox subscribes to service invalidations while a turn
 is held. A form identifies one ordinary decision from the planning store.
@@ -371,7 +371,7 @@ again. The client shows it once and acknowledges its id, which removes it.
 
 Parenting role threads as ACP children of this session, and registering the
 Nucleus provider in T3, are the host adapter's work
-([t3code host adapter](t3code-host-adapter.md), "Native parenting"): it holds the
+([t3code host adapter](retired/t3code-host-adapter.md), "Native parenting"): it holds the
 turn while a child is active, releases it when no child is, and re-enters with a
 `holdPattern` prompt before the next child. Registering the provider
 used one operator setting (`nucleus-acp` was the TypeScript launcher); a drift

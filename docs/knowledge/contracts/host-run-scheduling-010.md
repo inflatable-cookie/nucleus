@@ -4,7 +4,7 @@ Status: historical. This is the imported 2026-09-30 protocol and its original
 names, kept for the specs that governed the retired TypeScript scheduler. The
 Rust engine does not follow it: the Rust launcher starts workers without
 Effigy's admission hook (`EFFIGY_ADMISSION_HOOK` belonged to the retired
-launcher), and admission stays in Nucleus. [Spec 035](../specs/035-host-run-scheduler.md)
+launcher), and admission stays in Nucleus. [Spec 035](../specs/retired/035-host-run-scheduler.md)
 records the previous implementation.
 
 ---

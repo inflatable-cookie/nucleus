@@ -6,7 +6,7 @@ Created: 2026-09-27
 Decision owner: Tom
 Governing refs: the format is owned by Nucleus, `docs/knowledge/contracts/008-portable-records.md`
 (nucleus main 361bea7, PR #41, which amended it after Queue's worker found gaps; amended again at
-nucleus 88084db, PR #76, section "Real-data rules", after the first live seed import); [Spec 028](../028-store-backups.md) (backups),
+nucleus 88084db, PR #76, section "Real-data rules", after the first live seed import); [Spec 028](028-store-backups.md) (backups),
 [Spec 018](018-queue-owned-closeout-and-durable-outcomes.md) (outcomes),
 [Spec 026](026-planning-records.md) and [Spec 027](027-multi-repository-projects.md)
 (planning records and projects); the seed's stream position is [Spec 034](034-shadow-run-stream.md)

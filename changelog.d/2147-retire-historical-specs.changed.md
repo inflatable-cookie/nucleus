@@ -1,0 +1,1 @@
+Retire Specs 025, 028 (both), 035, 055, 056, 061, 062 and the T3Code host adapter from the live spec index to retired/, with pointers to Spec 070 rulings, the orchestration contract and the host-run-scheduling-010 contract.

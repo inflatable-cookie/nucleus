@@ -1,16 +1,16 @@
 # 028 — Store backups
 
-Status: historical TypeScript store record (see Scope below)
+Status: retired 2026-12-11; see the specs index; historical TypeScript store record (see Scope below)
 
 **Scope:** The material before [Rust engine capture](#rust-engine-capture)
 preserves the retired TypeScript store's implementation and decisions. It is
 historical, including the schema-58 rules and `workRoot`/pinned-volume
 placement; it does not define the live Rust engine's scheduled archive root.
-[Spec 070](070-small-engine.md#rulings) ruling 17 supersedes the standalone
+[Spec 070](../070-small-engine.md#rulings) ruling 17 supersedes the standalone
 Settings → Backups tab (`backup.list`/`backup.now`) with backup summaries and
 warnings in Settings → Storage. For current placement, see
 [Rust engine capture](#rust-engine-capture) and the
-[restore runbook](../operations/restore.md).
+[restore runbook](../../operations/restore.md).
 
 The retired TypeScript store reached schema 58. Schema 50 evolved atomically
 after a native SQLite admission check and a pre-migration backup; schema 49 and older are
@@ -41,15 +41,15 @@ the admitted source. Existing backups, status and unrelated interrupted files
 are preserved. Routine backup runs handle retention and interrupted-file cleanup.
 A missing backup volume still permits migration; its outage status is recorded
 only after successful admission, so a refused replacement cannot overwrite it.
-See the [restore runbook](../operations/restore.md) for preflighting a backup
+See the [restore runbook](../../operations/restore.md) for preflighting a backup
 before replacing managed files.
 
 Status: implemented
 Owner: Nucleus runtime maintainers
 Created: 2026-09-27
 Decision owner: Tom
-Governing refs: [Spec 013](013-standalone-queue-service.md) (the service owns the
-store), [release contract](../contracts/release.md) (never edit the live database)
+Governing refs: [Spec 013](../013-standalone-queue-service.md) (the service owns the
+store), [release contract](../../contracts/release.md) (never edit the live database)
 
 ## Problem
 
@@ -105,7 +105,7 @@ These placement rules describe the retired TypeScript runtime only. The live
 Rust engine uses the path resolution below.
 
 The `workRoot` setting owns the backup location (Tom, 2026-11-10;
-[service boundary](../contracts/service-boundary.md#process-and-data-ownership)).
+[service boundary](../../contracts/service-boundary.md#process-and-data-ownership)).
 Fresh installs use the portable data-home placement. Existing installs adopt
 and persist the common mount derived from their records, with no data move.
 

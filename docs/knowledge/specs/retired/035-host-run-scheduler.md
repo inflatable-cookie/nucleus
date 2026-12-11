@@ -1,19 +1,19 @@
 # 035 — Host run scheduler (Nucleus's side)
 
-Status: historical TypeScript implementation. The detached endpoint and
-supervisor were retired with the TypeScript service under [Spec 070](070-small-engine.md).
+Status: retired 2026-12-11; see the specs index; historical TypeScript implementation. The detached endpoint and
+supervisor were retired with the TypeScript service under [Spec 070](../070-small-engine.md).
 Owner: Nucleus runtime maintainers
 Created: 2026-09-30
 Decision owner: Tom
-Governing refs: contract 010 "Host run scheduling", imported as [host-run-scheduling-010](../contracts/host-run-scheduling-010.md) (originally Nucleus's)
+Governing refs: contract 010 "Host run scheduling", imported as [host-run-scheduling-010](../../contracts/host-run-scheduling-010.md) (originally Nucleus's)
 (`docs/knowledge/contracts/010-host-run-scheduling.md` at nucleus `e28164c05530afb5da4071a2247598fc19c98993`),
 which owns roles, the client wire protocol ("Client protocol v1"), authority,
 the lifecycle, the supervisor and its result record, heavy and light classes,
 capacity rules and the migration steps. This spec covers only what Nucleus builds
 for migration step (a) and what it changes for (b) to (d).
-[Retired Spec 031](retired/031-heavy-validation-budget.md) describes the
+[Retired Spec 031](031-heavy-validation-budget.md) describes the
 Effigy-owned mechanism this replaces. Nucleus's contract 009 producer that once
-mirrored these events is retired ([Spec 034](retired/034-shadow-run-stream.md));
+mirrored these events is retired ([Spec 034](034-shadow-run-stream.md));
 `host_run_journal` is the durable surface.
 
 ## Live heavy work on the board
@@ -31,7 +31,7 @@ scheduler ("A reservation settles when its recorded process is gone" below). The
 heavy-work strip is gone (Tom, 2026-11-01); a task's test run stays on its task
 card (2026-11-01: 464 leaked Effigy admission records had filled the strip).
 
-[Milestone QA](../contracts/milestone-qa.md) runs as a report-only task.
+[Milestone QA](../../contracts/milestone-qa.md) runs as a report-only task.
 Generic host-run records and accounting are available through `host.run.list`
 and `host-run.board`.
 
@@ -1817,7 +1817,7 @@ Order, each step separately authorised where it is an operator act:
    modification of already-dispatched launches.
 6. Explicit consumer activation: the per-invocation opt-in, or the injection
    decision recorded in the open question in
-   [questions.md](../questions.md).
+   [questions.md](../../questions.md).
 
 Downgrade is unsetting the opt-in (and, if a launch kind ever carried it, that
 injection): new invocations are v1 again. Recorded `effigy_admission_event`
@@ -2535,7 +2535,7 @@ the same day took signals by hand, and Nucleus recorded the cancel as `failed`.
   retrying progress, up to ten minutes; failed rolls and timeouts are explicit.
   A mutation whose response is lost during a socket swap reports an unknown
   outcome and names its confirming read; it is never replayed automatically.
-  See the [service boundary](../contracts/service-boundary.md).
+  See the [service boundary](../../contracts/service-boundary.md).
   **Measured.** Live rolls on 2026-10-05 still unbound the live path before the
   incoming process bound it: 3–7 s gaps, and consumer-b v0.1.21 (run 59760cd9)
   lost its follower with `scheduler_unreachable`. The make-before-break swap is
@@ -2854,7 +2854,7 @@ output retention, run token, supervisor), not Nucleus's admission.
   whose cwd is the task worktree (workers still invoke those locally). Either
   one extends the missing-callback reminder instead of escalating. An incomplete
   process listing is `unverified`, never absence, and holds that same clock. [Spec 031 is
-  retired](retired/031-heavy-validation-budget.md).
+  retired](031-heavy-validation-budget.md).
 - **(d)** Nucleus takes the authority at epoch 2. Nucleus drains or hands over
   its live runs by pgid and start identity, then refuses to admit.
 

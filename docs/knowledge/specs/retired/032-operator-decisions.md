@@ -35,7 +35,7 @@ bound to a task thread before this ruling moves to its Inbox on its next offer,
 and the host's settlement of the card left on the task thread cancels it; answered
 and withdrawn decisions are untouched. An Inbox card names a task-linked decision
 by that task's reference and title, as the board's task link does. See
-[operator decisions on T3](../t3code-host-adapter.md#operator-decisions-on-t3).
+[operator decisions on T3](t3code-host-adapter.md#operator-decisions-on-t3).
 Decisions clear when answered, withdrawn or superseded. Answers reach the
 asking agent.
 
@@ -124,7 +124,7 @@ the record's links would fabricate history for an imported decision.
 
 Direct T3 answers can sign off routing requests and activate planner grants
 under [Spec 052](../052-usage-level.md), and can satisfy the proof-only release GO
-under [Spec 055](../055-source-immutable-proof-executor.md).
+under [Spec 055](055-source-immutable-proof-executor.md).
 
 ## Delivery
 

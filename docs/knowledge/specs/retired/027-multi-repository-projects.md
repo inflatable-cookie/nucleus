@@ -198,7 +198,7 @@ removes parking.
   find these worktrees, because Paseo places the task worktree. Repositories keep
   using their existing link tasks (for example Effigy `deps link`) for build-time
   links. Nucleus fast-forwards those worktree-root clones when they are clean and
-  detached ([Spec 028](../028-fresh-sibling-checkouts.md)). Nucleus, which owns its
+  detached ([Spec 028](028-fresh-sibling-checkouts.md)). Nucleus, which owns its
   workspace layout, can place siblings beside the
   task worktree instead. Nucleus does not build container workspaces to fix this:
   taking worktree ownership from Paseo was declined (Tom, 2026-09-26), and

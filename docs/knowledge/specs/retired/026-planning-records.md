@@ -8,7 +8,7 @@ Governing refs: nucleus `docs/knowledge/contracts/002-core-requirements.md#plann
 and `006-bb-workspace-experience.md#direction` (main 7029b40), [Spec 019](019-lanes.md)
 (lanes, many-to-many since its 2026-09-26 revision), [Spec 023](023-brief-drafts.md)
 (drafts, approval, promotion), [Spec 024](024-papercuts.md) (papercuts),
-[Spec 025](../025-outcome-query.md) (outcome search). Nucleus piloted this for the separate retired Nucleus system.
+[Spec 025](025-outcome-query.md) (outcome search). Nucleus piloted this for the separate retired Nucleus system.
 
 ## Problem
 
@@ -698,7 +698,7 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   - The standalone web board follows `prefers-color-scheme`. In a T3 pane the
     board also applies the environment's appearance and any colours the host
     makes available. Paseo continues to supply its own theme.
-    [T3 host adapter](../t3code-host-adapter.md#board-appearance-in-the-browser-pane)
+    [T3 host adapter](t3code-host-adapter.md#board-appearance-in-the-browser-pane)
   - **Detail only:** routing sentences, host identity and kind, profile names, host
     waits beyond "on the host", attempt counts, report headlines beyond the status
     line, prerequisite counts and promotion, a decision's choices, a lane's aim, and the

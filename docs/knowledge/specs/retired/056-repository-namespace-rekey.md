@@ -1,6 +1,6 @@
 # 056 — Repository namespace re-key
 
-Status: retired at the Rust cutover ([Spec 070](070-small-engine.md) ruling 28); the TypeScript implementation described below is history
+Status: retired 2026-12-11; see the specs index; retired at the Rust cutover ([Spec 070](../070-small-engine.md) ruling 28); the TypeScript implementation described below is history
 
 A repository's Nucleus identity is its normalised origin (`owner/name`) with an
 optional local path hint. Renaming a repository on the forge changes that
@@ -172,7 +172,7 @@ and settles the durable operation `failed`, never `needs_attention`.
 ## The Full swap sequence
 
 Tom's 2026-10-20 ruling ("Full swap after Queue fix"; recorded in
-[questions.md](../questions.md)) has two steps, not one:
+[questions.md](../../questions.md)) has two steps, not one:
 
 1. `inflatable-cookie/project-d` (desktop) → `inflatable-cookie/project-d-desktop`.
    Refused while `project-d-desktop` is occupied in any family.
