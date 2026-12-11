@@ -117,7 +117,10 @@ async fn task_add_sends_the_cli_brief_and_options_on_the_planning_route() {
                     "manifest": {"version":1,"items":[{"id":"item","payload":null}]}
                 })
             );
-            Json(json!({"accepted": true}))
+            Json(json!({
+                "accepted": true,
+                "warning": "this brief reads as report-only but queue.reportOnly is unset; it will run as implementation work"
+            }))
         }),
     );
     let server = tokio::spawn(async move { axum::serve(listener, app).await });
@@ -164,7 +167,10 @@ async fn task_add_sends_the_cli_brief_and_options_on_the_planning_route() {
     );
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&output.stdout).unwrap(),
-        json!({"accepted": true})
+        json!({
+            "accepted": true,
+            "warning": "this brief reads as report-only but queue.reportOnly is unset; it will run as implementation work"
+        })
     );
 }
 

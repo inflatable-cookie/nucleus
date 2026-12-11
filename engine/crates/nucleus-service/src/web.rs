@@ -862,6 +862,7 @@ async fn admit(
     request: Request,
 ) -> Result<(StatusCode, Json<Summary>), ApiError> {
     let input: Admission = planning_json(request, &api).await?;
+    let warning = crate::planning::report_only_admission_warning(&input.brief);
     let task = api
         .service
         .add_planned_task(
@@ -881,10 +882,9 @@ async fn admit(
             &scope,
         )
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(summary_after(&api.service, &task, &scope, &authority).await?),
-    ))
+    let mut summary = summary_after(&api.service, &task, &scope, &authority).await?;
+    summary.warning = warning.map(str::to_owned);
+    Ok((StatusCode::CREATED, Json(summary)))
 }
 
 async fn detail(
@@ -1681,6 +1681,8 @@ pub(crate) struct Summary<C = Card> {
     pub(crate) next_check_at: Option<u64>,
     pub(crate) dependency_status: DependencyStatus,
     pub(crate) dependency_edits: DependencyEdits,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) warning: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1728,6 +1730,7 @@ impl Summary {
             card,
             dependency_status,
             dependency_edits,
+            warning: None,
         })
     }
 }

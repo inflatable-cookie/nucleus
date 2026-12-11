@@ -60,6 +60,9 @@ impl Task {
             (Report::BaseFailure(_), Role::Worker, None) if !self.allows_base_failure() => {
                 return Err(CommandError::BaseFailureNotAllowed);
             }
+            (Report::ReportReady(delivery), Role::Worker, None) if delivery.artifact.is_none() => {
+                return Err(CommandError::ImplementationTaskReportRequiresPullRequest);
+            }
             (Report::WaveComplete(_), Role::Worker, None) if wave => {}
             (Report::Question { .. }, _, None)
             | (Report::Work(_) | Report::BaseFailure(_), Role::Worker, None)

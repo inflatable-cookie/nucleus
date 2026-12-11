@@ -79,6 +79,7 @@ pub enum CommandError {
     LaunchNoLongerApplies,
     InvalidReportCredential,
     ReportDoesNotMatch,
+    ImplementationTaskReportRequiresPullRequest,
     ReportAlreadyReceived,
     RevisionHeadUnchanged,
     BaseFailureNotAllowed,
@@ -131,6 +132,9 @@ impl fmt::Display for CommandError {
                 "the report does not authenticate against the current run"
             }
             Self::ReportDoesNotMatch => "the report does not match the current role or review head",
+            Self::ImplementationTaskReportRequiresPullRequest => {
+                "this task is implementation work (no queue.reportOnly); open a PR, or ask the planner to finish it with done"
+            }
             Self::ReportAlreadyReceived => "the run already sent a different report",
             Self::RevisionHeadUnchanged => "a revision work report requires a new head after a change request or check failure. Push the revision and report its full SHA. If no code needed to change, report the same head with \"code_changed\": false inside \"work\"",
             Self::BaseFailureNotAllowed => "base_failure is only valid during a CI repair continuation",

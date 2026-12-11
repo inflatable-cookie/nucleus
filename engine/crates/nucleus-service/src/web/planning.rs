@@ -1008,14 +1008,14 @@ async fn add_task(
     request: Request,
 ) -> Result<(StatusCode, Json<Summary>), ApiError> {
     let input: TaskAdmission = super::planning_json(request, &api).await?;
+    let warning = crate::planning::report_only_admission_warning(&input.brief);
     let task = api
         .service
         .add_planned_task(project.as_deref(), input, &caller, &scope)
         .await?;
-    Ok((
-        StatusCode::CREATED,
-        Json(super::summary_after(&api.service, &task, &scope, &caller).await?),
-    ))
+    let mut summary = super::summary_after(&api.service, &task, &scope, &caller).await?;
+    summary.warning = warning.map(str::to_owned);
+    Ok((StatusCode::CREATED, Json(summary)))
 }
 
 #[derive(Deserialize)]
