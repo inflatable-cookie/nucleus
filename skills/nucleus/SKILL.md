@@ -125,7 +125,17 @@ preflight. For batch tasks, `next` also reports `batch.shardStates` counts for
 running, waiting for capacity, queued, in review, done (including cancelled),
 and blocked/error shards. `move`, `answer`, `cancel`, `amend`, `hold`, `release`
 and `set-dependencies` act on the task. `amend` takes the replacement brief on
-stdin. `recheck REF --version N` follows a repair
+stdin (`nucleus amend REF < brief.md`). Pass `--brief-version N` from `task REF`
+to guard against a concurrent edit, and retry from the new version on a
+conflict. Amend works on queued tasks before dispatch, so fix a mis-queued
+brief in place instead of cancelling it: queue routing keys such as
+`queue.weight` are amendable, while `queue.priority`, report-only delivery,
+`queue.batch` and `queue.workerNoticeProjects` stay fixed at admission. Amending an operator-owned merge hold is the same
+verb with the hold path: `--relayed "EXACT WORDS" --hold-version V --hold-id
+ID --reason TEXT` with the replacement brief still on stdin. `--hold-version`
+is the task version from `next`; `--brief-version` is the separate brief
+concurrency guard, and `--version` is the deprecated alias of
+`--hold-version`. `recheck REF --version N` follows a repair
 when Next offers it; `promote` and `demote` reorder a queued or capacity-waiting
 task. `watch REF` and `unwatch REF` control one queued completion notice.
 `done REF --reason TEXT` closes ordinary work. Accept a lane-backed report

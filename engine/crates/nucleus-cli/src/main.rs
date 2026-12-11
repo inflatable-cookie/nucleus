@@ -259,14 +259,22 @@ enum TaskUpdateAction {
     /// Replace the brief. Read the text from stdin.
     Amend {
         id: String,
-        #[arg(long, requires_all = ["version", "hold_id", "reason"])]
+        /// The operator's exact words, for the operator-owned merge-hold path.
+        #[arg(long)]
         relayed: Option<String>,
-        #[arg(long, requires = "relayed")]
+        /// Task version for the operator-owned merge-hold path (from `next`). Not the brief version.
+        #[arg(long = "hold-version")]
+        hold_version: Option<i64>,
+        /// Deprecated alias of --hold-version. Hidden from help.
+        #[arg(long = "version", hide = true)]
         version: Option<i64>,
-        #[arg(long, requires = "relayed")]
+        /// Merge-hold identity for the operator-owned merge-hold path.
+        #[arg(long = "hold-id")]
         hold_id: Option<String>,
-        #[arg(long, requires = "relayed")]
+        /// Reason for the operator-owned merge-hold amendment.
+        #[arg(long)]
         reason: Option<String>,
+        /// Expected brief version: guards a plain amend against a concurrent edit.
         #[arg(long)]
         brief_version: Option<u64>,
     },
@@ -1119,6 +1127,54 @@ impl TaskControlAction {
     }
 }
 
+/// Build the amend control request from an already-read brief.
+///
+/// `--hold-version` (deprecated alias `--version`) carries the task version for
+/// the operator-owned merge-hold path, while `--brief-version` is the separate
+/// brief concurrency guard for a plain amend. The hold path needs all four of
+/// `--relayed`, `--hold-version`, `--hold-id` and `--reason` together.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "amend carries the relayed hold tuple plus the brief guard together"
+)]
+fn amend_command(
+    id: &str,
+    brief: String,
+    relayed: Option<String>,
+    hold_version: Option<i64>,
+    deprecated_version: Option<i64>,
+    hold_id: Option<String>,
+    reason: Option<String>,
+    brief_version: Option<u64>,
+) -> Result<(Method, String, Option<Value>)> {
+    if deprecated_version.is_some() {
+        eprintln!(
+            "warning: --version is deprecated for `nucleus amend`; use --hold-version for the merge-hold task version (--brief-version stays the brief guard)"
+        );
+    }
+    if hold_version.is_some() && deprecated_version.is_some() {
+        return Err("pass only --hold-version; --version is its deprecated alias".into());
+    }
+    let hold_version = hold_version.or(deprecated_version);
+    match (relayed, hold_version, hold_id, reason) {
+        (None, None, None, None) => {
+            if let Some(version) = brief_version {
+                command_path(id, json!({"amend": brief, "briefVersion": version}))
+            } else {
+                command_path(id, Command::Amend(brief))
+            }
+        }
+        (Some(relayed), Some(version), Some(hold_id), Some(reason)) => command_path(
+            id,
+            json!({"amend": {"version":version,"holdId":hold_id,"reason":reason,"relayed":relayed,"brief":brief,"briefVersion":brief_version}}),
+        ),
+        _ => Err(
+            "operator merge-hold amend needs --relayed, --hold-version, --hold-id and --reason together (brief on stdin); --hold-version is the task version from `next`, while --brief-version is the separate brief guard (--version is the deprecated alias of --hold-version)"
+                .into(),
+        ),
+    }
+}
+
 impl TaskUpdateAction {
     fn request(self) -> Result<(Method, String, Option<Value>)> {
         match self {
@@ -1138,29 +1194,23 @@ impl TaskUpdateAction {
             Self::Amend {
                 id,
                 relayed,
+                hold_version,
                 version,
                 hold_id,
                 reason,
                 brief_version,
             } => {
                 let brief = stdin_brief()?;
-                match (relayed, version, hold_id, reason) {
-                    (None, None, None, None) => {
-                        if let Some(version) = brief_version {
-                            command_path(&id, json!({"amend": brief, "briefVersion": version}))
-                        } else {
-                            command_path(&id, Command::Amend(brief))
-                        }
-                    }
-                    (Some(relayed), Some(version), Some(hold_id), Some(reason)) => command_path(
-                        &id,
-                        json!({"amend": {"version":version,"holdId":hold_id,"reason":reason,"relayed":relayed,"brief":brief,"briefVersion":brief_version}}),
-                    ),
-                    _ => Err(
-                        "operator merge holds require --relayed, --version, --hold-id and --reason"
-                            .into(),
-                    ),
-                }
+                amend_command(
+                    &id,
+                    brief,
+                    relayed,
+                    hold_version,
+                    version,
+                    hold_id,
+                    reason,
+                    brief_version,
+                )
             }
             Self::Hold { id, reason } => command_path(&id, Command::Hold(reason)),
             Self::Recheck { id, shard, version } => {
@@ -1829,5 +1879,189 @@ mod tests {
         assert!(
             Cli::try_parse_from(["nucleus", "answer", "repo#1", "retry", "--shard", "2"]).is_ok()
         );
+    }
+
+    #[test]
+    fn amend_plain_and_brief_version_build_plain_requests() {
+        use super::amend_command;
+        let (_, _, plain) =
+            amend_command("repo#1", "brief".into(), None, None, None, None, None, None).unwrap();
+        assert_eq!(plain.unwrap(), serde_json::json!({"amend": "brief"}));
+        let (_, _, guarded) = amend_command(
+            "repo#1",
+            "brief".into(),
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(3),
+        )
+        .unwrap();
+        assert_eq!(
+            guarded.unwrap(),
+            serde_json::json!({"amend": "brief", "briefVersion": 3})
+        );
+    }
+
+    #[test]
+    fn amend_hold_version_and_deprecated_version_build_hold_requests() {
+        use super::amend_command;
+        for hold_version in [Some(7), None] {
+            let (version, deprecated) = if hold_version.is_some() {
+                (hold_version, None)
+            } else {
+                (None, Some(7))
+            };
+            let (_, _, body) = amend_command(
+                "repo#1",
+                "brief".into(),
+                Some("exact words".into()),
+                version,
+                deprecated,
+                Some("hold-1".into()),
+                Some("reason".into()),
+                None,
+            )
+            .unwrap();
+            assert_eq!(
+                body.unwrap(),
+                serde_json::json!({"amend": {"version": 7, "holdId": "hold-1", "reason": "reason", "relayed": "exact words", "brief": "brief", "briefVersion": null}})
+            );
+        }
+    }
+
+    #[test]
+    fn amend_partial_hold_flags_name_the_merge_hold_path() {
+        use super::amend_command;
+        for (relayed, hold_version, hold_id, reason) in [
+            (Some("exact words".into()), None, None, None),
+            (None, Some(7), Some("hold-1".into()), Some("reason".into())),
+            (
+                Some("exact words".into()),
+                Some(7),
+                None,
+                Some("reason".into()),
+            ),
+            (
+                Some("exact words".into()),
+                Some(7),
+                Some("hold-1".into()),
+                None,
+            ),
+        ] {
+            let error = amend_command(
+                "repo#1",
+                "brief".into(),
+                relayed,
+                hold_version,
+                None,
+                hold_id,
+                reason,
+                None,
+            )
+            .unwrap_err()
+            .to_string();
+            assert!(
+                error.contains("--relayed")
+                    && error.contains("--hold-version")
+                    && error.contains("--hold-id")
+                    && error.contains("--reason")
+                    && error.contains("--brief-version"),
+                "unexpected error: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn amend_version_alone_names_the_hold_path_and_the_brief_guard() {
+        use super::amend_command;
+        // The exact mistake from the report: the planner means the brief version
+        // but reaches for `--version`, which selects the merge-hold path.
+        let error = amend_command(
+            "repo#1",
+            "brief".into(),
+            None,
+            None,
+            Some(3),
+            None,
+            None,
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        for flag in [
+            "--relayed",
+            "--hold-version",
+            "--hold-id",
+            "--reason",
+            "--brief-version",
+        ] {
+            assert!(error.contains(flag), "error names {flag}: {error}");
+        }
+    }
+
+    #[test]
+    fn amend_conflicting_hold_versions_are_refused() {
+        use super::amend_command;
+        let error = amend_command(
+            "repo#1",
+            "brief".into(),
+            Some("exact words".into()),
+            Some(7),
+            Some(7),
+            Some("hold-1".into()),
+            Some("reason".into()),
+            None,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("--hold-version"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn amend_hold_flags_parse_with_the_new_and_deprecated_spelling() {
+        use super::{Action, Cli, TaskUpdateAction};
+        use clap::Parser;
+        let cli = Cli::try_parse_from([
+            "nucleus",
+            "amend",
+            "repo#1",
+            "--relayed",
+            "exact words",
+            "--hold-version",
+            "7",
+            "--hold-id",
+            "hold-1",
+            "--reason",
+            "reason",
+        ])
+        .unwrap();
+        let Action::TaskUpdate(TaskUpdateAction::Amend { hold_version, .. }) = cli.action else {
+            panic!("expected an amend command");
+        };
+        assert_eq!(hold_version, Some(7));
+        // The deprecated `--version` spelling still parses so existing callers keep working.
+        let cli = Cli::try_parse_from([
+            "nucleus",
+            "amend",
+            "repo#1",
+            "--relayed",
+            "exact words",
+            "--version",
+            "7",
+            "--hold-id",
+            "hold-1",
+            "--reason",
+            "reason",
+        ])
+        .unwrap();
+        let Action::TaskUpdate(TaskUpdateAction::Amend { version, .. }) = cli.action else {
+            panic!("expected an amend command");
+        };
+        assert_eq!(version, Some(7));
     }
 }

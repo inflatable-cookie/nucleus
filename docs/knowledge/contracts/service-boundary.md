@@ -275,10 +275,12 @@ destination for a move. It omits local paths, command text and native route data
 `nucleus release REF --version N --hold-id ID --reason TEXT --relayed QUOTE` releases
 an operator-owned merge hold matching the task version and `mergeHold.id` from
 `next`, leaving any standard task hold, planner-owned merge hold, review, merge
-and Dispatch gates untouched. `amend REF --version N --hold-id ID
+and Dispatch gates untouched. `amend REF --hold-version N --hold-id ID
 --reason TEXT --relayed QUOTE [--brief-version V]` amends the brief from stdin to remove or
 replace that operator-owned merge hold through the same brief validation and PR
-head checks, keeping operator ownership on a replacement hold.
+head checks, keeping operator ownership on a replacement hold. `--version` is the
+deprecated alias of `amend`'s `--hold-version`; `release` keeps `--version` (it has
+no brief-version guard to collide with).
 
 `planner.actions` lists the newest 100 records. See the
 [planner action](../../../engine/crates/nucleus-service/src/planner_action.rs),
