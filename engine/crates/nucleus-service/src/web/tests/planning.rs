@@ -3524,7 +3524,7 @@ async fn paired_item_cards_bound_previews_cover_closed_and_keep_single_and_contr
         [&dropped_id],
     )
     .expect("remove body from stored row");
-    let failed_cards = browser_request(
+    let cards_without_body = browser_request(
         &api,
         Method::GET,
         "/api/engine/planning/fixture-product/item-cards",
@@ -3532,5 +3532,13 @@ async fn paired_item_cards_bound_previews_cover_closed_and_keep_single_and_contr
         None,
     )
     .await;
-    assert!(failed_cards.status().is_server_error());
+    assert_eq!(cards_without_body.status(), StatusCode::OK);
+    let cards_without_body = large_json_body(cards_without_body, 1024 * 1024).await;
+    let bodyless_card = cards_without_body
+        .as_array()
+        .expect("cards array")
+        .iter()
+        .find(|card| card["id"] == dropped_id)
+        .expect("body-less item card present");
+    assert_eq!(bodyless_card["preview"], "");
 }
