@@ -110,6 +110,12 @@ function declaredComplexity(body: string): string | null {
 
 const snapshot = (value: unknown) => ({ value, revision: "1", configured: true });
 
+/** The item version a parsed request names, when it names one. */
+export function requestedVersion(body: unknown): number | undefined {
+  if (typeof body !== "object" || body === null || !("version" in body)) return undefined;
+  return typeof body.version === "number" ? body.version : undefined;
+}
+
 const settings = (projects: Record<string, PlanningProject> = planningProjects) => ({
   profiles: { ...snapshot({ profiles: [], pausedGroups: [] }), effectiveGroups: {} },
   dispatch: snapshot({
@@ -328,8 +334,14 @@ export function planningEngine(now: () => number = Date.now) {
       record(project, id, "operator", at, verb, note ? { ...next, note } : next);
     };
     switch (action) {
-      case "park":
-        if (!body.reason?.trim() || (current.state !== "open" && current.state !== "parked"))
+      case "park": {
+        // The store refuses a park whose named version is no longer the item's version.
+        const requested = requestedVersion(body);
+        if (
+          !body.reason?.trim() ||
+          (current.state !== "open" && current.state !== "parked") ||
+          (requested !== undefined && requested !== withTimes(project, id).version)
+        )
           return conflict();
         save(
           {
@@ -341,6 +353,7 @@ export function planningEngine(now: () => number = Date.now) {
           "park",
         );
         return json(entry.item);
+      }
       case "drop":
         if (
           current.state === "promoted" ||

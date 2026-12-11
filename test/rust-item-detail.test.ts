@@ -11,7 +11,7 @@ import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { mount, installNativeStubs } from "./support/render";
 import { waitFor } from "./support/fixtures";
-import { planningEngine, type StoredItem } from "./support/rust-planning-engine";
+import { planningEngine, requestedVersion, type StoredItem } from "./support/rust-planning-engine";
 import type { RustTask } from "../client/web/rust-board";
 
 const DAY = 86_400_000;
@@ -443,6 +443,7 @@ void test("papercut · open: park from the footer with a reason and revisit day"
   assert.equal(park.path, "/planning/nucleus/items/i-routing/park");
   assert.equal((park.body as { reason: string }).reason, "After the resolution commands land.");
   assert.equal(new Date((park.body as { revisitAt: string }).revisitAt).getFullYear(), 2099);
+  assert.equal(requestedVersion(park.body), 1);
   assert.match(ui.text(), /After the resolution commands land\./);
 });
 
@@ -469,6 +470,8 @@ void test("papercut · parked and due: warning state; changing the revisit day p
   const repark = engine.writes.at(-1)!;
   assert.equal(repark.path, "/planning/nucleus/items/i-twice/park");
   assert.equal((repark.body as { reason: string }).reason, "Revisit after the commands land.");
+  // The seeded history makes this item version 2 in the view, the version the re-park sends.
+  assert.equal(requestedVersion(repark.body), 2);
 
   ui.press("Open drop for papercut");
   await waitFor(() => Boolean(ui.query(/^Disposition, /)), 2000, "drop form");
@@ -1176,4 +1179,54 @@ void test("an unconfirmed unapplied edit with a lost read keeps the draft beside
   assert.equal(ui.get("Title").props.value, "Lost before engine");
   assert.equal(writesTo(engine, "/items/i-edit-retry-unapplied"), 0);
   assert.equal(await eventCount(engine, "i-edit-retry-unapplied", "edit", "alder"), 0);
+});
+
+void test("park sends the version the form opened at; an edit made while it is open refuses the park and nothing is overwritten", async () => {
+  const engine = planningEngine();
+  engine.seed("nucleus", papercut({ id: "i-park-fence", title: "Park after another edit" }), {
+    actor: "planner",
+    atMs: now - HOUR,
+  });
+  const { ui } = await open(engine, "i-park-fence", "nucleus", "papercut");
+  ui.press("Park papercut");
+  await waitFor(() => Boolean(ui.query("Park reason")), 2000, "park form");
+  await engine.fetcher("/api/engine/planning/nucleus/items/i-park-fence", {
+    method: "PUT",
+    body: JSON.stringify({ version: 1, title: "Edited elsewhere", body: "Newer text", lanes: [] }),
+  });
+  ui.type("Park reason", "Based on the text before the edit.");
+  ui.type("Revisit on", "2099-01-15");
+  ui.press("Park");
+  await waitFor(() => /conflict/i.test(ui.text()), 4000, "stale park refused");
+  const park = engine.writes.at(-1)!;
+  assert.equal(park.path, "/planning/nucleus/items/i-park-fence/park");
+  assert.equal(requestedVersion(park.body), 1);
+  assert.equal(await eventCount(engine, "i-park-fence", "park"), 0);
+  assert.ok(ui.query("Park reason"), "the form stays open with the reason");
+});
+
+void test("revisit sends the version shown when the date was first changed; a park made since refuses it", async () => {
+  const engine = planningEngine();
+  const parked = {
+    ...papercut({ id: "i-revisit-fence", title: "Revisit after another park" }),
+    state: "parked" as const,
+    reason: "Wait for the release.",
+    revisitAt: new Date(now - DAY).toISOString(),
+  };
+  engine.seed("nucleus", parked, { actor: "planner", atMs: now - 8 * DAY }, [
+    { actor: "planner", atMs: now - 6 * DAY, action: "park", item: parked },
+  ]);
+  const { ui } = await open(engine, "i-revisit-fence", "nucleus", "papercut");
+  ui.type("Revisit", "2099-03-01");
+  await waitFor(() => Boolean(ui.query("Save revisit date")), 2000, "save offered");
+  // The seeded history makes this item version 2, the version the view shows.
+  await engine.fetcher("/api/engine/planning/nucleus/items/i-revisit-fence/park", {
+    method: "POST",
+    body: JSON.stringify({ reason: "Newer reason.", revisitAt: null, version: 2 }),
+  });
+  ui.press("Save revisit date");
+  await waitFor(() => /conflict/i.test(ui.text()), 4000, "stale revisit refused");
+  const save = engine.writes.at(-1)!;
+  assert.equal(save.path, "/planning/nucleus/items/i-revisit-fence/park");
+  assert.equal(requestedVersion(save.body), 2);
 });
