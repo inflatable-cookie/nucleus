@@ -4,7 +4,7 @@ Status: retired (2026-10-14)
 Owner: Queue runtime maintainers
 Created: 2026-10-05
 Decision owner: Project-a planner, under Tom's blanket completion authority, 2026-10-05
-Governing refs: [Spec 002](../002-durable-hook-retry-and-isolated-writes.md) (durable hook retry),
+Governing refs: [Spec 002](002-durable-hook-retry-and-isolated-writes.md) (durable hook retry),
 [repository-hooks contract](../../contracts/repository-hooks.md) (pre-archive retention gate)
 
 ## Problem

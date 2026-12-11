@@ -8,13 +8,13 @@ implementation it describes.
 
 | Spec | Delivery record or current role |
 | --- | --- |
-| [001 — Generic repository hooks](001-generic-repository-hooks.md) | implemented (TypeScript). Rust merge follows Spec 070 ruling 13. |
-| [002 — Durable hook retry and isolated integration writes](002-durable-hook-retry-and-isolated-writes.md) | implemented; isolated integration writes to be retired (R5, 2026-10-31). Rust merge follows Spec 070 ruling 13. |
+| [001 — Generic repository hooks](retired/001-generic-repository-hooks.md) | retired 2026-12-11; historical hooks live in the repository-hooks contract; current merge gates live in Spec 070 ruling 13 and the orchestration contract (Merge and closeout) |
+| [002 — Durable hook retry and isolated integration writes](retired/002-durable-hook-retry-and-isolated-writes.md) | retired 2026-12-11; historical hook retry lives in the repository-hooks contract; current effect recovery lives in Spec 070 (Faults) and the orchestration contract |
 | [003 — Post-dispatch task disposition](003-post-dispatch-task-disposition.md) | implemented |
 | [004 — Trusted host hook runners](004-trusted-host-hook-runners.md) | retired 2026-11-08; hooks name host tools without an approval registry |
 | [005 — Nucleus lifecycle telemetry](005-queue-telemetry.md) | historical TypeScript implementation; not part of the Rust engine |
-| [006 — Terminal closeout projection convergence](006-terminal-closeout-projection-convergence.md) | implemented |
-| [007 — Reviewed-head pre-merge hooks](007-reviewed-head-pre-merge-hooks.md) | implemented (TypeScript). Current required checks belong to GitHub under Spec 070 ruling 13. |
+| [006 — Terminal closeout projection convergence](retired/006-terminal-closeout-projection-convergence.md) | retired 2026-12-11; historical hook closeout lives in the repository-hooks contract; engine closeout lives in the orchestration contract (Merge and closeout) |
+| [007 — Reviewed-head pre-merge hooks](retired/007-reviewed-head-pre-merge-hooks.md) | retired 2026-12-11; current exact-head merge gates and worker pre-merge changes live in Spec 070 rulings 13 and 70 and the orchestration contract (Merge and closeout) |
 | [008 — Bounded worker checkpoint continuation](008-bounded-worker-checkpoint-continuation.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
 | [009 — Shared telemetry snapshot and metric repair](009-shared-telemetry-snapshot-and-metric-repair.md) | historical TypeScript implementation; not part of the Rust engine |
 | [010 — Automatic exact-identity hook replay](010-automatic-exact-identity-hook-replay.md) | implemented |

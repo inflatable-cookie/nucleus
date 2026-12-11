@@ -5,7 +5,7 @@ Owner: Nucleus hook and lifecycle maintainers
 Created: 2026-09-15
 Governing refs: `docs/knowledge/contracts/orchestration.md`,
 `docs/knowledge/contracts/repository-hooks.md`,
-`docs/knowledge/specs/002-durable-hook-retry-and-isolated-writes.md`
+`docs/knowledge/specs/retired/002-durable-hook-retry-and-isolated-writes.md`
 
 ## Problem
 

@@ -3,7 +3,7 @@
 Status: implemented; isolated integration writes to be retired (R5, 2026-10-31)
 Owner: operator and Chatterbox
 Created: 2026-09-12
-Governing refs: `docs/knowledge/contracts/orchestration.md`, `docs/knowledge/contracts/repository-hooks.md`, `docs/knowledge/specs/001-generic-repository-hooks.md`
+Governing refs: `docs/knowledge/contracts/orchestration.md`, `docs/knowledge/contracts/repository-hooks.md`, `docs/knowledge/specs/retired/001-generic-repository-hooks.md`
 Execution: g01.008 and g01.014 implemented; g01.016 repair authorized by Tom on 2026-09-13
 
 ## Problem
@@ -234,7 +234,7 @@ Tom's performance audit (items A10 and B5) measured the hourly reaper against a
   Nucleus-owned root is removed, a recorded path outside those roots is never
   trusted, and a shared event ID with unresolved write evidence is never
   disposable. Retention's own ordering and gate are owned by
-  [Spec 018](018-queue-owned-closeout-and-durable-outcomes.md).
+  [Spec 018](../018-queue-owned-closeout-and-durable-outcomes.md).
 
 ## Non-goals
 

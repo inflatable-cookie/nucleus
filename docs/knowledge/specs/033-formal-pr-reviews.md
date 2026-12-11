@@ -7,7 +7,7 @@ Decision owner: Tom (Northstar Chatterbox, 2026-09-29, via Project-g papercut 06
 Governing refs: [orchestration contract](../contracts/orchestration.md),
 [Spec 022 repository settings](022-queue-projects-without-manifests.md),
 [Spec 017 external PR review entry](retired/017-external-pr-review-entry.md),
-[Spec 007 reviewed-head pre-merge hooks](007-reviewed-head-pre-merge-hooks.md)
+[Spec 007 reviewed-head pre-merge hooks](retired/007-reviewed-head-pre-merge-hooks.md)
 
 ## Problem
 
