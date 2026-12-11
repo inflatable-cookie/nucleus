@@ -32,11 +32,11 @@ implementation it describes.
 | [024 — Papercuts in Nucleus](retired/024-papercuts.md) | retired 2026-12-11; Rust items and `item.*` live in Spec 070 (Planning model) and Spec 071 (Leads and papercuts), and run papercuts in Spec 070 ruling 89 and the service boundary |
 | [025 — Outcome query](025-outcome-query.md) | historical TypeScript implementation; not part of the Rust engine |
 | [026 — Planning records in Nucleus](retired/026-planning-records.md) | retired 2026-12-11; Rust planning records, plan projections and project activity live in Spec 070 (Planning model), board transport and planning read failures in the service boundary, item views in Spec 071 and runways in Spec 076 |
-| [027 — Multi-repository projects](027-multi-repository-projects.md) | implemented |
+| [027 — Multi-repository projects](retired/027-multi-repository-projects.md) | retired 2026-12-11; Rust project registry and removal preview fencing live in the service boundary (Planner actions), cleanup obligations in the orchestration contract (Terminal workspace cleanup), and multi-repository projects in Spec 070 ruling 8 and the Planning model |
 | [028 — Fresh sibling checkouts](028-fresh-sibling-checkouts.md) | historical TypeScript implementation; not part of the Rust engine |
 | [028 — Store backups](028-store-backups.md) | historical TypeScript store record; the Rust capture in the file owns current backups |
 | [030 — Changing a task's routing without superseding it](030-routing-changes.md) | implemented |
-| [032 — Operator decisions](032-operator-decisions.md) | implemented |
+| [032 — Operator decisions](retired/032-operator-decisions.md) | retired 2026-12-11; Rust decisions live in Spec 070 (Planning model, rulings 18, 26 and 52) and Inbox answers in the service boundary (Planner actions) |
 | [033 — Formal PR reviews under a separate reviewer identity](033-formal-pr-reviews.md) | implemented (TypeScript reference). Rust exact-head review follows Spec 070. |
 | [035 — Host run scheduler (Nucleus's side)](035-host-run-scheduler.md) | historical TypeScript implementation. Contract 010 describes the Effigy boundary. |
 | [036 — Operator role reassignment after worker intent](036-role-reassignment.md) | historical TypeScript implementation; not part of the Rust engine |

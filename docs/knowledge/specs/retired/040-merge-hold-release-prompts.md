@@ -5,7 +5,7 @@ Owner: Nucleus runtime maintainers
 Created: 2026-10-02
 Decision owner: Tom
 Governing refs: [Spec 020](../020-briefs-stored-in-queue.md) (brief merge hold),
-[Spec 032](../032-operator-decisions.md) (decisions in the Tasks pipeline),
+[Spec 032](032-operator-decisions.md) (decisions in the Tasks pipeline),
 [orchestration contract](../../contracts/orchestration.md) (merge hold)
 
 ## Problem

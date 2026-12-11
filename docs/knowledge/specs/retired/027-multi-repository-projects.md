@@ -5,9 +5,9 @@ Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-26
 Decision owner: Tom
 Governing refs: nucleus `docs/knowledge/contracts/002-core-requirements.md#projects-and-repositories`
-(main e257881), [Spec 021](021-task-numbers.md) (task numbers),
-[Spec 022](022-queue-projects-without-manifests.md) (per-repository settings),
-[Spec 026](retired/026-planning-records.md) (historical per-project lane order, board scope; current planning and dormancy rules live in [Spec 070](070-small-engine.md#planning-model)).
+(main e257881), [Spec 021](../021-task-numbers.md) (task numbers),
+[Spec 022](../022-queue-projects-without-manifests.md) (per-repository settings),
+[Spec 026](026-planning-records.md) (historical per-project lane order, board scope; current planning and dormancy rules live in [Spec 070](../070-small-engine.md#planning-model)).
 Nucleus piloted this for the separate retired Nucleus system.
 
 ## Problem
@@ -106,7 +106,7 @@ nothing.
 
 **Retired (Tom, 2026-11-22):** "we can get rid of the concept of parked projects -
 just leaving projects alone will mark them as dormant and not require any ceremony
-to reactivate them.. parking is too fiddly and unnecessary." Dormancy ([Spec 070](070-small-engine.md#planning-model); originally Spec 026) replaces it, and the Dormant group stays. nucleus#1530
+to reactivate them.. parking is too fiddly and unnecessary." Dormancy ([Spec 070](../070-small-engine.md#planning-model); originally Spec 026) replaces it, and the Dormant group stays. nucleus#1530
 removes parking.
 
 - **No visibility.** A project record has no `visibility` field and there are no
@@ -198,7 +198,7 @@ removes parking.
   find these worktrees, because Paseo places the task worktree. Repositories keep
   using their existing link tasks (for example Effigy `deps link`) for build-time
   links. Nucleus fast-forwards those worktree-root clones when they are clean and
-  detached ([Spec 028](028-fresh-sibling-checkouts.md)). Nucleus, which owns its
+  detached ([Spec 028](../028-fresh-sibling-checkouts.md)). Nucleus, which owns its
   workspace layout, can place siblings beside the
   task worktree instead. Nucleus does not build container workspaces to fix this:
   taking worktree ownership from Paseo was declined (Tom, 2026-09-26), and

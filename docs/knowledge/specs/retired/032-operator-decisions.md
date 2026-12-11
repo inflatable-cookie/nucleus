@@ -4,8 +4,8 @@ Status: implemented
 Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-29
 Decision owner: Tom ("I approve the decisions proposal", Nucleus thread, 2026-09-29)
-Governing refs: [Spec 026 planning records and board](retired/026-planning-records.md), [Spec 030 routing](030-routing-changes.md),
-[orchestration contract](../contracts/orchestration.md)
+Governing refs: [Spec 026 planning records and board](026-planning-records.md), [Spec 030 routing](../030-routing-changes.md),
+[orchestration contract](../../contracts/orchestration.md)
 
 ## Problem
 
@@ -35,7 +35,7 @@ bound to a task thread before this ruling moves to its Inbox on its next offer,
 and the host's settlement of the card left on the task thread cancels it; answered
 and withdrawn decisions are untouched. An Inbox card names a task-linked decision
 by that task's reference and title, as the board's task link does. See
-[operator decisions on T3](t3code-host-adapter.md#operator-decisions-on-t3).
+[operator decisions on T3](../t3code-host-adapter.md#operator-decisions-on-t3).
 Decisions clear when answered, withdrawn or superseded. Answers reach the
 asking agent.
 
@@ -123,8 +123,8 @@ the record's links would fabricate history for an imported decision.
 - `decision.supersede` — replaces an open decision with a new one in one step.
 
 Direct T3 answers can sign off routing requests and activate planner grants
-under [Spec 052](052-usage-level.md), and can satisfy the proof-only release GO
-under [Spec 055](055-source-immutable-proof-executor.md).
+under [Spec 052](../052-usage-level.md), and can satisfy the proof-only release GO
+under [Spec 055](../055-source-immutable-proof-executor.md).
 
 ## Delivery
 
@@ -222,7 +222,7 @@ same methods and record. A decision is local to this product, Nucleus, with its
 version history and delivery summary; `stale` is derived, never stored. A version
 snapshot's `links` (task #231) stay host-local. This product no longer exports
 decisions: its portable-record producer was retired on 2026-10-31
-([Spec 029](retired/029-portable-records.md)). The optional contract 008
+([Spec 029](029-portable-records.md)). The optional contract 008
 `decisions` kind remains part of the retired system's contract and owns the
 format for that system's records store; only this product's export is gone.
 Imported history preserves task, lead and papercut links without creating their
