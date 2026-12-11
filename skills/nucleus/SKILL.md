@@ -67,6 +67,10 @@ with `milestone.close [PROJECT] ID REVISION --outcome release_approved|held|redi
 
 ## Items and dispatch
 
+When a running role has been quiet for an hour, Nucleus notifies its responsible
+planner once for that quiet spell. Inspect the role before using the supplied
+`nucleus move` command to restart it; Nucleus does not restart it automatically.
+
 `item.list` reads leads and papercuts. `item.add [PROJECT] KIND TITLE` and
 `item.edit [PROJECT] ID TITLE` read the Markdown body from stdin. `item.park`,
 `item.drop` and `item.reopen` maintain them. An item stays a backlog until

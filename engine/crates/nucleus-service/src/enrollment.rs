@@ -158,6 +158,10 @@ impl ProjectWakes {
         for id in &state.planner_notice_waiters {
             state.schedule.wake(id, now, Priority::Wake);
         }
+        for (id, notice) in &mut state.quiet_notices {
+            notice.due = now;
+            state.schedule.wake(id, now, Priority::Wake);
+        }
         self.scheduler.notify_one();
         self.tell.notify_one();
         self.routes.send_replace(());

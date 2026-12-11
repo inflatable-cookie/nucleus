@@ -64,6 +64,42 @@ impl Store {
         )?)
     }
 
+    /// Check whether the latest matching effect has not been reopened by a refusal.
+    ///
+    /// # Errors
+    /// Returns an error if the journal cannot be read.
+    pub fn task_effect_recorded_after(
+        &self,
+        id: &str,
+        kind: &str,
+        detail: &str,
+        not_sent: &str,
+    ) -> Result<bool, StoreError> {
+        Ok(task_effect_recorded(
+            &self.connection,
+            id,
+            kind,
+            detail,
+            Some(not_sent),
+        )?)
+    }
+
+    /// Read the time of the latest matching task effect.
+    ///
+    /// # Errors
+    /// Returns an error if the journal cannot be read.
+    pub fn last_task_effect_at(
+        &self,
+        id: &str,
+        kind: &str,
+        detail: &str,
+    ) -> Result<Option<i64>, StoreError> {
+        Ok(self.connection.query_row(
+            "SELECT at FROM events WHERE task_id = ?1 AND kind = ?2 AND detail = ?3 ORDER BY sequence DESC LIMIT 1",
+            params![id, kind, detail], |row| row.get(0),
+        ).optional()?)
+    }
+
     /// Record a task effect once and return its journal sequence when newly inserted.
     ///
     /// # Errors
