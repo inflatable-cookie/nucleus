@@ -844,6 +844,12 @@ async fn ci_repair_base_failure_waits_for_published_fix_and_resumes_worker() {
     let row =
         record_and_settle_base_failure(&service, &api, &binding, &mut observation, &broken_base)
             .await;
+    assert_eq!(
+        stored_worker_outcome(&service, &row.task).await,
+        Some(nucleus_core::acp::lifecycle::Outcome::BaseFailure {
+            summary: "Codex fixture broken by #714 on main".into(),
+        })
+    );
 
     // While the named fix PR is open, an unrelated base move keeps the task parked.
     *base_tip.lock().unwrap() = unrelated_base;
@@ -920,6 +926,31 @@ async fn record_and_settle_base_failure(
     );
     assert!(row.task.question().is_none());
     row
+}
+
+/// Reads the worker's outcome back through the projection the board's detail view uses.
+async fn stored_worker_outcome(
+    service: &Service,
+    task: &nucleus_core::Task,
+) -> Option<nucleus_core::acp::lifecycle::Outcome> {
+    let state = service.state.lock().await;
+    let label = crate::titles::task_state_label(task, None, None);
+    let lifecycle = crate::presentation::task_lifecycle(
+        task,
+        &state.store,
+        &label,
+        None,
+        None,
+        Some(crate::presentation::TranscriptRequest { activity: None }),
+    )
+    .expect("project stored lifecycle");
+    lifecycle
+        .transcript
+        .expect("transcript requested")
+        .cards
+        .into_iter()
+        .find(|card| card.role == nucleus_core::Role::Worker)
+        .and_then(|card| card.outcome)
 }
 
 async fn assert_base_failure_refusals(

@@ -600,61 +600,22 @@ fn history_records_serialize_the_shapes_the_board_reads() {
 
 #[cfg(test)]
 #[test]
-fn base_failure_reads_as_its_own_outcome_and_history_stays_generic() {
-    use nucleus_core::{BaseFailureReport, Entry, Identity};
-
-    let task = Task::new(
-        Identity {
-            id: "fixture".into(),
-            reference: "fixture#1".into(),
-            repository: "example/fixture".into(),
-            base: "main".into(),
-            entry: Entry::Brief,
-            origin_thread: None,
-        },
-        "# Fixture".into(),
-        None,
-    );
-    let report = Report::BaseFailure(BaseFailureReport {
-        base_head: "0123456789abcdef0123456789abcdef01234567"
-            .parse()
-            .expect("base head"),
-        summary: "Lint fails on origin/main\n  at the base commit.".into(),
-        fix_url: None,
-    });
-    let expected = Outcome::BaseFailure {
-        summary: "Lint fails on origin/main at the base commit.".into(),
-    };
-    assert_eq!(report_outcome(&task, &report), expected);
-
+fn historical_report_outcome_reads_as_generic() {
+    // Records written before base failures had an outcome of their own keep the generic kind.
     let stored = json!({
         "kind": "run_reported", "instance": "run-1", "sentAtMs": 42,
-        "outcome": {"kind": "base_failure", "summary": "Lint fails on origin/main at the base commit."}
+        "outcome": {"kind": "report", "summary": "Delivered."}
     });
     let Milestone::RunReported { outcome, .. } =
-        serde_json::from_value::<Milestone>(stored.clone()).expect("stored base failure")
+        serde_json::from_value::<Milestone>(stored).expect("historical report record")
     else {
         panic!("run_reported milestone");
     };
-    assert_eq!(outcome, Some(expected));
     assert_eq!(
-        serde_json::to_value(Milestone::RunReported {
-            instance: "run-1".into(),
-            sent_at_ms: 42,
-            outcome,
-        })
-        .expect("reserialized"),
-        stored
-    );
-
-    let historical: Outcome =
-        serde_json::from_value(json!({"kind": "report", "summary": "Delivered."}))
-            .expect("historical report");
-    assert_eq!(
-        historical,
-        Outcome::Report {
+        outcome,
+        Some(Outcome::Report {
             summary: "Delivered.".into()
-        }
+        })
     );
 }
 
