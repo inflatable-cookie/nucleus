@@ -75,6 +75,51 @@ void test("relayed decision quotes survive the engine wire and adapter", async (
   );
 });
 
+void test("Rust custom answers and long notes survive list and detail guards with task links", async () => {
+  const fake = engine();
+  const note = "n".repeat(4001);
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url).includes("/planning/lantern/decisions")) {
+      return Response.json([
+        {
+          id: "d-lantern",
+          projectId: "lantern",
+          author: "planner",
+          authorLabel: "Planner",
+          question: "Which path?",
+          createdAtMs: 1000,
+          options: [
+            { id: "first", label: "First" },
+            { id: "second", label: "Second" },
+          ],
+          answer: {
+            answer: "A different path",
+            basedOnOptionId: "first",
+            note,
+            author: "operator",
+            answeredAtMs: 2000,
+          },
+          task: { taskId: "t-example", taskVersion: 1 },
+        },
+      ]);
+    }
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const list = await adapter.rpc(contract_decisionList, { status: "answered" });
+  const detail = await adapter.rpc(contract_decisionGet, { id: "d-lantern", project: "lantern" });
+  for (const view of [list.find((row) => row.id === "d-lantern"), detail]) {
+    assert.equal(view?.answer?.text, "A different path");
+    assert.equal(view?.answer?.note, note);
+    assert.deepEqual(view?.links.tasks, ["t-example"]);
+    assert.equal(view?.projectKey, "lantern");
+    assert.deepEqual(
+      view?.choices?.map((choice) => "id" in choice && choice.id),
+      ["first", "second"],
+    );
+  }
+});
+
 void test("lane detail reads the full stored Markdown and edits use the native byte limit", async () => {
   const key = "delivery";
   const project = "lantern";

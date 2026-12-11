@@ -159,18 +159,6 @@ late acknowledgement on an abandoned send settles `uncertain` to `delivered`
 without resending). An answer the asking agent relays itself sends no notice:
 that thread already has it (Tom, 2026-09-29).
 
-## Staleness
-
-When every linked task, lead and papercut has reached a terminal state, an open
-decision is marked stale on the board. It is never closed automatically; the
-asker or the operator withdraws it.
-
-A planner may name exact decision IDs in a brief amendment's `overtakes` list or
-in the `Overtakes:` line of its `northstar_ask` answer. A board decision answer
-may also carry an explicit `overtakes` list. Nucleus marks each still-open cited
-decision **probably overtaken**, shows the citing amendment or answer, and offers
-one-click withdrawal. It never infers a match from similar wording.
-
 ## Board
 
 - Open agent decisions appear in the Decisions column of the Tasks tab's
@@ -189,7 +177,8 @@ one-click withdrawal. It never infers a match from similar wording.
   repository identity; a decision without either remains General.
 - A General decision that links tasks shows the linked task project names as a
   muted hint. This does not change the decision's project.
-- Linked task, lead and papercut cards show a decision chip.
+- Decision details show the linked task when one is recorded. The board does not
+  project legacy lead or papercut links or infer overtaking.
 - An agent decision opens in a modal with its options, recommendation and an
   answer box; answering applies immediately. The composer pill uses the same
   compact form and keeps details collapsed.

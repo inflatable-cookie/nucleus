@@ -248,8 +248,6 @@ void test("project-scoped decisions address the selected copy and ambiguous bare
   const answer = {
     id: "shared",
     optionId: "first",
-    answeredBy: "operator",
-    version: 1,
   };
   await assert.rejects(adapter.rpc(contract_decisionGet, { id: "shared" }), /ambiguous/);
   await assert.rejects(adapter.rpc(contract_decisionAnswer, answer), /ambiguous/);

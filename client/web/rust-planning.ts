@@ -179,8 +179,6 @@ function boardDecision(
     askedBy: { agentId: decision.author, project: primary },
     links: {
       tasks: decision.task ? [decision.task.taskId] : [],
-      leads: [],
-      papercuts: [],
     },
     status,
     gate: Boolean(decision.task),

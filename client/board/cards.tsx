@@ -600,14 +600,7 @@ export const DecisionCard = React.memo(function DecisionCard({
   // Task 1183: the row names who asked — the task reference and role, or the
   // planner or agent name — never a bare agent or thread ID.
   const asker = decision.askerLabel ?? UNKNOWN_ASKER_LABEL;
-  const overtaken = (decision.overtakenBy?.length ?? 0) > 0;
-  const status: CardStatus = overtaken
-    ? {
-        tone: "muted",
-        state: "Probably overtaken",
-        detail: `asked by ${asker}`,
-      }
-    : { tone: "warning", state: "Your answer", detail: `asked by ${asker}` };
+  const status: CardStatus = { tone: "warning", state: "Your answer", detail: `asked by ${asker}` };
   return (
     <BoardCard
       // An agent-written question is operational text: identifiers are sanitized in it.
