@@ -937,7 +937,11 @@ delivery and custody fences rather than manufacturing a verdict for the old run.
 
 ### Report-only delivery
 
-A brief opts in with `queue.reportOnly: true` and may name `queue.reportLane`.
+A brief opts in with `queue.reportOnly: true` and may name `queue.reportLane`
+and read-only `queue.baselineLane` (a lane key, a `{key, version, digest?}` pin,
+or a list, pinned at admission to the exact version and digest and protected
+from lane-history compaction while the task stays open; writes remain bound to
+`reportLane`).
 The worker returns `report_ready` with the latest exact Nucleus lane document
 reference. A refusal of that reference names the reported key, version and
 digest beside the stored digest of that version and the lane's latest version

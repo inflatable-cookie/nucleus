@@ -369,9 +369,10 @@ impl Service {
                 "a report-only task cannot enter through a pull request".into(),
             ));
         }
-        if let Some(lane) = &lane {
-            require_report_lanes(&state, &route, &policy, &[], lane)?;
-        } else if input.planning_commit.is_some() {
+        if policy.report_only == Some(true) && (lane.is_some() || !policy.baselines().is_empty()) {
+            require_report_lanes(&state, &route, &policy, &[], lane.as_deref())?;
+        }
+        if lane.is_none() && input.planning_commit.is_some() {
             return Err(ServiceError::ReportInput(
                 "planningCommit requires a lane-backed report-only task".into(),
             ));
@@ -538,8 +539,8 @@ impl Service {
         let identity = admission_identity(task_id.clone(), task_id, None, caller, &route)?;
         let attached = &item.content.lanes;
         let lane = delivery_lane(&policy, attached)?;
-        if let Some(lane) = &lane {
-            require_report_lanes(&state, &route, &policy, attached, lane)?;
+        if policy.report_only == Some(true) && (lane.is_some() || !policy.baselines().is_empty()) {
+            require_report_lanes(&state, &route, &policy, attached, lane.as_deref())?;
         }
         drop(state);
         self.publish_admission(Admission {
@@ -1405,8 +1406,9 @@ fn check_brief_routes(
     attached: &[String],
     lane: Option<&str>,
 ) -> Result<(), ServiceError> {
-    if let Some(lane) = lane {
-        require_report_lanes(state, route, policy, attached, lane)?;
+    if policy.report_only == Some(true) && (lane.is_some() || !policy.baselines().is_empty()) {
+        let baselines = require_report_lanes(state, route, policy, attached, lane)?;
+        task.set_report_baselines(baselines);
     }
     let selectors = policy.worker_notice_projects.iter().map(String::as_str);
     let recipients = crate::tell::named_projects(state, selectors)?;
@@ -1419,14 +1421,14 @@ fn require_report_lanes(
     route: &PlanningRepository,
     policy: &BriefPolicy,
     attached: &[String],
-    delivery: &str,
-) -> Result<(), ServiceError> {
+    delivery: Option<&str>,
+) -> Result<Vec<nucleus_core::ReportArtifact>, ServiceError> {
     for lane in policy
         .lanes()
         .iter()
         .chain(attached)
         .map(String::as_str)
-        .chain([delivery])
+        .chain(delivery)
     {
         if !valid_key(lane) || state.store.lane(&route.project_id, lane)?.is_none() {
             return Err(ServiceError::ReportInput(format!(
@@ -1434,7 +1436,65 @@ fn require_report_lanes(
             )));
         }
     }
-    Ok(())
+    resolve_report_baselines(state, route, policy, delivery)
+}
+
+fn resolve_report_baselines(
+    state: &State,
+    route: &PlanningRepository,
+    policy: &BriefPolicy,
+    delivery: Option<&str>,
+) -> Result<Vec<nucleus_core::ReportArtifact>, ServiceError> {
+    use nucleus_core::profiles::BaselineSpec;
+
+    let mut baselines = Vec::with_capacity(policy.baselines().len());
+    for spec in policy.baselines() {
+        let key = spec.key();
+        if Some(key) == delivery {
+            return Err(ServiceError::ReportInput(
+                "queue.baselineLane cannot match the delivery reportLane".into(),
+            ));
+        }
+        if !valid_key(key) {
+            return Err(ServiceError::ReportInput(format!(
+                "baseline lane {key} is not in the task's project"
+            )));
+        }
+        let artifact = match spec {
+            BaselineSpec::Key(key) => state
+                .store
+                .lane(&route.project_id, key)?
+                .ok_or_else(|| {
+                    ServiceError::ReportInput(format!(
+                        "baseline lane {key} is not in the task's project"
+                    ))
+                })?
+                .artifact(),
+            BaselineSpec::Pinned(pinned) => {
+                let lane = state
+                    .store
+                    .lane_version(&route.project_id, &pinned.key, pinned.version)?
+                    .ok_or_else(|| {
+                        ServiceError::ReportInput(format!(
+                            "baseline lane {} version {} is not in the task's project",
+                            pinned.key, pinned.version
+                        ))
+                    })?;
+                let artifact = lane.artifact();
+                if let Some(expected) = &pinned.digest
+                    && !artifact.digest.eq_ignore_ascii_case(expected)
+                {
+                    return Err(ServiceError::ReportInput(format!(
+                        "baseline lane {} version {} digest does not match pin",
+                        pinned.key, pinned.version
+                    )));
+                }
+                artifact
+            }
+        };
+        baselines.push(artifact);
+    }
+    Ok(baselines)
 }
 
 fn usage_permission<'a>(

@@ -83,7 +83,8 @@ fn controller_project_routes() -> Router<Api> {
         .route("/restore", post(restore_project))
 }
 
-/// GET and PUT are bound to one run and its one durable delivery lane.
+/// GET and PUT for run-ticket lane access: delivery lanes allow read/write, while
+/// pinned baselines and implementation brief lanes are read-only.
 pub(super) fn report_lane_routes() -> Router<Api> {
     Router::new().route(
         "/v1/runs/{task}/{instance}/lanes/{project}/{key}",

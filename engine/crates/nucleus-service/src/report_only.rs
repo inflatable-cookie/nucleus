@@ -333,8 +333,9 @@ impl Service {
     }
 
     /// Use only the run ticket, never a controller credential. A report-only run
-    /// reads and writes its bound report lane. An implementation run reads, and
-    /// never writes, a lane its held brief names.
+    /// reads and writes its bound report lane, and reads any pinned baseline
+    /// lanes admitted with the task. An implementation run reads, and never
+    /// writes, a lane its held brief names.
     pub(crate) async fn report_lane(
         &self,
         id: &str,
@@ -355,23 +356,39 @@ impl Service {
         {
             return Err(CommandError::InvalidReportCredential.into());
         }
-        match row.task.report_task() {
-            Some(report) => {
-                if report.project != project
-                    || report.lane.as_deref() != Some(key)
-                    || !state.report_project_matches(&row.task)
-                {
-                    return Err(CommandError::InvalidReportCredential.into());
+        let pinned_baseline = if let Some(report) = row.task.report_task() {
+            if report.project != project || !state.report_project_matches(&row.task) {
+                return Err(CommandError::InvalidReportCredential.into());
+            }
+            if report.lane.as_deref() == Some(key) {
+                None
+            } else if let Some(baseline) =
+                report.baselines.iter().find(|baseline| baseline.key == key)
+            {
+                if update.is_some() {
+                    return Err(ServiceError::ReportInput(
+                        "writes are bound to the report lane; baseline lanes are read-only".into(),
+                    ));
                 }
+                Some(baseline.clone())
+            } else {
+                return Err(CommandError::InvalidReportCredential.into());
             }
-            None => {
-                self.check_brief_lane(&state, &row.task, project, key, update.is_some())?;
-            }
-        }
-        let mut lane = state
-            .store
-            .lane(project, key)?
-            .ok_or(StoreError::PlanningMissing)?;
+        } else {
+            self.check_brief_lane(&state, &row.task, project, key, update.is_some())?;
+            None
+        };
+        let mut lane = match pinned_baseline {
+            Some(pin) => state
+                .store
+                .lane_version(project, &pin.key, pin.version)?
+                .filter(|lane| lane.artifact() == pin)
+                .ok_or(StoreError::PlanningMissing)?,
+            None => state
+                .store
+                .lane(project, key)?
+                .ok_or(StoreError::PlanningMissing)?,
+        };
         if let Some((version, text)) = update {
             lane.document.document = text;
             lane = state.store.put_lane(

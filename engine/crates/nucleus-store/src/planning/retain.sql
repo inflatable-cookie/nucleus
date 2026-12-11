@@ -19,8 +19,15 @@ DELETE FROM planning_history WHERE sequence IN (
 )
 AND (?2!='lane' OR NOT EXISTS (
     SELECT 1 FROM tasks WHERE phase NOT IN ('done','cancelled')
-    AND json_extract(report_task,'$.project')=?1 AND json_extract(report_task,'$.lane')=?3
-    AND json_extract(report_task,'$.delivery.artifact.version')=json_extract(planning_history.snapshot,'$.version')
+    AND json_extract(report_task,'$.project')=?1 AND (
+        (json_extract(report_task,'$.lane')=?3
+         AND json_extract(report_task,'$.delivery.artifact.version')=json_extract(planning_history.snapshot,'$.version'))
+        OR EXISTS (
+            SELECT 1 FROM json_each(coalesce(json_extract(report_task,'$.baselines'), '[]')) b
+            WHERE json_extract(b.value,'$.key')=?3
+              AND json_extract(b.value,'$.version')=json_extract(planning_history.snapshot,'$.version')
+        )
+    )
     AND sequence IN (SELECT sequence FROM versions)
 ))
 

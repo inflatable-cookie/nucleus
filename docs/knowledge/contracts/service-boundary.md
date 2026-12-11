@@ -78,10 +78,13 @@ session records and verifies their credentials.
 A report ticket belongs to one task and run. The endpoint authenticates the
 bound instance before applying a report. A revoked or replaced run cannot report
 as current. When a report-only run has a bound lane, its report ticket can read or
-write that lane within its allowed operations. An implementation worker's ticket
-reads, and never writes, a lane its held brief names (`queue.lane`, `queue.lanes`
-or `queue.reportLane`) in the task's project; any other lane is refused with a
-named reason. These credentials grant no controller access.
+write that lane within its allowed operations, and read-only `lane.get` can also
+read any pinned baseline lane named by `queue.baselineLane` (at the version and
+digest pinned at admission) while writes stay bound to the delivery lane. An
+implementation worker's ticket reads, and never writes, a lane its held brief
+names (`queue.lane`, `queue.lanes` or `queue.reportLane`) in the task's project;
+any other lane is refused with a named reason. These credentials grant no
+controller access.
 See [run tickets](../../../engine/crates/nucleus-service/src/ticket.rs),
 [report-only delivery](../../../engine/crates/nucleus-service/src/report_only.rs)
 and [callback custody](orchestration.md#runs-and-callbacks).

@@ -157,6 +157,8 @@ pub enum StoreError {
     MilestoneRule(&'static str),
     #[error("{0}")]
     MilestoneInput(&'static str),
+    #[error("pinned baseline lane {key} version {version} is no longer available")]
+    BaselineUnavailable { key: String, version: u64 },
     #[error("planning record conflicts with the current state")]
     PlanningConflict,
     #[error("Resolve the project's checkout cleanup obligations before removing it.")]
@@ -843,6 +845,9 @@ fn admit_in_runway(
     event: &EventDraft,
     facts: TaskAdmissionFacts<'_>,
 ) -> Result<i64, StoreError> {
+    if let Some(report) = task.report_task() {
+        planning::verify_report_baselines(tx, report)?;
+    }
     let runway_lane = facts.runway_lane;
     let phase = match runway_lane {
         Some((project, lane)) => planning::admission_phase(tx, project, lane)?,

@@ -1474,7 +1474,7 @@ async fn finish_full_cycle_task(
         url: PR.into(),
         head: head2.clone(),
     };
-    let row = run_routed_report(
+    let row = Box::pin(run_routed_report(
         service,
         row,
         &obs_work_two,
@@ -1489,7 +1489,7 @@ async fn finish_full_cycle_task(
                 summary: Some("Addressed review".into()),
             }),
         ),
-    )
+    ))
     .await;
     let obs_review_two = Observation {
         forge: Observed::Known(Forge::Open {
@@ -1502,7 +1502,7 @@ async fn finish_full_cycle_task(
         }),
         workspace: Observed::Known(nucleus_core::Workspace::Clean(head2.clone())),
     };
-    let row = run_routed_report(
+    let row = Box::pin(run_routed_report(
         service,
         row,
         &obs_review_two,
@@ -1519,7 +1519,7 @@ async fn finish_full_cycle_task(
                 no_code_defect: false,
             },
         ),
-    )
+    ))
     .await;
     let obs_merged = Observation {
         forge: Observed::Known(Forge::Merged {

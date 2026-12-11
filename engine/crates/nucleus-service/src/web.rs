@@ -29,8 +29,8 @@ use axum::{
 use futures_util::{Stream, TryStreamExt, stream};
 use nucleus_core::{
     Answer, Authority, Brief, Command, Hold, Identity, Observation, Phase, PullRequest, Question,
-    QueuePriority, Repair, Report, ReportAcceptance, ReportDelivery, ReportTask, Task, Verdict,
-    WaitReason,
+    QueuePriority, Repair, Report, ReportAcceptance, ReportArtifact, ReportDelivery, ReportTask,
+    Task, Verdict, WaitReason,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -1940,6 +1940,8 @@ struct ReportView {
     project: String,
     lane: Option<String>,
     planning_base: Option<nucleus_core::Head>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    baselines: Vec<ReportArtifact>,
     delivery: Option<ReportDelivery>,
     failure: Option<String>,
     acceptance: Option<ReportAcceptance>,
@@ -1951,6 +1953,7 @@ impl From<&ReportTask> for ReportView {
             project: report.project.clone(),
             lane: report.lane.clone(),
             planning_base: report.planning_base.clone(),
+            baselines: report.baselines.clone(),
             delivery: report.delivery.clone(),
             failure: report.failure.clone(),
             acceptance: report.acceptance.clone(),
@@ -2236,6 +2239,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StoreError::MilestoneMembershipConflict { .. }
             | nucleus_store::StoreError::MilestoneRule(_)
             | nucleus_store::StoreError::PlanningConflict
+            | nucleus_store::StoreError::BaselineUnavailable { .. }
             | nucleus_store::StoreError::ProjectCleanupPending,
         ) => StatusCode::CONFLICT,
         _ => StatusCode::SERVICE_UNAVAILABLE,

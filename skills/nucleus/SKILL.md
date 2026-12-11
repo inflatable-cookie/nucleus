@@ -112,7 +112,9 @@ much of the host the task takes. Other supported keys include `lane` or `lanes`,
 `profileRequests`, `mergeHold` with `mergeHoldReason`, and `laneDocuments`.
 `reportOnly: true` sends findings as text; `reportLane: qa` delivers them to a
 lane and implies it. A report-only run's ticket reads and writes only that
-delivery lane, with `lane.get` and `lane.put`.
+delivery lane, with `lane.get` and `lane.put`, plus read-only `lane.get` for any
+pinned baseline named with `baselineLane` (a lane key, `{key, version, digest?}`,
+or list, pinned at admission).
 `task.add` warns when the brief body says `read-only`, `report-only` or `no PR`
 but leaves `queue.reportOnly` unset; the task still runs as implementation work.
 `task.add --planning-commit HEAD` pins the published commit, and admission

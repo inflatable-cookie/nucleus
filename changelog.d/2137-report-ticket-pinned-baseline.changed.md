@@ -1,0 +1,1 @@
+Report-only briefs can now name `queue.baselineLane` (a lane key, `{key, version, digest?}`, or list) to pin prior lane evidence at admission. Report tickets can read those pinned baseline versions read-only with `lane.get`, while writes remain bound to the delivery `reportLane`.
