@@ -254,8 +254,6 @@ void test("Settings backup health banner distinguishes fresh, stale, missing and
   const makeStorage = (backups: { verified: number; newestAt: string | null; issues: number }) =>
     workStorageStateSchema.parse({
       workRoot: "/workspace/volume/worktrees/nucleus",
-      worktreesRoot: "/workspace/volume/worktrees/nucleus",
-      backupRoot: "/workspace/volume/archives/nucleus-backups",
       scratchRoot: "/workspace/volume/scratch/nucleus",
       logRoot: "/workspace/volume/logs/nucleus",
       buildsRoot: "/workspace/volume/builds/nucleus",
@@ -263,18 +261,15 @@ void test("Settings backup health banner distinguishes fresh, stale, missing and
       placement: "internal",
       activePlacement: "internal",
       databaseRoot: "/workspace/home/engine/db",
-      defaults: null,
       overrides: {
         workRoot: null,
         scratchRoot: null,
         logRoot: null,
         buildsRoot: null,
       },
-      retired: null,
       retention: { keepNewest: 5, maxAgeDays: 30 },
       backups,
       configBackups: { verified: 2, newestAt: new Date(now - 60_000).toISOString(), issues: 0 },
-      retainedRoots: [],
       appliesOnRestart: true,
     });
 

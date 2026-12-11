@@ -16,27 +16,20 @@ const h = React.createElement;
 const dark = boardDarkFull as never;
 const ROOT = "/workspace/volume";
 const DEFAULTS = {
-  worktreesRoot: `${ROOT}/worktrees/nucleus`,
-  backupRoot: `${ROOT}/archives/nucleus-backups`,
-  projectQaRoot: `${ROOT}/archives/nucleus-project-qa`,
   scratchRoot: `${ROOT}/scratch/nucleus`,
-  custodianRoot: `${ROOT}/scratch/nucleus/barge-custodians`,
+  logRoot: `${ROOT}/logs/nucleus`,
+  buildsRoot: `${ROOT}/builds/nucleus`,
 };
 const state = (overrides: Partial<WorkStorageState["overrides"]> = {}): WorkStorageState => ({
   workRoot: ROOT,
   ...DEFAULTS,
-  defaults: DEFAULTS,
   overrides: {
     workRoot: null,
-    worktreesRoot: null,
-    backupRoot: null,
-    projectQaRoot: null,
     scratchRoot: null,
-    custodianRoot: null,
+    logRoot: null,
+    buildsRoot: null,
     ...overrides,
   },
-  retired: null,
-  retainedRoots: [],
   appliesOnRestart: true,
 });
 
@@ -61,7 +54,7 @@ const jsonResponse = (body: unknown, status = 200) =>
     headers: { "content-type": "application/json" },
   });
 
-void test("Storage is its own page with one noun per path, its portable default, and the restart note", async () => {
+void test("Storage is its own page with one noun per path, the path in force, and the restart note", async () => {
   const ui = await panel({});
   assert.match(ui.text(), /Storage/);
   assert.match(textOf(ui.get("Storage")), /Storage/);
@@ -72,19 +65,20 @@ void test("Storage is its own page with one noun per path, its portable default,
   assert.equal(ui.get("Work root").props.placeholder, ROOT);
   assert.match(ui.text(), new RegExp(`in force now: ${ROOT}`));
   for (const [noun, path] of [
-    ["Task worktrees", DEFAULTS.worktreesRoot],
-    ["Database backups", DEFAULTS.backupRoot],
     ["Run scratch", DEFAULTS.scratchRoot],
-    ["Custodian records", DEFAULTS.custodianRoot],
+    ["Logs", DEFAULTS.logRoot],
+    ["Build output", DEFAULTS.buildsRoot],
   ] as const) {
     const field = ui.get(noun);
     assert.equal(field.props.value, "", `${noun} has no override yet`);
-    assert.equal(field.props.placeholder, path, `${noun} shows its portable default`);
+    assert.equal(field.props.placeholder, path, `${noun} shows the path in force`);
     assert.match(
       ui.text(),
-      new RegExp(`Default: ${path.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`),
+      new RegExp(`In force: ${path.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`),
     );
   }
+  assert.equal(ui.query("Task worktrees"), undefined);
+  assert.equal(ui.query("Custodian records"), undefined);
   assert.equal(ui.query("Retired locations"), undefined);
   ui.update(h("View"));
 });
@@ -94,10 +88,10 @@ void test("saving sends the edited paths, leaves an untouched work root alone, a
   const ui = await panel({
     save: async (input: WorkStorageInput) => {
       calls.push(input);
-      return state({ backupRoot: input.backupRoot ?? null });
+      return state({ scratchRoot: input.scratchRoot ?? null });
     },
   });
-  ui.type("Database backups", `${ROOT}/custom/snapshots`);
+  ui.type("Run scratch", `${ROOT}/custom/runs`);
   await tick();
   ui.press("Save paths");
   for (let i = 0; i < 10 && !calls.length; i++) await tick();
@@ -109,8 +103,8 @@ void test("saving sends the edited paths, leaves an untouched work root alone, a
     undefined,
     "an untouched work root is not written, so a portable install stays portable",
   );
-  assert.equal(call.backupRoot, `${ROOT}/custom/snapshots`);
-  assert.equal(call.projectQaRoot, undefined, "an untouched class is not written at all");
+  assert.equal(call.scratchRoot, `${ROOT}/custom/runs`);
+  assert.equal(call.logRoot, undefined, "an untouched class is not written at all");
   for (let i = 0; i < 10 && !ui.query("Save paths")?.props.disabled; i++) await tick();
   assert.match(ui.text(), /Saved\. Applies on the next service start\./);
   ui.update(h("View"));
@@ -128,7 +122,7 @@ void test("an environment-sourced path reads as in force and is never written by
     },
     save: async (input: WorkStorageInput) => {
       calls.push(input);
-      return state({ backupRoot: input.backupRoot ?? null });
+      return state({ logRoot: input.logRoot ?? null });
     },
   });
   assert.equal(
@@ -137,40 +131,40 @@ void test("an environment-sourced path reads as in force and is never written by
     "the field holds the stored value, not the variable's",
   );
   assert.equal(ui.get("Run scratch").props.placeholder, `${ROOT}/env/runs`);
-  assert.match(ui.text(), /environment override in force: .*env\/runs/);
-  ui.type("Database backups", `${ROOT}/custom/snapshots`);
+  assert.match(ui.text(), /In force: .*env\/runs/);
+  ui.type("Logs", `${ROOT}/custom/logs`);
   await tick();
   ui.press("Save paths");
   for (let i = 0; i < 10 && !calls.length; i++) await tick();
   assert.equal(calls.length, 1);
   const [call] = calls;
   assert.ok(call);
-  assert.equal(call.backupRoot, `${ROOT}/custom/snapshots`);
+  assert.equal(call.logRoot, `${ROOT}/custom/logs`);
   assert.equal(
     Object.hasOwn(call, "scratchRoot"),
     false,
     "the environment value never becomes a saved path",
   );
-  assert.equal(Object.hasOwn(call, "worktreesRoot"), false, "untouched classes are not written");
+  assert.equal(Object.hasOwn(call, "buildsRoot"), false, "untouched classes are not written");
   ui.update(h("View"));
 });
 
 void test("a refused path is explained on the page and marks the control that was refused", async () => {
   const ui = await panel({
     save: async () => {
-      throw new Error("backupRoot must be inside workRoot (/workspace/volume)");
+      throw new Error("scratchRoot must be inside workRoot (/workspace/volume)");
     },
   });
-  ui.type("Database backups", "/elsewhere/snapshots");
+  ui.type("Run scratch", "/elsewhere/runs");
   await tick();
   ui.press("Save paths");
   const alerts = () => ui.ofType("Text").filter((node) => node.props.accessibilityRole === "alert");
   for (let i = 0; i < 10 && !alerts().length; i++) await tick();
   assert.equal(alerts().length, 1);
-  assert.match(textOf(required(alerts()[0], "the alert")), /backupRoot must be inside workRoot/);
+  assert.match(textOf(required(alerts()[0], "the alert")), /scratchRoot must be inside workRoot/);
   assert.notEqual(
-    ui.get("Database backups").props.style.borderColor,
     ui.get("Run scratch").props.style.borderColor,
+    ui.get("Logs").props.style.borderColor,
     "the refused control carries the danger border",
   );
   assert.doesNotMatch(ui.text(), /Saved\./, "a refused save never reads as saved");
@@ -181,22 +175,21 @@ void test("Reset paths restores every class default and keeps the work root", as
   const calls: WorkStorageInput[] = [];
   const ui = await panel({
     state: state({
-      backupRoot: `${ROOT}/custom/snapshots`,
       scratchRoot: `${ROOT}/custom/runs`,
+      logRoot: `${ROOT}/custom/logs`,
     }),
     save: async (input: WorkStorageInput) => {
       calls.push(input);
       return state();
     },
   });
-  assert.equal(ui.get("Database backups").props.value, `${ROOT}/custom/snapshots`);
+  assert.equal(ui.get("Run scratch").props.value, `${ROOT}/custom/runs`);
   ui.press("Reset paths");
   for (let i = 0; i < 10 && !calls.length; i++) await tick();
   assert.deepEqual(calls[0], {
-    worktreesRoot: null,
-    backupRoot: null,
     scratchRoot: null,
-    custodianRoot: null,
+    logRoot: null,
+    buildsRoot: null,
   });
   ui.update(h("View"));
 });
@@ -204,8 +197,6 @@ void test("Reset paths restores every class default and keeps the work root", as
 void test("Storage renders database and configuration backup summaries with issue counts and retention", async () => {
   const rustState = workStorageStateSchema.parse({
     workRoot: `${ROOT}/worktrees/nucleus`,
-    worktreesRoot: `${ROOT}/worktrees/nucleus`,
-    backupRoot: `${ROOT}/archives/nucleus-backups`,
     scratchRoot: `${ROOT}/scratch/nucleus`,
     logRoot: `${ROOT}/logs/nucleus`,
     buildsRoot: `${ROOT}/builds/nucleus`,
@@ -213,14 +204,12 @@ void test("Storage renders database and configuration backup summaries with issu
     placement: "internal",
     activePlacement: "internal",
     databaseRoot: "/workspace/home/engine/db",
-    defaults: null,
     overrides: {
       workRoot: null,
       scratchRoot: null,
       logRoot: null,
       buildsRoot: null,
     },
-    retired: null,
     retention: { keepNewest: 8, maxAgeDays: 14 },
     backups: {
       verified: 4,
@@ -232,7 +221,6 @@ void test("Storage renders database and configuration backup summaries with issu
       newestAt: "2026-11-28T11:30:00Z",
       issues: 0,
     },
-    retainedRoots: [],
     appliesOnRestart: true,
   });
   const ui = await panel({ state: rustState });
@@ -492,12 +480,13 @@ void test("saving storage adopts the PUT domain state without a post-write inven
       /Backup inventory was not refreshed with this save; showing the previous check\./,
     );
 
-    // Direct adapter save adopts PUT's active backupRoot even when pre-PUT GET had an unavailable archive scan.
+    // Direct adapter save adopts PUT's active roots even when the pre-PUT GET had an unavailable archive scan.
     failInventoryGet = false;
     scheduledScanFailed = true;
     const savedPlacement = await save({ placement: "barge" });
     assert.equal(savedPlacement.placement, "barge");
-    assert.equal(savedPlacement.backupRoot, "/e/backups");
+    assert.equal(savedPlacement.workRoot, "/e/work");
+    assert.equal(savedPlacement.scratchRoot, "/e/scratch");
     assert.deepEqual(savedPlacement.inventoryStatus, { state: "stale" });
 
     // A separate inventory refresh failure does not discard the saved domain state or report a load/save failure.

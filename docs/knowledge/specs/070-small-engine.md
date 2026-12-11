@@ -1274,7 +1274,11 @@ Rust engine. Settings writes send the whole domain value back
 and keep fields the client does not know. Storage saves adopt the acknowledged
 domain state returned by `PUT /settings/storage` directly without requiring a
 post-write inventory `GET`, and report backup inventory freshness and refresh
-failures separately from write success.
+failures separately from write success. The Storage read projects only the
+Rust engine's active work, scratch, log and build roots, their stored
+overrides, placement and backup inventory; retired TypeScript-engine paths,
+defaults, retired locations and retained roots are not projected, and the
+retired path classes have no Storage rows.
 
 The board's Pause, Dispatch hold and Stop controls write the Dispatch domain's
 `mode` (`running`, `held`, `paused` or `stopped`), which Settings writes and the
