@@ -26,10 +26,6 @@ installNativeStubs();
 const h = React.createElement;
 const syntheticHome = ["", "Users", "example"].join("/");
 const dark = settingsDark as never;
-const contains = (node: HostNode | string, label: string): boolean =>
-  typeof node !== "string" &&
-  (node.props.accessibilityLabel === label ||
-    node.children.some((child) => contains(child, label)));
 const textOf = (node: HostNode | string): string =>
   typeof node === "string" ? node : node.children.map(textOf).join("");
 
@@ -57,8 +53,6 @@ function row(
     })),
     slots: { value: 4, override: null },
     plannerLive: null,
-    plannerTicket: null,
-    problems: [],
     ...extra,
   };
 }
@@ -143,15 +137,13 @@ void test("helpers: implicit repositories and host paths", async () => {
   );
 });
 
-void test("wide and narrow: one-line rows sorted by name, one problem icon with its tooltip in the overlay layer", async () => {
+void test("wide and narrow: one-line rows sorted by name", async () => {
   const long =
     "A project name long enough to run past the settings column on a phone and keep going";
   const data = settingsOf([
     implicit("acme/book"),
-    row("nucleus", "Nucleus", [repo("acme/nucleus")], {
-      problems: ["Planner thread is gone", "Planner ticket pending"],
-    }),
-    row("consumer-app", "Consumer-App", [repo("acme/sound")], { problems: ["No planner"] }),
+    row("nucleus", "Nucleus", [repo("acme/nucleus")]),
+    row("consumer-app", "Consumer-App", [repo("acme/sound")]),
     row("long", long, [repo("acme/long")]),
   ]);
   for (const width of [1024, 390]) {
@@ -168,17 +160,12 @@ void test("wide and narrow: one-line rows sorted by name, one problem icon with 
     openProjects(ui, width);
     await settle(() => ui.text().includes("Consumer-App"), "projects");
     const labels = ui
-      .all(/^(book|Nucleus|Consumer-App|A project name[^,]*)(,|$)/)
+      .all(/^(book|Nucleus|Consumer-App|A project name.*)$/)
       .map((node) => node.props.accessibilityLabel);
     assert.deepEqual(
       labels,
-      [
-        `${long}`,
-        "book",
-        "Consumer-App, No planner",
-        "Nucleus, Planner thread is gone, Planner ticket pending",
-      ],
-      `${width}: sorted by name, problems in the row label`,
+      [`${long}`, "book", "Consumer-App", "Nucleus"],
+      `${width}: sorted by name, with no diagnostic text on a row`,
     );
     const longName = ui.ofType("Text").find((node) => textOf(node) === long)!;
     assert.equal(longName.props.numberOfLines, 1, `${width}: a long name stays on one line`);
@@ -187,25 +174,12 @@ void test("wide and narrow: one-line rows sorted by name, one problem icon with 
       /repo-|\/workspace\/user|acme\//,
       `${width}: no keys, paths or origins on the rows`,
     );
-    assert.equal(ui.all("Nucleus problems").length, 1, `${width}: one icon however many problems`);
-    assert.equal(ui.query("book problems"), undefined, `${width}: no icon without a problem`);
+    assert.equal(
+      ui.query("Nucleus problems"),
+      undefined,
+      `${width}: no per-row problem icon, because no row carries problems`,
+    );
     assert.equal(ui.query("Filter projects"), undefined, `${width}: no filter at 4 rows`);
-    const layer = () =>
-      ui.ofType("View").find((node) => node.props.testID === "nucleus-popover-layer")!;
-    ui.press("Nucleus problems");
-    assert.ok(
-      contains(layer(), "Nucleus problems help text"),
-      `${width}: the tooltip renders in the overlay layer`,
-    );
-    assert.match(
-      textOf(layer()),
-      /Planner thread is gone\nPlanner ticket pending/,
-      `${width}: worst first, one per line`,
-    );
-    ui.get("Nucleus problems").props.onBlur();
-    assert.equal(ui.query("Nucleus problems help text"), undefined);
-    ui.get("Nucleus problems").props.onHoverIn();
-    assert.ok(ui.query("Nucleus problems help text"), `${width}: hover opens it too`);
     done(ui);
   }
 });

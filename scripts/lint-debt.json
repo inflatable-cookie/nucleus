@@ -426,7 +426,7 @@
   "test/settings-projects.test.ts:quality(no-unknown-returns)": 1,
   "test/settings-projects.test.ts:quality(no-unsafe-dictionary-type)": 1,
   "test/settings-projects.test.ts:typescript(no-import-type-side-effects)": 1,
-  "test/settings-projects.test.ts:typescript(no-unsafe-call)": 5,
+  "test/settings-projects.test.ts:typescript(no-unsafe-call)": 3,
   "test/settings-projects.test.ts:typescript(no-unsafe-return)": 3,
   "test/settings-projects.test.ts:typescript(no-unsafe-type-assertion)": 10,
   "test/settings-projects.test.ts:unicorn(consistent-function-scoping)": 4,

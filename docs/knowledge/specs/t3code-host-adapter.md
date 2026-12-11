@@ -1692,9 +1692,9 @@ the same badge rendering). The rules copy the installed T3 nightly's `ProjectMon
 is the evidence, produced by running that renderer's own functions on the same titles.
 
 - **Identity, not names.** Task cards match only by their own T3 host and canonical
-  repository path (`projectBadges`). Lead and papercut cards have repository references
+  repository path (`repositoryBadges`). Lead and papercut cards have repository references
   without a dispatched task host, so they match across live T3 observations by canonical
-  `workspaceRoot` (`repositoryBadges`), including repositories with no displayed task
+  `workspaceRoot`, including repositories with no displayed task
   card. A title lookup, a task on another host or the dispatch default never counts as
   identity evidence. Archived and deleted projects do not count. A repository matched by
   no active T3 project, or by more than one (including across live T3 hosts), keeps its
@@ -1713,11 +1713,11 @@ is the evidence, produced by running that renderer's own functions on the same t
   the next publication.
 - **Only the T3 surface.** The board link the T3 host asks for (`service.ui-link` with
   `surface: "t3code"`, issued when the inbox's `ui` opens the board) pairs a session that
-  receives `projectBadges` and `repositoryBadges`. The token and session record the
+  receives `repositoryBadges`. The token and session record the
   surface, persisted beside the session digest; a session without one, `nucleus ui`, any
-  browser, and the Paseo and BB plugin boards never receive either field. `projectBadges`
-  is keyed by host and then by repository path (a task card looks up only its own host);
-  `repositoryBadges` is keyed by repository path for hostless lead and papercut records.
+  browser, and the Paseo and BB plugin boards never receive it.
+  `repositoryBadges` is keyed by repository path for hostless lead and papercut records;
+  the retired nested `projectBadges` map (keyed by host, then repository path) is gone.
 - **Rendering.** The card draws the badge in place of the folder icon, in the renderer's
   text colour for the surface's mode (600 on light, 400 on dark, judged from the
   surface colour) over the 14% tint. It is decorative: the project name is the label, and

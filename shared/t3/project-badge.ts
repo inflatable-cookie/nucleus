@@ -152,7 +152,6 @@ const projectBadgeSchema = z
     color: z.enum(T3_PROJECT_BADGE_COLORS),
   })
   .strict();
-export const projectBadgeMapSchema = z.record(z.string(), z.record(z.string(), projectBadgeSchema));
 export const repositoryBadgeMapSchema = z.record(z.string(), projectBadgeSchema);
 
 /** Whether a surface colour is dark, by its relative luminance. Light badges use the 600 text. */

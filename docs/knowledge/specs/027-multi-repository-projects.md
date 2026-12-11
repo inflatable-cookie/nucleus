@@ -63,7 +63,10 @@ nothing.
   project returns it to its default single-repository project.
 - **Settings → Projects (lane `nucleus-ui`, task 946).** The section lists
   projects from `project.settings` without `project`, one row each with its
-  status and one problem icon, and renders before any host read settles. Opening
+  status, and renders before any host read settles. A row carries no
+  diagnostic fields: the Rust store has no planner ticket or per-project
+  problem list to send, so neither crosses the wire. A failed live refresh
+  keeps the rows it had and warns on the section header instead. Opening
   a project reads its live state with `project.settings({project})` and the
   planner picker's threads with `project.owner-candidates`; neither runs for the
   list. A host that is slow or offline leaves planner status unknown, never gone,
