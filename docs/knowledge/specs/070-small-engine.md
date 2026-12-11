@@ -1344,13 +1344,16 @@ Rust items have `kind` (`lead` or `papercut`) and no arbitrary tags; the board
 receives only a synthetic `papercut` discriminator for `kind: papercut` and shows
 no free-form tag filter.
 
-**Projects.** A project keeps a stable key and display name and one or more
+**Projects.** A project keeps a stable key and display name and its list of
 repositories; a repository origin belongs to exactly one project, so assigning
 it to a second project is refused. First-contact registration creates the
-project for a new origin (ruling 23). A task changes one repository of its
+project for a new origin with that repository (ruling 23). An existing project
+can have no repositories after its last repository is reassigned elsewhere; it
+stays in place until it is removed. A task changes one repository of its
 project, and task numbers stay per repository (ruling 22). The board filter
-and the plan key on the project. Removal follows ruling 8 and the service
-boundary's preview and digest fencing
+and the plan key on the project, and a decision filters by its project key
+even when that project currently has no repositories. Removal follows
+ruling 8 and the service boundary's preview and digest fencing
 ([Planner actions](../contracts/service-boundary.md#planner-actions), with
 cleanup obligations in
 [Terminal workspace cleanup](../contracts/orchestration.md#terminal-workspace-cleanup)).
