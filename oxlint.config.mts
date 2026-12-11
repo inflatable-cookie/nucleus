@@ -1,5 +1,5 @@
 import cloudflare from "@cloudflare/oxlint-config";
-import { defineConfig } from "oxlint";
+import { defineConfig, type OxlintOverride } from "oxlint";
 
 export default defineConfig({
   ...cloudflare,
@@ -12,7 +12,7 @@ export default defineConfig({
     ...(cloudflare.overrides ?? []),
     ...(process.env.NUCLEUS_LINT_DEBT
       ? []
-      : [
+      : ([
           // Existing @nkzw/no-instanceof findings in these paths are deferred and counted by the ratchet.
           { files: ["client/**", "test/**"], rules: { "@nkzw/no-instanceof": "off" } },
           // Existing eqeqeq findings in these paths are deferred and counted by the ratchet.
@@ -140,7 +140,7 @@ export default defineConfig({
           { files: ["client/**", "test/**"], rules: { "unicorn/no-useless-spread": "off" } },
           // Existing unicorn/prefer-top-level-await findings in these paths are deferred and counted by the ratchet.
           { files: ["client/**"], rules: { "unicorn/prefer-top-level-await": "off" } },
-        ]),
+        ] satisfies OxlintOverride[])),
   ],
   rules: {
     ...cloudflare.rules,

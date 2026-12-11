@@ -27,8 +27,11 @@ each file, so an increase fails the check. After fixing debt, run
 refuses any increase.
 
 `effigy check` also runs `oxfmt --check` over the TypeScript roots and `knip`.
-`knip.jsonc` names the board bundle, scripts, tests and the shared contract
-surface as entry points, and lists the deliberate keeps with their reason.
+`tsconfig.json` compiles the `.ts`, `.tsx` and `.mts` files in the repository.
+`knip.jsonc` names the board bundle, the repository scripts and the test files
+as entry points, plus the board shell test support, whose comment says why it is
+kept. Its `project` globs cover `client/`, `hosts/`, `scripts/`, `shared/` and
+`test/`.
 
 ## Import and compatibility rules
 
