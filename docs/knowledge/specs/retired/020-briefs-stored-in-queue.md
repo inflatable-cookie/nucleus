@@ -5,8 +5,8 @@ Owner: Nucleus runtime and protocol maintainers
 Created: 2026-09-26
 Decision owner: Tom
 Governing refs: Northstar Spec 042 item 2,
-[Spec 018](retired/018-queue-owned-closeout-and-durable-outcomes.md),
-[orchestration](../contracts/orchestration.md)
+[Spec 018](018-queue-owned-closeout-and-durable-outcomes.md),
+[orchestration](../../contracts/orchestration.md)
 
 ## Problem
 
@@ -32,7 +32,7 @@ A submission carries a `brief`. A committed `handoffPath` is refused (nucleus#13
   the planning commit is v5 (Spec 018), or there is no manifest. v1–v4 lifecycle
   hooks predate brief mode, so brief mode on them is refused at dry run and
   at submission. Lead checks and brief admission also run the independent-review
-  routing preflight ([Spec 030](retired/030-routing-changes.md)) so a required
+  routing preflight ([Spec 030](030-routing-changes.md)) so a required
   worker/reviewer pair that shares a model fails before Ready and before any
   task is created.
 - **Submission helper.** `nucleus-submit --brief <file>` (named `northstar-submit` before the 2026-11 rename) reads a local Markdown
@@ -45,7 +45,7 @@ A submission carries a `brief`. A committed `handoffPath` is refused (nucleus#13
 - **Storage.** The task stores one copy of that text, keyed by its digest, and
   derives `handoffText` from it, so the legacy handoff protocol reads the same
   bytes without a second copy in the task row (audit B6, 2026-10-25; the rule is
-  in the [service boundary](../contracts/service-boundary.md) "Task rows stay
+  in the [service boundary](../../contracts/service-boundary.md) "Task rows stay
   slim"). A brief amended by `amend_brief` keeps every earlier version in
   `task_brief_versions`; only the current text and the exact handoff bytes are
   held once. A task whose stored handoff bytes are not its brief's bytes keeps
@@ -90,7 +90,7 @@ refusal. The reply lists changed task fields. Removing a declared routing field
 restores its submission default; omitted `interactive` keeps the existing mode.
 Profile requests keep ordinary validation and
 sign-off; document text grants no operator authority. The
-[current command model](070-small-engine.md#commands) governs amendments.
+[current command model](../070-small-engine.md#commands) governs amendments.
 
 `queue.reportOnly` and `queue.reportLane` changes are unsupported amendments and
 refuse by name before and after dispatch, including removal with all frontmatter.

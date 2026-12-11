@@ -39,8 +39,8 @@ never makes an operation `needs_attention`. A succeeded, uncertain or explicitly
 superseded operation returns its stored outcome when the caller repeats the key.
 An interrupted control with a durable effect intent stays uncertain unless its
 committed result or resumable step is recorded. Read it with `nucleus next`
-and settle it through the [task commands](070-small-engine.md#commands) and
-[explicit exits](../contracts/orchestration.md#uncertain-creation-and-explicit-exits).
+and settle it through the [task commands](../070-small-engine.md#commands) and
+[explicit exits](../../contracts/orchestration.md#uncertain-creation-and-explicit-exits).
 Concurrent identical retries reopen a definite failure once. Reusing the key
 with different input fails. An interrupted retry keeps its operation outcome
 and the named effect's recorded state for inspection.
@@ -101,7 +101,7 @@ message in its timeline, settles the delivery and the operations that reserved o
 inspected it, by the delivery's identity. The RPC catalogue still classifies
 `operation-status` as mutating. A reported, different reviewer mode or thinking
 level still refuses; an unreported one is unknown, not changed (see the
-[orchestration contract](../contracts/orchestration.md)).
+[orchestration contract](../../contracts/orchestration.md)).
 
 ## Scheduler contract
 
@@ -202,7 +202,7 @@ submissions from other projects waited behind it (2026-09-27).
   descendants are gone; otherwise it stays held for operator reconciliation.
   Nucleus also stops a validation supervisor whose heartbeat is stale, then uses
   the same process-death proof before recording the run lost; the shared
-  supervisor rule is in [Spec 035](035-host-run-scheduler.md). Lost and timed-out
+  supervisor rule is in [Spec 035](../035-host-run-scheduler.md). Lost and timed-out
   validations never retry automatically.
 - Controls and operations never wait behind a long run.
 

@@ -236,7 +236,7 @@ different from every actual author model recorded for the head under review. It
 then proves the open ready PR, the pushed branch head and the clean retained
 worktree all equal the recorded head. On that explicit route it also proves the
 stopped reviewer's timeline shows no live shell command or running tool call:
-the [shared bounded reader](../contracts/orchestration.md#owned-tool-evidence)
+the [shared bounded reader](../../contracts/orchestration.md#owned-tool-evidence)
 must retrieve the complete history or reach back past the start of the stopped
 turn. An unavailable, unverified or incomplete read refuses with the exact gap.
 It rechecks the task, the complete run snapshot, the run's task and workspace
@@ -271,7 +271,7 @@ behaviour is unchanged. A profile the usage level's permission rule holds still 
 per-role reason. An absent, unavailable, disabled, wrong-role,
 wrong-scope, incompatible-thinking, opaque, excluded or changed profile refuses
 the whole control. A required reviewer profile may share an author model
-under [Spec 070 ruling 64](070-small-engine.md#rulings). The
+under [Spec 070 ruling 64](../070-small-engine.md#rulings). The
 replacement owns its complete personal reading, checks and five-gate verdict —
 nothing is inherited from the stopped reviewer.
 

@@ -4,9 +4,9 @@ Status: retired (Tom, 2026-09-27); brief drafts folded into leads, [Spec 026](02
 Owner: Queue runtime and UI maintainers
 Created: 2026-09-26
 Decision owner: Tom
-Governing refs: [Spec 020 briefs](../020-briefs-stored-in-queue.md),
-[Spec 019 lanes](019-lanes.md), [Spec 021 task numbers](../021-task-numbers.md),
-[Spec 012 durable operations](../012-durable-asynchronous-operations.md).
+Governing refs: [Spec 020 briefs](020-briefs-stored-in-queue.md),
+[Spec 019 lanes](019-lanes.md), [Spec 021 task numbers](021-task-numbers.md),
+[Spec 012 durable operations](012-durable-asynchronous-operations.md).
 Nucleus ports the semantics once Queue has proven them (nucleus
 `docs/triage/*-brief-drafting-surface.md`).
 

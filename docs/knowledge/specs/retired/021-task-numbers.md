@@ -5,7 +5,7 @@ Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-26
 Decision owner: Tom
 Governing refs: Northstar Spec 042,
-[Spec 018 durable outcomes](retired/018-queue-owned-closeout-and-durable-outcomes.md)
+[Spec 018 durable outcomes](018-queue-owned-closeout-and-durable-outcomes.md)
 
 ## Problem
 

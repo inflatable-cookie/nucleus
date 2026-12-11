@@ -14,7 +14,7 @@ Owner: Queue runtime and UI maintainers
 Created: 2026-09-28
 Decision owner: Tom ("Go for it", Project-a thread, 2026-09-28, relayed)
 Governing refs: [Spec 022 project validation](022-queue-projects-without-manifests.md),
-[Spec 012 lanes](../012-durable-asynchronous-operations.md), Effigy contract 049
+[Spec 012 lanes](012-durable-asynchronous-operations.md), Effigy contract 049
 "Heavy-validation admission" (effigy 2989165b5; Effigy owns the mechanism), Project-a's scoped-QA batch (same telemetry vocabulary)
 
 ## Direction change (Tom, 2026-09-30)

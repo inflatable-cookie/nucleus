@@ -5,7 +5,7 @@ Owner: Nucleus runtime maintainers
 Created: 2026-10-05
 Decision owner: operator
 Governing refs: [Spec 040](040-merge-hold-release-prompts.md) (hold owners and
-release prompts), [Spec 020](../020-briefs-stored-in-queue.md) (brief merge hold),
+release prompts), [Spec 020](020-briefs-stored-in-queue.md) (brief merge hold),
 [orchestration contract](../../contracts/orchestration.md) (merge hold)
 
 ## Problem

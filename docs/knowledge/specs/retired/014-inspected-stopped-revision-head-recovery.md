@@ -4,7 +4,7 @@ Status: retired (2026-10-14)
 Owner: Queue runtime and protocol maintainers
 Created: 2026-09-15
 Governing refs: `docs/knowledge/contracts/orchestration.md`,
-`docs/knowledge/specs/012-durable-asynchronous-operations.md`
+`docs/knowledge/specs/retired/012-durable-asynchronous-operations.md`
 
 ## Problem
 

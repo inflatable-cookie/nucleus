@@ -4,7 +4,7 @@ Status: retired (2026-10-14)
 Owner: Queue runtime and recovery maintainers
 Created: 2026-10-12
 Governing refs: `docs/knowledge/contracts/orchestration.md`,
-`docs/knowledge/specs/016-live-evidence-before-recovery.md`
+`docs/knowledge/specs/retired/016-live-evidence-before-recovery.md`
 
 ## Purpose
 

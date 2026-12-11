@@ -552,7 +552,7 @@ The superseded narrow actions were thin aliases of the verbs for one day and wer
 deleted on 2026-10-15 (see the phase 2 step 5 delivery note).
 
 An uncertain continuation settles only from exact delivery evidence (see
-[Spec 012](012-durable-asynchronous-operations.md#reviewer-pre-send-refusal-inspection));
+[the orchestration contract](../contracts/orchestration.md#durable-effects-and-unknown-delivery));
 the historical inspection was deleted on 2026-10-19. A brief amended after the
 checkpoint is carried in the continuation and re-pins the run. An unreported
 reviewer mode or thinking level is unknown, not changed; a reported, different

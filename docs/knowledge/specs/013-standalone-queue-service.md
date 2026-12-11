@@ -5,7 +5,7 @@ Owner: Nucleus runtime and protocol maintainers
 Created: 2026-09-15
 Governing refs: `docs/knowledge/contracts/orchestration.md`,
 `docs/knowledge/contracts/service-boundary.md`,
-`docs/knowledge/specs/012-durable-asynchronous-operations.md`
+`docs/knowledge/specs/retired/012-durable-asynchronous-operations.md`
 
 ## Problem
 

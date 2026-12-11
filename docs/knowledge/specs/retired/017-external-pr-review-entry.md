@@ -7,7 +7,7 @@ Decision owner: Tom
 Governing refs: [orchestration](../../contracts/orchestration.md),
 [repository hooks](../../contracts/repository-hooks.md),
 [service boundary](../../contracts/service-boundary.md),
-[durable operations](../012-durable-asynchronous-operations.md),
+[durable operations](012-durable-asynchronous-operations.md),
 [prospective merge](../015-prospective-merge-pre-merge-hooks.md)
 
 ## Problem and authorization
