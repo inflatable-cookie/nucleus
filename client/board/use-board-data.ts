@@ -118,6 +118,7 @@ export function usePlanningData({
   const fetchLaneDocument = useRpc(api.laneDocumentGet);
   const { planQuery, boardLeads } = records;
   const { lanes, members, taskCounts } = useMemo(() => {
+    const phases = new Map((rustTasks ?? []).map((task) => [task.identity.id, task.phase]));
     const members = new Map<api.LaneView, RustTask[]>();
     const taskCounts = new Map<string, { live: number; attention: number }>();
     const lanes = (planQuery.data ?? []).flatMap((plan) => {
@@ -163,6 +164,15 @@ export function usePlanningData({
         recentOutcomes.sort((a, b) => (b.finishedAt ?? "").localeCompare(a.finishedAt ?? ""));
         const view = {
           ...lane,
+          ...(lane.runway && {
+            runway: {
+              ...lane.runway,
+              tasks: lane.runway.tasks.map((task) => ({
+                ...task,
+                phase: phases.get(task.id) ?? task.phase,
+              })),
+            },
+          }),
           liveByPhase,
           attentionCount: live.filter(needsAttention).length,
           terminalCount: recentOutcomes.length,

@@ -9,6 +9,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import { JSDOM } from "jsdom";
 import { planningEngine } from "./support/rust-planning-engine";
+import { rustOrderRows } from "./support/rust-order-fixture";
 
 void test("the built dark Board shows runways and resumes operator gates", async () => {
   const assets = await mkdtemp(join(tmpdir(), "lane-runway-board-"));
@@ -69,6 +70,7 @@ void test("the built dark Board shows runways and resumes operator gates", async
             reference: "fixture#1",
             phase: "working",
           },
+          { id: "unreadable-task", phaseId: "current", reference: "fixture#2", phase: "working" },
         ],
       },
     ]),
@@ -77,6 +79,10 @@ void test("the built dark Board shows runways and resumes operator gates", async
   const writes: { path: string; body: unknown }[] = [];
   let decisionReads = 0;
   let runwayReads = 0;
+  let planReads = 0;
+  let taskPhase = "working";
+  const [wireTask] = rustOrderRows();
+  assert.ok(wireTask);
   const encoder = new TextEncoder();
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
   const fetcher: typeof fetch = async (input, options) => {
@@ -85,29 +91,14 @@ void test("the built dark Board shows runways and resumes operator gates", async
     if (path === "/tasks") {
       return Response.json([
         {
-          identity: {
-            id: "peer-task",
-            reference: "peer#42",
-            repository: "example/peer",
-            base: "main",
-          },
+          ...wireTask,
+          identity: { ...wireTask.identity, id: "task-1", reference: "fixture#1" },
+          phase: taskPhase,
+        },
+        {
+          ...wireTask,
+          identity: { ...wireTask.identity, id: "unlinked-task", reference: "fixture#3" },
           phase: "working",
-          version: 2,
-          wait: null,
-          attention: "active",
-          nextCheckAt: null,
-          question: null,
-          stateLabel: "Working",
-          stateSinceMs: null,
-          hold: null,
-          lifecycle: {
-            steps: [],
-            admittedAtMs: null,
-            finishedAtMs: null,
-            reviewRound: null,
-            worker: null,
-            reviewer: null,
-          },
         },
       ]);
     }
@@ -123,6 +114,7 @@ void test("the built dark Board shows runways and resumes operator gates", async
       );
     }
     if (path === "/planning/nucleus/plan") {
+      planReads += 1;
       const lanes = Object.keys(titles).map((key) => ({
         key,
         horizon: "now",
@@ -204,6 +196,20 @@ void test("the built dark Board shows runways and resumes operator gates", async
       assert.ok(plan().includes(state), state);
     for (const badge of ["Gate", "Stalled", "Churn"]) assert.ok(plan().includes(badge), badge);
     assert.ok(plan().includes("fixture#1"));
+    assert.ok(plan().includes("Wave in flight · 2"));
+    assert.ok(plan().includes("fixture#2"), "missing task retains projected membership");
+    assert.ok(!plan().includes("fixture#3"), "unlinked task does not enter the runway");
+    const initialPlanReads = planReads;
+    taskPhase = "done";
+    stream?.enqueue(encoder.encode('event: invalidate\ndata: {"taskId":"task-1","version":3}\n\n'));
+    await eventually(() => plan().includes("Wave in flight · 1"), "task-only phase update");
+    assert.equal(planReads, initialPlanReads, "task update does not reload planning");
+    assert.ok(!plan().includes("fixture#1"), "terminal task leaves the wave");
+    assert.ok(plan().includes("fixture#2"), "missing task retains its projected phase");
+    taskPhase = "reviewing";
+    stream?.enqueue(encoder.encode('event: invalidate\ndata: {"taskId":"task-1","version":4}\n\n'));
+    await eventually(() => plan().includes("Wave in flight · 2"), "task returns to wave");
+    assert.equal(planReads, initialPlanReads);
     assert.ok(plan().includes("Next 3"));
     assert.ok(!plan().includes("Next 4"));
     await click("Planning, 5 open lanes");
