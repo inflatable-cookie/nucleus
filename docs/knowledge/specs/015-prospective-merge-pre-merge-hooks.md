@@ -5,7 +5,7 @@ Owner: Nucleus and repository policy maintainers
 Created: 2026-09-15
 Governing refs: `docs/knowledge/contracts/orchestration.md`,
 `docs/knowledge/contracts/repository-hooks.md`,
-`docs/knowledge/specs/007-reviewed-head-pre-merge-hooks.md`
+`docs/knowledge/specs/retired/007-reviewed-head-pre-merge-hooks.md`
 
 ## Problem
 

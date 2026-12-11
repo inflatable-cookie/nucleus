@@ -5,7 +5,7 @@ Owner: operator and Chatterbox
 Created: 2026-09-13
 Governing refs: `docs/knowledge/contracts/orchestration.md`,
 `docs/knowledge/contracts/repository-hooks.md`,
-`docs/knowledge/specs/001-generic-repository-hooks.md`
+`docs/knowledge/specs/retired/001-generic-repository-hooks.md`
 Execution: g01.013 authorized by Tom on 2026-09-13
 
 ## Problem

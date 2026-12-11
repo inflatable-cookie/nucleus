@@ -5,10 +5,10 @@ TypeScript engine. Rust uses project settings and GitHub checks at the reviewed
 head for merge. See [Spec 070, ruling 13](../specs/070-small-engine.md#rulings).
 
 Last updated: 2026-11-21
-Governing specs: `docs/knowledge/specs/001-generic-repository-hooks.md`,
-`docs/knowledge/specs/002-durable-hook-retry-and-isolated-writes.md`,
+Governing specs: `docs/knowledge/specs/retired/001-generic-repository-hooks.md`,
+`docs/knowledge/specs/retired/002-durable-hook-retry-and-isolated-writes.md`,
 `docs/knowledge/specs/004-trusted-host-hook-runners.md`,
-`docs/knowledge/specs/007-reviewed-head-pre-merge-hooks.md`,
+`docs/knowledge/specs/retired/007-reviewed-head-pre-merge-hooks.md`,
 `docs/knowledge/specs/018-queue-owned-closeout-and-durable-outcomes.md`,
 `docs/knowledge/specs/022-queue-projects-without-manifests.md`
 
