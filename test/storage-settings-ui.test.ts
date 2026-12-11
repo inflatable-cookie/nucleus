@@ -77,9 +77,14 @@ void test("Storage is its own page with one noun per path, the path in force, an
       new RegExp(`In force: ${path.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`),
     );
   }
-  assert.equal(ui.query("Task worktrees"), undefined);
-  assert.equal(ui.query("Custodian records"), undefined);
-  assert.equal(ui.query("Retired locations"), undefined);
+  // The page edits exactly the work root and the classes the engine reports.
+  assert.deepEqual(
+    ui
+      .ofType("TextInput")
+      .map((node) => String(node.props.accessibilityLabel))
+      .sort((a, b) => a.localeCompare(b)),
+    ["Build output", "Logs", "Run scratch", "Work root"],
+  );
   ui.update(h("View"));
 });
 
