@@ -990,6 +990,7 @@ export function createRustPlanning(
       await rust.parkItem(row.id, record.id, {
         reason: input.reason,
         revisitAt: input.revisitAt,
+        version: input.version,
       });
       return itemAck(row, record.id);
     }),

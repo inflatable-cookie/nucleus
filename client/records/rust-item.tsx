@@ -219,7 +219,9 @@ export function RustItemDialog({
   const [activityOpen, setActivityOpen] = useState(false);
   const [parkReason, setParkReason] = useState("");
   const [parkDay, setParkDay] = useState(() => defaultRecheckDate());
+  const [parkVersion, setParkVersion] = useState<number | null>(null);
   const [revisitDay, setRevisitDay] = useState<string | null>(null);
+  const [revisitVersion, setRevisitVersion] = useState<number | null>(null);
   const [disposition, setDisposition] = useState<"completed" | "deprecated">("completed");
   const [dropNote, setDropNote] = useState("");
   const [dropVersion, setDropVersion] = useState<number | null>(null);
@@ -458,9 +460,19 @@ export function RustItemDialog({
           setReason={setParkReason}
           day={parkDay}
           setDay={setParkDay}
-          onPark={(revisitAt) =>
-            void act(() => parkItem({ ...address, reason: parkReason.trim(), revisitAt }), "Parked")
-          }
+          onPark={(revisitAt) => {
+            if (parkVersion === null) return;
+            void act(
+              () =>
+                parkItem({
+                  ...address,
+                  reason: parkReason.trim(),
+                  revisitAt,
+                  version: parkVersion,
+                }),
+              "Parked",
+            );
+          }}
           onKeep={() => setFooter(null)}
         />
       ) : footer === "drop" ? (
@@ -523,7 +535,10 @@ export function RustItemDialog({
               text="Park"
               label={`Park ${word.toLowerCase()}`}
               disabled={busy}
-              onPress={() => setFooter("park")}
+              onPress={() => {
+                setParkVersion(item.version);
+                setFooter("park");
+              }}
             />
           )}
           <View style={{ flex: 1 }} />
@@ -616,13 +631,28 @@ export function RustItemDialog({
               busy={busy}
               stored={item.revisitAt}
               value={revisitDay ?? localDay(item.revisitAt)}
-              onChange={setRevisitDay}
-              onSave={(revisitAt) =>
+              onChange={(day) => {
+                // The first edit fixes the version the operator was shown; later edits keep it.
+                setRevisitVersion(revisitVersion ?? item.version);
+                setRevisitDay(day);
+              }}
+              onSave={(revisitAt) => {
+                if (revisitVersion === null) return;
                 void act(
-                  () => parkItem({ ...address, reason: item.reason || "Parked", revisitAt }),
+                  () =>
+                    parkItem({
+                      ...address,
+                      reason: item.reason || "Parked",
+                      revisitAt,
+                      version: revisitVersion,
+                    }),
                   "Parked",
-                ).then((ok) => ok && setRevisitDay(null))
-              }
+                ).then((ok) => {
+                  if (!ok) return;
+                  setRevisitDay(null);
+                  setRevisitVersion(null);
+                });
+              }}
             />
             <View style={{ flex: 1 }} />
             {reopen}

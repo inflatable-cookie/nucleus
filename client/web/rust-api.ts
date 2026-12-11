@@ -464,7 +464,11 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
         planning(project, `/items/${encodeURIComponent(id)}`),
         json("PUT", value),
       ),
-    parkItem: (project: string, id: string, value: { reason: string; revisitAt: string | null }) =>
+    parkItem: (
+      project: string,
+      id: string,
+      value: { reason: string; revisitAt: string | null; version: number },
+    ) =>
       board.read(
         item,
         planning(project, `/items/${encodeURIComponent(id)}/park`),

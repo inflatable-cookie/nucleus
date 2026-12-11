@@ -315,6 +315,7 @@ export const itemPark = defineRpc({
       ...itemAddress,
       reason: z.string().trim().min(1).max(4000),
       revisitAt: z.string().nullable(),
+      version: z.number().int().positive(),
     })
     .strict(),
   output: itemAckSchema,
