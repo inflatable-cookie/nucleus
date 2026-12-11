@@ -4,6 +4,16 @@ import assert from "node:assert/strict";
 import React from "react";
 import { mount, installNativeStubs } from "./support/render";
 import { rustTaskCard } from "./support/rust-task-card";
+import { engine, projectKey } from "./support/rust-board-engine";
+import { createRustApi } from "../client/web/rust-api";
+import { createRustAdapter } from "../client/web/rust-adapter";
+import {
+  uiSnapshot,
+  projectMerge,
+  projects,
+  leadBoard,
+  decisionList,
+} from "../shared/board-contracts";
 import {
   pipelineBoard,
   triageKind,
@@ -84,6 +94,37 @@ function board(extra: Partial<Input> = {}) {
 const pipelineColumns = ["Triage", "Decisions"] as const;
 const all = (view: ReturnType<typeof board>) =>
   pipelineColumns.flatMap((name) => view.cards[name]).map((card) => card.id);
+
+void test("Rust records remain in their project after its last repository is reassigned", async () => {
+  const fake = engine();
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  await adapter.rpc(uiSnapshot, {});
+  await adapter.rpc(projectMerge, {
+    source: "lantern",
+    target: projectKey("Orbit_Main"),
+    versions: { source: 1, target: 1 },
+    repository: "example/lantern",
+    reason: "Move the last repository",
+  });
+  const fresh = createRustAdapter(createRustApi(fake.fetcher));
+  const input = {
+    projects: await fresh.rpc(projects, {}),
+    leads: (await fresh.rpc(leadBoard, {})).cards.filter((item) => item.id === "i-lantern"),
+    decisions: (await fresh.rpc(decisionList, { status: "open" })).filter(
+      (item) => item.id === "d-lantern",
+    ),
+  };
+  assert.deepEqual(input.leads[0]?.repositories, []);
+  assert.equal(input.decisions[0]?.askedBy.project, null);
+  for (const [selection, expected] of [
+    [[], [1, 1]],
+    [["lantern"], [1, 1]],
+    [[projectKey("Orbit_Main")], [0, 0]],
+  ] as const) {
+    const view = pipelineBoard({ ...input, selection });
+    assert.deepEqual([view.counts.Triage, view.counts.Decisions], expected);
+  }
+});
 
 void test("026 leads land in Triage; done and promoted leads leave unless keeping a live draft or task", () => {
   assert.deepEqual(

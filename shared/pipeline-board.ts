@@ -160,13 +160,18 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
         origin && repo.origin ? repo.origin === origin : Boolean(repo.path && repo.path === path),
       ),
     );
+  const leadInScope = (lead: BoardLead) =>
+    all ||
+    (lead.projectKey !== undefined
+      ? selection.includes(lead.projectKey)
+      : lead.repositories.some((repo) => inScope(repo.origin, repo.path)));
   const cards: PipelineCard[] = input.leads
     .filter(
       (lead) =>
         (lead.state === "open" ||
           // Nucleus#2031: a promoted item whose task has not finished stays as a dispatched card.
           isDispatchedLead(lead)) &&
-        lead.repositories.some((repo) => inScope(repo.origin, repo.path)),
+        leadInScope(lead),
     )
     .map((value) => ({
       kind: "lead" as const,
@@ -174,11 +179,9 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
       lanes: value.lanes,
       value,
     }));
-  // Spec 032: open decisions join the board through their links. A decision's
-  // lanes are the lanes of its linked leads and papercuts, so it surfaces
-  // where its work lives; an unresolvable-link decision scopes by the asker's
-  // project. A General decision follows every project filter even when its
-  // linked work belongs elsewhere.
+  // Linked work supplies lanes. Native decisions scope by their project key;
+  // older decisions scope by links, then the asker's repository. General
+  // decisions without a key follow every filter.
   if (input.decisions?.length) {
     const leadById = new Map(input.leads.map((lead) => [lead.id, lead]));
     for (const decision of input.decisions) {
@@ -191,15 +194,17 @@ function collectPipelineCards(input: PipelineScope): PipelineCard[] {
         if (!lead) continue;
         linked = true;
         for (const lane of lead.lanes) lanes.add(lane);
-        if (lead.repositories.some((repo) => inScope(repo.origin, repo.path))) linkedInScope = true;
+        if (leadInScope(lead)) linkedInScope = true;
       }
       if (
-        decision.askedBy.project === null ||
-        (linked
-          ? linkedInScope
-          : decision.askedBy.project
-            ? inScope(decision.askedBy.project.origin, decision.askedBy.project.path)
-            : true)
+        decision.projectKey !== null
+          ? all || selection.includes(decision.projectKey)
+          : decision.askedBy.project === null ||
+            (linked
+              ? linkedInScope
+              : decision.askedBy.project
+                ? inScope(decision.askedBy.project.origin, decision.askedBy.project.path)
+                : true)
       )
         cards.push({
           kind: "decision",
