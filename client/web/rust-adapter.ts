@@ -119,26 +119,21 @@ function toWorkStorageState(
   const incomplete = backups?.complete === false || configBackups?.complete === false;
   const result: WorkStorageState = {
     workRoot: active.workRoot,
-    worktreesRoot: active.bargePaths?.worktrees ?? active.workRoot,
     ...(active.buildsRoot ? { buildsRoot: active.buildsRoot } : {}),
     ...((stored.value.placement ?? active.placement)
       ? { placement: stored.value.placement ?? active.placement }
       : {}),
     ...(active.placement ? { activePlacement: active.placement } : {}),
     ...(active.home ? { home: active.home } : {}),
-    backupRoot: active.backupRoot,
     scratchRoot: active.scratchRoot,
     logRoot: active.logRoot,
     databaseRoot: active.databaseRoot,
-    defaults: null,
     overrides: {
       workRoot: stored.value.workRoot,
       scratchRoot: stored.value.scratchRoot,
       logRoot: stored.value.logRoot,
       ...(stored.value.buildsRoot !== undefined ? { buildsRoot: stored.value.buildsRoot } : {}),
     },
-    retired: null,
-    retainedRoots: [],
     appliesOnRestart: true,
     // The board shows the two retention fields it reads; the stored domain
     // keeps any others, so a save writes them back untouched.

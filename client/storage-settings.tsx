@@ -16,7 +16,7 @@ import type { WorkStorageInput, WorkStorageState } from "../shared/schema/work-s
 
 /** One class the Storage page edits: its resolved path, its settings key and what lives there. */
 type StorageClass = {
-  field: keyof NonNullable<WorkStorageState["defaults"]>;
+  field: "scratchRoot" | "logRoot" | "buildsRoot";
   setting: string;
   noun: string;
   help: string;
@@ -24,28 +24,10 @@ type StorageClass = {
 
 const CLASSES: readonly StorageClass[] = [
   {
-    field: "worktreesRoot",
-    setting: "localWorkspaceRoot",
-    noun: "Task worktrees",
-    help: "Every local task workspace is allocated here, one directory per repository and task. Workspaces recorded under the retired queue/workspaces stay supported for continuation and cleanup.",
-  },
-  {
-    field: "backupRoot",
-    setting: "backupRoot",
-    noun: "Database backups",
-    help: "Nucleus writes and rotates its verified store snapshots here. Snapshots still in the retired queue/backups location are listed until you move or remove them.",
-  },
-  {
     field: "scratchRoot",
     setting: "scratchRoot",
     noun: "Run scratch",
     help: "Each run's own temporary directory lives here, so two concurrent runs never share a temp root.",
-  },
-  {
-    field: "custodianRoot",
-    setting: "custodianRoot",
-    noun: "Custodian records",
-    help: "The start and stop handshake files for a Barge lease custodian. They carry one live lease and are removed when it is returned; an in-flight lease keeps the paths it recorded, so a retired queue/barge-custodians directory is never read.",
   },
   {
     field: "logRoot",
@@ -63,12 +45,7 @@ const CLASSES: readonly StorageClass[] = [
 
 /** The classes this engine reports. An engine without a class leaves it out. */
 const classesOf = (state: WorkStorageState) =>
-  CLASSES.filter(
-    (item) =>
-      state[item.field] !== undefined &&
-      // The Rust engine's work root is its worktree root: one row, not two.
-      !(state.home && item.field === "worktreesRoot" && state.worktreesRoot === state.workRoot),
-  );
+  CLASSES.filter((item) => state[item.field] !== undefined);
 
 /** A class the engine reports but does not let Settings change. */
 const fixed = (state: WorkStorageState, item: StorageClass) =>
@@ -321,9 +298,6 @@ export function StoragePanel({
             }
           />
           {classesOf(shown).map((item) => {
-            const stored = shown.overrides[item.field];
-            const fallback = shown.defaults?.[item.field];
-            const inForce = fallback !== undefined && shown[item.field] !== (stored ?? fallback);
             return (
               <Field
                 key={item.field}
@@ -337,11 +311,7 @@ export function StoragePanel({
                 placeholder={shown[item.field]}
                 disabled={saving || fixed(shown, item)}
                 invalid={invalid === item}
-                detail={
-                  fallback === undefined
-                    ? `In force: ${shown[item.field]}`
-                    : `Default: ${fallback}${inForce ? ` · environment override in force: ${shown[item.field]}` : ""}`
-                }
+                detail={`In force: ${shown[item.field]}`}
               />
             );
           })}
