@@ -5,7 +5,7 @@ Owner: Nucleus runtime and protocol maintainers
 Created: 2026-09-26
 Decision owner: Tom
 Governing refs: Northstar Spec 042,
-[Spec 015 prospective merge](015-prospective-merge-pre-merge-hooks.md),
+[Spec 015 prospective merge](../015-prospective-merge-pre-merge-hooks.md),
 [Spec 018 Nucleus-owned closeout](018-queue-owned-closeout-and-durable-outcomes.md)
 
 ## Goal
@@ -110,7 +110,7 @@ never get a second gate.
 
 ## Milestone QA
 
-[Milestone QA](../contracts/milestone-qa.md) owns the report-only task workflow,
+[Milestone QA](../../contracts/milestone-qa.md) owns the report-only task workflow,
 legacy history and the compatibility-build handoff. The repository's `QA`
 setting (`qa.argv` or `qa.stages`) identifies non-Effigy validation evidence
 in task worktrees. The merge-time command continues to use `validation`.

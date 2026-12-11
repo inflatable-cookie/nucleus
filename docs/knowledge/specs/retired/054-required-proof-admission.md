@@ -18,7 +18,7 @@ Governing refs: [Spec 037](037-structured-review-verdicts.md)
 (retired 2026-11-02; verdicts remain ordinary reviewer evidence),
 [Spec 040](040-merge-hold-release-prompts.md) and
 [Spec 046](046-self-lifting-merge-holds.md) (holds),
-[Spec 018](../018-queue-owned-closeout-and-durable-outcomes.md) (immutable
+[Spec 018](018-queue-owned-closeout-and-durable-outcomes.md) (immutable
 outcomes), [orchestration contract](../../contracts/orchestration.md) (validation
 rule), [Spec 033](../033-formal-pr-reviews.md) (review identity).
 

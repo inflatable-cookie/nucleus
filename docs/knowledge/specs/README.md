@@ -17,18 +17,18 @@ implementation it describes.
 | [007 — Reviewed-head pre-merge hooks](retired/007-reviewed-head-pre-merge-hooks.md) | retired 2026-12-11; current exact-head merge gates and worker pre-merge changes live in Spec 070 rulings 13 and 70 and the orchestration contract (Merge and closeout) |
 | [008 — Bounded worker checkpoint continuation](008-bounded-worker-checkpoint-continuation.md) | retired at the Rust cutover by Spec 070 ruling 28; TypeScript implementation is history |
 | [009 — Shared telemetry snapshot and metric repair](009-shared-telemetry-snapshot-and-metric-repair.md) | historical TypeScript implementation; not part of the Rust engine |
-| [010 — Automatic exact-identity hook replay](010-automatic-exact-identity-hook-replay.md) | implemented |
+| [010 — Automatic exact-identity hook replay](retired/010-automatic-exact-identity-hook-replay.md) | retired 2026-12-11; historical exact-identity hook replay lives in the repository-hooks contract (Automatic exact-identity replay); current mechanical fault recovery lives in Spec 070 ruling 1 and (Faults) |
 | [011 — Reviewer calibration telemetry](011-reviewer-calibration-telemetry.md) | historical TypeScript implementation; not part of the Rust engine |
 | [012 — Durable asynchronous Nucleus operations](012-durable-asynchronous-operations.md) | implemented |
 | [013 — Standalone Nucleus service and thin Paseo bridge](013-standalone-queue-service.md) | implemented (TypeScript service and Paseo bridge history). The Rust service boundary owns current transport. |
 | [015 — Prospective-merge pre-merge hooks](015-prospective-merge-pre-merge-hooks.md) | retired at the Rust cutover by Spec 070 ruling 13; TypeScript implementation is history |
 | [016 — Live evidence before a recovery decision](016-live-evidence-before-recovery.md) | implemented |
 | [017 — Review entry for externally authored PRs](retired/017-external-pr-review-entry.md) | retired 2026-12-11; Rust review entry lives in the orchestration contract (Review-entry admission and External merge), Spec 070 rulings 15, 23 and 74, and the Nucleus skill (`task.add --review`) |
-| [018 — Nucleus-owned closeout and durable outcomes](018-queue-owned-closeout-and-durable-outcomes.md) | implemented |
+| [018 — Nucleus-owned closeout and durable outcomes](retired/018-queue-owned-closeout-and-durable-outcomes.md) | retired 2026-12-11; historical Nucleus-owned closeout and durable outcomes live in the repository-hooks contract (Nucleus-owned closeout (v5)); engine closeout and terminal cleanup live in the orchestration contract (Merge and closeout), and outcome search retired with Spec 070 ruling 28 |
 | [019 — Lanes](retired/019-lanes.md) | retired 2026-12-11; lane membership lives in Spec 070 Planning model and completion in Spec 076 |
 | [020 — Briefs stored in Nucleus](020-briefs-stored-in-queue.md) | implemented |
 | [021 — Task numbers](021-task-numbers.md) | implemented |
-| [022 — Nucleus projects without manifests](022-queue-projects-without-manifests.md) | implemented |
+| [022 — Nucleus projects without manifests](retired/022-queue-projects-without-manifests.md) | retired 2026-12-11; historical project settings and the no-manifest default live in the repository-hooks contract (Project settings and the no-manifest default (Spec 022)); current merge gates live in Spec 070 rulings 13 and 70 and the orchestration contract (Merge and closeout), and milestone QA in the milestone-qa contract |
 | [024 — Papercuts in Nucleus](retired/024-papercuts.md) | retired 2026-12-11; Rust items and `item.*` live in Spec 070 (Planning model) and Spec 071 (Leads and papercuts), and run papercuts in Spec 070 ruling 89 and the service boundary |
 | [025 — Outcome query](025-outcome-query.md) | historical TypeScript implementation; not part of the Rust engine |
 | [026 — Planning records in Nucleus](retired/026-planning-records.md) | retired 2026-12-11; Rust planning records, plan projections and project activity live in Spec 070 (Planning model), board transport and planning read failures in the service boundary, item views in Spec 071 and runways in Spec 076 |

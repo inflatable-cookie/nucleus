@@ -5,9 +5,9 @@ Owner: Nucleus runtime and protocol maintainers
 Created: 2026-09-25
 Decision owner: Tom
 Governing refs: Northstar Spec 042 (lean Northstar, approved 2026-09-25),
-[orchestration](../contracts/orchestration.md),
-[repository hooks](../contracts/repository-hooks.md),
-[terminal closeout projection](retired/006-terminal-closeout-projection-convergence.md)
+[orchestration](../../contracts/orchestration.md),
+[repository hooks](../../contracts/repository-hooks.md),
+[terminal closeout projection](006-terminal-closeout-projection-convergence.md)
 
 ## Problem
 
