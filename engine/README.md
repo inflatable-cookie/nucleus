@@ -7,41 +7,10 @@ and [board pairing](#board) to operate an installation.
 
 ### Stage an engine release
 
-From a clean checkout of the intended revision with the web dependencies
-installed, run `effigy engine:stage -- /absolute/builds-root`. Pass the active
-builds root shown in Storage. This is the Barge builds class when placement is
-enabled and no explicit override is set. The builds root must already exist.
-Export `NUCLEUS_SCRATCH_ROOT` to the existing scratch directory for the build
-and its temporary archive.
-
-To install a package you already have, keep its `.sha256` sidecar next to it
-and run `effigy engine:install -- /absolute/archive.tar.gz /absolute/builds-root`.
-With Node.js and Python 3 available, you can also run
-`node scripts/install-engine-release.mjs /absolute/archive.tar.gz /absolute/builds-root`
-directly. Both commands use the [same release format and checks](../docs/knowledge/contracts/release.md#engine-release-packages)
-and prepare an inactive release under `<builds-root>/releases/<git-sha>/`.
-
-A roll is stage, then activate, then a board check:
-
-```sh
-/absolute/builds-root/releases/COMMIT/nucleus release activate COMMIT
-```
-
-Activation switches the CLI runtime link `bin/nucleus-engine-runtime`, the
-service and ACP launchers and the managed skill link
-`<engine-home>/skills/nucleus` to that release, restarts the engine and checks
-it. Configure each provider to discover the skill link once. Assignments carry
-the worker and reviewer run protocol; the installed skill covers planning.
-`nucleus release rollback [COMMIT]` returns to a kept release. The
-[release contract](../docs/knowledge/contracts/release.md#local-staging-and-activation)
-owns the order and failure behaviour. Add `--home` for a non-default engine home.
-
-The engine address, ACP key path and serve launcher path come from the installed
-ACP launcher, so [set up T3](#set-up-t3) once first. The engine upgrades a
-schema 14 or later database and refuses an older one by name. Schema upgrades
-follow the
-[forward-only recovery policy](../docs/knowledge/specs/070-small-engine.md#parent-delivery-storage-and-upgrade).
-Staging leaves running processes and launcher definitions untouched.
+Follow the [release contract](../docs/knowledge/contracts/release.md#local-staging-and-activation)
+to stage, install, activate or roll back an engine release. It owns the order,
+prerequisites and failure behaviour. For a first installation, also follow the
+[T3 setup](#set-up-t3) instructions below.
 
 ### Move an existing engine home
 

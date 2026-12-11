@@ -17,9 +17,8 @@ that setting controls where runs start and which profiles need the operator's pe
 
 ## Install
 
-Follow the [engine staging instructions](engine/README.md#stage-an-engine-release)
-for the current Rust executable and local web board. See the
-[release contract](docs/knowledge/contracts/release.md) for release policy.
+Follow the [release contract](docs/knowledge/contracts/release.md#local-staging-and-activation)
+to stage and activate the current Rust executable and local web board.
 The [0.1.0 download](https://github.com/inflatable-cookie/nucleus/releases/tag/v0.1.0)
 is the archived TypeScript release for macOS on Apple silicon.
 
