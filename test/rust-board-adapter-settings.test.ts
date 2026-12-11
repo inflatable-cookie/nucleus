@@ -1698,6 +1698,41 @@ void test("paired operator and planner Profiles show stored flags, subscriptions
   assert.deepEqual(fake.planningReads(), []);
 });
 
+void test("a failed first profile read shows its error and Retry, never the empty state", async (t) => {
+  const fake = engine();
+  fake.setProfiles([], []);
+  installNativeStubs();
+  let down = true;
+  const fetcher: typeof fetch = async (url, init) => {
+    if (down && String(url).endsWith("/settings/profiles") && (init?.method ?? "GET") === "GET")
+      return Response.json({ error: "profile store offline" }, { status: 503 });
+    return fake.fetcher(url, init);
+  };
+  const adapter = createRustAdapter(createRustApi(fake.fetcher));
+  const board = {
+    ...(await adapter.rpc(contract_uiSnapshot, {})),
+    ...(await adapter.rpc(rustProfileUsage, {})),
+  };
+  assert.ok(!("unchanged" in board));
+  const failing = createRustAdapter(createRustApi(fetcher));
+  const ui = await mountProfilesPanel(t, failing, board, async () => {});
+  await waitFor(
+    () => ui.text().includes("Could not read profiles: profile store offline"),
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "the profile read error",
+  );
+  assert.doesNotMatch(ui.text(), /No profiles yet|Reading profiles…/);
+  down = false;
+  ui.press("Retry");
+  await waitFor(
+    () => ui.text().includes("No profiles yet. Add one from what your hosts can run."),
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "the empty state after a successful retry",
+  );
+  assert.doesNotMatch(ui.text(), /Could not read profiles/);
+  assert.equal(ui.query("Retry"), undefined);
+});
+
 void test("a Settings pause keeps the operator's reason and retry time, and lifts at it", async (t) => {
   const fake = engine();
   fake.setProfiles(
@@ -1868,11 +1903,14 @@ void test("the paired Profiles panel adds, edits, and duplicates using the share
     initial,
   );
 
-  ui.press("Refresh providers and models");
-  await wait(() => ui.text().includes("Providers and models refreshed."), "the Refresh receipt");
+  ui.press("Reload cached providers and models");
+  await wait(
+    () => ui.text().includes("Reloaded the catalog T3 last published."),
+    "the Reload receipt",
+  );
   fake.setCatalog({ ...catalog, status: "stale" });
-  ui.press("Refresh providers and models");
-  await wait(() => ui.text().includes("Refresh failed"), "the Refresh failure");
+  ui.press("Reload cached providers and models");
+  await wait(() => ui.text().includes("Reload failed"), "the Reload failure");
   assert.ok(ui.query("Model, Haiku, claude-haiku-5-5"), "the last usable options remain");
 });
 

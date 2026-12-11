@@ -504,6 +504,8 @@ void test("Profiles shows loading, an empty list, a catalog error, and long name
     await settle(() => failed.text().includes("Profiles"));
     failed.press("Profiles");
     await settle(() => failed.text().includes("Could not read profiles: profile store offline"));
+    assert.doesNotMatch(failed.text(), /No profiles yet/);
+    assert.ok(failed.query("Retry"), "a failed read offers Retry");
     assert.match(failed.text(), /The providers and models could not be read: catalog offline/);
     assert.equal(
       failed.get("Stored profiles").props.style.borderBottomWidth ?? 0,
@@ -644,7 +646,7 @@ for (const compact of [false, true])
       await settle(() => ui.text().includes("Imported Sol") && Boolean(ui.query("Add profile")));
       // The list-level actions sit in the section heading, refresh then add.
       assert.equal(iconOf(ui.get("Add profile")), "Plus");
-      assert.equal(iconOf(ui.get("Refresh providers and models")), "RefreshCw");
+      assert.equal(iconOf(ui.get("Reload cached providers and models")), "RefreshCw");
       assert.equal(
         ui.ofType("Text").find((node) => node.children.join("") === "Add"),
         undefined,
@@ -1084,8 +1086,8 @@ void test("nucleus#970: while the first catalog read is in flight, no row reads 
     await settle(() => ui.text().includes("Sol") && state.catalogReads.length > 0);
     assert.equal(ui.query("Sol: Unavailable"), undefined);
     assert.equal(
-      ui.get("Refresh providers and models").props.accessibilityHint,
-      "Refresh providers and models",
+      ui.get("Reload cached providers and models").props.accessibilityHint,
+      "Reload cached providers and models",
     );
   } finally {
     ui.update(h("View", null));

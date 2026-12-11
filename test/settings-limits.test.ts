@@ -177,7 +177,7 @@ void test("Heavy and Total edits autosave together at the displayed revision", a
     assert.equal(ui.query(/(Normal|Light) dispatch limit/), undefined);
     assert.match(
       ui.get("Task slots help").props.accessibilityHint,
-      /Heavy tasks are limited to Heavy\. All other tasks can use any free slot up to Total\. The heaviest waiting task that fits takes a freed slot\./,
+      /Heavy tasks are limited to Heavy\. All other tasks can use any free slot up to Total\. A freed slot goes to promoted tasks first, then to the project running the least work\. A task holds its slot from its first send until it is done or cancelled\..*Spec 070, ruling 68\./,
     );
     // Two edits inside one debounce save together, with no button.
     ui.press(`Increase ${HEAVY}`);

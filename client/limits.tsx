@@ -326,7 +326,7 @@ function TaskSlots({
       c={c}
       title="Task slots"
       status={auto.status}
-      description="Heavy tasks are limited to Heavy. All other tasks can use any free slot up to Total. The heaviest waiting task that fits takes a freed slot. Parked tasks hold no slot. Lowering a limit lets running work finish."
+      description="Heavy tasks are limited to Heavy. All other tasks can use any free slot up to Total. A freed slot goes to promoted tasks first, then to the project running the least work. A task holds its slot from its first send until it is done or cancelled. Lowering a limit lets running work finish. Full order: Spec 070, ruling 68."
     >
       <ReadNotice c={c} hasValues={Boolean(values)} error={authorityError} retry={retry} />
       {values && (

@@ -1,0 +1,1 @@
+Settings → Profiles shows a failed profile read with a Retry control instead of the empty "No profiles yet" message, and its catalog control now says it reloads the cached providers and models rather than refreshing them from T3. Settings → Limits help describes the current slot order and when a task holds its slot.
