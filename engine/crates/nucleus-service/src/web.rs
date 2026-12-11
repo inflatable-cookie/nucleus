@@ -1104,6 +1104,14 @@ fn next_view(
     });
     let store = &state.store;
     let (count, watching) = store.watcher_summary(id, caller_thread)?;
+    let checkout_cleanup =
+        if task.phase().is_terminal() && store.checkout_cleanup_resolution(id)?.is_none() {
+            store
+                .checkout_cleanup(id)?
+                .map(|cleanup| crate::checkout_cleanup::cleanup_view(row, cleanup, None))
+        } else {
+            None
+        };
     Ok(NextView {
         last_provider_limit: task.threads().last_provider_limit.clone(),
         shared_model: store.last_shared_model(id)?,
@@ -1124,6 +1132,7 @@ fn next_view(
             .filter(|_| commands.iter().any(|command| command.name == "answer"))
             .and_then(Question::answer_form),
         question: summary.card.question,
+        checkout_cleanup,
         critical_review_fallbacks: store.critical_review_fallbacks(id)?,
         allowance: state.allowance_view(task)?,
         dependency_status: summary.dependency_status,
@@ -1823,6 +1832,12 @@ impl Card {
             }
             _ => None,
         };
+        let fallback_cleanup_detail = if archive_detail.is_none() {
+            fallback_cleanup_detail(task, state)?
+        } else {
+            None
+        };
+        let archive_detail = archive_detail.or(fallback_cleanup_detail.as_deref());
         let wait = card_wait(task, state, wait, archive_detail.is_some())?;
         let merge_hold = task
             .merge_hold()
@@ -1903,6 +1918,22 @@ impl Card {
                 now_ms().saturating_add(u64::try_from(delay.as_millis()).unwrap_or(u64::MAX))
             })
     }
+}
+
+fn fallback_cleanup_detail(
+    task: &nucleus_core::Task,
+    state: &EngineState,
+) -> Result<Option<String>, ServiceError> {
+    let id = &task.identity().id;
+    if !task.phase().is_terminal() || !state.open_cleanups.contains(id) {
+        return Ok(None);
+    }
+    Ok(state.store.checkout_cleanup(id)?.map(|cleanup| {
+        format!(
+            "{} Checkout: {}. Use nucleus checkout.cleanup or nucleus checkout.dispose.",
+            cleanup.finding.reason, cleanup.finding.checkout
+        )
+    }))
 }
 
 #[derive(Serialize)]
@@ -2004,6 +2035,8 @@ pub(crate) struct NextView {
     question: Option<Question>,
     #[serde(skip_serializing_if = "Option::is_none")]
     answer_form: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    checkout_cleanup: Option<crate::checkout_cleanup::CleanupView>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     critical_review_fallbacks: Vec<nucleus_store::CriticalReviewFallback>,
     dependency_status: DependencyStatus,

@@ -457,3 +457,207 @@ async fn other_tasks_obligations_do_not_require_an_explicit_identity() {
         1
     );
 }
+
+#[tokio::test]
+async fn operator_can_dispose_only_when_no_responsible_planner_qualifies() {
+    let fixture = CrossProjectCleanup::new().await;
+    let body = fixture.disposition(fixture.obligation);
+
+    // While ORIGIN qualifies, the operator stays fenced out.
+    assert_eq!(
+        json_body(get_as(&fixture.registry.api, LIST, &BOARD_KEY).await).await,
+        json!([])
+    );
+    assert_eq!(
+        get_as(&fixture.registry.api, &fixture.detail, &BOARD_KEY)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        post_as(&fixture.registry.api, &fixture.detail, &BOARD_KEY, &body)
+            .await
+            .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // Archive origin, mark the destination planner gone, and clear its claim so neither qualifies.
+    fixture.archive_origin().await;
+    fixture
+        .registry
+        .notices
+        .lock()
+        .unwrap()
+        .missing_threads
+        .insert(DESTINATION.into());
+    let revision = removal_settings(&fixture.registry).revision;
+    let clear = post_as(
+        &fixture.registry.api,
+        &format!(
+            "/v1/settings/projects/{}/clear-planner",
+            fixture.destination_project
+        ),
+        &BOARD_KEY,
+        &json!({"revision": revision}),
+    )
+    .await;
+    assert_eq!(clear.status(), StatusCode::OK, "{}", json_body(clear).await);
+
+    fixture.registry.enroll(SCRATCH_AGENT).await;
+    fixture.assert_visibility(SCRATCH_AGENT, false).await;
+    fixture.assert_disposition(SCRATCH_AGENT, false).await;
+    fixture.assert_visibility(ORIGIN, false).await;
+    fixture.assert_disposition(ORIGIN, false).await;
+
+    let list = get_as(&fixture.registry.api, LIST, &BOARD_KEY).await;
+    assert_eq!(list.status(), StatusCode::OK);
+    let listed = json_body(list).await;
+    assert_eq!(listed.as_array().unwrap().len(), 1, "{listed}");
+    assert_eq!(listed[0]["obligationId"], fixture.obligation);
+
+    let disposed = post_as(&fixture.registry.api, &fixture.detail, &BOARD_KEY, &body).await;
+    assert_eq!(disposed.status(), StatusCode::OK);
+    let resolved = json_body(disposed).await;
+    assert_eq!(resolved["resolution"]["source"], "operator");
+}
+
+async fn register_unclaimed_beta_project(registry: &Registry, project: &str) {
+    let snapshot = removal_settings(registry);
+    let alpha_path = {
+        let state = registry.service.state.lock().await;
+        let alpha = state.live_planner_project(ORIGIN).unwrap();
+        snapshot.value.projects[alpha].repositories[0].path.clone()
+    };
+    let beta_path = alpha_path.with_file_name("second");
+    let (saved, _) = registry
+        .service
+        .settings
+        .edit(&snapshot.revision, |all: &mut nucleus_store::Projects| {
+            all.projects.insert(
+                project.into(),
+                nucleus_store::ProjectSettings {
+                    planner_claim: None,
+                    claimed_planner_threads: Vec::new(),
+                    name: "Beta Unclaimed".into(),
+                    archived: false,
+                    archive_event: None,
+                    repositories: vec![nucleus_store::RepositorySettings {
+                        origin: BETA_REPO.into(),
+                        path: beta_path.clone(),
+                        base: "trunk".into(),
+                        host_project: Some("beta-native".into()),
+                        host_project_title: None,
+                        planner_threads: Vec::new(),
+                    }],
+                    require_up_to_date_base: false,
+                    pre_merge_check: None,
+                    test_temp: nucleus_store::TestTempPlacement::default(),
+                },
+            );
+            Ok(())
+        })
+        .unwrap();
+    registry.service.state.lock().await.settings.projects = Some(saved.value);
+}
+
+#[tokio::test]
+async fn active_project_planner_can_dispose_for_project_with_no_planner() {
+    let registry = registry().await;
+    registry.enroll(ORIGIN).await;
+    registry.enroll(SCRATCH_AGENT).await;
+    let beta_project = "beta-unclaimed";
+    register_unclaimed_beta_project(&registry, beta_project).await;
+
+    let created = post_as(
+        &registry.api,
+        &format!("/v1/planning/{beta_project}/tasks"),
+        &BOARD_KEY,
+        &json!({"id": TASK, "repository": BETA_REPO, "brief": BRIEF}),
+    )
+    .await;
+    assert_eq!(
+        created.status(),
+        StatusCode::CREATED,
+        "{}",
+        json_body(created).await
+    );
+    let row = registry.service.task(TASK).await.unwrap();
+    let route = registry
+        .service
+        .project_for(row.task.identity())
+        .await
+        .unwrap();
+    let head = git(&route.checkout, &["rev-parse", "HEAD"])
+        .parse()
+        .unwrap();
+    let checkout = registry.home.path().join("unowned-retained");
+    std::fs::create_dir(&checkout).unwrap();
+    std::fs::write(checkout.join("draft.txt"), "Synthetic draft").unwrap();
+    let metadata = checkout.metadata().unwrap();
+    let object = CheckoutObject {
+        inode: metadata.ino(),
+        created: metadata.created().unwrap(),
+    };
+    let obligation = record_retained_closeout(
+        &registry.service,
+        &head,
+        CheckoutCleanup {
+            checkout: checkout.to_str().unwrap().into(),
+            reason: "The checkout contains local changes.".into(),
+        },
+        object,
+    )
+    .await;
+    let reference = row.reference().replace('#', "%23");
+    let detail = format!("/v1/planner/tasks/{reference}/checkout-cleanup");
+    let body = json!({
+        "obligationId": obligation,
+        "reason": "Disposed by active planner on behalf of project with no planner",
+        "disposition": {"outcome": "removed"},
+    });
+
+    // Scratch agent without an active project cannot inspect or dispose.
+    assert_eq!(
+        caller_request(&registry.api, Method::GET, LIST, SCRATCH_AGENT, Value::Null)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let scratch_list = json_body(
+        caller_request(&registry.api, Method::GET, LIST, SCRATCH_AGENT, Value::Null).await,
+    )
+    .await;
+    assert_eq!(scratch_list, json!([]));
+    assert_eq!(
+        caller_request(
+            &registry.api,
+            Method::POST,
+            &detail,
+            SCRATCH_AGENT,
+            body.clone()
+        )
+        .await
+        .status(),
+        StatusCode::FORBIDDEN
+    );
+
+    // An active-project planner qualifies as fallback when the task project has no planner.
+    let list_res = caller_request(&registry.api, Method::GET, LIST, ORIGIN, Value::Null).await;
+    assert_eq!(list_res.status(), StatusCode::OK);
+    let list = json_body(list_res).await;
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    assert_eq!(list[0]["obligationId"], obligation);
+
+    let detail_res = caller_request(&registry.api, Method::GET, &detail, ORIGIN, Value::Null).await;
+    assert_eq!(detail_res.status(), StatusCode::OK);
+
+    let dispose_res = caller_request(&registry.api, Method::POST, &detail, ORIGIN, body).await;
+    assert_eq!(dispose_res.status(), StatusCode::OK);
+    let resolved = json_body(dispose_res).await;
+    assert_eq!(resolved["resolution"]["source"], "planner");
+    assert_eq!(
+        json_body(caller_request(&registry.api, Method::GET, LIST, ORIGIN, Value::Null).await)
+            .await,
+        json!([])
+    );
+}

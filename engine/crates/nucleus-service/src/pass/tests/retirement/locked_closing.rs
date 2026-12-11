@@ -132,12 +132,21 @@ async fn archived_roles(fixture: &mut MergedCloseout, done: &TaskRow) -> Value {
         if request["tag"] == "orchestration.getArchivedShellSnapshot" {
             return archive_snapshot_reply(request, 1, &roles);
         }
+        if request["tag"] == "orchestration.dispatchCommand" {
+            return json!({
+                "_tag": "Exit",
+                "requestId": request["id"],
+                "exit": {"_tag": "Success", "value": {"sequence": 17}}
+            });
+        }
         assert_eq!(request["tag"], "orchestration.subscribeThread");
         assert_eq!(request["payload"]["threadId"], PLANNER);
         json!({"_tag":"Chunk","requestId":request["id"],"values":[
-            {"kind":"snapshot","projection":{"thread":{
-                "id":PLANNER,"projectId":project,"archivedAt":null
-            }}},
+            {"kind":"snapshot","snapshotSequence":1,"projection":{
+                "thread":{"id":PLANNER,"projectId":project,"archivedAt":null},
+                "runs":[],
+                "messages":[]
+            }},
             {"kind":"synchronized"}
         ]})
     })

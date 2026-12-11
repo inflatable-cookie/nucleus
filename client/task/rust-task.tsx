@@ -72,8 +72,13 @@ type Attention = {
 };
 
 function attentionFor(detail: RustTaskDetail, question: RustQuestion | null): Attention | null {
-  // Finished tasks need no one; their evidence stays in the cards.
-  if (detail.phase === "done" || detail.phase === "cancelled") return null;
+  // Finished tasks need no one unless the engine asks for attention; their evidence stays in the cards.
+  if (
+    (detail.phase === "done" || detail.phase === "cancelled") &&
+    detail.attention !== "attention"
+  ) {
+    return null;
+  }
   // The engine asks the operator only for a review entry's accept or a lost
   // merge answer; every other open question goes to the planner.
   const toTom =

@@ -1,0 +1,1 @@
+Open checkout cleanup obligations now notify the responsible planner once, log once per obligation instead of on every pass, fall back to operator attention when the project has no planner, and let the operator or an active-project planner inspect and record a disposal when no responsible planner qualifies.
