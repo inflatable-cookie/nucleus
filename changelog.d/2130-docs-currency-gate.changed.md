@@ -1,0 +1,1 @@
+`effigy qa:docs` now fails when a current document names a removed CLI command or a source path that no longer exists. Retired specs and labelled history stay out of the check, and existing missing paths in active specs are recorded in a baseline that can only shrink.
