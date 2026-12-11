@@ -41,8 +41,8 @@ SHA-256 digest and verifies presented tokens in constant time. Active token
 names are unique; a revoked name may be reused.
 
 The CLI and Board Settings support create, list and revoke. Listing returns only
-`id`, `name`, `created_at`, `last_used_at` and `revoked_at`; it never returns
-the token or digest. A successful authenticated use updates `last_used_at`.
+`id`, `name`, `createdAtMs`, `lastUsedAtMs` and `revokedAtMs`; it never returns
+the token or digest. A successful authenticated use updates `lastUsedAtMs`.
 Revocation takes effect immediately. A revoked or unknown token is rejected;
 HTTP responds with 401.
 
