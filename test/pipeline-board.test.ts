@@ -7,6 +7,7 @@ import { rustTaskCard } from "./support/rust-task-card";
 import { engine, projectKey } from "./support/rust-board-engine";
 import { createRustApi } from "../client/web/rust-api";
 import { createRustAdapter } from "../client/web/rust-adapter";
+import { rustTaskFactsById } from "../client/web/rust-board";
 import {
   uiSnapshot,
   projectMerge,
@@ -566,15 +567,48 @@ void test("2031 a dispatched item names its live task, sorts last in each list, 
     null,
     "a finished task leaves the list",
   );
-  // Missing task facts retain even old and undated items without a stale stamp.
+  // The three task-list cases (nucleus#2138), built from the real
+  // rustTaskFactsById output: null while the list is unavailable, a map once loaded.
+  const unavailable = rustTaskFactsById(undefined);
+  assert.equal(unavailable, null);
+  const loadedWithoutTask = rustTaskFactsById([]);
+  // An unavailable list keeps even old items neutral, without a stale stamp.
   const old = { ...promoted, updatedAt: "2026-01-01T00:00:00.000Z" };
-  assert.deepEqual(withDispatchedTask(old, new Map()), old);
-  assert.deepEqual(withDispatchedTask(old, null), old);
-  assert.deepEqual(withDispatchedTask(promoted, new Map()), promoted);
+  assert.deepEqual(withDispatchedTask(old, unavailable), old);
   assert.equal(
-    withDispatchedTask({ ...old, dispatchedTask: { reference: "#1", phaseLabel: "Working" } }, null)
-      ?.dispatchedTask,
+    withDispatchedTask(
+      { ...old, dispatchedTask: { reference: "#1", phaseLabel: "Working" } },
+      unavailable,
+    )?.dispatchedTask,
     null,
+  );
+  // A loaded list carrying the task stamps a live card.
+  const loadedWithLive = rustTaskFactsById([rustTaskCard("task-live", "working")]);
+  assert.deepEqual(withDispatchedTask(promoted, loadedWithLive)?.dispatchedTask, {
+    reference: "task-live",
+    phaseLabel: "Working",
+  });
+  // A loaded list missing the task keeps it only within ten minutes of its
+  // promotion, the gap before the list carries a new task.
+  const promotedAt = Date.parse("2026-12-09T12:00:00.000Z");
+  const recent = { ...promoted, updatedAt: new Date(promotedAt).toISOString() };
+  const soon = promotedAt + 10 * 60_000 - 1;
+  const later = promotedAt + 10 * 60_000;
+  assert.equal(
+    withDispatchedTask(recent, loadedWithoutTask, soon),
+    recent,
+    "a loaded list that does not carry a just-promoted task yet retains it",
+  );
+  assert.equal(
+    withDispatchedTask(recent, loadedWithoutTask, later),
+    null,
+    "a promoted item older than ten minutes whose task is absent from a loaded list is dropped",
+  );
+  assert.equal(withDispatchedTask(old, loadedWithoutTask, later), null);
+  assert.equal(
+    withDispatchedTask(promoted, loadedWithoutTask),
+    null,
+    "an undated missing task leaves",
   );
   assert.equal(withDispatchedTask(openLead, liveFacts(false)), openLead, "open leads pass through");
   assert.equal(isDispatchedLead(promoted), true);

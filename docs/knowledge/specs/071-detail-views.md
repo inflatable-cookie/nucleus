@@ -284,11 +284,13 @@ happened") and the kind icon differ.
   a Play tile icon, and a status line naming the task (`#2019 · Working`).
   Dispatched cards sort after open and parked items. When the task finishes,
   the card leaves the default lists and the item reads in Closed, as promoted
-  items did before. Until a terminal phase is observed — while the task list
-  is loading or failed, or has not yet refreshed to carry the task — the facts
-  are unknown rather than finished: the card stays in the default lists reading
-  Promoted, and stays out of Closed regardless of its age, until a terminal phase
-  is observed.
+  items did before. A task list that is unavailable (loading or failed with
+  nothing kept) leaves the facts unknown rather than finished: the card stays
+  in the default lists reading Promoted, and stays out of Closed regardless of
+  its age, until a terminal phase is observed. A loaded list carrying the task
+  stamps a live card and drops it when the task finishes. A loaded list missing
+  the task keeps the card only within ten minutes of its promotion, the gap
+  before the list carries a new task, and otherwise drops it.
 - **Look back (dropped).** Completed or deprecated, the note, who and when.
 
 ### Layout
