@@ -354,6 +354,11 @@ void test("the board snapshot carries the engine's settings and its dispatch mod
     issues: 1,
   });
   assert.ok(board.repositoryBadges?.["/work/orbit"]);
+  assert.equal(
+    Object.hasOwn(board, "projectBadges"),
+    false,
+    "the empty nested projectBadges compatibility map is gone; the flat repositoryBadges stays",
+  );
 });
 
 void test("project settings retain Rust per-project dispatch slot overrides", async () => {
@@ -791,8 +796,13 @@ void test("Projects shows and clears the claimed planner when another thread is 
     assert.ok(found);
     return found;
   };
-  assert.equal((await entry()).project.planner?.agentId, "claimed-thread");
-  assert.equal((await entry()).plannerLive, true);
+  const claimed = await entry();
+  assert.equal(claimed.project.planner?.agentId, "claimed-thread");
+  assert.equal(claimed.plannerLive, true);
+  // Through the real strict guard: the adapter no longer sends the placeholder
+  // fields the Rust store never carried, so a row has neither key.
+  assert.equal(Object.hasOwn(claimed, "plannerTicket"), false);
+  assert.equal(Object.hasOwn(claimed, "problems"), false);
   await adapter.rpc(contract_projectSetPlanner, {
     key,
     agentId: null,

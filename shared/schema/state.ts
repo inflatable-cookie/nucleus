@@ -3,7 +3,7 @@ import { projectSchema } from "./projects";
 import { projectDispatchLimitOverridesSchema } from "./settings/capacity";
 import { poolSchema, profileSchema } from "./settings/pool";
 import { usageViewSchema } from "./settings/usage";
-import { projectBadgeMapSchema, repositoryBadgeMapSchema } from "../t3/project-badge";
+import { repositoryBadgeMapSchema } from "../t3/project-badge";
 
 /** A subscription group's availability. A set/reset payload keeps its historical tolerance: unknown keys are stripped (contract, see `availabilityMarkSchema`). */
 const availabilitySchema = z.object({
@@ -78,7 +78,6 @@ const stateSchema = z.object({
 });
 
 export const uiStateSchema = stateSchema.extend({
-  projectBadges: projectBadgeMapSchema.optional(),
   repositoryBadges: repositoryBadgeMapSchema.optional(),
   projects: z.array(projectSchema).default([]),
 });

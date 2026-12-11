@@ -89,9 +89,6 @@ void test("Settings override removal stays locked across tab switches, distingui
           value: override ?? 4,
         },
         plannerLive: null,
-        plannerTicket: null,
-
-        problems: [],
       },
     ],
   });

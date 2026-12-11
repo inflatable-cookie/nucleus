@@ -70,8 +70,6 @@ function row(
     })),
     slots: { value: 4, override: null },
     plannerLive: planner ? true : null,
-    plannerTicket: planner ? "issued" : null,
-    problems: [],
     ...rest,
   };
 }

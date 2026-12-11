@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import {
   generatedProjectBadge,
   isDarkSurface,
-  projectBadgeMapSchema,
   projectBadgeWebStyle,
   repositoryBadgeMapSchema,
 } from "../shared/t3/project-badge";
+import { uiStateSchema } from "../shared/schema/state";
 
 /**
  * nucleus#1450: a board card's generated T3 badge matches the installed T3 nightly's
@@ -70,23 +70,12 @@ void test("dark and light surfaces pick the matching text value", () => {
 });
 
 void test("the wire schema accepts only a palette colour and a bounded monogram", () => {
-  assert.ok(
-    projectBadgeMapSchema.safeParse({
-      "t3code:env-a": { "/repo": { monogram: "BA", color: "fuchsia" } },
-    }).success,
-  );
   assert.equal(
-    projectBadgeMapSchema.safeParse({
-      h: { "/repo": { monogram: "BA", color: "mauve" } },
-    }).success,
+    "projectBadges" in uiStateSchema.shape,
     false,
+    "the nested projectBadges compatibility shape is retired; the flat repositoryBadges stays",
   );
-  assert.equal(
-    projectBadgeMapSchema.safeParse({
-      h: { "/repo": { monogram: "", color: "blue" } },
-    }).success,
-    false,
-  );
+  assert.equal("repositoryBadges" in uiStateSchema.shape, true);
   assert.ok(
     repositoryBadgeMapSchema.safeParse({
       "/repo": { monogram: "BA", color: "fuchsia" },

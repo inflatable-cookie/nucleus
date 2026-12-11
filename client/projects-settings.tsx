@@ -27,10 +27,10 @@ import {
 
 /*
  * Settings → Projects (lane `nucleus-ui`, "Projects in Settings, replacing
- * Repositories", build task 2): the list of projects with one problem icon per
- * row, and the Add project sheet. Everything reads from the
- * one `project.settings` read; writes stay on the existing RPCs. A row opens
- * the project (build task 3, `project-editor.tsx`).
+ * Repositories", build task 2): the list of projects, and the Add project
+ * sheet. Everything reads from the one `project.settings` read; writes stay
+ * on the existing RPCs. A row opens the project (build task 3,
+ * `project-editor.tsx`).
  */
 
 /** The filter field appears only above this many rows. */
@@ -63,8 +63,8 @@ function filterProjectRows(
 }
 
 /**
- * A row's problem icon: one icon however many problems, its tooltip listing them
- * worst first in the popover layer. Hover, focus and press open it.
+ * The header's problem icon for a failed live refresh: its tooltip lists the
+ * refresh error in the popover layer. Hover, focus and press open it.
  */
 function ProblemIcon({
   c,
@@ -251,7 +251,7 @@ function ProjectRow({
   const r = roles(c);
   const name = entry.project.name;
   const [archiveFailure, setArchiveFailure] = useState<string | null>(null);
-  const label = `${name}${entry.problems.length ? `, ${entry.problems.join(", ")}` : ""}`;
+  const label = name;
   const face = (
     <>
       <Text
@@ -315,12 +315,6 @@ function ProjectRow({
             onFailure={setArchiveFailure}
           />
         )}
-        {/* A fixed slot, so status words line up whether or not a row has a problem. */}
-        <View style={{ width: 20, alignItems: "center" }}>
-          {entry.problems.length > 0 && (
-            <ProblemIcon c={c} name={name} problems={entry.problems} color={r.warning} />
-          )}
-        </View>
       </View>
       {entry.archived && <ArchiveAudit c={c} archive={entry.archive ?? null} />}
       {archiveFailure && (

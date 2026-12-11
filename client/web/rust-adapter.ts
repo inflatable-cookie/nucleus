@@ -310,7 +310,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         all.profiles.value.pauseDetails ?? {},
       ),
       projects: rows.filter(({ project }) => !project.archived).map(({ board }) => board),
-      projectBadges: undefined,
       // A saved T3 title refines the generated Nucleus project badge once bound.
       repositoryBadges: Object.fromEntries(
         rows.flatMap(({ project, board }) => {
@@ -365,8 +364,6 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           plannerLive: planner
             ? (all.projects.verifiedPlanners?.[id]?.includes(planner) ?? null)
             : null,
-          plannerTicket: null,
-          problems: [],
           archived: project.archived,
           ...(project.archived
             ? {
