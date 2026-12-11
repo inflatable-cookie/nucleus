@@ -33,7 +33,7 @@ export const rustTriageStates = [...triageStates, "Closed"] as const;
 export type TriageFilter = (typeof rustTriageStates)[number];
 
 /** The original Triage order, narrowed to one record kind and parked state. */
-export function triageCards(
+function triageCards(
   board: PipelineBoard,
   view: "leads" | "papercuts",
   filter: TriageFilter,

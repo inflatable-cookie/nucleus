@@ -10,7 +10,6 @@ import {
 } from "../../shared/board-contracts";
 import {
   pipelineBoard,
-  triageKind,
   triagePageSize,
   withDispatchedTask,
   type PipelineCard,
@@ -18,7 +17,6 @@ import {
 import {
   inboxCounts,
   inboxSections,
-  triageCards,
   rustTriageStates,
   type TriageFilter,
 } from "../../shared/inbox-board";
@@ -51,15 +49,12 @@ import {
 
 type Project = UiQueueState["projects"][number];
 
-/** The shell keeps triage filters and page state across views. */
+/** The shell keeps triage page state across views. */
 export function usePipelineState() {
-  const [triageTag, setTriageTag] = useState<string | null>(null);
-  // Leads and papercuts load in pages of eight as the list approaches its end.
+  // Leads and papercuts load in pages as the list approaches its end.
   const [triageShown, setTriageShown] = useState(triagePageSize);
   const [papercutShown, setPapercutShown] = useState(triagePageSize);
   return {
-    triageTag,
-    setTriageTag,
     triageShown,
     setTriageShown,
     papercutShown,
@@ -75,15 +70,13 @@ export type InboxBoardInput = {
   lanes?: LaneView[];
   boardLeads: readonly BoardLead[];
   decisions: DecisionView[] | undefined;
-  triageTag: string | null;
   /** Nucleus#2031: the loaded task list dispatched cards join their live task from. */
   rustTasks?: readonly RustTask[];
 };
 
 /**
  * The one card-once projection the menu counts and the list read, derived only
- * when an input changes (a counter-only poll keeps these references). The Leads
- * tag filter applies to a copy, never to the memoised board.
+ * when an input changes (a counter-only poll keeps these references).
  */
 export function useInboxBoard({
   state,
@@ -92,7 +85,6 @@ export function useInboxBoard({
   lanes = [],
   boardLeads,
   decisions,
-  triageTag,
   rustTasks,
 }: InboxBoardInput) {
   const selectionKey = selection.join("\n");
@@ -117,58 +109,16 @@ export function useInboxBoard({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [projects, lanes, selectionKey, dispatchedLeads, decisions],
   );
-  // The tag filter narrows Leads only: papercuts are their own list with no filter (Tom, 2026-11-21).
-  const board = {
-    counts: columns.counts,
-    cards: {
-      ...columns.cards,
-      Triage: columns.cards.Triage.filter(
-        (card) =>
-          card.kind !== "lead" ||
-          triageKind(card.value) === "papercut" ||
-          !triageTag ||
-          card.value.tags.includes(triageTag),
-      ),
-    },
-  };
-  const scopeLeads = triageCards(columns, "leads", "All").flatMap((card) =>
-    card.kind === "lead" ? [card.value] : [],
-  );
-  // The tag filter lists only tags on leads in the current scope, with counts;
-  // tags from other projects or briefed leads matched nothing (Tom, 2026-10-15).
-  // A papercut-tagged lead is never in this list, so the reserved papercut tag is not offered.
-  const tagCounts = new Map<string, number>();
-  for (const lead of scopeLeads)
-    for (const tag of lead.tags) tagCounts.set(tag, (tagCounts.get(tag) ?? 0) + 1);
-  if (triageTag && !tagCounts.has(triageTag)) tagCounts.set(triageTag, 0);
-  // Reserved tags lead under their display names; free-form tags follow alphabetically.
-  const triageTagOptions = [
-    { value: "", label: `All tags (${scopeLeads.length})` },
-    ...[...tagCounts]
-      .sort(
-        ([a], [b]) =>
-          Number(!api.RESERVED_LEAD_TAGS[a]) - Number(!api.RESERVED_LEAD_TAGS[b]) ||
-          a.localeCompare(b),
-      )
-      .map(([tag, count]) => ({
-        value: tag,
-        label: `${api.RESERVED_LEAD_TAGS[tag] ?? tag} (${count})`,
-        group: api.RESERVED_LEAD_TAGS[tag] ? "Reserved" : "Tags",
-      })),
-  ];
+  const board = columns;
   // The open-lane count is not cards: every active lane a selected project
-  // lists, counted once (nucleus#1546). The tag filter never narrows it,
-  // like the rest of the menu counts.
+  // lists, counted once (nucleus#1546).
   const planning = useMemo(
     () => openScopeLanes(projects ?? [], lanes ?? [], selection).length,
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [projects, lanes, selectionKey],
   );
-  // The menu counts ignore the tag filter: it narrows the list, not the inbox. The list's
-  // own header counts what it shows.
   const counts = useMemo(() => ({ ...inboxCounts(columns), planning }), [columns, planning]);
-  const listCounts = triageTag ? { ...inboxCounts(board), planning } : counts;
-  return { board, counts, listCounts, triageTagOptions };
+  return { board, counts, listCounts: counts };
 }
 type InboxBoard = ReturnType<typeof useInboxBoard>;
 
@@ -269,9 +219,8 @@ export function InboxList({
   onSelectPapercut,
   pipeline,
 }: InboxListProps) {
-  const { triageTag, setTriageTag, triageShown, setTriageShown, papercutShown, setPapercutShown } =
-    pipeline;
-  const { board, listCounts: counts, triageTagOptions } = inbox;
+  const { triageShown, setTriageShown, papercutShown, setPapercutShown } = pipeline;
+  const { board, listCounts: counts } = inbox;
   const legacyView = view === "merging" || view === "history" ? null : view;
   const [triageFilters, setTriageFilters] = useState<Record<"leads" | "papercuts", TriageFilter>>({
     leads: "All",
@@ -415,7 +364,7 @@ export function InboxList({
           paddingBottom: space.sm,
         }}
       >
-        {/* The header row: the title, then the item count, then the Leads tag filter at the row's end. */}
+        {/* The header row: the title, then the item count and the state filter at the row's end. */}
         <View
           style={{
             ...row,
@@ -464,21 +413,6 @@ export function InboxList({
                 minWidth={80}
               />
             )}
-            {view === "leads" && (
-              <DropdownSelect
-                compact
-                c={c}
-                label="Filter leads by tag"
-                value={triageTag ?? ""}
-                options={triageTagOptions}
-                onChange={(value) => {
-                  setTriageTag(value || null);
-                  setTriageShown(triagePageSize);
-                  loadedPage.current = { view: "leads", count: triagePageSize };
-                }}
-                minWidth={110}
-              />
-            )}
           </View>
         </View>
       </View>
@@ -491,7 +425,7 @@ export function InboxList({
             <RustListRows key={view} view={view} column={rustBoardColumn(view)} rust={rust} c={c} />
           )}
           {closedFilter && (
-            // Closed has no board cards (triageCards returns none), so these rows are the list.
+            // Closed has no board cards, so these rows are the list.
             <View style={{ gap: space.xxs }}>
               {(closedItems ?? []).map((item) => {
                 const word = item.kind === "papercut" ? "Papercut" : "Lead";
@@ -595,9 +529,7 @@ export function InboxList({
                 : boardRead === "loading" ||
                     ((view === "leads" || view === "papercuts") && leadsLoading)
                   ? "Loading…"
-                  : view === "leads" && triageTag && triageCards(board, "leads", "All").length === 0
-                    ? "No records carry this tag."
-                    : "Nothing here."}
+                  : "Nothing here."}
             </Text>
           )
         )}

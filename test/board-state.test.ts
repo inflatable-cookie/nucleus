@@ -170,16 +170,16 @@ void test("two board surfaces hydrate one board projection: a surface mounting a
   second.update(h("View", null));
 });
 
-void test("026 rendered bundle in dark theme lists leads and papercuts as separate menu views and filters only leads by tag", async () => {
+void test("026 rendered bundle in dark theme lists leads and papercuts as separate menu views with no tag filter", async () => {
   await loadBundle();
   // The board read's narrow card rows; lead.get still serves the full record on selection.
-  // A briefed lead has left Triage through its own projection filter, so its tag must not
-  // appear in the filter even though the read still carries it as a card candidate.
+  // A briefed lead has left Triage through its own projection filter, so it stays
+  // out of the Leads list even though the read still carries it as a card candidate.
   const briefed = {
-    ...makeLead("Briefed", ["briefed"]),
+    ...makeLead("Briefed", []),
     state: "promoted" as const,
   };
-  leadRows = [makeLead("Tagged", ["papercut"]), makeLead("Plain", ["idea"]), briefed];
+  leadRows = [makeLead("Tagged", ["papercut"]), makeLead("Plain", []), briefed];
   const client = new QueryClient();
   const dark = new Proxy(
     { surface0: "#111111", surface1: "#1b1b1b", foreground: "#eeeeee" },
@@ -211,27 +211,13 @@ void test("026 rendered bundle in dark theme lists leads and papercuts as separa
     assert.ok(leads.query("Leads, 1") && leads.query("Papercuts, 1"));
     assert.equal(leads.query(/^(Leads|Papercuts) tab, /), undefined, "no tab switch inside Leads");
     assert.ok(leads.text().includes("Plain") && !leads.text().includes("Tagged"));
-    // The tag filter sits in the list header, after the item count (Tom, 2026-11-21).
     assert.ok(leads.text().includes("1 item"));
-    // A dropdown of the tags the Leads view shows, with counts (Tom, 2026-10-15). Papercuts are
-    // their own list, so the reserved papercut tag is never offered here.
-    leads.press("Filter leads by tag, All tags (1)");
-    assert.deepEqual(
-      leads.all(/^Filter leads by tag: /).map((node) => node.props.accessibilityLabel),
-      ["Filter leads by tag: All tags (1)", "Filter leads by tag: idea (1)"],
-    );
-    assert.ok(
-      !leads.text().includes("Reserved"),
-      "no reserved group: the papercut tag is not offered",
-    );
     assert.equal(
-      leads.query(/^Filter leads by tag: briefed/),
+      leads.query(/^Filter leads by tag/),
       undefined,
-      "a tag only on briefed leads is not offered",
+      "the Leads list has no tag filter",
     );
-    leads.press("Filter leads by tag: idea (1)");
-    assert.ok(leads.text().includes("Plain"));
-    // Papercuts are their own list, unfiltered by the Leads tag (Tom, 2026-11-21).
+    // Papercuts are their own list.
     openView(ui, "Papercuts");
     assert.ok(ui.raw.text().includes("Tagged") && !ui.raw.text().includes("Plain"));
     assert.equal(
@@ -239,7 +225,7 @@ void test("026 rendered bundle in dark theme lists leads and papercuts as separa
       undefined,
       "the papercut list has no tag filter",
     );
-    // Back on Leads, the tag filter still narrows the list.
+    // Back on Leads, the plain lead is still the only entry.
     openView(ui, "Leads");
     assert.ok(ui.raw.text().includes("Plain") && !ui.raw.text().includes("Tagged"));
   } finally {

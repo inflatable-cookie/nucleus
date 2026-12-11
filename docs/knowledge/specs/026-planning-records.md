@@ -161,14 +161,9 @@ papercuts by name. Migrate every existing papercut without losing data.
   newest first within each (2026-11-07; approval ordering retired in nucleus#2037). The list starts with
   twenty-five cards and loads another page automatically when scrolling within
   one viewport of the end. If the pane has room, it keeps loading until the list can scroll or all
-  cards are visible. The header shows the real total. The tag filter narrows the
-  Leads cards and their total. The
-  filter is a dropdown listing only the tags on leads Triage shows in the current
-  scope, each with its count (Tom, 2026-10-15: cycling through every tag was
-  tedious, and tags from other projects or briefed leads matched nothing).
-  Reserved tags (`RESERVED_LEAD_TAGS`, today only `papercut`) lead the list
-  under their display names in a Reserved group; free-form tags follow
-  alphabetically under Tags. The
+  cards are visible. The header shows the real total. There is no tag filter:
+  the Rust board emits no free-form lead tags (nucleus#2123), so the retired
+  picker is gone and the header shows the total unfiltered. The
   record modal shows the papercut fields for papercut-tagged leads and offers their
   Close action. The Papercuts tab was retired on 2026-10-03 (Tom); papercut-tagged
   leads remain reachable in Pipeline Triage, and `papercut.list` continues to
@@ -536,9 +531,8 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   **Needs you** (decisions, Nucleus-raised holds, drained-lane prompts and tasks
   needing attention, in one list, newest needing action first), **Planning** (the
   plan in the list pane, the open lane in the detail pane, or a modal without one),
-  **Leads** (open leads, with the tag filter and automatic pages of twenty-five),
-  **Papercuts** (open papercuts, with automatic pages of twenty-five and no tag
-  filter;
+  **Leads** (open leads, with automatic pages of twenty-five),
+  **Papercuts** (open papercuts, with automatic pages of twenty-five;
   Tom, 2026-11-21), **Queue**
   (every queued task as one card; nucleus#1532 paged its held-back tasks, and nucleus#1998 retired that pager with `queue.queued-page`),
   **Working** (working tasks), **In review** (tasks awaiting or under review) and
