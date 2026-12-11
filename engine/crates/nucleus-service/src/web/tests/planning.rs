@@ -1765,10 +1765,64 @@ async fn reopen_items_preserves_history_and_rejects_stale_versions() {
                 .status(),
             StatusCode::OK
         );
-        if action == "drop" {
+        if action == "park" {
+            assert_park_version_guard(&api, &items, id, &result).await;
+        } else {
             assert_eq!(history[1]["snapshot"]["disposition"], "completed");
         }
     }
+}
+
+async fn assert_park_version_guard(
+    api: &Router,
+    items: &str,
+    id: &str,
+    result: &serde_json::Value,
+) {
+    let park = format!("{items}/{id}/park");
+    let stale = json!({"reason":"Stale", "revisitAt":"2027-01-01", "version":result["version"]});
+    assert_eq!(
+        post_as(api, &park, &PLANNER_KEY, &stale).await.status(),
+        StatusCode::CONFLICT
+    );
+    let after_edit =
+        json_body(get_as(api, &format!("{PROJECT}/history/item/{id}"), &PLANNER_KEY).await).await;
+    assert_eq!(after_edit.as_array().unwrap().len(), 4);
+    assert_eq!(after_edit[3]["snapshot"]["state"], "open");
+    assert_eq!(after_edit[3]["snapshot"]["title"], "Updated");
+    let current = after_edit[3]["sequence"].as_i64().unwrap();
+    assert_eq!(
+        post_as(
+            api,
+            &park,
+            &PLANNER_KEY,
+            &json!({"reason":"Current", "revisitAt":"2027-01-01", "version":current}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    assert_eq!(
+        post_as(api, &park, &PLANNER_KEY, &stale).await.status(),
+        StatusCode::CONFLICT
+    );
+    let parked =
+        json_body(get_as(api, &format!("{PROJECT}/history/item/{id}"), &PLANNER_KEY).await).await;
+    assert_eq!(parked.as_array().unwrap().len(), 5);
+    assert_eq!(parked[4]["snapshot"]["reason"], "Current");
+    assert_eq!(parked[4]["snapshot"]["revisitAt"], "2027-01-01");
+    let current = parked[4]["sequence"].as_i64().unwrap();
+    assert_eq!(
+        post_as(
+            api,
+            &park,
+            &PLANNER_KEY,
+            &json!({"reason":"Current", "revisitAt":"2028-01-01", "version":current}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
 }
 
 async fn stored_label_fixture() -> (tempfile::TempDir, Service) {
