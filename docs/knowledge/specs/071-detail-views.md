@@ -287,7 +287,8 @@ happened") and the kind icon differ.
   items did before. Until a terminal phase is observed — while the task list
   is loading or failed, or has not yet refreshed to carry the task — the facts
   are unknown rather than finished: the card stays in the default lists reading
-  Promoted, and stays out of Closed, until the list loads or is retried.
+  Promoted, and stays out of Closed regardless of its age, until a terminal phase
+  is observed.
 - **Look back (dropped).** Completed or deprecated, the note, who and when.
 
 ### Layout
