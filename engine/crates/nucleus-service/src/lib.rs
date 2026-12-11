@@ -387,6 +387,7 @@ pub struct Service {
     prune_busy: Notify,
     trash_wake: Notify,
     test_temp_failures: Arc<std::sync::Mutex<scratch::FailureLog>>,
+    test_temp_pin_failures: Arc<std::sync::Mutex<scratch::FailureLog>>,
     #[cfg(test)]
     trash_now: AtomicU64,
     #[cfg(test)]
@@ -754,6 +755,7 @@ impl Service {
             prune_busy: Notify::new(),
             trash_wake: Notify::new(),
             test_temp_failures: Arc::new(std::sync::Mutex::new(scratch::FailureLog::default())),
+            test_temp_pin_failures: Arc::new(std::sync::Mutex::new(scratch::FailureLog::default())),
             #[cfg(test)]
             trash_now: AtomicU64::new(0),
             #[cfg(test)]

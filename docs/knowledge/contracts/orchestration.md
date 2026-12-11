@@ -310,28 +310,23 @@ and is never the directory the assignment names.
 Nucleus journals Barge allocations and pins the root it assigns with reason
 `Nucleus test temp`. Unpinned allocations can expire. In the minute
 housekeeping sweep, once a run is inactive and the Barge root has no writers,
-Nucleus unpins (if pinned) and evicts the test temp root through Barge without
-waiting for run scratch reclaim; run scratch keeps its 7-day retention. A root
-already gone from Barge (its area or entry is not listed, or its path is missing
-on disk) counts as released and drops its lease once no trash for that root
-remains; an already-unpinned root is evicted normally. When eviction leaves
-trash for that root or its outcome is unknown, the lease stays until Barge
-confirms its area trash is clear on the registered volume. If the root
-disappears during a run, the recorded binding stays: while the volume is
-present Nucleus records the restored identity in the receipt and lease before
-it recreates the assigned path in place, and while the volume or Barge's state
-is unavailable it retries on the next pass rather than downgrading the run.
-A volume that came back without its scratch area is asked to rebuild the area
-through one allocation that is journalled in the run's lease before it is given
-back and kept there until Barge confirms the release, so staging always has a
-verified parent and a failed release is retried. The replacement is then built beside the path with its marker
-inside and published with one rename, so a directory at that path always
-carries the marker of the restoration that created it. A recorded identity repeats across interruptions,
-and a marker left by a pass that stopped before recording it is adopted; a
-directory that carries neither is left alone, because recorded intent does not
-identify what now sits at the path, and an empty directory is not proof that
-Nucleus created it. Cleanup verifies the marker before removing anything. A
-launch whose recorded root is gone uses the run-scratch directory.
+Nucleus unpins by root ID through Barge (treating `NotFound` as done) on every
+release path and evicts the test temp root without waiting for run scratch
+reclaim; run scratch keeps its 7-day retention. A root already gone from Barge
+(its area or entry is not listed, or its path is missing on disk) still unpins
+when its area exists, counts as released, and drops its lease once no trash for
+that root remains; an already-unpinned root is evicted normally. When eviction
+leaves trash for that root or its outcome is unknown, the lease stays until
+Barge confirms its area trash is clear on the registered volume. In the same
+sweep, Nucleus also unpins any `Nucleus test temp` pin in Barge scratch areas
+whose task is terminal, missing or has no active lease. If a run's recorded
+Barge root disappears during a run, Nucleus recreates it through a fresh Barge
+allocation (so it receives a Barge root marker, lease and pin, while retiring
+the lost root into the lease's discarded list), updating the run's receipt and
+`<run scratch>/tmp` symlink; while the volume or Barge's state is unavailable,
+it keeps the recorded binding and retries on the next pass rather than
+downgrading the run. A launch whose recorded root is gone uses the run-scratch
+directory.
 Nextest names the assigned directory in `NUCLEUS_TEST_TMPDIR` for test
 processes, and its setup script publishes the physical path of that directory as
 `TMPDIR`, `TMP` and `TEMP`. Oxide manages build temp and hands the caller's temp

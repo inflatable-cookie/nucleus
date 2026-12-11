@@ -188,14 +188,7 @@ impl Service {
             if let Some(run) = task.run()
                 && let Some(directory) = found.as_deref()
             {
-                scratch::recover_test_temp(
-                    root,
-                    &run.launch().instance,
-                    directory,
-                    custody,
-                    scratch::ready_test_temp_area,
-                    |scratch| scratch::release_test_temp_with(root, scratch, None),
-                )?;
+                scratch::recover_test_temp(root, &run.launch().instance, directory, custody, None)?;
             }
             let test_temp = found
                 .as_deref()
