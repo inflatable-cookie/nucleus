@@ -172,8 +172,13 @@ nucleus move 'repo#42' work --instruction 'Rerun the incomplete slice and update
 ```
 
 A report-only task starts no reviewer and no blocker escalation. On the Rust engine, task detail shows the
-delivered artifact and offers Complete and Return to work. Completion takes
-the exact delivered version even if the lane has since advanced. The synchronized
+delivered artifact when the report carries one. Completion is valid only for a
+lane-backed report at Report ready: it takes the exact delivered artifact
+version even if the lane has since advanced, and task detail offers Complete
+only then. Return to work (`move_work`) is projected more widely: `next`
+offers it for Report ready, Blocked and Error reports, including text-only
+failures with no artifact, and task detail shows Return to work wherever it
+is projected. The synchronized
 T3 shell must show the bound worker idle with no running turn or outstanding input.
 Checkout retirement checks writers and Git publication separately.
 

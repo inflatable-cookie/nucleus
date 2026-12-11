@@ -327,10 +327,16 @@ re-reads affected data. List refreshes reuse finished cards until the task versi
 journal sequence or board timestamp changes. Prerequisites use current task
 states on every read. Open planning records use periodic reads while the
 stream is disconnected. After 45 seconds without a complete stream frame (three
-server heartbeat intervals), the browser reconnects; initial reads also start if
-the first frame never arrives. Reconnection resynchronizes open views and stops
-those periodic reads. A browser view, Settings read or ordinary planning read
-consumes the store and cached host facts.
+server heartbeat intervals), the browser only reconnects; a missed heartbeat
+never starts initial reads by itself. Session confirmation waits for the
+stream's refresh frame (including the first one after subscribing), which
+re-reads the session before the board renders or refreshes. Reconnection
+resynchronizes open views and stops those periodic reads. A browser view,
+Settings read or ordinary planning read consumes the store and cached host
+facts. The one read exception is lifecycle preflight: opening `next` for an
+ordinary task that can be marked Done verifies the Done gate, including forge
+and host evidence, before offering the command. See
+[orchestration](orchestration.md#shared-task-reads).
 Opening a view does not refresh native threads. The typed browser adapter keeps
 shared views behind the Rust boundary. A failed or malformed project plan read
 shows an error and retry on that project while healthy projects remain usable.

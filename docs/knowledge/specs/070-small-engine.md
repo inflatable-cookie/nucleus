@@ -128,11 +128,12 @@ Later decisions carry their own attribution.
    Tom retired Papercuts slots, Stall threshold, Hold reminder, Hold escalation and Host outage notice on 2026-11-24. Ruling 12 retires Lane drain and Lane drain escalation. Default host stays. Tom, 2026-11-26: “those mechanics were valid - we may only support T3 now, but I was aiming on adding support for most ADEs so it would have still come into place”. Its options are the registered hosts plus the planner's host, never a static list of supported host kinds. A stored kind absent from registration stays unavailable and is not rewritten. The import carries retention settings ahead of the scheduler pruning change.
 
    **Saved settings (Tom, 2026-11-26; version 1 reads retired by ruling 59).** Each Longhorn domain uses schema
-   version 2, except Dispatch at version 3 (ruling 63). Portable configuration contains Dispatch, Profiles and GitHub
+   version 2, except Dispatch at version 4 (rulings 63 and 66; see Limits above).
+   Portable configuration contains Dispatch, Profiles and GitHub
    accounts. Machine state contains Storage, Projects and Hosts. Dispatch owns
    all slot limits. The [engine settings table](../../../engine/README.md#settings)
-   lists the file shapes. Startup refuses a version 1 file by name and leaves it
-   untouched. It migrates a version 2 Dispatch file once. Longhorn writes
+   owns the file shapes and versions; this spec does not restate them. Startup refuses a version 1 file by name and leaves it
+   untouched. It migrates a Dispatch file forward through version 3 to version 4 once. Longhorn writes
    the safety archive to a unique filename in the profile backup directory so
    removable volumes can store it too. Once the archive is synced and verified,
    the engine publishes the new settings file atomically.
@@ -142,15 +143,15 @@ Later decisions carry their own attribution.
 
 9. **The profile matrix carries over exactly.** Tom, 2026-11-23: "The profile matrix we agreed earlier definitely needs to come over, we've finally got that working just as I want it". The usage-level matrices in [Spec 052](052-usage-level.md), as amended on 2026-11-23, are ported cell for cell. That covers worker start brackets by complexity and level, the reviewer bracket relative to the worker, the step-up after an applied changes-required review, the smoothed Maximum, the Frontier request rule and critical tasks. So is [Spec 053](053-demand-based-selection.md)'s demand-based selection (the five-stop weight slider). They become pure functions with a test for every cell of both matrices, matching today's `test/demand.test.ts`. The only change is that the retired coordinator role drops out. A climb to a new profile starts a new worker child thread, as the TypeScript engine does. Tom, 2026-11-23: "The current TS policy of creating a new child thread is correct, we won't be able to switch profiles in the same thread when they have different providers".
    A brief may also declare `queue.weight: light | normal | heavy` (ruling 63), `normal` when absent; admission and amendment refuse any other value by name.
-   New tasks and item promotions require `queue.complexity` in the brief. For a papercut, the board choice or `item.promote --complexity` supplies it in the task brief. Board promotion sends the selected repository with that complexity. Existing tasks remain readable. A High or Very High admission at Low usage commits its operator decision with the task. The scheduler waits for approval through the Inbox, preserving independent holds. Raising usage or lowering complexity below High withdraws that permission requirement.
+   New tasks and item promotions require `queue.complexity` in the brief. For a papercut, a verified planner's `item.promote --complexity` supplies it in the task brief, together with the repository the planner selects (see [Planning model](#planning-model)). The board itself offers no repository or complexity choice: its action sends the item to its planner for assessment ([Spec 071 decision 7](071-detail-views.md#decisions)). Existing tasks remain readable. A High or Very High admission at Low usage commits its operator decision with the task. The scheduler waits for approval through the Inbox, preserving independent holds. Raising usage or lowering complexity below High withdraws that permission requirement.
 10. **Reuse in-house crates.** Use Longhorn for configuration and anything else that
    fits (Tom: "use longhorn for config and anything else you think would be
    useful"). Barge provides worktrees when its pool setting is on.
 11. **Keep it light: reads and edits never call the host.** Tom, 2026-11-23: "We need to keep things light and optimised - remember to treat CRUD operations separately from scheduler interactions with the host and to avoid hammering the host with calls". The rules:
-   - Board, ACP, CLI and settings reads and edits (create, read, update, delete) touch only the store and the in-memory read model. They never call T3, GitHub or the process census. A command writes its row and wakes the task, and the scheduler does any host work on its next pass.
+   - Board, ACP, CLI and settings reads and edits (create, read, update, delete) touch only the store and the in-memory read model; ordinary reads consume cached host facts and never call T3, GitHub or the process census. A command writes its row and wakes the task, and the scheduler does any host work on its next pass. Lifecycle preflight is the exception: opening `next` for an ordinary task that can be marked Done verifies the Done gate (including forge and host evidence) before offering the command, as the [service boundary](../contracts/service-boundary.md#local-web-board) and [orchestration](../contracts/orchestration.md#shared-task-reads) own in detail.
    - Only the scheduler talks to hosts. Each pass makes one bounded set of host reads per host, shared by every task in that pass (for example, one thread listing rather than a read per task). It reads one thread or PR exactly only when a due decision needs it.
    - Host calls are serialized per host. An unavailable host backs off to a due time.
-   - Views update by push (task and version invalidations), never by polling. Nothing a viewer does causes a host call.
+   - Views update by push (task and version invalidations). Open planning records poll periodically only while the stream is disconnected, under the [service boundary](../contracts/service-boundary.md#local-web-board). Apart from the `next` Done preflight above, nothing a viewer does causes a host call.
    - Tom, 2026-11-24, after T3 began deferring the engine's requests: "Nucleus needs to be light on calling T3 - I did ask for that more than once". Following TypeScript's `T3Reads` (one held shell subscription, thread snapshots reused while their change marker holds, exact reads only for threads a command just wrote to) and `reconcileTaskRow` (write a title or snooze only when it differs), a pass with nothing changed makes no thread reads and no writes. Each pass records its host call counts. A host deferral is honoured as a due time for the whole host, never retried sooner.
    - Tom, 2026-11-24 (fourth time of asking): "we need to audit the system for any place that calls T3, justify its existence and make sure it's asking for the minimum amount of information it actually needs, and on a reasonable schedule". From that audit, every T3 call follows these rules:
      - One held shell per host answers project, lifecycle, identity, title and visibility questions for live threads.
@@ -352,9 +353,9 @@ Later decisions carry their own attribution.
 
 27. **Inbox commands.** Tom, 2026-11-24: "I could send `ui` as a message and it would spawn the UI in the browser. I need that, and I would like to expand it to a full command interface via the ACP", then approved this set: "That looks great. Go for it".
     - **Built:** the pinned Rust Inbox accepts `ui`, which opens the board. Change slots in Settings → Limits. **Pending:** the approved command set for the port is `ui`, `settings` and `help`; `status`, `tasks [project]`, `task <ref>` and `decisions`; `pause`, `hold`, `stop` and `resume` (the board's pause modes); `hold <ref> [reason]`, `release <ref>`, `cancel <ref>`, `move <ref> <phase>`, `accept <ref>` and `decline <ref>`; `level <low|normal|high>`, `slots <n> [project]` and `tell <project|all> <text>`.
-    - The port uses one parser for the same service APIs as the CLI and board. Reads and browser commands run at once. Mutations confirm first. Each message is served once, and unknown input replies with help.
+    - **Pending (approved, not shipped).** The port will use one parser for the same service APIs as the CLI and board. Reads and browser commands will run at once. Mutations will confirm first, unknown input will reply with help, and each message will be served once. Today the native Inbox implements only typed `ui` (see Built above); treat the rest of this ruling as planned work, not current behaviour. Current Inbox identity and answer recording follow the [service boundary](../contracts/service-boundary.md#planner-actions).
     - Commands come only from operator messages typed in the T3 UI. Installed T3 records those as `createdBy: user`, `creationSource: web` with no sender, while agent sends through MCP or the `t3` CLI are stamped `agent`/`mcp`.
-    - A mutation is confirmed by typing `yes` as the next message (planner decision, 2026-11-24). One command can be pending; it expires after two minutes and any other message cancels it. Typed `accept` and `decline` answers are recorded as attested. Native form answers keep the ruling 26 trust level and are recorded as unattested.
+    - **Pending (approved, not shipped).** A mutation will be confirmed by typing `yes` as the next message (planner decision, 2026-11-24). One command can be pending; it expires after two minutes and any other message cancels it. Typed `accept` and `decline` answers will be recorded as attested. Native form answers keep the ruling 26 trust level and are recorded as unattested.
 
 28. **TypeScript features retired at cutover.** Tom, 2026-11-24, from the source inventory triage: retire author-side proofs and the proof executor (proof files, receipts, the GO release gate); worker and reviewer checkpoints ("Context limits shouldn't be a problem? Context gets compacted and it just continues?"); and interactive tasks. Task dependencies are ported. Retired with earlier rulings: merge check command and timeout, and the optional required reviewer (ruling 13); repository rekey, bulk dispose, reparent, detach, outcome search and removal, review-entry reconcile, receipt acceptance and task registration (rulings 1, 2 and 15); planner handover (ruling 23); and TS-only runtime settings. Everything else in the inventory is ported from the TypeScript source, which is the reference for migrated behaviour.
 
@@ -461,7 +462,7 @@ Later decisions carry their own attribution.
     envelope for escaped briefs. Ordinary task commands keep their 64 KiB
     request limit.
 
-33. **Sibling sources are pinned, not linked.** Tom, 2026-11-24, to a consumer project's planner (relayed to the Nucleus planner): "We should be pinning them properly rather than using siblings - longhorn has a newer release (we cut 0.6.0 today and working towards 0.7.0), poodle is fairly stable on its current version..". A task worktree's sibling sources are materialized at the revision the repository pins in its `effigy.toml` `[sources]`, not linked to the operator's local checkout. This differs from TypeScript's `nucleus worktree prepare` symlinks on purpose. A stale pin is the consuming repository's to update. Tom, 2026-11-25, on tasks that pin different revisions of the same sibling: one copy per pin. Each pinned revision materializes in its own directory keyed by commit, so tasks on different pins never share a stale copy.
+33. **Sibling sources are pinned, not linked (requirement approved; materialization unimplemented).** Tom, 2026-11-24, to a consumer project's planner (relayed to the Nucleus planner): "We should be pinning them properly rather than using siblings - longhorn has a newer release (we cut 0.6.0 today and working towards 0.7.0), poodle is fairly stable on its current version..". The requirement stands: a task worktree's sibling sources must be materialized at the revision the repository pins in its `effigy.toml` `[sources]`, not linked to the operator's local checkout. This differs from TypeScript's `nucleus worktree prepare` symlinks on purpose. A stale pin is the consuming repository's to update. Tom, 2026-11-25, on tasks that pin different revisions of the same sibling: one copy per pin. Each pinned revision materializes in its own directory keyed by commit, so tasks on different pins never share a stale copy. **Pending ownership:** the Rust engine has no `[sources]` materialization today, and whether Nucleus, Effigy or repository setup owns building it is still open ([open questions](../questions.md#who-owns-sibling-sources-materialization)). Treat this ruling as a proposal until that owner ships it.
 
 34. **Archiving a Done task is housekeeping.** Tom, 2026-11-24. The held
     shell identifies the task's unarchived idle threads. An already archived,
@@ -589,8 +590,11 @@ Later decisions carry their own attribution.
     homebrew until we've got Nucleus _properly_ ready for other people to use..
     there are a few things to do before then. The rest is good though".
     - A release is one archive per platform holding the engine binary, the
-      board assets and the Nucleus skill. Installing it unpacks into the engine
-      home. Activating the live engine is a separate operator step.
+      board assets and the Nucleus skill. Installing it publishes to the
+      configured builds root only. Activating the live engine is a separate
+      operator step that swaps the runtime links and launchers and verifies
+      the service. The [release contract](../contracts/release.md#local-staging-and-activation)
+      owns placement, activation and recovery.
     - macOS on Apple Silicon comes first. Linux follows later and has no
       keychain account storage (ruling 38).
     - Releases publish to GitHub Releases. A Homebrew tap waits until Nucleus
@@ -885,7 +889,7 @@ Later decisions carry their own attribution.
 90. **Nucleus opts in to the up-to-date base, and the board may name a host outage.** Tom, 2026-12-09, answering two planner questions with "Yes" to each. First, the Nucleus project turns on **Up-to-date base** (ruling 70) with `effigy check` as its pre-merge check, after two PRs that each passed their own gates left `main` failing typecheck, `knip` and an active test together. Second, the board header keeps the "T3 Code unavailable" pill. It is the one exception to keeping the header clear: it names a host outage while the Dispatch controls stay usable.
 91. **Barge and Oxide are public names.** Tom, 2026-12-09 ("Both are public now"): Nucleus integrates both tools by name, so tracked files may name them and the publication denylist no longer lists them. Other private project names stay out of tracked files and PR text.
 92. **The parent hold is desired state, the engine owns release activation, and CI loads the denylist from a secret.** Tom, 2026-12-09 ("Go for it"), approving three planner proposals from a zoom-out audit. First, the task session's parent hold (ruling 57) is reconciled as desired state, not custodied as a send. On each pass, if the task wants a hold and the held shell shows no open turn with the hold's prompt, Nucleus sends one, deduplicated by command ID. When the task stops wanting it, the turn ends. Holds carry no frozen wire, replacement window, or blocked and Recheck states. The task's first message and messages to planners keep full delivery custody. This amends ruling 57's recovery rules. Second, the engine gains `release activate` and `release rollback`. Activation checks the staged release, pauses Dispatch, regenerates the launchers, swaps the runtime and skill links, restarts through `ensure`, checks the listener, schema and board assets, and restores the earlier Dispatch mode. Rollback targets a kept release and refuses one whose schema is older than the database. Health and `t3 status` report the running engine's version. Third, CI reads the publication denylist from the `NUCLEUS_PUBLICATION_DENYLIST` repository secret (see the [publication gate](../contracts/publication-gate.md)).
-93. **A quiet role notifies its planner; Nucleus still never restarts it.** Tom, 2026-12-11, after a Swallowtail reviewer waited about 8 hours on a hung command while the only signal was the board note: "Why don't we notify the planner after a time threshold of no activity rather than restarting it?" When a running role first passes the one-hour no-progress threshold (the "No role progress for 1 hour" state), Nucleus sends one notice to the task's responsible planner. The notice names the task, role, model and quiet time, and the recovery commands (`move reviewing` or `move working`). It is sent once per run instance and again only if that run makes progress and then goes quiet again. Ruling 53 stands: Nucleus does not stop, time out or relaunch a quiet role on its own.
+93. **A quiet role notifies its planner; Nucleus still never restarts it (approved, not yet shipped).** Tom, 2026-12-11, after a Swallowtail reviewer waited about 8 hours on a hung command while the only signal was the board note: "Why don't we notify the planner after a time threshold of no activity rather than restarting it?" **Pending:** once this ships, when a running role first passes the one-hour no-progress threshold (the "No role progress for 1 hour" state), Nucleus will send one notice to the task's responsible planner naming the task, role, model and quiet time, and the recovery commands (`move reviewing` or `move working`). It will be sent once per run instance and again only if that run makes progress and then goes quiet again. Until nucleus#2087 lands, shipped behaviour is ruling 88 and the [orchestration contract](../contracts/orchestration.md#role-inactivity): the quiet transition marks attention, wakes titles and publishes board and batch facts, with no planner notice on that transition. Ruling 53 stands either way: Nucleus does not stop, time out or relaunch a quiet role on its own.
 
 ## The model
 
@@ -911,8 +915,13 @@ Later decisions carry their own attribution.
 | `queue_priority` | Queue order (`normal` or `promoted`), defaulting to `normal` for existing rows. |
 
 Anything else is observed, never stored as a record that something must clear.
-History is an append-only event log for display and audit only. The engine never
-reads its own events to decide anything.
+History is an append-only event log for display and audit only, and it is never
+lifecycle state: no decision replays history to reconstruct a task. One exact
+exception is persisted delivery evidence, not history-as-state. Settling a
+pending delegated planner action in the [service boundary](../contracts/service-boundary.md#planner-actions)
+checks for the matching committed task event before marking that action
+applied. Custody of that evidence lives in the [orchestration](../contracts/orchestration.md#shared-task-reads)
+and service-boundary contracts, not here.
 
 ### Observations
 
@@ -1279,12 +1288,9 @@ the result. `GET /api/engine/theme` reads the cache and never calls the host. A
 change emits a `theme` event. The board resolves its palette through the shared
 TypeScript theme converter, which has no dependency on the legacy RPC client.
 
-`nucleus ui` prints a two-minute, one-use pairing link. The board discards
-the link fragment and exchanges the token for an HttpOnly, SameSite=Strict
-session cookie. The paired browser can reconnect after a service restart.
-Its session expires after 30 idle days and renews at most once per day.
-A paired browser can pair another device with a short code from Settings → Devices (single-use, five minutes, burnt after five wrong attempts). See the [board pairing and revocation contract](../contracts/service-boundary.md#local-web-board).
-The controller credential stays with the CLI and service.
+Board pairing, session lifetime and revocation are owned by the
+[service boundary](../contracts/service-boundary.md#local-web-board); this spec
+does not restate them. The controller credential stays with the CLI and service.
 
 ## Planning model
 
@@ -1336,8 +1342,8 @@ An admitted task never moves between engines.
   An existing PR may be supplied with its URL and expected head to start at
   review. The scheduler reads that exact PR in the configured repository and
   base. A changed head retires the old question, and an external merge of a
-  review entry still needs operator acceptance. Before offering external source acceptance, the engine checks that the merge commit is on the configured base. A changed source must be the exact published PR ref and descend from the recorded source. A rewritten source or base puts the task in Needs attention with the cause. Hold and release the task to recheck. Closeout checks publication again before removing a checkout.
+  review entry still needs operator acceptance. Before offering external source acceptance, the engine checks that the merge commit is on the configured base. A changed source must be the exact published PR ref and descend from the recorded source. A rewritten source or base puts the task in Needs attention with the cause. Use the explicit `recheck` command at the version shown by `next` once eligible (see [Commands](#commands) and ruling 48); it observes once and projects only when recheckable. Closeout checks publication again before removing a checkout.
 - **Concurrency is checked only where edits collide.** The board preserves the native spelling of lane keys in reads and edits. A long decision question keeps its full text in the detail view. A lane document and the plan carry a version for optimistic writes. Opening an earlier version shows the saved contents, author and time from that project’s history. Lane edits accept up to 4,000,000 UTF-8 bytes. The board can read the full stored document. The paired board edits a papercut's title and Markdown body at the item history version it opened, preserving its lanes. The engine checks that version in the item edit transaction. Unversioned CLI item edits and other planning writes keep their existing rules and history.
 - **No ceremony records.** Lane keeps, drain prompts and idle marks are gone. The open lane lists unfinished tasks in its project. Membership comes from the brief, the promoted source item and the report delivery lane. Pinned documents alone do not attach a task. The board shows a lane with no open tasks, and a plan with no `now` lane is idle. Notes are short sentences with no hard 200-character cap.
 - **The author comes from the caller's binding**, not from a free-text agent ID that breaks a later check.
-- **Triage and milestone QA records are not ported** (ruling 12).
+- **Legacy TypeScript triage and milestone QA records are not ported** (ruling 12). Current milestone QA runs as ordinary report-only tasks, not as a separate record; see [Spec 075](075-milestones.md).
