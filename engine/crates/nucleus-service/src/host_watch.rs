@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use nucleus_hosts::{T3_RETRY_DELAY, ThreadHint};
+use nucleus_hosts::{RowChildren, T3_RETRY_DELAY, ThreadHint};
 use nucleus_store::StoreError;
 use nucleus_work::checkout_path;
 use tokio::{sync::mpsc, time::Instant};
@@ -98,6 +98,7 @@ impl Service {
             ..
         } = &mut *state;
         let now = Instant::now();
+        let mut reported = Vec::new();
         for (id, threads) in thread_tasks {
             if hint
                 .parent_thread()
@@ -111,10 +112,37 @@ impl Service {
                     self.title_wake.notify_one();
                 }
                 if (tracked.due || tracked.role) && prior != Some(&hint) {
-                    schedule.wake(id, now, Priority::Decision);
-                    self.wake.notify_one();
+                    if tracked.reported {
+                        reported.push(id.clone());
+                    } else {
+                        schedule.wake(id, now, Priority::Decision);
+                        self.wake.notify_one();
+                    }
                 }
                 tracked.seen = Some(hint.clone());
+            } else if hint.synchronized() && threads.values().any(|tracked| tracked.reported) {
+                reported.push(id.clone());
+            }
+        }
+        for id in reported {
+            let Ok(row) = self.lookup(&state, &id) else {
+                continue;
+            };
+            let wait = state.wait_reason(&id);
+            let settling = crate::idle::settling_wait(wait);
+            let turn = self.reported_turn(&state, &row.task);
+            let ended = turn == RowChildren::Quiet;
+            if settling && let Err(error) = state.observe_idle(&row.task, wait, false, turn) {
+                service_log!("{id}: idle time: {error}");
+            }
+            if !hint.synchronized() || ended && settling {
+                let priority = if ended && settling {
+                    Priority::Effect.for_phase(row.task.phase())
+                } else {
+                    Priority::Decision
+                };
+                state.schedule.wake(&id, now, priority);
+                self.wake.notify_one();
             }
         }
     }

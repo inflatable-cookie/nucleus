@@ -172,7 +172,23 @@ impl ThreadHint {
     #[doc(hidden)]
     #[must_use]
     pub fn fixture(item: &Value) -> Option<Self> {
-        Self::read(item)
+        if item["kind"] == "synchronized" {
+            Some(Self::initial(None))
+        } else {
+            Self::read(item)
+        }
+    }
+
+    fn initial(inbox_thread: Option<&str>) -> Self {
+        Self {
+            thread: inbox_thread.unwrap_or_default().into(),
+            change: None,
+            closed: false,
+            running: false,
+            identity: None,
+            synchronized: true,
+            parent_thread: None,
+        }
     }
 
     /// Attached child updates can change whether a task row should be visible.
@@ -934,15 +950,7 @@ impl Rpc {
                             }
                             if item["kind"] == "synchronized" {
                                 hints
-                                    .try_send(ThreadHint {
-                                        thread: inbox_thread.unwrap_or_default().into(),
-                                        change: None,
-                                        closed: false,
-                                        running: false,
-                                        identity: None,
-                                        synchronized: true,
-                                        parent_thread: None,
-                                    })
+                                    .try_send(ThreadHint::initial(inbox_thread))
                                     .map_err(|_| HostError::Uncertain)?;
                             }
                             self.shell_changed.notify_one();

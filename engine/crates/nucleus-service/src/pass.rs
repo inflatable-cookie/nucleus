@@ -18,7 +18,7 @@ use nucleus_core::{CheckState, CloseWorkspace};
 use nucleus_forge::{Branches, FixPullState, ForgeError, PullTarget};
 use nucleus_hosts::{
     Binding, DoneArchive, HostError, LaunchRequest, NoticeAuthorization, ParentRun, ParentShell,
-    SendOutcome, T3, TaskHost, launch_diagnostic, unprepared_child,
+    RowChildren, SendOutcome, T3, TaskHost, launch_diagnostic, unprepared_child,
 };
 #[cfg(test)]
 use nucleus_hosts::{ControlDispatch, StopMode, StopProgress};
@@ -699,6 +699,23 @@ impl Service {
                 match settlement? {
                     ControlFlow::Continue(seen) => seen,
                     ControlFlow::Break(wait) => return Ok(Action::Wait(wait)),
+                }
+            }
+        } else if shard.is_none() && task.run().is_some_and(|run| run.report().is_some()) {
+            let state = self.state.lock().await;
+            if state.dispatch_mode() == DispatchMode::Stopped {
+                Observed::Unknown
+            } else {
+                match self.reported_turn(&state, task) {
+                    RowChildren::Quiet => Observed::Known(current(task, RunState::Ended)?),
+                    RowChildren::Active
+                        if task.hold().is_none()
+                            && task.question().is_none()
+                            && task.report_task().is_none() =>
+                    {
+                        return Ok(Action::Wait(WaitReason::Running));
+                    }
+                    _ => Observed::Unknown,
                 }
             }
         } else {
