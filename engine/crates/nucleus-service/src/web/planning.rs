@@ -18,10 +18,10 @@ use nucleus_store::{
     StoreError,
     planning::{
         CloseMilestoneInput, CreateMilestoneInput, CreateMilestoneResult, Decision,
-        DecisionAnswerInput, DecisionInput, History, Horizon, Item, ItemContent, ItemDisposition,
-        ItemKind, ItemState, ItemWithTimes, Lane, LaneDisposition, LaneRunway, MAX_TEXT_BYTES,
-        Milestone, MilestoneCloseOutcome, MilestoneTargetKind, Plan, PlanLane, RETIRED_WAIT_GATE,
-        RecordKind, RunwayItemInput,
+        DecisionAnswerInput, DecisionInput, History, Horizon, Item, ItemCard, ItemContent,
+        ItemDisposition, ItemKind, ItemState, ItemWithTimes, Lane, LaneDisposition, LaneRunway,
+        MAX_TEXT_BYTES, Milestone, MilestoneCloseOutcome, MilestoneTargetKind, Plan, PlanLane,
+        RETIRED_WAIT_GATE, RecordKind, RunwayItemInput,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -158,7 +158,8 @@ pub(super) fn project_routes() -> Router<Api> {
     lane_routes()
         .merge(milestone_routes())
         .route("/items", get(items).post(add_item))
-        .route("/items/{id}", put(edit_item))
+        .route("/item-cards", get(item_cards))
+        .route("/items/{id}", get(get_item).put(edit_item))
         .route("/items/{id}/park", post(park_item))
         .route("/items/{id}/drop", post(drop_item))
         .route("/items/{id}/reopen", post(reopen_item))
@@ -560,6 +561,26 @@ async fn lane_status(
     Ok(Json(saved))
 }
 
+fn labeled_board_item(
+    api: &Api,
+    projects: Option<&nucleus_store::Projects>,
+    project: &str,
+    item: ItemWithTimes,
+) -> BoardItem {
+    let author_label = item_author_label(api, projects, project, &item.item);
+    BoardItem::new(item, author_label)
+}
+
+fn labeled_item(
+    api: &Api,
+    projects: Option<&nucleus_store::Projects>,
+    project: &str,
+    item: Item,
+) -> LabeledItem<Item> {
+    let author_label = item_author_label(api, projects, project, &item);
+    LabeledItem { item, author_label }
+}
+
 async fn items(
     State(api): State<Api>,
     Extension(scope): Extension<ControllerScope>,
@@ -567,29 +588,56 @@ async fn items(
     ProjectSelector { project }: ProjectSelector,
 ) -> Result<Response, ApiError> {
     let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
-    let store = &state.store;
+    let projects = state.settings.projects.as_ref();
     if session.is_some() {
-        let projects = state.settings.projects.as_ref();
-        let items: Vec<BoardItem> = store
+        let items: Vec<BoardItem> = state
+            .store
             .items_with_times(&project)?
             .into_iter()
-            .map(|item| {
-                let author_label = item_author_label(&api, projects, &project, &item.item);
-                BoardItem::new(item, author_label)
-            })
+            .map(|item| labeled_board_item(&api, projects, &project, item))
             .collect();
         Ok(Json(items).into_response())
     } else {
-        let projects = state.settings.projects.as_ref();
-        let items: Vec<LabeledItem<Item>> = store
+        let items: Vec<LabeledItem<Item>> = state
+            .store
             .items(&project)?
             .into_iter()
-            .map(|item| {
-                let author_label = item_author_label(&api, projects, &project, &item);
-                LabeledItem { item, author_label }
-            })
+            .map(|item| labeled_item(&api, projects, &project, item))
             .collect();
         Ok(Json(items).into_response())
+    }
+}
+
+async fn item_cards(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+) -> Result<Json<Vec<ItemCard>>, ApiError> {
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
+    Ok(Json(state.store.item_cards(&project)?))
+}
+
+async fn get_item(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    session: Option<Extension<super::board::BrowserSession>>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(RecordPath { id }): Path<RecordPath>,
+) -> Result<Response, ApiError> {
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
+    let projects = state.settings.projects.as_ref();
+    if session.is_some() {
+        let item = state
+            .store
+            .item_with_times(&project, &id)?
+            .ok_or(ServiceError::Store(StoreError::PlanningMissing))?;
+        Ok(Json(labeled_board_item(&api, projects, &project, item)).into_response())
+    } else {
+        let item = state
+            .store
+            .item(&project, &id)?
+            .ok_or(ServiceError::Store(StoreError::PlanningMissing))?;
+        Ok(Json(labeled_item(&api, projects, &project, item)).into_response())
     }
 }
 

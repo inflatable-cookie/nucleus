@@ -121,6 +121,30 @@ pub struct ItemWithTimes {
     pub updated_at_ms: Option<i64>,
 }
 
+/// Maximum UTF-16 code units kept in an [`ItemCard`] preview, matching the board's preview slice.
+pub const ITEM_PREVIEW_LIMIT: usize = 280;
+
+/// A project-scoped planning item card carrying a bounded body preview instead of the full body.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemCard {
+    pub id: String,
+    pub kind: ItemKind,
+    pub title: String,
+    pub preview: String,
+    #[serde(default)]
+    pub lanes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub repositories: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub task_links: Vec<String>,
+    #[serde(flatten)]
+    pub state: ItemState,
+    pub version: i64,
+    pub created_at_ms: Option<i64>,
+    pub updated_at_ms: Option<i64>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ItemKind {

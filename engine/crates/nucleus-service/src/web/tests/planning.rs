@@ -3152,3 +3152,331 @@ async fn milestone_admits_pinned_qa_and_tells_planner_about_verdict_and_settleme
     forge_server.abort();
     host_server.abort();
 }
+
+async fn large_json_body(response: Response, limit: usize) -> Value {
+    let body = axum::body::to_bytes(response.into_body(), limit)
+        .await
+        .expect("large response bytes");
+    serde_json::from_slice(&body).expect("large response JSON")
+}
+
+#[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "verifies paired item-cards, single-item reads, full-item paths, guards and store invariants end to end"
+)]
+async fn paired_item_cards_bound_previews_cover_closed_and_keep_single_and_controller_reads() {
+    let (home, service, _planner_host) =
+        enrolled_fixture(GitHub::new("fixture").expect("client")).await;
+    let service = Arc::new(service);
+    let assets = home.path().join("board");
+    std::fs::create_dir(&assets).expect("assets directory");
+    std::fs::write(assets.join("index.html"), "").expect("board HTML");
+    std::fs::write(assets.join("app.js"), "").expect("board JavaScript");
+    let api = router_with_board(
+        Arc::clone(&service),
+        [
+            Controller {
+                credential: BOARD_KEY,
+                authority: Authority::Operator {
+                    actor: "operator".into(),
+                },
+            },
+            planner_controller(PLANNER_KEY, "planner"),
+        ],
+        &assets,
+    )
+    .expect("paired board router");
+    let cookie = pair_board(&api, &BOARD_KEY).await;
+    let cookie = Some(cookie.as_str());
+    let items = format!("{PROJECT}/items");
+
+    // 1. Open lead with a large body (>512 KiB) and YAML complexity.
+    let prefix = "---\nqueue:\n  complexity: high\n---\n";
+    let large_body = format!("{prefix}{}", "a".repeat(512 * 1024));
+    let open_lead = large_json_body(
+        post_as(
+            &api,
+            &items,
+            &PLANNER_KEY,
+            &json!({"kind":"lead","title":"Large lead","body":large_body,"lanes":["delivery"]}),
+        )
+        .await,
+        1024 * 1024,
+    )
+    .await;
+    let open_id = open_lead["id"].as_str().expect("open lead id").to_owned();
+
+    // 2. Parked papercut with non-BMP emoji spanning the 280 UTF-16 unit boundary.
+    let emoji_body = "🦀".repeat(300);
+    let parked_item = json_body(
+        post_as(
+            &api,
+            &items,
+            &PLANNER_KEY,
+            &json!({"kind":"papercut","title":"Emoji cut","body":emoji_body}),
+        )
+        .await,
+    )
+    .await;
+    let parked_id = parked_item["id"].as_str().expect("parked id").to_owned();
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{items}/{parked_id}/park"),
+            &PLANNER_KEY,
+            &json!({"reason":"Waiting","revisitAt":"2026-12-31"}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+
+    // 3. Promoted lead (Closed candidate) and 4. Dropped papercut (Closed).
+    let promoted_item = json_body(
+        post_as(
+            &api,
+            &items,
+            &PLANNER_KEY,
+            &json!({"kind":"lead","title":"Promoted lead","body":"---\nqueue:\n  complexity: low\n---\nShip it."}),
+        )
+        .await,
+    )
+    .await;
+    let promoted_id = promoted_item["id"]
+        .as_str()
+        .expect("promoted id")
+        .to_owned();
+    let promoted_task = json_body(
+        post_as(
+            &api,
+            &format!("{items}/{promoted_id}/promote"),
+            &PLANNER_KEY,
+            &json!({"complexity":"low"}),
+        )
+        .await,
+    )
+    .await;
+    let promoted_task_id = promoted_task["identity"]["id"]
+        .as_str()
+        .expect("task id")
+        .to_owned();
+
+    let dropped_item = json_body(
+        post_as(
+            &api,
+            &items,
+            &PLANNER_KEY,
+            &json!({"kind":"papercut","title":"Dropped cut","body":"Done already."}),
+        )
+        .await,
+    )
+    .await;
+    let dropped_id = dropped_item["id"].as_str().expect("dropped id").to_owned();
+    assert_eq!(
+        post_as(
+            &api,
+            &format!("{items}/{dropped_id}/drop"),
+            &PLANNER_KEY,
+            &json!({"disposition":"completed","reason":"Fixed"}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+
+    // Unauthenticated paired reads are rejected by the guard.
+    assert_eq!(
+        browser_request(
+            &api,
+            Method::GET,
+            "/api/engine/planning/fixture-product/item-cards",
+            None,
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        browser_request(
+            &api,
+            Method::GET,
+            "/api/engine/planning/missing-project/item-cards",
+            cookie,
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // Paired card list omits bodies, bounds previews, and covers Closed items.
+    let cards_response = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/planning/fixture-product/item-cards",
+        cookie,
+        None,
+    )
+    .await;
+    assert_eq!(cards_response.status(), StatusCode::OK);
+    let raw_bytes = axum::body::to_bytes(cards_response.into_body(), 64 * 1024)
+        .await
+        .expect("card response stays small without 512 KiB bodies");
+    assert!(raw_bytes.len() < 16 * 1024, "got {} bytes", raw_bytes.len());
+    let cards: Value = serde_json::from_slice(&raw_bytes).expect("valid card JSON");
+    let card_list = cards.as_array().expect("cards array");
+    assert_eq!(card_list.len(), 4);
+    for card in card_list {
+        assert!(card.get("body").is_none(), "card must omit body: {card}");
+    }
+    let find_card = |id: &str| {
+        card_list
+            .iter()
+            .find(|card| card["id"] == id)
+            .expect("card present")
+    };
+
+    let open_card = find_card(&open_id);
+    assert_eq!(open_card["kind"], "lead");
+    assert_eq!(open_card["state"], "open");
+    assert_eq!(open_card["lanes"], json!(["delivery"]));
+    let open_preview = open_card["preview"].as_str().expect("open preview");
+    assert!(open_preview.starts_with(prefix));
+    assert_eq!(open_preview.encode_utf16().count(), 280);
+    assert!(open_card["version"].as_i64().is_some());
+    assert!(open_card["createdAtMs"].is_i64());
+    assert!(open_card["updatedAtMs"].is_i64());
+
+    let parked_card = find_card(&parked_id);
+    assert_eq!(parked_card["state"], "parked");
+    assert_eq!(parked_card["reason"], "Waiting");
+    assert_eq!(parked_card["revisitAt"], "2026-12-31");
+    let parked_preview = parked_card["preview"].as_str().expect("parked preview");
+    assert_eq!(parked_preview, "🦀".repeat(140));
+    assert_eq!(parked_preview.encode_utf16().count(), 280);
+
+    let promoted_card = find_card(&promoted_id);
+    assert_eq!(promoted_card["state"], "promoted");
+    assert_eq!(promoted_card["taskId"], promoted_task_id);
+
+    let dropped_card = find_card(&dropped_id);
+    assert_eq!(dropped_card["state"], "dropped");
+    assert_eq!(dropped_card["disposition"], "completed");
+    assert_eq!(dropped_card["reason"], "Fixed");
+
+    // Paired single-item read returns full body, complexity and timestamps.
+    let detail_response = browser_request(
+        &api,
+        Method::GET,
+        &format!("/api/engine/planning/fixture-product/items/{open_id}"),
+        cookie,
+        None,
+    )
+    .await;
+    assert_eq!(detail_response.status(), StatusCode::OK);
+    let detail = large_json_body(detail_response, 1024 * 1024).await;
+    assert_eq!(detail["id"], open_id);
+    assert_eq!(detail["body"], large_body);
+    assert_eq!(detail["complexity"], "high");
+    assert_eq!(detail["authorLabel"], "Agent thread");
+    assert_eq!(detail["version"], open_card["version"]);
+
+    assert_eq!(
+        browser_request(
+            &api,
+            Method::GET,
+            "/api/engine/planning/fixture-product/items/missing",
+            cookie,
+            None,
+        )
+        .await
+        .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    // Controller single-item and list paths keep returning full items.
+    let controller_single = get_as(&api, &format!("{items}/{open_id}"), &PLANNER_KEY).await;
+    assert_eq!(controller_single.status(), StatusCode::OK);
+    let controller_single = large_json_body(controller_single, 1024 * 1024).await;
+    assert_eq!(controller_single["body"], large_body);
+    assert!(controller_single.get("complexity").is_none());
+    assert_eq!(
+        get_as(&api, &format!("{items}/missing"), &PLANNER_KEY)
+            .await
+            .status(),
+        StatusCode::NOT_FOUND
+    );
+
+    let controller_list =
+        large_json_body(get_as(&api, &items, &PLANNER_KEY).await, 1024 * 1024).await;
+    assert_eq!(
+        controller_list
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["id"] == open_id)
+            .unwrap()["body"],
+        large_body
+    );
+    let paired_full_list = large_json_body(
+        browser_request(
+            &api,
+            Method::GET,
+            "/api/engine/planning/fixture-product/items",
+            cookie,
+            None,
+        )
+        .await,
+        1024 * 1024,
+    )
+    .await;
+    let paired_open = paired_full_list
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["id"] == open_id)
+        .unwrap();
+    assert_eq!(paired_open["body"], large_body);
+    assert_eq!(paired_open["complexity"], "high");
+
+    // Store single-item read and malformed-snapshot failure check.
+    {
+        let state = service.state.lock().await;
+        assert!(
+            state
+                .store
+                .item_with_times("fixture-product", "missing")
+                .expect("missing lookup")
+                .is_none()
+        );
+        assert_eq!(
+            state
+                .store
+                .item_with_times("fixture-product", &open_id)
+                .expect("present lookup")
+                .expect("item")
+                .item
+                .content
+                .body,
+            large_body
+        );
+    }
+    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .expect("sqlite");
+    db.execute(
+        "UPDATE planning_items SET snapshot = json_remove(snapshot, '$.body') WHERE id = ?1",
+        [&dropped_id],
+    )
+    .expect("remove body from stored row");
+    let failed_cards = browser_request(
+        &api,
+        Method::GET,
+        "/api/engine/planning/fixture-product/item-cards",
+        cookie,
+        None,
+    )
+    .await;
+    assert!(failed_cards.status().is_server_error());
+}

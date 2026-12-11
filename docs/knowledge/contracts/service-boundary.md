@@ -322,7 +322,11 @@ The [audit](#planner-actions) stores the revision and reason. Keep credentials
 and pairing material out of the reason.
 
 The paired API mounts the same planning handlers as the controller API and
-checks the caller's authority. The browser subscribes to engine invalidations and
+checks the caller's authority. Item card reads (`GET /item-cards`) project
+every item state, including promoted and dropped items, with a preview bounded
+to 280 UTF-16 code units without loading full bodies, while single-item reads
+(`GET /items/{id}`) and full-item list reads (`GET /items`) preserve complete
+item records for detail views and controller callers. The browser subscribes to engine invalidations and
 re-reads affected data. List refreshes reuse finished cards until the task version,
 journal sequence or board timestamp changes. Prerequisites use current task
 states on every read. Open planning records use periodic reads while the

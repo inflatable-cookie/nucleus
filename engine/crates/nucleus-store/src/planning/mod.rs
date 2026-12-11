@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 
 use nucleus_core::{Role, Task};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::{EventDraft, Store, StoreError, TaskAdmissionFacts, decode_error};
 
@@ -406,12 +406,45 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Read item cards with their recorded times, latest history sequence, and bounded preview.
+    ///
+    /// # Errors
+    /// Returns an error if the item cards or timestamps cannot be read.
+    pub fn item_cards(&self, project: &str) -> Result<Vec<ItemCard>, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT json_remove(i.snapshot, '$.body'),
+                    CASE
+                      WHEN json_type(i.snapshot, '$.body') = 'text'
+                      THEN substr(json_extract(i.snapshot, '$.body'), 1, ?2)
+                    END,
+                    c.created_at, c.updated_at, c.version
+             FROM planning_items i JOIN planning_record_clocks c
+             ON c.project=i.project AND c.kind='item' AND c.id=i.id
+             WHERE i.project = ?1 ORDER BY i.id",
+        )?;
+        let limit = i64::try_from(ITEM_PREVIEW_LIMIT).unwrap_or(i64::MAX);
+        let rows = query.query_map(params![project, limit], item_card_view)?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Read one item by its project and ID.
     ///
     /// # Errors
     /// Returns an error if the item cannot be read.
     pub fn item(&self, project: &str, id: &str) -> Result<Option<Item>, StoreError> {
         read(&self.connection, ItemRecord, project, id)
+    }
+
+    /// Read one item snapshot with its recorded times and latest history sequence.
+    ///
+    /// # Errors
+    /// Returns an error if the item or timestamps cannot be read.
+    pub fn item_with_times(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> Result<Option<ItemWithTimes>, StoreError> {
+        item_with_times_in(&self.connection, project, id)
     }
 
     /// Record a new item. Its author comes from the authenticated write, with the
@@ -953,10 +986,18 @@ fn decode<T: DeserializeOwned>(row: &rusqlite::Row<'_>, column: usize) -> rusqli
 
 /// One item with its clock, read inside the write transaction that will change it.
 fn item_row(tx: &Connection, project: &str, id: &str) -> Result<ItemWithTimes, StoreError> {
-    tx.prepare_cached(&format!("{ITEM_VIEW} WHERE i.project = ?1 AND i.id = ?2"))?
+    item_with_times_in(tx, project, id)?.ok_or(StoreError::PlanningMissing)
+}
+
+fn item_with_times_in(
+    db: &Connection,
+    project: &str,
+    id: &str,
+) -> Result<Option<ItemWithTimes>, StoreError> {
+    Ok(db
+        .prepare_cached(&format!("{ITEM_VIEW} WHERE i.project = ?1 AND i.id = ?2"))?
         .query_row([project, id], item_view)
-        .optional()?
-        .ok_or(StoreError::PlanningMissing)
+        .optional()?)
 }
 
 fn item_view(row: &rusqlite::Row<'_>) -> rusqlite::Result<ItemWithTimes> {
@@ -965,6 +1006,54 @@ fn item_view(row: &rusqlite::Row<'_>) -> rusqlite::Result<ItemWithTimes> {
         created_at_ms: row.get(1)?,
         updated_at_ms: row.get(2)?,
         version: row.get(3)?,
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ItemCardSnapshot {
+    id: String,
+    kind: ItemKind,
+    title: String,
+    #[serde(default)]
+    lanes: Vec<String>,
+    #[serde(default)]
+    repositories: Vec<String>,
+    #[serde(default)]
+    task_links: Vec<String>,
+    #[serde(flatten)]
+    state: ItemState,
+}
+
+fn bound_preview(text: &str) -> String {
+    let mut utf16_len = 0usize;
+    let mut end = 0usize;
+    for ch in text.chars() {
+        let next = utf16_len + ch.len_utf16();
+        if next > ITEM_PREVIEW_LIMIT {
+            break;
+        }
+        utf16_len = next;
+        end += ch.len_utf8();
+    }
+    text[..end].to_owned()
+}
+
+fn item_card_view(row: &rusqlite::Row<'_>) -> rusqlite::Result<ItemCard> {
+    let snapshot: ItemCardSnapshot = decode(row, 0)?;
+    let raw_preview = row.get_ref(1)?.as_str()?;
+    Ok(ItemCard {
+        id: snapshot.id,
+        kind: snapshot.kind,
+        title: snapshot.title,
+        preview: bound_preview(raw_preview),
+        lanes: snapshot.lanes,
+        repositories: snapshot.repositories,
+        task_links: snapshot.task_links,
+        state: snapshot.state,
+        created_at_ms: row.get(2)?,
+        updated_at_ms: row.get(3)?,
+        version: row.get(4)?,
     })
 }
 
