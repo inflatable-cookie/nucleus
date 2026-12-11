@@ -110,7 +110,8 @@ question, commands), and Tom and the planner describe a task the same way.
    card: reference (link), title, phase dot, plus Edit.
 6. **Activity.** The latest 3 to 5 milestones, newest first, with "More". The
    time is relative, with the absolute time in a tooltip. Collapsed when an
-   attention panel is open.
+   attention panel is open. A base failure reads "Base check failed" with its
+   reason; older generic report outcomes remain "Report delivered".
 7. **Brief**, collapsed. Amend sits in its header and edits in place.
 8. **Footer.** Hold or Release, Move (dropdown) and Promoted (toggle,
    ruling 50) on the left. Cancel sits alone on the right as quiet red text

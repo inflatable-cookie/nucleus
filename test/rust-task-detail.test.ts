@@ -1282,6 +1282,12 @@ void test("every history record kind renders, and an unknown one is skipped", as
             kind: "run_reported",
             instance: "w1",
             sentAtMs: now - 5 * MINUTE,
+            outcome: { kind: "base_failure", summary: "Codex fixture broken by #714 on main" },
+          },
+          {
+            kind: "run_reported",
+            instance: "w1",
+            sentAtMs: now - 5 * MINUTE,
             outcome: { kind: "future_outcome" },
           },
         ],
@@ -1343,6 +1349,8 @@ void test("every history record kind renders, and an unknown one is skipped", as
     "Run could not finish",
     "Tests failed",
     "Report delivered",
+    "Base check failed",
+    "Codex fixture broken by #714 on main",
     "Pull request opened",
     "Question asked",
     "Worker started round 2",
@@ -1357,6 +1365,7 @@ void test("every history record kind renders, and an unknown one is skipped", as
     "a review outcome and its verdict show once",
   );
   assert.doesNotMatch(ui.text(), /invalid response|future_|codex-fixture/);
+  assert.match(ui.text(), /Base check failed\s+Codex fixture broken by #714 on main/);
 });
 
 const reviewSteps = (merge: Step["state"]) =>
