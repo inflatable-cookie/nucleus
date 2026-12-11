@@ -244,11 +244,11 @@ schema needs to read it. "Engine" means it needs engine data.
 | Working/Review elapsed, live | `elapsedMs`, `activeSinceMs`; shard rounds also transcript card `active` | exists |
 | Queued, Merge, Close durations | none (only role steps carry elapsed) | **engine** (per-step `startedAtMs` / `endedAtMs`) |
 | Round count | `lifecycle.reviewRound`, history `run_started.round` | exists |
-| Per-round segments, verdicts, durations | `lifecycle.transcript.cards` (served only to task-session readers) | **engine** (serve the transcript to the board) |
+| Per-round segments, verdicts, durations | `lifecycle.transcript.cards` | exists (the browser detail serves the lifecycle transcript) |
 | Wait line | `wait`, `waitDetail`, `nextCheckAt` | exists |
 | Role model, provider | `lifecycle.worker/reviewer.provider/model` | exists |
 | Role activity | `run.activity.label` when `run.role` matches | exists |
-| Role thread link | `participant.threadUrl` (`t3-thread://…`; exists on transcript cards) | **engine** |
+| Role thread link | `participant.threadUrl` (`t3-thread://…`; exists on transcript cards) | exists |
 | Last provider limit | `next.lastProviderLimit` | board-only |
 | Allowance | `allowance.usedMs/limitMs/exhausted` | exists |
 | PR number, head | parse `pullRequest.url`; `pullRequest.head` | exists |
@@ -261,7 +261,7 @@ schema needs to read it. "Engine" means it needs engine data.
 | Brief, Amend | `brief.text`, `brief.version`, `amend` | exists |
 | Move, Hold, Cancel | `next.commands` (`move` carries `phase`) | exists |
 | Promoted toggle | `next.commands` `promote` / `demote` (ruling 50) | exists |
-| Report (report-only) | `report.delivery`, `complete`, `move_work` | exists |
+| Report (report-only) | `report.delivery`, `done`, `move_work` | exists |
 | Cancelled: when, from where | history `finished.phase`, `previous_phase` | board-only (`previous_phase` dropped) |
 
 ## Leads and papercuts
@@ -301,12 +301,14 @@ Same frame as the task view:
    promoted or dropped time, with details in a tooltip) and Close. Items have
    no number, so the internal ID never shows.
 2. **Panel** by state:
-   - Open: a "Promote" panel with Repository (dropdown, only when the item
-     spans more than one repository; unbound repositories disabled with a
-     reason), Complexity (dropdown, default Medium) and Promote.
+   - Open: a "Send to planner" panel (decision 7): **Send to planner** (or
+     **Send again** once sent, with "With planner since …" and the latest
+     send's cause when the planner cannot start). No repository or
+     complexity choice — the planner chooses both when it dispatches.
    - Parked: the reason, who parked it, the Revisit date as an editable
      control (changing it re-parks; the engine allows parked to parked),
-     and Reopen. The panel turns warning-tinted once the date has passed.
+     and Reopen. The Send to planner panel stays available above it. The
+     panel turns warning-tinted once the date has passed.
    - Promoted: a live mini task card (reference, title, state label, slim
      lifecycle bars with tooltips) that opens the task view.
    - Dropped: disposition as the eyebrow, the note, and who dropped it.
@@ -323,9 +325,9 @@ Removed from today's lead screen: the check and approve status block and
 buttons (retired in #905), "version N" in the meta line, the "More actions"
 group, Promote to a question or knowledge change, and the Details section of
 raw fields. From the papercut dialog: the Area, Impact and Suggested fix
-sections (the Rust item has only a body), the complexity chip row (now a
-dropdown), and the two separate "Close as …" buttons (now Drop with a
-disposition).
+sections (the Rust item has only a body), the complexity chip row (the
+planner chooses complexity when it dispatches, decision 7), and the two
+separate "Close as …" buttons (now Drop with a disposition).
 
 ### Built (nucleus#1604)
 
@@ -333,26 +335,19 @@ The Rust board's lead and papercut view follows this layout, in the task view's
 frame and with its pieces (panel, cards, activity list, footer). The board reads
 one `item.get` record with the engine's own state, disposition, revisit date and
 history, and writes through `item.edit`, `item.park`, `item.drop`,
-`item.reopen` and `item.promote`. An engine-acknowledged write is the
+`item.reopen` and `item.assess`. An engine-acknowledged write is the
 acknowledgment: `item.edit`, `item.park`, `item.reopen` and `item.assess` answer
 with the item's id and project, and `item.drop` answers `true`. The view then
 reads the item and its history with `item.get` as its own step, so a failed or
 delayed read never makes an applied write look failed.
 
-- **Promote.** The Repository dropdown shows only for an item spanning several
-  repositories; an unbound one can be chosen but Promote stays disabled with the
-  reason. Promote always names the destination, because the engine defaults one
-  only when the whole project has a single bound repository. Both kinds get the
-  Complexity dropdown. A lead's starts at the level its brief declares, which
-  the engine reads with the admission brief policy and serves on the board's
-  item list (`complexity`). Promote is one engine request carrying the item
-  version the view showed: the engine refuses it whole if the item changed since,
-  and the view reloads and says so. A lead sends a level only when the operator
-  chose one (or its brief declares none); the engine writes it into the brief's
-  `queue.complexity`, keeps the rest, and saves that brief on the lead in the
-  same transaction that admits the task and links its source, so a refused
-  promotion leaves the lead as filed. A papercut's level goes into the task
-  brief only.
+- **Send to planner.** Open and parked items offer Send to planner (decision 7),
+  never an operator Promote: no repository or complexity choice, since the
+  planner chooses both when it dispatches. The send carries the item version
+  the view showed; on a 409 the view reloads and says the item changed since
+  it opened. Once sent, the panel reads "With planner since …" with **Send
+  again**, and shows the latest send's cause while the planner cannot start.
+  Planners still promote through the CLI/API (`item.promote`).
 - **Parked.** The revisit date is a `YYYY-MM-DD` field; changing it offers Save,
   which parks again with the same reason. Reopen shows on parked and dropped
   items.

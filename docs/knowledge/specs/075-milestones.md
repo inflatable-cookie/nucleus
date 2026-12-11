@@ -8,9 +8,9 @@ Audience: planners, Board and engine maintainers
 Lanes run on their own. [Spec 076](076-lane-runways.md) lets each lane move
 through its phases and gates without waiting for its siblings, and a
 lane closes when its planner records `lane.status done` with a non-empty note
-([Spec 076](076-lane-runways.md#lane-completion)). Nothing yet groups
-parallel lanes under one named scope, checks their combined result, or brings
-the operator to a release decision. A milestone does that.
+([Spec 076](076-lane-runways.md#lane-completion)). A milestone groups
+those parallel lanes under one named scope, checks their combined result, and
+brings the operator to a release decision.
 
 A milestone owns its scope, lane memberships, current QA task link and release
 outcome. Lanes retain their own execution rules in [Spec 076](076-lane-runways.md).
@@ -25,7 +25,7 @@ Rulings by Tom, 2026-12-04:
 1. **Scope, not time.** A milestone is a named scope inside one project, such as
    `v0.3.0 Release` or `Round 10 Milestone QA`. Its `targetKind` is
    `milestone_qa` or `release`. It closes when its member lanes
-   are complete and its barrier settles. Dates never close it.
+   are complete and its QA settles. Dates never close it.
 2. **No mid-milestone synchronisation.** Member lanes run their own phases and
    gates, so a fast lane never waits for a slow sibling. Cross-lane
    technical coupling stays at admission, as planner-added task `dependsOn`
@@ -33,10 +33,11 @@ Rulings by Tom, 2026-12-04:
    The milestone schema does not encode it.
 3. **Membership is durable and fenced.** Lanes join and leave under an expected
    revision. A lane belongs to at most one unsettled milestone.
-4. **The barrier starts QA and release readiness.** Once the membership
-   and completion rules are met, one transaction starts the barrier and records
-   a durable `milestone_barrier_ready` wakeup. QA pins `origin/main`. A release
-   needs green QA and explicit operator approval.
+4. **Completion starts QA and release readiness.** Once the membership
+   and completion rules are met, the milestone enters `qa` and records a
+   planner tell; the service reconciler admits the QA task in a later pass
+   (decision 7). QA pins `origin/main`. A release needs green QA and explicit
+   operator approval.
 5. **One rule set across CLI, HTTP, MCP and the Board.** Each surface reads and
    writes the same records.
 
@@ -62,8 +63,10 @@ Ruling by Tom, 2026-12-10 (red-pen review, "Simplify"):
    attempt), the milestone wakeup table (use the planner tell and attention
    digest), milestone write receipts (revision fencing covers retries), the
    stored copy of the QA result (link the QA task), and the separate `check_in`
-   status. Sections below that describe the removed parts are superseded by
-   this ruling until the simplification lands and rewrites them.
+   status. This simplification has landed, and the sections below describe
+   only the simplified contract. The one idempotency key it keeps is the
+   creation request ID in the Durable model, which stays distinct from the
+   removed milestone write receipts.
 
 ## Durable model
 
@@ -121,11 +124,14 @@ no effect.
 
 ## QA admission and verdict
 
-The engine fetches `origin/main` and admits one report-only task pinned to its
-published head. The task delivers the [Milestone QA record](../contracts/milestone-qa.md)
-to the milestone's report lane. Admission and linking commit together, while
-the milestone is still `qa` at the revision that requested admission.
-Reconciliation resumes that work after a restart.
+Reaching `qa` and admitting the QA task are separate steps. The store
+transaction that completes the membership records the `qa` status and the
+planner tell; the service reconciler then fetches `origin/main` and admits
+one report-only task pinned to its published head. The task delivers the
+[Milestone QA record](../contracts/milestone-qa.md) to the milestone's report
+lane. Admission and linking commit together, while the milestone is still
+`qa` at the revision that requested admission. Reconciliation resumes that
+work after a restart.
 
 A verdict takes effect after the planner accepts the exact report artifact
 with `nucleus done`. The artifact must match the task's pinned commit. A
