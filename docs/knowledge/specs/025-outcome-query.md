@@ -4,7 +4,7 @@ Status: historical TypeScript implementation; not part of the current Rust engin
 Owner: Nucleus runtime maintainers
 Created: 2026-09-26
 Decision owner: Tom
-Governing refs: Northstar Spec 042 item 4b, [Spec 018](018-queue-owned-closeout-and-durable-outcomes.md)
+Governing refs: Northstar Spec 042 item 4b, [Spec 018](retired/018-queue-owned-closeout-and-durable-outcomes.md)
 (the outcome record, 4a), [Spec 019](retired/019-lanes.md) (lanes), [Spec 021](021-task-numbers.md)
 (task references). Nucleus ports the query with the outcome table.
 

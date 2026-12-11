@@ -6,7 +6,7 @@ Created: 2026-09-26
 Decision owner: Tom
 Governing refs: nucleus `docs/knowledge/contracts/002-core-requirements.md#projects-and-repositories`
 (main e257881), [Spec 021](../021-task-numbers.md) (task numbers),
-[Spec 022](../022-queue-projects-without-manifests.md) (per-repository settings),
+[Spec 022](022-queue-projects-without-manifests.md) (per-repository settings),
 [Spec 026](026-planning-records.md) (historical per-project lane order, board scope; current planning and dormancy rules live in [Spec 070](../070-small-engine.md#planning-model)).
 Nucleus piloted this for the separate retired Nucleus system.
 

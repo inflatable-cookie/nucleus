@@ -5,7 +5,7 @@ Owner: Nucleus runtime and protocol maintainers
 Created: 2026-09-26
 Decision owner: Tom
 Governing refs: Northstar Spec 042 item 2,
-[Spec 018](018-queue-owned-closeout-and-durable-outcomes.md),
+[Spec 018](retired/018-queue-owned-closeout-and-durable-outcomes.md),
 [orchestration](../contracts/orchestration.md)
 
 ## Problem

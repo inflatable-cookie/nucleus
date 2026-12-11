@@ -4,7 +4,7 @@ Status: implemented
 Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-26
 Decision owner: Tom
-Governing refs: Northstar Spec 042, [Spec 018](../018-queue-owned-closeout-and-durable-outcomes.md)
+Governing refs: Northstar Spec 042, [Spec 018](018-queue-owned-closeout-and-durable-outcomes.md)
 (repository identity), [Spec 021](../021-task-numbers.md) (task references).
 Nucleus ports the table into its core.
 

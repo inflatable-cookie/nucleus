@@ -9,8 +9,8 @@ Governing specs: `docs/knowledge/specs/retired/001-generic-repository-hooks.md`,
 `docs/knowledge/specs/retired/002-durable-hook-retry-and-isolated-writes.md`,
 `docs/knowledge/specs/004-trusted-host-hook-runners.md`,
 `docs/knowledge/specs/retired/007-reviewed-head-pre-merge-hooks.md`,
-`docs/knowledge/specs/018-queue-owned-closeout-and-durable-outcomes.md`,
-`docs/knowledge/specs/022-queue-projects-without-manifests.md`
+`docs/knowledge/specs/retired/018-queue-owned-closeout-and-durable-outcomes.md`,
+`docs/knowledge/specs/retired/022-queue-projects-without-manifests.md`
 
 Nucleus may execute repository policy only through one optional committed hook
 manifest: `.nucleus/queue.json`, the documented path for new manifests, or the
