@@ -139,7 +139,7 @@ void test("each Rust wire fixture selects the wire parser test that loads it by 
   // The real wire test, not a copy: if it ever builds fixture paths by template
   // again, no fixture change selects it and this fails.
   const wireTest = readFileSync(new URL("./rust-wire-fixtures.test.ts", import.meta.url), "utf8");
-  const fixtures = ["list", "detail", "history", "planning", "settings"].map(
+  const fixtures = ["list", "detail", "history", "planning", "settings", "next"].map(
     (name) => `test/fixtures/rust-${name}.json`,
   );
   const files = {

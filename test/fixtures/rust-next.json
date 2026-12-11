@@ -1,0 +1,90 @@
+{
+  "allowance": {
+    "exhausted": false,
+    "limitMs": 3600000,
+    "usedMs": 0
+  },
+  "attention": "waiting",
+  "commands": [
+    {
+      "name": "move",
+      "phase": "queued",
+      "preflight": "unavailable"
+    },
+    {
+      "name": "move",
+      "phase": "working",
+      "preflight": "unavailable"
+    },
+    {
+      "name": "move",
+      "phase": "reviewing",
+      "preflight": "unavailable"
+    },
+    {
+      "name": "move",
+      "phase": "merging",
+      "preflight": "unavailable"
+    },
+    {
+      "name": "move",
+      "phase": "closing",
+      "preflight": "unavailable"
+    },
+    {
+      "name": "move",
+      "phase": "done",
+      "preflight": "unavailable"
+    },
+    {
+      "name": "move",
+      "phase": "cancelled",
+      "preflight": "ready"
+    },
+    {
+      "name": "cancel",
+      "preflight": "ready"
+    },
+    {
+      "name": "amend",
+      "preflight": "ready"
+    },
+    {
+      "name": "hold",
+      "preflight": "ready"
+    },
+    {
+      "name": "move_work",
+      "preflight": "ready"
+    },
+    {
+      "name": "done",
+      "preflight": "pending"
+    },
+    {
+      "name": "set_dependencies",
+      "preflight": "ready"
+    }
+  ],
+  "dependencyEdits": {
+    "setDependencies": false,
+    "setPrerequisiteWait": true
+  },
+  "dependencyStatus": {
+    "blocking": false,
+    "dependencies": [],
+    "prerequisiteWait": null
+  },
+  "nextCheckAt": null,
+  "phase": "report_ready",
+  "question": null,
+  "queuePriority": "normal",
+  "stateLabel": "Report ready",
+  "stateSinceMs": 0,
+  "version": 4,
+  "wait": null,
+  "watchers": {
+    "count": 0,
+    "watching": false
+  }
+}
