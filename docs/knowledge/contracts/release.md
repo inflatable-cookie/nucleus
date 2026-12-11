@@ -58,9 +58,10 @@ For a roll, an authorized operator activates the staged release with
 board. After a UI change, check it in the operator's dark theme. Add `--home` for a
 non-default engine home. The engine address, ACP key path and serve launcher
 path come from the installed ACP launcher; follow [T3 setup](../../../engine/README.md#set-up-t3)
-first. Configure each provider to discover the managed skill link once.
-Assignments carry the worker and reviewer run protocol; the skill covers planning. The engine upgrades a schema 14 or later database and refuses an older
-one by name. Schema upgrades follow the
+first. Configure each provider to discover the managed skill link
+`<engine-home>/skills/nucleus` once. Assignments carry the worker and reviewer
+run protocol; the skill covers planning. The engine upgrades a schema 14 or
+later database and refuses an older one by name. Schema upgrades follow the
 [forward-only recovery policy](../specs/070-small-engine.md#parent-delivery-storage-and-upgrade).
 
 Run [milestone QA](milestone-qa.md) against a published main commit. Keep
@@ -70,7 +71,8 @@ Installation writes only to the builds root.
 The engine owns activation
 ([Spec 070 ruling 92](../specs/070-small-engine.md#rulings)). `release activate`
 checks the release, pauses Dispatch, regenerates both launchers, swaps the
-runtime and skill links, restarts through `ensure`, checks the listener, schema
+`bin/nucleus-engine-runtime` runtime link and managed skill link, restarts
+through `ensure`, checks the listener, schema
 and board assets, then restores the earlier Dispatch mode. A failure before the
 restart puts the earlier launchers and links back. A failure after it leaves
 Dispatch paused and says what is linked and listening. Interrupted runs are

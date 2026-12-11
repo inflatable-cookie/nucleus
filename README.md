@@ -43,7 +43,7 @@ is the archived TypeScript release for macOS on Apple silicon.
   [architecture](docs/knowledge/architecture.md),
   [contracts](docs/knowledge/contracts/README.md) (the durable rules,
   including [orchestration](docs/knowledge/contracts/orchestration.md),
-  [repository hooks](docs/knowledge/contracts/repository-hooks.md) and the
+  [service boundary](docs/knowledge/contracts/service-boundary.md) and the
   [release route](docs/knowledge/contracts/release.md)), and
   [specs](docs/knowledge/specs/README.md) (per-capability design with
   acceptance oracles).
