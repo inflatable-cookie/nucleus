@@ -10,7 +10,7 @@ use super::{
 };
 use crate::tests::{archive_snapshot_reply, archived_checkout_rows, git, native_fixture};
 
-const TASK: &str = "report-cutover";
+pub(super) const TASK: &str = "report-cutover";
 const PROJECT: &str = "fixture-product";
 const HOST_PROJECT: &str = "local-fixture";
 const WORKER: &str = "worker-report";
@@ -1277,11 +1277,11 @@ async fn revised_report_gets_its_own_exact_rejection_retry() {
     assert_eq!(commands.len(), 4);
 }
 
-struct ReportFixture {
+pub(super) struct ReportFixture {
     home: tempfile::TempDir,
-    service: Arc<Service>,
+    pub(super) service: Arc<Service>,
     api: Router,
-    head: Head,
+    pub(super) head: Head,
     published: Arc<Mutex<Option<Head>>>,
     task_branch: Arc<Mutex<Option<Head>>>,
     open_pr: Arc<AtomicBool>,
@@ -1306,13 +1306,13 @@ impl ReportFixture {
         )
     }
 
-    fn idle_worker(&self) -> Value {
+    pub(super) fn idle_worker(&self) -> Value {
         json!({"id":WORKER,"projectId":HOST_PROJECT,"worktreePath":self.checkout,
             "branch":format!("ns-{TASK}"),"status":"completed","latestRunId":"native-run",
             "activeRunId":null,"pendingRuntimeRequest":null})
     }
 
-    fn observe_worker(&self, row: &Value) {
+    pub(super) fn observe_worker(&self, row: &Value) {
         self.service.host.fixture_held_shell(&json!({
             "kind":"snapshot","snapshot":{"projects":[{"id":HOST_PROJECT,"workspaceRoot":self.service.fixture().checkout}],"threads":[row],"snapshotSequence":9}
         }));
@@ -1329,7 +1329,7 @@ impl ReportFixture {
         clippy::too_many_lines,
         reason = "one fixture trace covers a complete lifecycle"
     )]
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let (home, mut service) = fixture(GitHub::new("fixture").expect("forge"));
         let head = service.fixture().start.clone();
         let published = Arc::new(Mutex::new(Some(head.clone())));
@@ -1461,7 +1461,7 @@ impl ReportFixture {
         }
     }
 
-    async fn admit(&self) {
+    pub(super) async fn admit(&self) {
         let response = post_as(
             &self.api,
             &format!("/v1/planning/{PROJECT}/tasks"),
@@ -1526,7 +1526,7 @@ impl ReportFixture {
             .unwrap();
     }
 
-    async fn reserve(&self) -> ReportTurn {
+    pub(super) async fn reserve(&self) -> ReportTurn {
         let prior = self.service.task(TASK).await.expect("task");
         let mut task = prior.task.clone();
         let worktrees = self.service.worktrees();
@@ -1690,7 +1690,11 @@ impl ReportFixture {
         serde_json::from_str(&audit.content.detail).unwrap()
     }
 
-    async fn deliver(&self, turn: &ReportTurn, report: &Value) -> nucleus_store::TaskRow {
+    pub(super) async fn deliver(
+        &self,
+        turn: &ReportTurn,
+        report: &Value,
+    ) -> nucleus_store::TaskRow {
         self.report(turn, report).await;
         self.settle(turn).await
     }
@@ -1731,7 +1735,7 @@ impl ReportFixture {
         self.notice_pass().await.expect("exact native rejection")
     }
 
-    async fn write(&self, turn: &ReportTurn, version: u64, document: &str) -> Value {
+    pub(super) async fn write(&self, turn: &ReportTurn, version: u64, document: &str) -> Value {
         let response = put_as(
             &self.api,
             &turn.lane("qa"),
@@ -1774,7 +1778,7 @@ impl Drop for ReportFixture {
     }
 }
 
-struct ReportTurn {
+pub(super) struct ReportTurn {
     instance: String,
     credential: CallbackCredential,
 }
@@ -1796,7 +1800,7 @@ impl ReportTurn {
         format!("/v1/runs/{TASK}/{}/lanes/{project}/{key}", self.instance)
     }
 
-    fn report(artifact: &Value, head: &Head) -> Value {
+    pub(super) fn report(artifact: &Value, head: &Head) -> Value {
         json!({"report_ready":{"artifact":artifact,"summary":"Qualification settled.","head":head}})
     }
 }

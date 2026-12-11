@@ -1,3 +1,4 @@
+use super::report_only::{ReportFixture, ReportTurn, TASK as REPORT_TASK};
 use super::*;
 
 /// Paired devices the pairing fixtures hold before eviction. Least-recently-used
@@ -2555,6 +2556,131 @@ async fn mounted_roadmap_tracks_native_lane_dispositions() {
         "mounted roadmap failed:\n{}\n{}",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+/// The report fixture's engine names `LOCAL_HOST` as its callback, and its helpers
+/// send that host. A browser on a real listener sends its own port instead, so
+/// the listener rewrites Host and Origin to the callback. The loopback guard
+/// still runs on every board request.
+async fn as_engine_callback(
+    mut request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    request
+        .headers_mut()
+        .insert(HOST, axum::http::HeaderValue::from_static(LOCAL_HOST));
+    if request.headers().contains_key(ORIGIN) {
+        let origin = format!("http://{LOCAL_HOST}");
+        request
+            .headers_mut()
+            .insert(ORIGIN, axum::http::HeaderValue::from_str(&origin).unwrap());
+    }
+    next.run(request).await
+}
+
+#[tokio::test]
+async fn mounted_report_session_accepts_the_exact_delivered_artifact() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit().await;
+    let turn = fixture.reserve().await;
+    let written = fixture.write(&turn, 1, "slice 1").await;
+    let delivered = written["artifact"].clone();
+    let ready = fixture
+        .deliver(&turn, &ReportTurn::report(&delivered, &fixture.head))
+        .await;
+    assert_eq!(ready.task.phase(), Phase::ReportReady);
+    // Acceptance needs the retained worker in the shell, as a real worker is.
+    fixture.observe_worker(&fixture.idle_worker());
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let assets = tempfile::tempdir().unwrap();
+    std::fs::write(assets.path().join("index.html"), "Fixture Board").unwrap();
+    std::fs::write(assets.path().join("app.js"), "").unwrap();
+    let api = router_with_board(
+        Arc::clone(&fixture.service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+        assets.path(),
+    )
+    .unwrap();
+    let request = |method, path: &str, token: Option<&str>| {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(path)
+            .header(HOST, LOCAL_HOST)
+            .header(ORIGIN, format!("http://{LOCAL_HOST}"))
+            .header("x-nucleus-board", "1")
+            .header("content-type", "application/json");
+        if let Some(token) = token {
+            builder = builder.header(AUTHORIZATION, format!("Bearer {token}"));
+        }
+        builder.body(Body::from("{}")).unwrap()
+    };
+    let link_response = api
+        .clone()
+        .oneshot(request(
+            Method::POST,
+            "/v1/board/link",
+            Some(&hex::encode(BOARD_KEY)),
+        ))
+        .await
+        .unwrap();
+    let link_status = link_response.status();
+    let link = json_body(link_response).await;
+    assert_eq!(link_status, StatusCode::OK, "pairing link: {link}");
+    let token = link["url"]
+        .as_str()
+        .unwrap()
+        .split("#token=")
+        .nth(1)
+        .unwrap();
+    let pair = api
+        .clone()
+        .oneshot(request(Method::POST, "/api/engine/pair", Some(token)))
+        .await
+        .unwrap();
+    assert_eq!(pair.status(), StatusCode::NO_CONTENT);
+    let cookie = pair.headers()["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let board = api.layer(axum::middleware::from_fn(as_engine_callback));
+    let server = tokio::spawn(async move { axum::serve(listener, board).await.unwrap() });
+    let output =
+        run_mounted_board("test/support/mounted-report-session.mjs", address, &cookie).await;
+    server.abort();
+    assert!(
+        output.status.success(),
+        "mounted report session failed:\n{}\n{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+
+    // The board sent the delivered artifact; the engine stored exactly that artifact.
+    let accepted = fixture.service.task(REPORT_TASK).await.unwrap();
+    assert_eq!(accepted.task.phase(), Phase::Done);
+    let acceptance = accepted
+        .task
+        .report_task()
+        .and_then(|report| report.acceptance.as_ref())
+        .expect("the mounted session recorded an acceptance");
+    assert_eq!(
+        serde_json::to_value(&acceptance.artifact).unwrap(),
+        delivered
+    );
+    assert_eq!(acceptance.version, ready.version);
+    assert_eq!(acceptance.owner.reason, "Accepted from the mounted board");
+    assert!(
+        matches!(&acceptance.owner.authority, Authority::Operator { actor } if actor == "fixture")
     );
 }
 
