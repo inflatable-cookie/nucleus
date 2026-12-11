@@ -91,35 +91,18 @@ export type LiveTaskFacts = {
 };
 
 /**
- * How long a promoted item whose task the board has not observed still reads as
- * dispatched. It covers the gap between a promotion and the task list carrying
- * the task; older unobserved items (the task list failed, or the task predates
- * this store) leave the lists, as promoted items did before nucleus#2031.
- */
-const UNOBSERVED_DISPATCH_MS = 10 * 60_000;
-
-/**
- * Nucleus#2031: join a promoted lead's live task onto its card facts. A live
- * task stamps the card and an observed terminal phase drops it (null). A task
- * not observed (facts null while the list loads or fails, or missing from the
- * loaded list) keeps the lead unstamped only within UNOBSERVED_DISPATCH_MS of
- * its promotion.
+ * Join a promoted item's task facts. Only an observed terminal phase removes
+ * it; missing facts leave the card neutral until the task can be read.
  */
 export function withDispatchedTask(
   lead: BoardLead,
   tasksById: ReadonlyMap<string, LiveTaskFacts> | null,
-  now: number = Date.now(),
 ): BoardLead | null {
   if (!lead.promotedTaskId) return lead;
   const task = tasksById?.get(lead.promotedTaskId);
-  if (!task) return recentlyPromoted(lead, now) ? lead : null;
+  if (!task) return { ...lead, dispatchedTask: null };
   if (task.finished) return null;
   return { ...lead, dispatchedTask: { reference: task.reference, phaseLabel: task.phaseLabel } };
-}
-
-function recentlyPromoted(lead: BoardLead, now: number): boolean {
-  const at = Date.parse(lead.updatedAt ?? lead.createdAt ?? "");
-  return Number.isFinite(at) && now - at < UNOBSERVED_DISPATCH_MS;
 }
 
 /**

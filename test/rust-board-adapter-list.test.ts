@@ -22,7 +22,6 @@ import { createRustApi } from "../client/web/rust-api";
 import { createRustAdapter } from "../client/web/rust-adapter";
 import { readProjectScope, writeProjectScope } from "../shared/project-scope";
 import { rustPlanningProjects } from "../client/rust-contracts";
-import { z } from "zod";
 import { engine, projectKey, testColors, buildBoardBundle } from "./support/rust-board-engine";
 
 void test("a saved filter keeps its owner across a registry collision and a fresh board mount", async (t) => {
@@ -481,9 +480,6 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
       ["cut-done", "promoted", "task-done"],
     ],
   );
-  // The fixture promotions are at 200 and 300 ms; a board read just after them
-  // is inside the unobserved-dispatch window.
-  const justAfter = 1_000;
   // Failed or still-loading task read: the transport rejects, the board's task
   // data stays undefined, and dispatched items are retained without a task name.
   const failedTransport = createRustBoardTransport(
@@ -493,7 +489,7 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
   assert.equal(rustTaskFactsById(undefined), null);
   assert.deepEqual(
     (await lanternCards()).flatMap((card) => {
-      const lead = withDispatchedTask(card, null, justAfter);
+      const lead = withDispatchedTask(card, null);
       return lead ? [[lead.id, lead.dispatchedTask]] : [];
     }),
     [
@@ -501,15 +497,7 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
       ["cut-live", null],
       ["cut-done", null],
     ],
-    "unknown facts retain just-promoted items, unstamped",
-  );
-  assert.deepEqual(
-    (await lanternCards()).flatMap((card) => {
-      const lead = withDispatchedTask(card, null);
-      return lead ? [lead.id] : [];
-    }),
-    ["open-1"],
-    "unknown facts drop promoted items older than the window",
+    "unknown facts retain old promoted items, unstamped",
   );
   const transport = createRustBoardTransport(fetcher);
   // A loaded list that does not carry the task yet (queries refresh independently)
@@ -521,7 +509,7 @@ void test("2031 Rust item and task wire shapes join into a dispatched card only 
   );
   assert.deepEqual(
     (await lanternCards()).flatMap((card) => {
-      const lead = withDispatchedTask(card, withoutLive, justAfter);
+      const lead = withDispatchedTask(card, withoutLive);
       return lead ? [[lead.id, lead.dispatchedTask]] : [];
     }),
     [
@@ -577,15 +565,7 @@ void test("2031 a failed task read keeps dispatched items listed, offers retry, 
         { ...rustTaskCard("finished", "working", "finished", "example/lantern"), number: 2019 },
       ]);
     }
-    const response = await fake.fetcher(url, init);
-    if (!/\/planning\/[^/]+\/items$/.test(String(url))) return response;
-    // Promoted just now: an unobserved task reads dispatched only inside the window.
-    const items = z.array(z.looseObject({ state: z.string() })).parse(await response.json());
-    return Response.json(
-      items.map((item) =>
-        item.state === "promoted" ? { ...item, updatedAtMs: Date.now() } : item,
-      ),
-    );
+    return fake.fetcher(url, init);
   };
   const adapter = createRustAdapter(createRustApi(fetcher));
   installNativeStubs();

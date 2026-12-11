@@ -550,7 +550,7 @@ void test("2031 a dispatched item names its live task, sorts last in each list, 
     "a promoted lead with no live task leaves the list",
   );
   // The join itself (nucleus#2031): a live task stamps the card facts, a finished
-  // or missing task drops the promoted lead, and other leads pass through.
+  // task drops the promoted lead, and other leads pass through.
   const promoted = fullLead({
     id: "joined",
     title: "joined",
@@ -566,21 +566,16 @@ void test("2031 a dispatched item names its live task, sorts last in each list, 
     null,
     "a finished task leaves the list",
   );
-  // A task the board has not observed keeps the card unstamped only shortly after
-  // its promotion; an older one (a pre-store task, or a failed list) leaves.
-  const promotedAt = Date.parse("2026-12-09T12:00:00.000Z");
-  const recent = { ...promoted, updatedAt: new Date(promotedAt).toISOString() };
-  const soon = promotedAt + 10 * 60_000 - 1;
-  const later = promotedAt + 10 * 60_000;
+  // Missing task facts retain even old and undated items without a stale stamp.
+  const old = { ...promoted, updatedAt: "2026-01-01T00:00:00.000Z" };
+  assert.deepEqual(withDispatchedTask(old, new Map()), old);
+  assert.deepEqual(withDispatchedTask(old, null), old);
+  assert.deepEqual(withDispatchedTask(promoted, new Map()), promoted);
   assert.equal(
-    withDispatchedTask(recent, new Map(), soon),
-    recent,
-    "a loaded list that does not carry a just-promoted task yet retains it as unknown",
+    withDispatchedTask({ ...old, dispatchedTask: { reference: "#1", phaseLabel: "Working" } }, null)
+      ?.dispatchedTask,
+    null,
   );
-  assert.equal(withDispatchedTask(recent, null, soon), recent, "unknown facts retain a new lead");
-  assert.equal(withDispatchedTask(recent, new Map(), later), null, "an old missing task leaves");
-  assert.equal(withDispatchedTask(recent, null, later), null, "old items leave on unknown facts");
-  assert.equal(withDispatchedTask(promoted, new Map()), null, "an undated missing task leaves");
   assert.equal(withDispatchedTask(openLead, liveFacts(false)), openLead, "open leads pass through");
   assert.equal(isDispatchedLead(promoted), true);
   assert.equal(isDispatchedLead(openLead), false);
