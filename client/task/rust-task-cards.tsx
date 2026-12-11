@@ -766,6 +766,9 @@ export function activityEntries(pages: readonly RustHistoryPage[]): ActivityEntr
             case "report":
               add("Report delivered", "success");
               break;
+            case "base_failure":
+              add("Base check failed", "danger", record.outcome.summary);
+              break;
             case "blocked":
               add("Run could not finish", "danger", record.outcome.reason);
               break;
