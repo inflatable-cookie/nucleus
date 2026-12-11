@@ -40,6 +40,13 @@ const backupSummary = z
   })
   .strict();
 
+const backupInventoryStatusSchema = z
+  .object({
+    state: z.enum(["fresh", "stale", "incomplete", "unavailable"]),
+    error: z.string().min(1).optional(),
+  })
+  .strict();
+
 export const workStorageStateSchema = z
   .object({
     workRoot: z.string().min(1),
@@ -88,6 +95,7 @@ export const workStorageStateSchema = z
       .optional(),
     backups: backupSummary.optional(),
     configBackups: backupSummary.optional(),
+    inventoryStatus: backupInventoryStatusSchema.optional(),
     /** Task workspaces from before a class moved stay supported for continuation and cleanup. */
     retainedRoots: z.array(z.string().min(1)),
     /** A saved change takes effect when the service next starts. */

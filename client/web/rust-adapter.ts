@@ -3,6 +3,7 @@ import { route } from "./rpc-handler";
 import { z } from "zod";
 import * as api from "../../shared/board-contracts";
 import type { RpcContract } from "../../shared/board-contracts";
+import type { WorkStorageState } from "../../shared/schema/work-storage";
 import {
   createRustApi,
   dispatchSnapshot,
@@ -95,6 +96,65 @@ function capacityValues(dispatch: RustDispatch): api.CapacityAuthorityValues {
     globalLimit: dispatch.totalSlots,
     projectLimit: dispatch.projectDefaultSlots,
   };
+}
+
+function toWorkStorageState(
+  storage: z.infer<typeof storageView>,
+  prior?: z.infer<typeof storageView>,
+): WorkStorageState {
+  const { active, settings: stored } = storage;
+  const summarize = (copies: typeof storage.backups) =>
+    copies && {
+      verified: copies.verified.length,
+      newestAt:
+        copies.verified
+          .map((copy) => copy.createdAt)
+          .sort()
+          .at(-1) ?? null,
+      issues: copies.issues,
+    };
+  const hasOwnInventory = storage.backups !== undefined || storage.configBackups !== undefined;
+  const backups = storage.backups ?? prior?.backups;
+  const configBackups = storage.configBackups ?? prior?.configBackups;
+  const incomplete = backups?.complete === false || configBackups?.complete === false;
+  const result: WorkStorageState = {
+    workRoot: active.workRoot,
+    worktreesRoot: active.bargePaths?.worktrees ?? active.workRoot,
+    ...(active.buildsRoot ? { buildsRoot: active.buildsRoot } : {}),
+    ...((stored.value.placement ?? active.placement)
+      ? { placement: stored.value.placement ?? active.placement }
+      : {}),
+    ...(active.placement ? { activePlacement: active.placement } : {}),
+    ...(active.home ? { home: active.home } : {}),
+    backupRoot: active.backupRoot,
+    scratchRoot: active.scratchRoot,
+    logRoot: active.logRoot,
+    databaseRoot: active.databaseRoot,
+    defaults: null,
+    overrides: {
+      workRoot: stored.value.workRoot,
+      scratchRoot: stored.value.scratchRoot,
+      logRoot: stored.value.logRoot,
+      ...(stored.value.buildsRoot !== undefined ? { buildsRoot: stored.value.buildsRoot } : {}),
+    },
+    retired: null,
+    retainedRoots: [],
+    appliesOnRestart: true,
+    // The board shows the two retention fields it reads; the stored domain
+    // keeps any others, so a save writes them back untouched.
+    retention: {
+      keepNewest: stored.value.retention.keepNewest,
+      maxAgeDays: stored.value.retention.maxAgeDays,
+    },
+    backups: summarize(backups),
+    configBackups: summarize(configBackups),
+  };
+  if (hasOwnInventory) {
+    result.inventoryStatus = { state: incomplete ? "incomplete" : "fresh" };
+  } else if (prior) {
+    result.inventoryStatus = { state: "stale" };
+  }
+  return result;
 }
 
 export function createRustAdapter(rust: RustApi = createRustApi()) {
@@ -618,7 +678,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         ],
       };
     }),
-    "queue.work-storage": route(api.workStorage.input, async () => storageState()),
+    "queue.work-storage": route(api.workStorage.input, async () =>
+      toWorkStorageState(await rust.storage()),
+    ),
     "queue.work-storage.set": route(
       api.saveWorkStorage.input,
       async (input: {
@@ -629,7 +691,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         placement?: "internal" | "barge";
       }) => {
         const current = await rust.domain(storageView, "storage");
-        await rust.saveDomain(storageView, "storage", current.settings.revision, {
+        const saved = await rust.saveDomain(storageView, "storage", current.settings.revision, {
           ...current.settings.value,
           ...(input.workRoot !== undefined ? { workRoot: input.workRoot } : {}),
           ...(input.scratchRoot !== undefined ? { scratchRoot: input.scratchRoot } : {}),
@@ -637,58 +699,11 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
           ...(input.buildsRoot !== undefined ? { buildsRoot: input.buildsRoot } : {}),
           ...(input.placement ? { placement: input.placement } : {}),
         });
-        return storageState();
+        return toWorkStorageState(saved, current);
       },
     ),
     ...planning.handlers,
   };
-
-  async function storageState() {
-    const storage = await rust.storage();
-    const { active, settings: stored } = storage;
-    const summarize = (copies: typeof storage.backups) =>
-      copies && {
-        verified: copies.verified.length,
-        newestAt:
-          copies.verified
-            .map((copy) => copy.createdAt)
-            .sort()
-            .at(-1) ?? null,
-        issues: copies.issues,
-      };
-    return {
-      workRoot: active.workRoot,
-      worktreesRoot: active.bargePaths?.worktrees ?? active.workRoot,
-      ...(active.buildsRoot ? { buildsRoot: active.buildsRoot } : {}),
-      ...((stored.value.placement ?? active.placement)
-        ? { placement: stored.value.placement ?? active.placement }
-        : {}),
-      ...(active.placement ? { activePlacement: active.placement } : {}),
-      ...(active.home ? { home: active.home } : {}),
-      backupRoot: active.backupRoot,
-      scratchRoot: active.scratchRoot,
-      logRoot: active.logRoot,
-      databaseRoot: active.databaseRoot,
-      defaults: null,
-      overrides: {
-        workRoot: stored.value.workRoot,
-        scratchRoot: stored.value.scratchRoot,
-        logRoot: stored.value.logRoot,
-        ...(stored.value.buildsRoot !== undefined ? { buildsRoot: stored.value.buildsRoot } : {}),
-      },
-      retired: null,
-      retainedRoots: [],
-      appliesOnRestart: true,
-      // The board shows the two retention fields it reads; the stored domain
-      // keeps any others, so a save writes them back untouched.
-      retention: {
-        keepNewest: stored.value.retention.keepNewest,
-        maxAgeDays: stored.value.retention.maxAgeDays,
-      },
-      backups: summarize(storage.backups),
-      configBackups: summarize(storage.configBackups),
-    };
-  }
 
   return {
     async rpc<Input extends z.ZodType, Output extends z.ZodType>(

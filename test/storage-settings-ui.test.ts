@@ -367,3 +367,181 @@ void test("an unsaved storage draft survives a refresh and an unrelated save thr
     ui.update(h("View"));
   }
 });
+
+void test("saving storage adopts the PUT domain state without a post-write inventory GET and reports inventory freshness separately", async () => {
+  const { createRustAdapter } = await import("../client/web/rust-adapter");
+  const { createRustApi } = await import("../client/web/rust-api");
+  const contracts = await import("../shared/board-contracts");
+  let revision = 1;
+  let stored = {
+    enabled: true,
+    workRoot: null as string | null,
+    scratchRoot: null as string | null,
+    logRoot: null as string | null,
+    buildsRoot: null as string | null,
+    placement: "internal" as "internal" | "barge",
+    retention: { keepNewest: 5, maxAgeDays: null as number | null },
+  };
+  let failInventoryGet = false;
+  let scheduledScanFailed = false;
+  let putCount = 0;
+  let getsAfterPut = 0;
+  const domainView = (backupRoot = "/e/backups") => ({
+    settings: { value: stored, revision: String(revision), configured: true },
+    active: {
+      home: "/e",
+      placement: "internal" as const,
+      bargePaths: {},
+      databaseRoot: "/e/db",
+      workRoot: "/e/work",
+      backupRoot,
+      scratchRoot: "/e/scratch",
+      logRoot: "/e/logs",
+      buildsRoot: "/e/builds",
+    },
+  });
+  const getView = () => ({
+    ...domainView(scheduledScanFailed ? "Scheduled archives unavailable" : "/e/backups"),
+    backups: scheduledScanFailed
+      ? { complete: false, issues: 1, verified: [] }
+      : {
+          complete: true,
+          issues: 0,
+          verified: [{ id: "b1", createdAt: "2026-12-10T10:00:00Z" }],
+        },
+    configBackups: {
+      complete: true,
+      issues: 0,
+      verified: [{ id: "c1", createdAt: "2026-12-10T09:00:00Z" }],
+    },
+  });
+  const putBodySchema = z.object({
+    revision: z.string(),
+    value: z.object({
+      enabled: z.boolean(),
+      workRoot: z.string().nullable(),
+      scratchRoot: z.string().nullable(),
+      logRoot: z.string().nullable(),
+      buildsRoot: z.string().nullable(),
+      placement: z.enum(["internal", "barge"]),
+      retention: z.object({
+        keepNewest: z.number(),
+        maxAgeDays: z.number().nullable(),
+      }),
+    }),
+  });
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input).replace("/api/engine", "");
+    const method = init?.method ?? "GET";
+    if (path === "/settings/storage" && method === "GET") {
+      if (putCount > 0) getsAfterPut += 1;
+      if (failInventoryGet) {
+        return jsonResponse({ error: "inventory directory offline" }, 503);
+      }
+      return jsonResponse(getView());
+    }
+    if (path === "/settings/storage" && method === "PUT") {
+      const body = putBodySchema.parse(JSON.parse(String(init?.body)));
+      assert.equal(body.revision, String(revision));
+      stored = body.value;
+      revision += 1;
+      putCount += 1;
+      failInventoryGet = true;
+      // Real Rust PUT /settings/storage returns storage_view without backups/configBackups.
+      return jsonResponse(domainView());
+    }
+    return jsonResponse({ error: `unexpected ${method} ${path}` }, 404);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const save = (input: WorkStorageInput) => adapter.rpc(contracts.saveWorkStorage, input);
+  const { StoragePanel } = await import("../client/storage-settings");
+  let current = await adapter.rpc(contracts.workStorage, {});
+  let loadError: Error | null = null;
+  const render = () =>
+    h(StoragePanel, {
+      c: dark,
+      state: current,
+      loading: false,
+      loadError,
+      inset: 16,
+      save,
+    });
+  const ui = mount(render());
+  try {
+    const customScratch = "/e/work/custom/runs";
+    ui.type("Run scratch", customScratch);
+    await tick();
+    ui.press("Save paths");
+    for (let i = 0; i < 20 && putCount === 0; i++) await tick();
+    for (let i = 0; i < 20 && !ui.text().includes("Saved."); i++) await tick();
+    assert.equal(getsAfterPut, 0, "saving adopts PUT response without requiring a post-PUT GET");
+    assert.equal(
+      ui.query("Save paths")?.props.disabled,
+      true,
+      "committed write clears dirty state",
+    );
+    assert.match(ui.text(), /Saved\. Applies on the next service start\./);
+    assert.equal(
+      ui.ofType("Text").filter((node) => node.props.accessibilityRole === "alert").length,
+      0,
+      "committed write shows no error alert",
+    );
+    assert.match(ui.text(), /Database backups: 1 verified/);
+    assert.match(
+      textOf(ui.get("Backup inventory freshness")),
+      /Backup inventory was not refreshed with this save; showing the previous check\./,
+    );
+
+    // Direct adapter save adopts PUT's active backupRoot even when pre-PUT GET had an unavailable archive scan.
+    failInventoryGet = false;
+    scheduledScanFailed = true;
+    const savedPlacement = await save({ placement: "barge" });
+    assert.equal(savedPlacement.placement, "barge");
+    assert.equal(savedPlacement.backupRoot, "/e/backups");
+    assert.deepEqual(savedPlacement.inventoryStatus, { state: "stale" });
+
+    // A separate inventory refresh failure does not discard the saved domain state or report a load/save failure.
+    current = savedPlacement;
+    failInventoryGet = true;
+    try {
+      await adapter.rpc(contracts.workStorage, {});
+      assert.fail("expected inventory GET failure");
+    } catch (error) {
+      assert.ok(error instanceof Error);
+      loadError = error;
+    }
+    ui.update(render());
+    assert.match(ui.text(), /Saved\. Applies on the next service start\./);
+    assert.ok(
+      ui.query("Placement, Barge"),
+      "saved placement stays rendered across refresh failure",
+    );
+    assert.doesNotMatch(ui.text(), /Couldn't load the storage paths/);
+    const freshnessAlert = ui.get("Backup inventory freshness");
+    assert.equal(freshnessAlert.props.accessibilityRole, "alert");
+    assert.match(
+      textOf(freshnessAlert),
+      /Backup inventory could not be refreshed: .*inventory directory offline/,
+    );
+
+    // An incomplete server inventory scan is reported separately from path saves.
+    failInventoryGet = false;
+    loadError = null;
+    current = await adapter.rpc(contracts.workStorage, {});
+    ui.update(render());
+    assert.deepEqual(current.inventoryStatus, { state: "incomplete" });
+    assert.match(
+      textOf(ui.get("Backup inventory freshness")),
+      /Backup inventory scan was incomplete; counts may be partial\./,
+    );
+
+    // A healthy inventory refresh clears the freshness note.
+    scheduledScanFailed = false;
+    current = await adapter.rpc(contracts.workStorage, {});
+    ui.update(render());
+    assert.deepEqual(current.inventoryStatus, { state: "fresh" });
+    assert.equal(ui.query("Backup inventory freshness"), undefined);
+  } finally {
+    ui.update(h("View"));
+  }
+});

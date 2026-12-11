@@ -1271,7 +1271,10 @@ list it already displays. Reconnects resync active views. Ages and running
 durations advance locally. Screens leave out
 controls for machinery these rulings retire, and the board runs only on the
 Rust engine. Settings writes send the whole domain value back
-and keep fields the client does not know.
+and keep fields the client does not know. Storage saves adopt the acknowledged
+domain state returned by `PUT /settings/storage` directly without requiring a
+post-write inventory `GET`, and report backup inventory freshness and refresh
+failures separately from write success.
 
 The board's Pause, Dispatch hold and Stop controls write the Dispatch domain's
 `mode` (`running`, `held`, `paused` or `stopped`), which Settings writes and the
