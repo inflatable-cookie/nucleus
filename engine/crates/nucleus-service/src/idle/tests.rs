@@ -63,6 +63,16 @@ async fn report_fixture_review(service: &Service) -> (TaskRow, Observation, Stri
     task.record_send(&instance, 2).unwrap();
     service.save(&row, task, &event("host_send")).await.unwrap();
     assert_eq!(causes(service).await, [], "the role is at work");
+    service
+        .observe_role_state(
+            &service.task(ID).await.unwrap(),
+            &Observed::Known(Host::Current {
+                instance: instance.clone(),
+                state: RunState::Running,
+            }),
+        )
+        .await
+        .unwrap();
 
     let report = Report::Review {
         head,

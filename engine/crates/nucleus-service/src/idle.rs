@@ -89,11 +89,10 @@ impl Service {
         };
         match self.host.reported_turn(run) {
             RowChildren::Unknown => match state.role_observation(task) {
+                // A cached terminal observation still proves this run ended.
+                // Running evidence from before the report may already be stale.
                 Some(RunState::Ended | RunState::ContextPressure | RunState::UsageLimited) => {
                     RowChildren::Quiet
-                }
-                Some(RunState::Running | RunState::Input | RunState::Permission) => {
-                    RowChildren::Active
                 }
                 _ => RowChildren::Unknown,
             },
