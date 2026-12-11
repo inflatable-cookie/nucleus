@@ -703,6 +703,80 @@ async fn report_only_ticket_revision_and_historical_owner_acceptance() {
 }
 
 #[tokio::test]
+async fn blocked_text_failure_projects_return_to_work_through_the_real_command_path() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit().await;
+    let turn = fixture.reserve().await;
+    // The real worker report wire shape for a text-only failure: a blocked
+    // outcome with a summary and no artifact.
+    fixture
+        .report(
+            &turn,
+            &json!({"blocked": {"summary": "The scan could not finish."}}),
+        )
+        .await;
+    let prior = fixture.service.task(TASK).await.expect("reported");
+    let observation = Observation {
+        host: Observed::Known(Host::Current {
+            instance: turn.instance.clone(),
+            state: RunState::Ended,
+        }),
+        forge: Observed::Unknown,
+        workspace: Observed::Known(Workspace::Clean(fixture.head.clone())),
+    };
+    let action = nucleus_core::decide(&prior.task, &observation);
+    assert_eq!(action, Action::Advance(Phase::Blocked));
+    fixture
+        .service
+        .apply(&prior, &observation, action)
+        .await
+        .expect("settle blocked report");
+    let blocked = fixture.service.task(TASK).await.expect("blocked");
+    assert_eq!(blocked.task.phase(), Phase::Blocked);
+    let report = blocked.task.report_task().expect("report task");
+    assert!(
+        report.delivery.is_none(),
+        "text-only failure has no artifact"
+    );
+    assert_eq!(
+        report.failure.as_deref(),
+        Some("The scan could not finish.")
+    );
+
+    // The engine's own `next` projection offers Return to work and no Complete.
+    let next =
+        json_body(get_as(&fixture.api, &format!("/v1/tasks/{TASK}/next"), &BOARD_KEY).await).await;
+    let names: Vec<&str> = next["commands"]
+        .as_array()
+        .expect("commands")
+        .iter()
+        .filter_map(|command| command["name"].as_str())
+        .collect();
+    assert!(
+        names.contains(&"move_work"),
+        "next projects move_work: {names:?}"
+    );
+    assert!(
+        !names.contains(&"done"),
+        "next offers no Complete without an artifact: {names:?}"
+    );
+
+    // Return travels the real command path and lands in stored state.
+    assert_eq!(
+        fixture
+            .command(json!({"move_work": {"instruction": "Finish the scan."}}))
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let working = fixture.service.task(TASK).await.expect("returned");
+    assert_eq!(working.task.phase(), Phase::Working);
+    let report = working.task.report_task().expect("report task");
+    assert_eq!(report.instruction.as_deref(), Some("Finish the scan."));
+    assert!(report.delivery.is_none());
+}
+
+#[tokio::test]
 async fn report_completion_frees_the_task_while_github_checks_for_an_open_pr() {
     let fixture = ReportFixture::new().await;
     fixture.admit().await;
