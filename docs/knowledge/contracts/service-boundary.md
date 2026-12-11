@@ -126,7 +126,8 @@ An unrelated task outside an earlier runway phase, including the caller's own
 task, is refused with 403. An eligible task with no delivered report returns
 404. Role prompts name delivered prerequisites and the delivered tasks of the
 nearest earlier phase that has one, each once, with this command on one line.
-The report body is never attached to the prompt.
+They offer only references that resolve to the eligible task. The report body is
+never attached to the prompt.
 
 ### Run papercuts
 
