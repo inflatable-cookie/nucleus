@@ -779,31 +779,53 @@ fn bind_alias_symlink(
     new_target: &Path,
     owned_targets: &[PathBuf],
     barge: Option<&barge::Barge>,
-) -> std::io::Result<()> {
-    let Some(parent) = alias.parent() else {
-        return Ok(());
-    };
-    let Some(file_name) = alias.file_name() else {
-        return Ok(());
-    };
+) -> Result<(), ServiceError> {
+    let parent = alias.parent().ok_or(ServiceError::Ticket)?;
+    let file_name = alias.file_name().ok_or(ServiceError::Ticket)?;
     match fs::symlink_metadata(alias) {
         Ok(metadata) if metadata.file_type().is_symlink() => {
-            let Ok(current) = fs::read_link(alias) else {
-                return Ok(());
-            };
-            if current == new_target || !owned_targets.iter().any(|owned| owned == &current) {
+            let current = fs::read_link(alias)?;
+            if current == new_target {
                 return Ok(());
             }
+            if !owned_targets.iter().any(|owned| owned == &current) {
+                return Err(std::io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!(
+                        "assigned test temp path {} points to unexpected target {}",
+                        alias.display(),
+                        current.display()
+                    ),
+                )
+                .into());
+            }
+        }
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                ErrorKind::AlreadyExists,
+                format!(
+                    "assigned test temp path {} is occupied by a non-symlink entry",
+                    alias.display()
+                ),
+            )
+            .into());
         }
         Err(error) if error.kind() == ErrorKind::NotFound => {
             if !parent.is_dir() {
                 if !can_create_alias_parent(alias, barge) {
-                    return Ok(());
+                    return Err(std::io::Error::new(
+                        ErrorKind::NotFound,
+                        format!(
+                            "parent directory {} for assigned test temp path is unavailable",
+                            parent.display()
+                        ),
+                    )
+                    .into());
                 }
                 fs::create_dir_all(parent)?;
             }
         }
-        Ok(_) | Err(_) => return Ok(()),
+        Err(error) => return Err(error.into()),
     }
     let staging = parent.join(format!(
         ".nucleus-alias-{}.tmp",
@@ -812,7 +834,7 @@ fn bind_alias_symlink(
     match staging.symlink_metadata() {
         Ok(_) => fs::remove_file(&staging)?,
         Err(error) if error.kind() == ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
+        Err(error) => return Err(error.into()),
     }
     symlink(new_target, &staging)?;
     fs::rename(&staging, alias)?;
@@ -825,13 +847,14 @@ fn bind_alias_symlinks(
     new_target: &Path,
     owned_targets: &[PathBuf],
     barge: Option<&barge::Barge>,
-) {
+) -> Result<(), ServiceError> {
     for alias in aliases {
         if alias == new_target {
             continue;
         }
-        let _ = bind_alias_symlink(alias, new_target, owned_targets, barge);
+        bind_alias_symlink(alias, new_target, owned_targets, barge)?;
     }
+    Ok(())
 }
 
 pub(crate) fn recover_test_temp(
@@ -1057,17 +1080,29 @@ fn commit_recovery_transition(
     on_boundary(RecoveryBoundary::Symlink)?;
 
     if !lease.allocation.discarded.is_empty() {
+        let before = lease.allocation.discarded.len();
         lease
             .allocation
             .discarded
             .retain(|scratch| !release(scratch));
+        // Persist confirmed discarded releases before binding aliases, so a
+        // later retry or closeout never tries to re-clean an already-aliased
+        // legacy restored path.
+        if lease.allocation.discarded.len() != before {
+            with_lease_lock(target.leases_dir, |state| {
+                record(target.lease_path, &lease)?;
+                nucleus_core::durability::sync_all(&fs::File::open(target.root.path())?)?;
+                state.generation = state.generation.saturating_add(1);
+                Ok(())
+            })?;
+        }
     }
     bind_alias_symlinks(
         &lease.allocation.assigned_paths,
         &pending.target.root.path,
         &owned_alias_targets,
         target.barge,
-    );
+    )?;
     #[cfg(test)]
     on_boundary(RecoveryBoundary::AliasBindings)?;
 
@@ -1425,6 +1460,12 @@ fn release_lease_roots(
         attempt = release(&pending.target);
     }
     if matches!(attempt, ReleaseAttempt::Released) {
+        // Once the active root is released, remove compatibility symlinks
+        // before releasing discarded entries so a symlink at a legacy path
+        // does not mask a missing restored directory.
+        if let Err(reason) = release_alias_symlinks(lease) {
+            return ReleaseAttempt::Failed(reason);
+        }
         // A placement may have journalled a root it could not give back;
         // the lease stays until Barge confirms each one.
         for discarded in &lease.allocation.discarded {
@@ -1514,10 +1555,6 @@ pub(crate) fn collect_released_test_temp_with_failures(
         }
         match release_lease_roots(&lease, &mut release) {
             ReleaseAttempt::Released => {
-                if let Err(reason) = release_alias_symlinks(&lease) {
-                    report_failure(failure_log, &key, &reason, &mut failures);
-                    continue;
-                }
                 let removed = with_lease_lock(&leases, |state| {
                     fs::remove_file(entry.path())?;
                     nucleus_core::durability::sync_all(&fs::File::open(&leases)?)?;
@@ -3259,6 +3296,345 @@ mod tests {
         );
         assert!(!pin_exists(&area_dir, &lost_second.root.id));
         assert!(pin_exists(&area_dir, &third.root.id));
+    }
+
+    #[test]
+    fn recovery_keeps_pending_until_alias_binding_succeeds() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let custody = nucleus_work::Custody::default();
+        let instance = "task-alias-fail-retry-run-1";
+        let (old_role, run, old_scratch) = provision_ram_run(root, &barge, instance, 4096);
+        let area_dir = old_role.parent().unwrap().to_path_buf();
+        fs::remove_dir_all(&old_role).unwrap();
+
+        // Fail alias creation right after updating `<run>/tmp` by making the
+        // old parent read-only.
+        let blocked = recover_test_temp_inner(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+            |boundary| {
+                if boundary == RecoveryBoundary::Symlink {
+                    fs::set_permissions(&area_dir, fs::Permissions::from_mode(0o500)).unwrap();
+                }
+                Ok(())
+            },
+        );
+        fs::set_permissions(&area_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(blocked.is_err());
+
+        let Some(TestTemp::Barge(new_scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("receipt recorded replacement root");
+        };
+        assert_ne!(new_scratch.root.id, old_scratch.root.id);
+        assert_eq!(
+            fs::read_link(run.join(TEMP_LEAF)).unwrap(),
+            new_scratch.root.path
+        );
+        assert!(old_role.symlink_metadata().is_err());
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_some(),
+            "pending_recovery must remain until old_role is bound"
+        );
+
+        // An unverified blocking entry at `old_role` also fails recovery cleanly
+        // without clearing `pending_recovery` or allocating again.
+        fs::write(&old_role, b"foreign").unwrap();
+        let occupied = recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |_, _, _, _, _| panic!("retry must not allocate a duplicate root"),
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        );
+        assert!(occupied.is_err());
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_some()
+        );
+        fs::remove_file(&old_role).unwrap();
+
+        // Once the blocker clears, retrying commits the alias and clears pending state.
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |_, _, _, _, _| panic!("retry must not allocate a duplicate root"),
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert_eq!(fs::read_link(&old_role).unwrap(), new_scratch.root.path);
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_none()
+        );
+        fs::write(old_role.join("recovered.txt"), b"alias-ready").unwrap();
+        assert_eq!(
+            fs::read(new_scratch.root.path.join("recovered.txt")).unwrap(),
+            b"alias-ready"
+        );
+    }
+
+    #[test]
+    fn recovery_keeps_pending_while_alias_parent_volume_is_unavailable() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, os, barge, ram) = real_barge(root.path());
+        let custody = nucleus_work::Custody::default();
+        let instance = "task-alias-parent-absent-run-1";
+        let (old_role, run, _) = provision_ram_run(root, &barge, instance, 4096);
+        let area_dir = old_role.parent().unwrap().to_path_buf();
+
+        // RAM fills up so recovery falls back to Scratch disk, and the RAM
+        // volume unmounts before the alias symlink can be bound.
+        os.fake.set_free(&ram, 1);
+        fs::remove_dir_all(&area_dir).unwrap();
+        let err = recover_test_temp_inner(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+            |boundary| {
+                if boundary == RecoveryBoundary::Symlink {
+                    fs::remove_dir_all(&ram).unwrap();
+                }
+                Ok(())
+            },
+        );
+        assert!(err.is_err());
+        let Some(TestTemp::Barge(disk_target)) = TestTemp::read(&run).unwrap() else {
+            panic!("disk fallback target recorded");
+        };
+        assert_eq!(disk_target.volume_name, "Scratch");
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_some()
+        );
+
+        // Once the RAM mount returns, retry binds `old_role -> disk_target`
+        // without reallocating and clears `pending_recovery`.
+        fs::create_dir_all(&ram).unwrap();
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |_, _, _, _, _| panic!("retry must finish pending alias without reallocating"),
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert_eq!(fs::read_link(&old_role).unwrap(), disk_target.root.path);
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_none()
+        );
+        fs::write(old_role.join("after-ram-back.txt"), b"ok").unwrap();
+        assert_eq!(
+            fs::read(disk_target.root.path.join("after-ram-back.txt")).unwrap(),
+            b"ok"
+        );
+    }
+
+    #[test]
+    fn legacy_restored_unconfirmed_discarded_with_alias_finishes_on_closeout() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let (_, bootstrap) = barge
+            .scratch_preferred(&[RAM], "nucleus", "legacyunconf", ORPHAN_TTL)
+            .unwrap();
+        let area = barge.find_area(RAM_AREA).unwrap();
+        area.evict(&bootstrap.id).unwrap();
+        let area_dir = area.location().unwrap().path().unwrap().to_path_buf();
+        root.ensure_child(Path::new(LEASES)).unwrap();
+
+        let custody = nucleus_work::Custody::default();
+        let instance = "task-t-legacy-unconfirmed-run-1";
+        let run = root.path().join(relative_path(instance));
+        let old_dir = area_dir.join("legacy-unconfirmed-folder");
+        let (lease_key, legacy_scratch) = seed_legacy_restored_lease(
+            root,
+            instance,
+            &old_dir,
+            "4142434445464748",
+            "tok-unconf",
+            b"data",
+        );
+        allocate(root, instance, &run).unwrap();
+        record(&run.join(RECEIPT), &TestTemp::Barge(legacy_scratch)).unwrap();
+        symlink(&old_dir, run.join(TEMP_LEAF)).unwrap();
+
+        fs::remove_dir_all(&old_dir).unwrap();
+        // Force `release` to leave the legacy record in `discarded` while the
+        // alias symlink is created at `old_dir`.
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(lease_of(root, instance).allocation.discarded.len(), 1);
+        assert!(old_dir.symlink_metadata().unwrap().file_type().is_symlink());
+
+        fs::remove_dir_all(&run).unwrap();
+        collect_released_test_temp(
+            root,
+            &custody,
+            |_| true,
+            |_| true,
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert_eq!(ram_roots(&barge), 0);
+        assert_eq!(pin_count(&area_dir), 0);
+        assert!(old_dir.symlink_metadata().is_err());
+        assert!(!root.path().join(LEASES).join(&lease_key).exists());
+    }
+
+    #[test]
+    fn legacy_restored_recovery_interrupted_at_alias_binding_finishes_cleanup() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let (_, bootstrap) = barge
+            .scratch_preferred(&[RAM], "nucleus", "legacyboot", ORPHAN_TTL)
+            .unwrap();
+        let area = barge.find_area(RAM_AREA).unwrap();
+        area.evict(&bootstrap.id).unwrap();
+        let area_dir = area.location().unwrap().path().unwrap().to_path_buf();
+        root.ensure_child(Path::new(LEASES)).unwrap();
+
+        let custody = nucleus_work::Custody::default();
+        let instance = "task-t-legacy-recover-interrupt-run-1";
+        let run = root.path().join(relative_path(instance));
+        let old_dir = area_dir.join("legacy-lost-folder");
+        let (lease_key, legacy_scratch) = seed_legacy_restored_lease(
+            root,
+            instance,
+            &old_dir,
+            "3132333435363738",
+            "legacy-tok",
+            b"lost-soon",
+        );
+        allocate(root, instance, &run).unwrap();
+        record(&run.join(RECEIPT), &TestTemp::Barge(legacy_scratch)).unwrap();
+        symlink(&old_dir, run.join(TEMP_LEAF)).unwrap();
+
+        // Simulate the legacy restored directory disappearing before recovery,
+        // and interrupt right after `AliasBindings` creates the new symlink.
+        fs::remove_dir_all(&old_dir).unwrap();
+        let interrupted = recover_test_temp_inner(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+            |boundary| {
+                if boundary == RecoveryBoundary::AliasBindings {
+                    return Err(ServiceError::Ticket);
+                }
+                Ok(())
+            },
+        );
+        assert!(interrupted.is_err());
+
+        let mid_lease = lease_of(root, instance);
+        assert!(
+            mid_lease.allocation.discarded.is_empty(),
+            "confirmed discarded legacy release must be journalled before binding alias"
+        );
+        assert!(mid_lease.allocation.pending_recovery.is_some());
+        assert_eq!(
+            fs::read_link(&old_dir).unwrap(),
+            mid_lease.allocation.scratch.root.path
+        );
+
+        // Retry completes cleanly and final release leaves no root, pin, alias, or lease.
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |_, _, _, _, _| panic!("resumed legacy recovery must not reallocate"),
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_none()
+        );
+
+        fs::remove_dir_all(&run).unwrap();
+        collect_released_test_temp(
+            root,
+            &custody,
+            |_| true,
+            |_| true,
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert_eq!(ram_roots(&barge), 0);
+        assert_eq!(pin_count(&area_dir), 0);
+        assert!(old_dir.symlink_metadata().is_err());
+        assert!(!root.path().join(LEASES).join(&lease_key).exists());
     }
 
     #[test]

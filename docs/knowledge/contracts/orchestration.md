@@ -329,11 +329,13 @@ journals a restartable recovery transition in the lease, allocates and pins a
 fresh Barge root (so it receives a Barge root marker, lease and pin, while
 retiring the lost root into `discarded`), updates the run's receipt and
 `<run scratch>/tmp` symlink, and binds the role's prior assigned path by
-symlink to the new root (cleaning up those symlinks on release); a resumed
-pass finishes an interrupted transition without allocating again, while if the
-volume or Barge's state is unavailable it keeps the recorded binding and retries
-on the next pass rather than downgrading the run. A launch whose recorded root
-is gone uses the run-scratch directory.
+symlink to the new root (retaining pending recovery until confirmed discarded
+releases are journalled and every assigned-path binding succeeds, and cleaning up
+those symlinks on release); a resumed pass finishes an interrupted or failed
+alias transition without allocating again, while if the volume or Barge's state
+is unavailable it keeps the recorded binding and retries on the next pass rather
+than downgrading the run. A launch whose recorded root is gone uses the
+run-scratch directory.
 Nextest names the assigned directory in `NUCLEUS_TEST_TMPDIR` for test
 processes, and its setup script publishes the physical path of that directory as
 `TMPDIR`, `TMP` and `TEMP`. Oxide manages build temp and hands the caller's temp
