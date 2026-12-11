@@ -1090,6 +1090,7 @@ struct TaskAddArgs {
 
 async fn task_add(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
     let args: TaskAddArgs = parse_args(arguments)?;
+    let warning = crate::planning::report_only_admission_warning(&args.brief);
     let scope = ControllerScope::default();
     let authority = actor.authority();
     let row = service
@@ -1110,7 +1111,8 @@ async fn task_add(service: &Service, actor: &McpActor, arguments: Value) -> Tool
             &scope,
         )
         .await?;
-    let summary = summary_after(service, &row, &scope, &authority).await?;
+    let mut summary = summary_after(service, &row, &scope, &authority).await?;
+    summary.warning = warning.map(str::to_owned);
     to_json(&summary)
 }
 

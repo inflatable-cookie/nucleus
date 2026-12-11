@@ -1121,6 +1121,54 @@ async fn mcp_admits_and_promotes_tasks_for_unbound_registered_repository() {
 }
 
 #[tokio::test]
+async fn mcp_task_add_surfaces_report_only_warning_without_changing_admission() {
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_, token) = create_mcp_token(&api, "gemini-desktop").await;
+    let projects = call_tool(&api, &token, "projects_list", json!({})).await;
+    let project = &projects["structuredContent"]["projects"][0];
+    let project_key = project["key"].as_str().unwrap();
+    let repo_origin = project["repositories"][0]["origin"].as_str().unwrap();
+    let admitted = call_tool(
+        &api,
+        &token,
+        "task_add",
+        json!({
+            "project": project_key,
+            "repository": repo_origin,
+            "brief": "---\nqueue:\n  complexity: low\n---\nRead-only review; no PR."
+        }),
+    )
+    .await;
+    assert_eq!(admitted["isError"], false, "task_add failed: {admitted}");
+    assert_eq!(
+        admitted["structuredContent"]["warning"],
+        "this brief reads as report-only but queue.reportOnly is unset; it will run as implementation work"
+    );
+    let task_id = admitted["structuredContent"]["identity"]["id"]
+        .as_str()
+        .unwrap();
+    assert!(
+        service
+            .task(task_id)
+            .await
+            .unwrap()
+            .task
+            .report_task()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn mcp_task_add_persists_the_manifest_and_creates_shard_executions() {
     let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
     let service = Arc::new(service);

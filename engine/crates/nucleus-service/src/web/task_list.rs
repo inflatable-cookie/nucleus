@@ -132,6 +132,7 @@ impl Listing<'_> {
                 card,
                 dependency_status,
                 dependency_edits,
+                warning: None,
             },
         })
     }
@@ -144,6 +145,7 @@ impl Listing<'_> {
                 next_check_at: None,
                 dependency_status: DependencyStatus::default(),
                 dependency_edits: DependencyEdits::unavailable(),
+                warning: None,
             },
         })
     }

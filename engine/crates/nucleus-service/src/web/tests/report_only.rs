@@ -267,6 +267,41 @@ async fn text_report_finishes_on_callback_and_sends_one_notice_to_its_origin() {
 }
 
 #[tokio::test]
+async fn text_report_on_implementation_task_explains_the_required_pr_or_closeout() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit_ordinary().await;
+    let turn = fixture.reserve().await;
+    let response = post_as(
+        &fixture.api,
+        &turn.callback(),
+        turn.key(),
+        &json!({"report_ready": {
+            "headline": "Audit complete",
+            "summary": "No repository changes are needed."
+        }}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CONFLICT);
+    assert_eq!(
+        json_body(response).await["error"],
+        "this task is implementation work (no queue.reportOnly); open a PR, or ask the planner to finish it with done"
+    );
+    let row = fixture
+        .service
+        .task(TASK)
+        .await
+        .expect("task remains active");
+    assert_eq!(row.task.phase(), Phase::Working);
+    assert!(
+        row.task
+            .run()
+            .expect("worker run remains current")
+            .report()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn done_refuses_open_pr_unmerged_branch_and_running_role() {
     let fixture = ReportFixture::new().await;
     fixture.admit_ordinary().await;

@@ -59,6 +59,41 @@ pub(crate) struct TaskAdmission {
     pub manifest: Option<nucleus_core::batch::Manifest>,
 }
 
+const REPORT_ONLY_ADMISSION_WARNING: &str = "this brief reads as report-only but queue.reportOnly is unset; it will run as implementation work";
+
+/// Warn when brief prose signals report-only intent without routing it as report-only.
+pub(crate) fn report_only_admission_warning(brief: &str) -> Option<&'static str> {
+    let policy = BriefPolicy::parse(brief).ok()?;
+    if policy.report_only.is_some() || policy.report_lane.is_some() {
+        return None;
+    }
+
+    let body = brief_body(brief).to_ascii_lowercase();
+    ["read-only", "report-only", "no pr"]
+        .iter()
+        .any(|phrase| body.contains(phrase))
+        .then_some(REPORT_ONLY_ADMISSION_WARNING)
+}
+
+fn brief_body(brief: &str) -> &str {
+    let mut lines = brief.split_inclusive('\n');
+    let Some(opening) = lines.next() else {
+        return brief;
+    };
+    if opening.trim_end_matches(['\r', '\n']) != "---" {
+        return brief;
+    }
+
+    let mut body_start = opening.len();
+    for line in lines {
+        body_start += line.len();
+        if line.trim_end_matches(['\r', '\n']) == "---" {
+            return &brief[body_start..];
+        }
+    }
+    brief
+}
+
 enum AdmissionSource<'a> {
     Direct {
         lane: Option<&'a str>,

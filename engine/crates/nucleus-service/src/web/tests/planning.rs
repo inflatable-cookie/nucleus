@@ -3,6 +3,59 @@ use crate::tests::registry_fixture;
 
 const PROJECT: &str = "/v1/planning/fixture-product";
 
+#[tokio::test]
+async fn task_add_warns_about_read_only_prose_without_reclassifying_the_task() {
+    let (_home, service, _planner_host) =
+        enrolled_fixture(GitHub::new("fixture").expect("client")).await;
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [planner_controller(PLANNER_KEY, "planner")],
+    );
+    let brief = "---\nqueue:\n  complexity: low\n---\nRead-only audit; no PR will be opened.";
+    let response = post_as(
+        &api,
+        &format!("{PROJECT}/tasks"),
+        &PLANNER_KEY,
+        &json!({"id":"read-only-warning", "brief":brief}),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let admitted = json_body(response).await;
+    assert_eq!(
+        admitted["warning"],
+        "this brief reads as report-only but queue.reportOnly is unset; it will run as implementation work"
+    );
+    let row = service
+        .task("read-only-warning")
+        .await
+        .expect("the warned task is admitted");
+    assert!(row.task.report_task().is_none());
+
+    let explicit = post_as(
+        &api,
+        &format!("{PROJECT}/tasks"),
+        &PLANNER_KEY,
+        &json!({
+            "id":"explicit-report-only",
+            "brief":"---\nqueue:\n  complexity: low\n  reportOnly: true\n---\nReport-only audit."
+        }),
+    )
+    .await;
+    assert_eq!(explicit.status(), StatusCode::CREATED);
+    let explicit = json_body(explicit).await;
+    assert!(explicit.get("warning").is_none());
+    assert!(
+        service
+            .task("explicit-report-only")
+            .await
+            .expect("explicit report-only task is admitted")
+            .task
+            .report_task()
+            .is_some()
+    );
+}
+
 pub(super) async fn put_as(api: &Router, path: &str, key: &[u8; 32], body: &Value) -> Response {
     let mut request = Request::put(path)
         .header("host", LOCAL_HOST)
