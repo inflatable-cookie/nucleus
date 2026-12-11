@@ -372,6 +372,66 @@ async fn board_next_returns_local_controls_while_done_waits_for_github() {
     assert_eq!(fixture.service.task(TASK).await.unwrap(), original);
 }
 
+// The real `/next` answer for a report-only task at report_ready: the
+// acceptance command and the controls the engine marks unavailable. The board
+// parser reads this fixture (test/rust-wire-fixtures.test.ts). Set
+// NUCLEUS_UPDATE_WIRE_FIXTURES=1 when deliberately accepting a wire change.
+#[tokio::test]
+async fn board_next_wire_fixture_matches_a_report_ready_task() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit().await;
+    let turn = fixture.reserve().await;
+    let written = fixture.write(&turn, 1, "slice 1").await;
+    let report = ReportTurn::report(&written["artifact"], &fixture.head);
+    assert_eq!(
+        post_json(&fixture.api, &turn.callback(), turn.key(), &report).await,
+        StatusCode::NO_CONTENT
+    );
+    let ready = fixture.settle(&turn).await;
+    assert_eq!(ready.task.phase(), Phase::ReportReady);
+
+    let response = get_as(&fixture.api, &format!("/v1/tasks/{TASK}/next"), &BOARD_KEY).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut actual = json_body(response).await;
+    assert_eq!(actual["phase"], "report_ready");
+    let commands = actual["commands"].as_array().expect("commands");
+    assert!(
+        commands.iter().any(|command| command["name"] == "done"),
+        "a delivered report offers acceptance"
+    );
+    assert!(
+        commands
+            .iter()
+            .any(|command| command["preflight"] == "unavailable"),
+        "the fixture carries an unavailable command"
+    );
+    // The settle time is the wall clock when the report landed, so the fixture
+    // pins its presence and shape rather than its value.
+    if !actual["stateSinceMs"].is_null() {
+        assert!(
+            actual["stateSinceMs"].is_u64(),
+            "stateSinceMs is a timestamp"
+        );
+        actual["stateSinceMs"] = json!(0);
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../test/fixtures/rust-next.json");
+    if std::env::var_os("NUCLEUS_UPDATE_WIRE_FIXTURES").is_some() {
+        std::fs::write(
+            &path,
+            format!("{}\n", serde_json::to_string_pretty(&actual).unwrap()),
+        )
+        .expect("write fixture");
+    }
+    let expected: Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read fixture"))
+            .expect("fixture JSON");
+    assert_eq!(
+        actual, expected,
+        "rust-next.json drifted; regenerate and review the fixture"
+    );
+}
+
 #[tokio::test]
 async fn done_discards_forge_evidence_after_a_task_or_project_change() {
     let fixture = ReportFixture::new().await;
