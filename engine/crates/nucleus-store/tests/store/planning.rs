@@ -869,6 +869,51 @@ fn retained_history_preserves_item_times_and_edit_versions() {
 }
 
 #[test]
+fn item_cards_tolerate_a_snapshot_without_a_text_body() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).expect("store");
+    for id in ["with-body", "without-body"] {
+        store
+            .add_item_with_author_project(
+                "project",
+                id.into(),
+                ItemKind::Lead,
+                ItemContent {
+                    title: format!("Title {id}"),
+                    body: "A stored body.".into(),
+                    lanes: vec![],
+                },
+                None,
+                STAMP,
+            )
+            .expect("add item");
+    }
+    drop(store);
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).expect("fixture");
+    db.execute(
+        "UPDATE planning_items SET snapshot = json_remove(snapshot, '$.body') WHERE project = 'project' AND id = 'without-body'",
+        [],
+    )
+    .expect("strip body");
+    drop(db);
+    let store = Store::open(&storage).expect("store");
+    let cards = store.item_cards("project").expect("item cards");
+    assert_eq!(cards.len(), 2);
+    let missing = cards
+        .iter()
+        .find(|card| card.id == "without-body")
+        .expect("body-less card");
+    assert_eq!(missing.preview, "");
+    assert_eq!(missing.title, "Title without-body");
+    let present = cards
+        .iter()
+        .find(|card| card.id == "with-body")
+        .expect("card with body");
+    assert_eq!(present.preview, "A stored body.");
+}
+
+#[test]
 fn item_author_project_survives_store_reopen() {
     let home = tempfile::tempdir().unwrap();
     let storage = fixture_storage(home.path());
