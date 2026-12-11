@@ -867,6 +867,7 @@ async fn edit_item(
 struct Park {
     reason: String,
     revisit_at: Option<String>,
+    version: Option<i64>,
 }
 
 async fn park_item(
@@ -877,14 +878,18 @@ async fn park_item(
     Extension(caller): Extension<Authority>,
     input: Result<Json<Park>, JsonRejection>,
 ) -> Result<Response, ApiError> {
-    let Park { reason, revisit_at } = body(input)?;
+    let Park {
+        reason,
+        revisit_at,
+        version,
+    } = body(input)?;
     let saved = api
         .service
         .set_planning_item_state(
             project.as_deref(),
             &id,
             ItemState::Parked { reason, revisit_at },
-            None,
+            version,
             &scope,
             &caller,
         )

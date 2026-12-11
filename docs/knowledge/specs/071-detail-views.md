@@ -389,7 +389,7 @@ delayed read never makes an applied write look failed.
 | Bound repositories | project `repositories[].hostProject` | exists |
 | Linked task card | `taskId` joined with the board's task list | exists (client join) |
 | Edit | `PUT …/items/{id}` with `version` | exists (both kinds since nucleus#1604) |
-| Park, re-park | `POST …/items/{id}/park {reason, revisitAt}` | exists |
+| Park, re-park | `POST …/items/{id}/park {reason, revisitAt, version}` | the API accepts an optional version and refuses stale writes; the board does not yet send it |
 | Drop | `POST …/items/{id}/drop {disposition, reason, version}` | board binds the version when the form opens; the API also accepts legacy requests without a version |
 | Reopen (parked or dropped) | `POST …/items/{id}/reopen {note, version}` | exists; version and note are optional |
 | Revisit date | Due indication while parked | exists; reopening is explicit |
