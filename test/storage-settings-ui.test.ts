@@ -77,7 +77,7 @@ void test("Storage is its own page with one noun per path, the path in force, an
       new RegExp(`In force: ${path.replaceAll(/[.*+?^${}()|[\]\\]/g, String.raw`\$&`)}`),
     );
   }
-  // The page edits exactly the work root and the classes the engine reports.
+  // Without a Rust home the page edits the work root; the Rust-state proof is the adapter test below.
   assert.deepEqual(
     ui
       .ofType("TextInput")
@@ -535,6 +535,86 @@ void test("saving storage adopts the PUT domain state without a post-write inven
     ui.update(render());
     assert.deepEqual(current.inventoryStatus, { state: "fresh" });
     assert.equal(ui.query("Backup inventory freshness"), undefined);
+  } finally {
+    ui.update(h("View"));
+  }
+});
+
+void test("a Rust storage view through the adapter renders exactly its live path rows, with the worktree root as Worktrees", async () => {
+  const { createRustAdapter } = await import("../client/web/rust-adapter");
+  const { createRustApi } = await import("../client/web/rust-api");
+  const contracts = await import("../shared/board-contracts");
+  const { StoragePanel } = await import("../client/storage-settings");
+  // The shape `storage_view` (settings.rs) and the GET handler emit: `home` is set,
+  // so the work root is the worktree root and the page labels it Worktrees.
+  const home = "/workspace/home/engine";
+  const live = {
+    workRoot: `${ROOT}/worktrees/nucleus`,
+    scratchRoot: `${ROOT}/scratch/nucleus`,
+    logRoot: `${ROOT}/logs/nucleus`,
+    buildsRoot: `${ROOT}/builds/nucleus`,
+  };
+  const stored = {
+    enabled: true,
+    placement: "internal" as const,
+    workRoot: null,
+    scratchRoot: null,
+    logRoot: null,
+    buildsRoot: null,
+    retention: { keepNewest: 8, maxAgeDays: 14 },
+  };
+  const fetcher: typeof fetch = async (input, init) => {
+    const path = String(input).replace("/api/engine", "");
+    if (path === "/settings/storage" && (init?.method ?? "GET") === "GET")
+      return jsonResponse({
+        settings: { revision: "1", configured: true, value: stored },
+        active: {
+          home,
+          placement: "internal",
+          bargePaths: {},
+          databaseRoot: `${home}/db`,
+          backupRoot: `${ROOT}/archives/nucleus-backups`,
+          ...live,
+        },
+        backups: {
+          complete: true,
+          issues: 0,
+          verified: [{ id: "b1", createdAt: "2026-12-10T10:00:00Z" }],
+        },
+        configBackups: {
+          complete: true,
+          issues: 0,
+          verified: [{ id: "c1", createdAt: "2026-12-10T09:00:00Z" }],
+        },
+      });
+    return jsonResponse({ error: `unexpected ${path}` }, 404);
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const current = await adapter.rpc(contracts.workStorage, {});
+  const ui = mount(
+    h(StoragePanel, {
+      c: dark,
+      state: current,
+      loading: false,
+      loadError: null,
+      inset: 16,
+      save: async () => current,
+    }),
+  );
+  try {
+    assert.deepEqual(
+      ui
+        .ofType("TextInput")
+        .map((node) => String(node.props.accessibilityLabel))
+        .sort((a, b) => a.localeCompare(b)),
+      ["Build output", "Logs", "Run scratch", "Worktrees"],
+      "exactly the live path rows the Rust view reports",
+    );
+    assert.equal(ui.get("Worktrees").props.placeholder, live.workRoot);
+    assert.equal(ui.get("Run scratch").props.placeholder, live.scratchRoot);
+    assert.equal(ui.get("Logs").props.placeholder, live.logRoot);
+    assert.equal(ui.get("Build output").props.placeholder, live.buildsRoot);
+    assert.equal(ui.query("Work root"), undefined, "a home-state engine has no Work root row");
   } finally {
     ui.update(h("View"));
   }
