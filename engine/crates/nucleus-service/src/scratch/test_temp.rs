@@ -1,11 +1,13 @@
 //! The test directory receipt lives beside the run's durable scratch claim.
 
 use std::{
+    collections::HashMap,
     ffi::OsString,
     fs,
     io::ErrorKind,
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
+    sync::{Arc, Mutex, OnceLock, PoisonError},
     time::Duration,
 };
 
@@ -28,6 +30,7 @@ const RECEIPT: &str = ".nucleus-test-temp.json";
 const LEASES: &str = "test-temp-leases";
 const TEMP_LEAF: &str = "tmp";
 const RAM: &str = "RAM";
+const RESTORED_MARKER: &str = ".nucleus-test-temp-root";
 // A project's placement skips RAM on purpose, so the log line says so instead
 // of reading like a failed RAM allocation.
 const SCRATCH_DRIVE: &str = "project keeps test temp on the scratch drive";
@@ -37,12 +40,12 @@ const SCRATCH_DRIVE: &str = "project keeps test temp on the scratch drive";
 // root longer than this budget is given back and the scratch drive serves the
 // run until Barge shortens the layout.
 const RAM_PATH_BUDGET: usize = 70;
-// Written inside a directory Nucleus recreated after its volume lost it, so
-// cleanup can prove the directory is still the one it created.
-const RESTORED_MARKER: &str = ".nucleus-test-temp-root";
 // Barge can sweep an allocation left unrecorded by a crash. A recorded lease
 // is pinned before any role can use it.
 const ORPHAN_TTL: Duration = Duration::from_hours(168);
+const TEST_TEMP_PIN_REASON: &str = "Nucleus test temp";
+const BARGE_DIR: &str = ".barge";
+const PINS_DIR: &str = "pins";
 
 #[derive(Debug, Serialize, Deserialize)]
 pub(crate) enum TestTemp {
@@ -69,28 +72,35 @@ impl TestTemp {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct RestoredRoot {
+    /// Random token also written inside the directory by earlier Nucleus versions.
+    token: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct BargeScratch {
     area_key: String,
     root: BargeRoot,
     volume_name: String,
-    /// Set when Nucleus recreated the path after its volume lost the root.
-    /// Cleanup removes that directory only while the marker still matches.
+    /// Legacy restored-directory identity from earlier Nucleus versions, preserved
+    /// so cleanup verifies the marker before removing that directory.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     restored: Option<RestoredRoot>,
-}
-
-/// The identity of a directory Nucleus recreated in place of a lost Barge root.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct RestoredRoot {
-    /// Random token also written inside the directory.
-    token: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct BargeRoot {
     id: String,
     path: PathBuf,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct PendingRecovery {
+    /// Paths `<run>/tmp` may still point to until recovery commits the new target.
+    from_paths: Vec<PathBuf>,
+    /// Newly allocated replacement root being committed.
+    target: BargeScratch,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -111,6 +121,50 @@ struct Allocation {
     /// confirms their release.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     discarded: Vec<BargeScratch>,
+    /// Prior assigned paths bound by symlink to the current root so an already-
+    /// running role continues using its launch path across recovery.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    assigned_paths: Vec<PathBuf>,
+    /// Restartable journal of an in-progress recovery across lease, receipt,
+    /// and symlinks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pending_recovery: Option<PendingRecovery>,
+}
+
+#[derive(Default)]
+struct LeaseDirectoryState {
+    generation: u64,
+}
+
+fn lease_directory_lock(leases_dir: &Path) -> Arc<Mutex<LeaseDirectoryState>> {
+    static LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<LeaseDirectoryState>>>>> =
+        OnceLock::new();
+    let key = leases_dir
+        .parent()
+        .and_then(|parent| fs::canonicalize(parent).ok())
+        .map_or_else(
+            || fs::canonicalize(leases_dir).unwrap_or_else(|_| leases_dir.to_path_buf()),
+            |parent| match leases_dir.file_name() {
+                Some(name) => parent.join(name),
+                None => leases_dir.to_path_buf(),
+            },
+        );
+    let map = LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(PoisonError::into_inner);
+    Arc::clone(
+        guard
+            .entry(key)
+            .or_insert_with(|| Arc::new(Mutex::new(LeaseDirectoryState::default()))),
+    )
+}
+
+fn with_lease_lock<T>(
+    leases_dir: &Path,
+    operation: impl FnOnce(&mut LeaseDirectoryState) -> Result<T, ServiceError>,
+) -> Result<T, ServiceError> {
+    let lock = lease_directory_lock(leases_dir);
+    let mut guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+    operation(&mut guard)
 }
 
 fn matches_trash_name(entry: &std::ffi::OsStr, folder: &std::ffi::OsStr) -> bool {
@@ -181,7 +235,7 @@ impl BargeScratch {
     fn pin(&self, barge: &barge::Barge) -> Result<(), String> {
         barge
             .find_area(&self.area_key)
-            .and_then(|area| area.pin(&self.root.id, "Nucleus test temp"))
+            .and_then(|area| area.pin(&self.root.id, TEST_TEMP_PIN_REASON))
             .map_err(|error| error.to_string())
     }
 
@@ -204,8 +258,8 @@ impl BargeScratch {
             Ok(area) => area,
             Err(error) if error.kind() == barge::ErrorKind::NotFound => {
                 return match &self.restored {
-                    // A restored directory is Nucleus's to remove even when the
-                    // area record is gone.
+                    // Legacy restored directories belong to Nucleus to remove even
+                    // after their original area disappears.
                     Some(restored) => self.release_restored(restored, sweep_trash),
                     None if !has_trash_entry(&self.root.path) || sweep_trash() => {
                         ReleaseAttempt::Released
@@ -218,9 +272,12 @@ impl BargeScratch {
         let Ok(listing) = area.list_without_bytes() else {
             return ReleaseAttempt::Pending;
         };
+        if let Err(error) = area.unpin(&self.root.id)
+            && error.kind() != barge::ErrorKind::NotFound
+        {
+            return ReleaseAttempt::Pending;
+        }
         let Some(listed) = listing.get(&self.root.id) else {
-            // Only a directory Nucleus itself restored carries a matching
-            // marker; anything else at the path is not ours to delete.
             return match &self.restored {
                 Some(restored) => self.release_restored(restored, sweep_trash),
                 None if !has_trash_entry(&self.root.path) || sweep_trash() => {
@@ -241,12 +298,6 @@ impl BargeScratch {
                 }
                 None => ReleaseAttempt::Pending,
             };
-        }
-        if listed.pinned
-            && let Err(error) = area.unpin(&self.root.id)
-            && error.kind() != barge::ErrorKind::NotFound
-        {
-            return ReleaseAttempt::Pending;
         }
         match evict_barge_with_repair(&area, &self.root.id, &self.root.path) {
             Ok(eviction) => {
@@ -280,7 +331,6 @@ impl BargeScratch {
         sweep_trash: impl FnOnce() -> bool,
     ) -> ReleaseAttempt {
         match self.root.path.symlink_metadata() {
-            // Nothing of Nucleus's is left; confirm Barge holds no trash.
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 if !has_trash_entry(&self.root.path) || sweep_trash() {
                     ReleaseAttempt::Released
@@ -301,7 +351,6 @@ impl BargeScratch {
                     Err(error) => ReleaseAttempt::Failed(error.to_string()),
                 }
             }
-            // A symlink or a file there was not created by the restoration.
             Ok(_) | Err(_) => ReleaseAttempt::Pending,
         }
     }
@@ -356,6 +405,8 @@ fn preferred_test_temp(
                         local_only: true,
                         fallback_reason: Some(reason.clone()),
                         discarded: Vec::new(),
+                        assigned_paths: Vec::new(),
+                        pending_recovery: None,
                     })
                     .map_err(Placement::Failed)?;
                     let Some(disk) = disk() else {
@@ -436,6 +487,8 @@ fn place(
         local_only: failure.is_some(),
         fallback_reason: failure.or(reason),
         discarded: Vec::new(),
+        assigned_paths: Vec::new(),
+        pending_recovery: None,
     }
 }
 
@@ -474,13 +527,18 @@ fn provision(
             }
             Err(error) if error.kind() == ErrorKind::NotFound => {
                 let mut journal = |allocation: &Allocation| -> Result<(), ServiceError> {
-                    record(
-                        &lease,
-                        &Lease {
-                            instance: instance.to_owned(),
-                            allocation: allocation.clone(),
-                        },
-                    )
+                    with_lease_lock(&leases, |state| {
+                        record(
+                            &lease,
+                            &Lease {
+                                instance: instance.to_owned(),
+                                allocation: allocation.clone(),
+                            },
+                        )?;
+                        nucleus_core::durability::sync_all(&fs::File::open(root.path())?)?;
+                        state.generation = state.generation.saturating_add(1);
+                        Ok(())
+                    })
                 };
                 match select(root.path(), label, &mut journal) {
                     Ok(allocation) => Some(Lease {
@@ -498,34 +556,46 @@ fn provision(
         };
         let mut temp = TestTemp::Local;
         if let Some(mut allocated) = allocated {
-            // Journal the allocation first, including any root this placement
-            // cannot use, then give those back and clear the ones Barge
-            // confirms. A crash in between leaves the intent to release.
-            record(&lease, &allocated)?;
-            nucleus_core::durability::sync_all(&fs::File::open(root.path())?)?;
-            if !allocated.allocation.discarded.is_empty() {
-                allocated
-                    .allocation
-                    .discarded
-                    .retain(|scratch| !release(scratch));
+            // Journal the allocation and pin under the lease lock so a
+            // concurrent pin sweep never treats the live pin as unleased.
+            let pin_result = with_lease_lock(&leases, |state| {
                 record(&lease, &allocated)?;
                 nucleus_core::durability::sync_all(&fs::File::open(root.path())?)?;
-            }
+                state.generation = state.generation.saturating_add(1);
+                if allocated.allocation.local_only {
+                    Ok(None)
+                } else {
+                    Ok(Some(pin(&allocated.allocation.scratch)))
+                }
+            })?;
             if allocated.allocation.local_only {
                 fallback_reason = Some(
                     allocated
                         .allocation
                         .fallback_reason
+                        .clone()
                         .unwrap_or_else(|| "Barge selected local fallback".into()),
                 );
-            } else {
-                match pin(&allocated.allocation.scratch) {
+            } else if let Some(result) = pin_result {
+                match result {
                     Ok(()) => {
-                        fallback_reason = allocated.allocation.fallback_reason;
-                        temp = TestTemp::Barge(allocated.allocation.scratch);
+                        fallback_reason.clone_from(&allocated.allocation.fallback_reason);
+                        temp = TestTemp::Barge(allocated.allocation.scratch.clone());
                     }
                     Err(error) => fallback_reason = Some(format!("Barge pin failed: {error}")),
                 }
+            }
+            if !allocated.allocation.discarded.is_empty() {
+                allocated
+                    .allocation
+                    .discarded
+                    .retain(|scratch| !release(scratch));
+                with_lease_lock(&leases, |state| {
+                    record(&lease, &allocated)?;
+                    nucleus_core::durability::sync_all(&fs::File::open(root.path())?)?;
+                    state.generation = state.generation.saturating_add(1);
+                    Ok(())
+                })?;
             }
         }
         record(&run.join(RECEIPT), &temp)?;
@@ -543,7 +613,7 @@ fn log_fallback(instance: &str, reason: &str) {
 
 fn log_restored(instance: &str, path: &Path) {
     crate::diagnostics::line(format_args!(
-        "test temp root restored in place for {instance}: {}",
+        "test temp root restored for {instance}: {}",
         path.display()
     ));
 }
@@ -633,156 +703,158 @@ fn materialize(
     }
 }
 
-/// The identity written inside a restored directory, if one is there.
-/// Record a root the restoration allocated, or clear it once Barge confirms its
-/// release, so a failed or uncertain release is retried by housekeeping.
-fn journal_lease(
-    lease: Option<&Lease>,
-    lease_path: &Path,
-    scratch: &BargeScratch,
-    held: Option<&BargeScratch>,
-) -> Result<(), ServiceError> {
-    let Some(mut entry) = lease.cloned() else {
-        return Ok(());
-    };
-    if entry.allocation.scratch.root.path != scratch.root.path {
-        return Ok(());
-    }
-    entry.allocation.scratch = scratch.clone();
-    if let Some(held) = held
-        && !entry
-            .allocation
-            .discarded
-            .iter()
-            .any(|other| other.root.id == held.root.id && other.root.path == held.root.path)
+fn push_unique_scratch(list: &mut Vec<BargeScratch>, candidate: &BargeScratch) {
+    if !list
+        .iter()
+        .any(|other| other.root.id == candidate.root.id && other.root.path == candidate.root.path)
     {
-        entry.allocation.discarded.push(held.clone());
+        list.push(candidate.clone());
     }
-    record(lease_path, &entry)
 }
 
-fn read_marker(path: &Path) -> Option<RestoredRoot> {
-    fs::read(path.join(RESTORED_MARKER))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+fn push_unique_path(list: &mut Vec<PathBuf>, candidate: &Path) {
+    if !list.iter().any(|other| other == candidate) {
+        list.push(candidate.to_path_buf());
+    }
 }
 
-fn write_marker(path: &Path, restored: &RestoredRoot) -> Result<(), ServiceError> {
-    record(&path.join(RESTORED_MARKER), restored)?;
-    nucleus_core::durability::sync_all(&fs::File::open(path)?)?;
+fn verify_temp_symlink(link: &Path, allowed_targets: &[PathBuf]) -> Result<(), ServiceError> {
+    match fs::read_link(link) {
+        Ok(current) if allowed_targets.iter().any(|allowed| allowed == &current) => Ok(()),
+        Ok(_) => Err(ServiceError::Ticket),
+        Err(error) if matches!(error.kind(), ErrorKind::NotFound | ErrorKind::InvalidInput) => {
+            Ok(())
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+fn update_temp_symlink(
+    directory: &Path,
+    link: &Path,
+    allowed_targets: &[PathBuf],
+    new_target: &Path,
+) -> Result<(), ServiceError> {
+    match fs::read_link(link) {
+        Ok(current) if current == new_target => return Ok(()),
+        Ok(current) if allowed_targets.iter().any(|allowed| allowed == &current) => {}
+        Ok(_) => return Err(ServiceError::Ticket),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            symlink(new_target, link)?;
+            nucleus_core::durability::sync_all(&fs::File::open(directory)?)?;
+            return Ok(());
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let staging = directory.join(".nucleus-test-temp-link.tmp");
+    match staging.symlink_metadata() {
+        Ok(_) => fs::remove_file(&staging)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    symlink(new_target, &staging)?;
+    fs::rename(&staging, link)?;
+    nucleus_core::durability::sync_all(&fs::File::open(directory)?)?;
     Ok(())
 }
 
-/// Where a restoration is built before it is published at its path. Naming it
-/// from the recorded token makes a retry replace its own unfinished build.
-fn staging_path(area: &Path, restored: &RestoredRoot) -> PathBuf {
-    area.join(format!("{RESTORED_MARKER}.restore-{}", restored.token))
+fn can_create_alias_parent(alias: &Path, barge: Option<&barge::Barge>) -> bool {
+    if alias.parent().is_some_and(Path::is_dir) {
+        return true;
+    }
+    let Some(barge) = barge else {
+        return false;
+    };
+    let Ok(volumes) = barge.volumes() else {
+        return false;
+    };
+    volumes.iter().any(|volume| {
+        let mount = &volume.spec().mount;
+        mount != Path::new("/") && alias.starts_with(mount) && alias != mount && mount.is_dir()
+    })
 }
 
-/// Create a Barge root's canonical path after its volume lost it, carrying the
-/// identity already recorded for it. The contents are gone with the volume, as
-/// expected of RAM, but the path a live run was assigned keeps working.
-///
-/// The directory is built beside the path with its marker inside and published
-/// with one rename, so a directory at the path always carries the marker of the
-/// restoration that created it. A directory already there is never claimed.
-fn create_restored(
-    area: &Path,
-    path: &Path,
-    restored: &RestoredRoot,
-) -> Result<bool, ServiceError> {
-    let staging = staging_path(area, restored);
-    let parent = area;
-    // A stopped pass left its own unfinished build under the same identity.
-    if staging
-        .symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_dir())
-        && fs::remove_dir_all(&staging).is_err()
-    {
-        return Ok(false);
-    }
-    if fs::create_dir(&staging).is_err()
-        || fs::set_permissions(&staging, fs::Permissions::from_mode(0o700)).is_err()
-    {
-        let _ = fs::remove_dir_all(&staging);
-        return Ok(false);
-    }
-    if let Err(error) = write_marker(&staging, restored) {
-        let _ = fs::remove_dir_all(&staging);
-        return Err(error);
-    }
-    nucleus_core::durability::sync_all(&fs::File::open(parent)?)?;
-    if path.symlink_metadata().is_ok() {
-        // Something else is already at the path; it is not ours to replace.
-        let _ = fs::remove_dir_all(&staging);
-        return Ok(false);
-    }
-    match fs::rename(&staging, path) {
-        Ok(()) => {
-            nucleus_core::durability::sync_all(&fs::File::open(parent)?)?;
-            Ok(true)
-        }
-        Err(error) => {
-            let _ = fs::remove_dir_all(&staging);
-            if path.symlink_metadata().is_ok() {
-                Ok(false)
-            } else {
-                Err(error.into())
+fn bind_alias_symlink(
+    alias: &Path,
+    new_target: &Path,
+    owned_targets: &[PathBuf],
+    barge: Option<&barge::Barge>,
+) -> Result<(), ServiceError> {
+    let parent = alias.parent().ok_or(ServiceError::Ticket)?;
+    let file_name = alias.file_name().ok_or(ServiceError::Ticket)?;
+    match fs::symlink_metadata(alias) {
+        Ok(metadata) if metadata.file_type().is_symlink() => {
+            let current = fs::read_link(alias)?;
+            if current == new_target {
+                return Ok(());
+            }
+            if !owned_targets.iter().any(|owned| owned == &current) {
+                return Err(std::io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!(
+                        "assigned test temp path {} points to unexpected target {}",
+                        alias.display(),
+                        current.display()
+                    ),
+                )
+                .into());
             }
         }
-    }
-}
-
-/// The directory a recorded Barge root belongs in, so a lost root can be
-/// recreated there, and any root allocated to rebuild the area. A volume that
-/// came back without its scratch area is asked to rebuild it through one
-/// allocation the caller gives back and journals until Barge confirms it.
-fn ready_area(
-    barge: &barge::Barge,
-    scratch: &BargeScratch,
-) -> Option<(PathBuf, Option<BargeScratch>)> {
-    let area = barge.find_area(&scratch.area_key).ok()?;
-    if let Ok(barge::Location::Volume(directory)) = area.location()
-        && directory.is_dir()
-    {
-        return Some((directory, None));
-    }
-    let (warm, root) = barge
-        .scratch_preferred(
-            &[scratch.volume_name.as_str()],
-            "nucleus",
-            "restore",
-            ORPHAN_TTL,
-        )
-        .ok()?;
-    let throwaway = BargeScratch {
-        area_key: warm.area().key().label(),
-        volume_name: scratch.volume_name.clone(),
-        root: BargeRoot {
-            id: root.id,
-            path: root.path,
-        },
-        restored: None,
-    };
-    match area.location().ok()? {
-        barge::Location::Volume(directory) if directory.is_dir() => {
-            Some((directory, Some(throwaway)))
+        Ok(_) => {
+            return Err(std::io::Error::new(
+                ErrorKind::AlreadyExists,
+                format!(
+                    "assigned test temp path {} is occupied by a non-symlink entry",
+                    alias.display()
+                ),
+            )
+            .into());
         }
-        _ => None,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            if !parent.is_dir() {
+                if !can_create_alias_parent(alias, barge) {
+                    return Err(std::io::Error::new(
+                        ErrorKind::NotFound,
+                        format!(
+                            "parent directory {} for assigned test temp path is unavailable",
+                            parent.display()
+                        ),
+                    )
+                    .into());
+                }
+                fs::create_dir_all(parent)?;
+            }
+        }
+        Err(error) => return Err(error.into()),
     }
+    let staging = parent.join(format!(
+        ".nucleus-alias-{}.tmp",
+        file_name.to_string_lossy()
+    ));
+    match staging.symlink_metadata() {
+        Ok(_) => fs::remove_file(&staging)?,
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    symlink(new_target, &staging)?;
+    fs::rename(&staging, alias)?;
+    nucleus_core::durability::sync_all(&fs::File::open(parent)?)?;
+    Ok(())
 }
 
-/// Prepare the area a recovery needs, or nothing while the volume, Barge or its
-/// state is unavailable. The returned root, when present, must be released and
-/// journalled by the caller.
-pub(crate) fn ready_test_temp_area(
-    scratch: &BargeScratch,
-) -> Option<(PathBuf, Option<BargeScratch>)> {
-    if cfg!(test) {
-        return None;
+fn bind_alias_symlinks(
+    aliases: &[PathBuf],
+    new_target: &Path,
+    owned_targets: &[PathBuf],
+    barge: Option<&barge::Barge>,
+) -> Result<(), ServiceError> {
+    for alias in aliases {
+        if alias == new_target {
+            continue;
+        }
+        bind_alias_symlink(alias, new_target, owned_targets, barge)?;
     }
-    let barge = barge::Barge::open().ok()?;
-    ready_area(&barge, scratch)
+    Ok(())
 }
 
 pub(crate) fn recover_test_temp(
@@ -790,100 +862,488 @@ pub(crate) fn recover_test_temp(
     instance: &str,
     directory: &Path,
     custody: &nucleus_work::Custody,
-    ready: impl Fn(&BargeScratch) -> Option<(PathBuf, Option<BargeScratch>)>,
-    release: impl Fn(&BargeScratch) -> bool,
+    barge: Option<&barge::Barge>,
 ) -> Result<(), ServiceError> {
-    let relative = relative_path(instance);
-    let Some(TestTemp::Barge(mut scratch)) = TestTemp::read(directory)? else {
-        return Ok(());
+    let opened;
+    let barge = match barge {
+        Some(barge) => barge,
+        None if cfg!(test) => return Ok(()),
+        None => match barge::Barge::open() {
+            Ok(barge) => {
+                opened = barge;
+                &opened
+            }
+            Err(_) => return Ok(()),
+        },
     };
-    let lease_path = root
-        .path()
-        .join(LEASES)
-        .join(relative.file_name().ok_or(ServiceError::Ticket)?);
-    let lease = match fs::read(&lease_path) {
+    recover_test_temp_with(
+        root,
+        instance,
+        directory,
+        custody,
+        Some(barge),
+        RAM_PATH_BUDGET,
+        |scratch_root, label, placement, socket_budget, journal| {
+            preferred_test_temp(
+                barge,
+                scratch_root,
+                label,
+                placement,
+                socket_budget,
+                journal,
+            )
+        },
+        |scratch| scratch.pin(barge),
+        |scratch| release_test_temp_with(root, scratch, Some(barge)),
+    )
+}
+
+fn read_prior_lease(lease_path: &Path, instance: &str) -> Result<Option<Lease>, ServiceError> {
+    match fs::read(lease_path) {
         Ok(bytes) => {
             let entry: Lease = serde_json::from_slice(&bytes).map_err(StoreError::from)?;
-            (entry.instance == instance).then_some(entry)
+            if entry.instance != instance {
+                return Err(ServiceError::Ticket);
+            }
+            Ok(Some(entry))
         }
-        Err(error) if error.kind() == ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
-    let path = scratch.root.path.clone();
-    let recorded = |scratch: &BargeScratch| -> Result<(), ServiceError> {
-        record(&directory.join(RECEIPT), &TestTemp::Barge(scratch.clone()))
-    };
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.into()),
+    }
+}
 
-    // A missing directory is recreated where the role was told to look, with
-    // the identity recorded first so an interruption at any point is retried.
-    if !directory.join(TEMP_LEAF).try_exists()? {
-        // An absent volume, an unopenable Barge, an unreadable state or a scratch
-        // area Barge cannot re-establish all read as unavailable: keep the
-        // receipt and retry on the next pass.
-        let Some((area, throwaway)) = ready(&scratch) else {
-            return Ok(());
-        };
-        if scratch.restored.is_none() {
-            let mut token = [0; 16];
-            getrandom::fill(&mut token).map_err(|_| ServiceError::Ticket)?;
-            scratch.restored = Some(RestoredRoot {
-                token: hex::encode(token),
-            });
+fn recovery_discarded_roots(
+    prior_lease: Option<&Lease>,
+    old_scratch: &BargeScratch,
+) -> Vec<BargeScratch> {
+    let mut discarded = Vec::new();
+    if let Some(entry) = prior_lease {
+        for item in &entry.allocation.discarded {
+            push_unique_scratch(&mut discarded, item);
         }
-        root.verify().map_err(nucleus_work::WorkError::from)?;
-        let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-        recorded(&scratch)?;
-        // Journalled before the release attempt, so a failure keeps a record.
-        journal_lease(lease.as_ref(), &lease_path, &scratch, throwaway.as_ref())?;
-        if let Some(throwaway) = &throwaway
-            && release(throwaway)
-        {
-            journal_lease(lease.as_ref(), &lease_path, &scratch, None)?;
+        if !entry.allocation.local_only {
+            push_unique_scratch(&mut discarded, &entry.allocation.scratch);
         }
-        let restored = scratch.restored.clone().ok_or(ServiceError::Ticket)?;
-        if create_restored(&area, &path, &restored)? {
-            log_restored(instance, &path);
+        if let Some(pending) = &entry.allocation.pending_recovery {
+            push_unique_scratch(&mut discarded, &pending.target);
+        }
+    }
+    push_unique_scratch(&mut discarded, old_scratch);
+    discarded
+}
+
+fn recovery_assigned_paths(
+    prior_lease: Option<&Lease>,
+    old_scratch: &BargeScratch,
+    active_target: Option<&Path>,
+) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    if let Some(entry) = prior_lease {
+        for path in &entry.allocation.assigned_paths {
+            push_unique_path(&mut paths, path);
+        }
+        if !entry.allocation.local_only {
+            push_unique_path(&mut paths, &entry.allocation.scratch.root.path);
+        }
+        if let Some(pending) = &entry.allocation.pending_recovery {
+            for path in &pending.from_paths {
+                push_unique_path(&mut paths, path);
+            }
+            push_unique_path(&mut paths, &pending.target.root.path);
+        }
+    }
+    push_unique_path(&mut paths, &old_scratch.root.path);
+    if let Some(active) = active_target {
+        paths.retain(|path| path != active);
+    }
+    paths
+}
+
+fn allowed_recovery_link_targets(
+    prior_lease: Option<&Lease>,
+    receipt_scratch: &BargeScratch,
+    pending: Option<&PendingRecovery>,
+) -> Vec<PathBuf> {
+    let mut targets = vec![receipt_scratch.root.path.clone()];
+    if let Some(entry) = prior_lease {
+        push_unique_path(&mut targets, &entry.allocation.scratch.root.path);
+        for path in &entry.allocation.assigned_paths {
+            push_unique_path(&mut targets, path);
+        }
+        if let Some(prev) = &entry.allocation.pending_recovery {
+            for path in &prev.from_paths {
+                push_unique_path(&mut targets, path);
+            }
+            push_unique_path(&mut targets, &prev.target.root.path);
+        }
+    }
+    if let Some(pending) = pending {
+        for path in &pending.from_paths {
+            push_unique_path(&mut targets, path);
+        }
+        push_unique_path(&mut targets, &pending.target.root.path);
+    }
+    targets
+}
+
+fn merge_discarded(
+    base: &[BargeScratch],
+    extra: &[BargeScratch],
+    active: Option<&BargeScratch>,
+) -> Vec<BargeScratch> {
+    let mut merged = base.to_vec();
+    for item in extra {
+        push_unique_scratch(&mut merged, item);
+    }
+    if let Some(active) = active {
+        merged.retain(|item| item.root.id != active.root.id || item.root.path != active.root.path);
+    }
+    merged
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum RecoveryBoundary {
+    LeaseJournal,
+    Pin,
+    Receipt,
+    Symlink,
+    AliasBindings,
+}
+
+#[cfg(not(test))]
+#[derive(Clone, Copy)]
+enum RecoveryBoundary {}
+
+struct RecoveryTarget<'a> {
+    root: &'a StorageDirectory,
+    leases_dir: &'a Path,
+    instance: &'a str,
+    directory: &'a Path,
+    link: &'a Path,
+    lease_path: &'a Path,
+    barge: Option<&'a barge::Barge>,
+    prior_lease: Option<&'a Lease>,
+    old_scratch: &'a BargeScratch,
+    base_discarded: &'a [BargeScratch],
+    base_assigned: &'a [PathBuf],
+}
+
+fn commit_recovery_transition(
+    target: &RecoveryTarget<'_>,
+    mut lease: Lease,
+    pending: &PendingRecovery,
+    pin: impl FnOnce(&BargeScratch) -> Result<(), String>,
+    release: impl Fn(&BargeScratch) -> bool,
+    mut on_boundary: impl FnMut(RecoveryBoundary) -> Result<(), ServiceError>,
+) -> Result<(), ServiceError> {
+    let allowed_targets =
+        allowed_recovery_link_targets(Some(&lease), target.old_scratch, Some(pending));
+    let mut owned_alias_targets = allowed_targets.clone();
+    for item in &lease.allocation.discarded {
+        push_unique_path(&mut owned_alias_targets, &item.root.path);
+    }
+
+    with_lease_lock(target.leases_dir, |state| {
+        record(target.lease_path, &lease)?;
+        nucleus_core::durability::sync_all(&fs::File::open(target.root.path())?)?;
+        state.generation = state.generation.saturating_add(1);
+        Ok(())
+    })?;
+    #[cfg(test)]
+    on_boundary(RecoveryBoundary::LeaseJournal)?;
+    #[cfg(not(test))]
+    let _ = &mut on_boundary;
+
+    let pinned = with_lease_lock(target.leases_dir, |_state| Ok(pin(&pending.target)))?;
+    if let Err(error) = pinned {
+        log_fallback(target.instance, &format!("Barge pin failed: {error}"));
+        return Ok(());
+    }
+    #[cfg(test)]
+    on_boundary(RecoveryBoundary::Pin)?;
+
+    record(
+        &target.directory.join(RECEIPT),
+        &TestTemp::Barge(pending.target.clone()),
+    )?;
+    #[cfg(test)]
+    on_boundary(RecoveryBoundary::Receipt)?;
+
+    update_temp_symlink(
+        target.directory,
+        target.link,
+        &allowed_targets,
+        &pending.target.root.path,
+    )?;
+    #[cfg(test)]
+    on_boundary(RecoveryBoundary::Symlink)?;
+
+    if !lease.allocation.discarded.is_empty() {
+        let before = lease.allocation.discarded.len();
+        lease
+            .allocation
+            .discarded
+            .retain(|scratch| !release(scratch));
+        // Persist confirmed discarded releases before binding aliases, so a
+        // later retry or closeout never tries to re-clean an already-aliased
+        // legacy restored path.
+        if lease.allocation.discarded.len() != before {
+            with_lease_lock(target.leases_dir, |state| {
+                record(target.lease_path, &lease)?;
+                nucleus_core::durability::sync_all(&fs::File::open(target.root.path())?)?;
+                state.generation = state.generation.saturating_add(1);
+                Ok(())
+            })?;
+        }
+    }
+    bind_alias_symlinks(
+        &lease.allocation.assigned_paths,
+        &pending.target.root.path,
+        &owned_alias_targets,
+        target.barge,
+    )?;
+    #[cfg(test)]
+    on_boundary(RecoveryBoundary::AliasBindings)?;
+
+    lease.allocation.pending_recovery = None;
+    with_lease_lock(target.leases_dir, |state| {
+        record(target.lease_path, &lease)?;
+        nucleus_core::durability::sync_all(&fs::File::open(target.root.path())?)?;
+        state.generation = state.generation.saturating_add(1);
+        Ok(())
+    })?;
+    log_restored(target.instance, &pending.target.root.path);
+    Ok(())
+}
+
+fn apply_recovery_allocation(
+    target: &RecoveryTarget<'_>,
+    allocation: Allocation,
+    pin: impl FnOnce(&BargeScratch) -> Result<(), String>,
+    release: impl Fn(&BargeScratch) -> bool,
+    on_boundary: impl FnMut(RecoveryBoundary) -> Result<(), ServiceError>,
+) -> Result<(), ServiceError> {
+    if allocation.local_only {
+        let mut discarded = merge_discarded(target.base_discarded, &allocation.discarded, None);
+        push_unique_scratch(&mut discarded, &allocation.scratch);
+        discarded.retain(|scratch| !release(scratch));
+        if !discarded.is_empty() || target.prior_lease.is_some() {
+            with_lease_lock(target.leases_dir, |state| {
+                record(
+                    target.lease_path,
+                    &Lease {
+                        instance: target.instance.to_owned(),
+                        allocation: Allocation {
+                            scratch: target.old_scratch.clone(),
+                            local_only: false,
+                            fallback_reason: allocation.fallback_reason,
+                            discarded,
+                            assigned_paths: target.base_assigned.to_vec(),
+                            pending_recovery: None,
+                        },
+                    },
+                )?;
+                nucleus_core::durability::sync_all(&fs::File::open(target.root.path())?)?;
+                state.generation = state.generation.saturating_add(1);
+                Ok(())
+            })?;
         }
         return Ok(());
     }
-
-    // The directory is there. Only a marker the restoration itself wrote makes
-    // it Nucleus's; a recorded intent does not identify what now sits at the
-    // path, so it is never used to claim a directory.
-    let marker = path
-        .symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_dir())
-        .then(|| read_marker(&path))
-        .flatten()
-        .filter(|marker| {
-            // A marker that disagrees with the recorded identity is foreign.
-            scratch
-                .restored
-                .as_ref()
-                .is_none_or(|restored| restored.token == marker.token)
-        });
-    let adopt = match (&scratch.restored, &marker) {
-        // A pass wrote the marker and stopped before recording the identity.
-        (None, Some(marker)) => Some(marker.clone()),
-        _ => None,
+    let new_scratch = allocation.scratch;
+    let discarded = merge_discarded(
+        target.base_discarded,
+        &allocation.discarded,
+        Some(&new_scratch),
+    );
+    let mut assigned_paths = target.base_assigned.to_vec();
+    assigned_paths.retain(|path| path != &new_scratch.root.path);
+    let from_paths = allowed_recovery_link_targets(target.prior_lease, target.old_scratch, None);
+    let pending = PendingRecovery {
+        from_paths,
+        target: new_scratch.clone(),
     };
-    if let Some(restored) = &adopt {
-        scratch.restored = Some(restored.clone());
-    }
-    let unleased = lease.as_ref().is_some_and(|entry| {
-        entry.allocation.scratch.root.path == scratch.root.path
-            && entry.allocation.scratch.restored != scratch.restored
+    let lease = Lease {
+        instance: target.instance.to_owned(),
+        allocation: Allocation {
+            scratch: new_scratch,
+            local_only: false,
+            fallback_reason: allocation.fallback_reason,
+            discarded,
+            assigned_paths,
+            pending_recovery: Some(pending.clone()),
+        },
+    };
+    commit_recovery_transition(target, lease, &pending, pin, release, on_boundary)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "hooks let tests exercise unavailable volumes, compatibility bindings and unconfirmed releases"
+)]
+fn recover_test_temp_with(
+    root: &StorageDirectory,
+    instance: &str,
+    directory: &Path,
+    custody: &nucleus_work::Custody,
+    barge: Option<&barge::Barge>,
+    socket_budget: usize,
+    select: impl FnOnce(
+        &Path,
+        &str,
+        TestTempPlacement,
+        usize,
+        &mut dyn FnMut(&Allocation) -> Result<(), ServiceError>,
+    ) -> Result<Allocation, Placement>,
+    pin: impl FnOnce(&BargeScratch) -> Result<(), String>,
+    release: impl Fn(&BargeScratch) -> bool,
+) -> Result<(), ServiceError> {
+    recover_test_temp_inner(
+        root,
+        instance,
+        directory,
+        custody,
+        barge,
+        socket_budget,
+        select,
+        pin,
+        release,
+        |_| Ok(()),
+    )
+}
+
+fn record_recovery_journal(
+    target: &RecoveryTarget<'_>,
+    allocation: &Allocation,
+) -> Result<(), ServiceError> {
+    let mut all_discarded = merge_discarded(
+        target.base_discarded,
+        &allocation.discarded,
+        Some(&allocation.scratch),
+    );
+    push_unique_scratch(&mut all_discarded, &allocation.scratch);
+    all_discarded.retain(|item| {
+        item.root.id != target.old_scratch.root.id || item.root.path != target.old_scratch.root.path
     });
-    if adopt.is_none() && !unleased {
+    with_lease_lock(target.leases_dir, |state| {
+        record(
+            target.lease_path,
+            &Lease {
+                instance: target.instance.to_owned(),
+                allocation: Allocation {
+                    scratch: target.old_scratch.clone(),
+                    local_only: false,
+                    fallback_reason: allocation.fallback_reason.clone(),
+                    discarded: all_discarded,
+                    assigned_paths: target.base_assigned.to_vec(),
+                    pending_recovery: None,
+                },
+            },
+        )?;
+        nucleus_core::durability::sync_all(&fs::File::open(target.root.path())?)?;
+        state.generation = state.generation.saturating_add(1);
+        Ok(())
+    })
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "boundary hook lets tests interrupt recovery between each durable write"
+)]
+fn recover_test_temp_inner(
+    root: &StorageDirectory,
+    instance: &str,
+    directory: &Path,
+    custody: &nucleus_work::Custody,
+    barge: Option<&barge::Barge>,
+    socket_budget: usize,
+    select: impl FnOnce(
+        &Path,
+        &str,
+        TestTempPlacement,
+        usize,
+        &mut dyn FnMut(&Allocation) -> Result<(), ServiceError>,
+    ) -> Result<Allocation, Placement>,
+    pin: impl FnOnce(&BargeScratch) -> Result<(), String>,
+    release: impl Fn(&BargeScratch) -> bool,
+    on_boundary: impl FnMut(RecoveryBoundary) -> Result<(), ServiceError>,
+) -> Result<(), ServiceError> {
+    let Some(TestTemp::Barge(old_scratch)) = TestTemp::read(directory)? else {
+        return Ok(());
+    };
+    let link = directory.join(TEMP_LEAF);
+    let label = relative_path(instance)
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(ServiceError::Ticket)?
+        .to_owned();
+    let leases_dir = root.path().join(LEASES);
+    let lease_path = leases_dir.join(&label);
+    let prior_lease = read_prior_lease(&lease_path, instance)?;
+    let pending = prior_lease
+        .as_ref()
+        .and_then(|lease| lease.allocation.pending_recovery.clone());
+    let allowed_targets =
+        allowed_recovery_link_targets(prior_lease.as_ref(), &old_scratch, pending.as_ref());
+    verify_temp_symlink(&link, &allowed_targets)?;
+
+    if let Some(lease) = prior_lease.clone()
+        && let Some(pending) = pending
+        && pending.target.root.path.try_exists()?
+    {
+        root.verify().map_err(nucleus_work::WorkError::from)?;
+        let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
+        root.ensure_child(Path::new(LEASES))?;
+        let target = RecoveryTarget {
+            root,
+            leases_dir: &leases_dir,
+            instance,
+            directory,
+            link: &link,
+            lease_path: &lease_path,
+            barge,
+            prior_lease: prior_lease.as_ref(),
+            old_scratch: &old_scratch,
+            base_discarded: &[],
+            base_assigned: &[],
+        };
+        return commit_recovery_transition(&target, lease, &pending, pin, release, on_boundary);
+    }
+
+    if link.try_exists()? {
         return Ok(());
     }
     root.verify().map_err(nucleus_work::WorkError::from)?;
     let _step = custody.mutate().map_err(nucleus_work::WorkError::from)?;
-    if adopt.is_some() {
-        recorded(&scratch)?;
-    }
-    journal_lease(lease.as_ref(), &lease_path, &scratch, None)?;
-    Ok(())
+    root.ensure_child(Path::new(LEASES))?;
+    let base_discarded = recovery_discarded_roots(prior_lease.as_ref(), &old_scratch);
+    let base_assigned = recovery_assigned_paths(prior_lease.as_ref(), &old_scratch, None);
+    let placement = if old_scratch.volume_name == RAM {
+        TestTempPlacement::Ram
+    } else {
+        TestTempPlacement::Scratch
+    };
+    let target = RecoveryTarget {
+        root,
+        leases_dir: &leases_dir,
+        instance,
+        directory,
+        link: &link,
+        lease_path: &lease_path,
+        barge,
+        prior_lease: prior_lease.as_ref(),
+        old_scratch: &old_scratch,
+        base_discarded: &base_discarded,
+        base_assigned: &base_assigned,
+    };
+    let mut journal = |allocation: &Allocation| record_recovery_journal(&target, allocation);
+    let allocation = match select(root.path(), &label, placement, socket_budget, &mut journal) {
+        Ok(allocation) => allocation,
+        Err(Placement::Local(_)) => return Ok(()),
+        Err(Placement::Failed(error)) => return Err(error),
+    };
+    apply_recovery_allocation(&target, allocation, pin, release, on_boundary)
 }
 
 pub(crate) fn prepare_test_temp(
@@ -986,6 +1446,38 @@ fn read_lease_or_report(
     }
 }
 
+fn release_lease_roots(
+    lease: &Lease,
+    release: &mut impl FnMut(&BargeScratch) -> ReleaseAttempt,
+) -> ReleaseAttempt {
+    let scratch = &lease.allocation.scratch;
+    let mut attempt = release(scratch);
+    if matches!(attempt, ReleaseAttempt::Released)
+        && let Some(pending) = &lease.allocation.pending_recovery
+        && (pending.target.root.id != scratch.root.id
+            || pending.target.root.path != scratch.root.path)
+    {
+        attempt = release(&pending.target);
+    }
+    if matches!(attempt, ReleaseAttempt::Released) {
+        // Once the active root is released, remove compatibility symlinks
+        // before releasing discarded entries so a symlink at a legacy path
+        // does not mask a missing restored directory.
+        if let Err(reason) = release_alias_symlinks(lease) {
+            return ReleaseAttempt::Failed(reason);
+        }
+        // A placement may have journalled a root it could not give back;
+        // the lease stays until Barge confirms each one.
+        for discarded in &lease.allocation.discarded {
+            attempt = release(discarded);
+            if !matches!(attempt, ReleaseAttempt::Released) {
+                break;
+            }
+        }
+    }
+    attempt
+}
+
 pub(crate) fn collect_released_test_temp_with_failures(
     root: &StorageDirectory,
     custody: &nucleus_work::Custody,
@@ -1047,9 +1539,8 @@ pub(crate) fn collect_released_test_temp_with_failures(
         {
             continue;
         }
-        let scratch = lease.allocation.scratch;
-        match scratch.root.path.try_exists() {
-            Ok(true) if !clear(&scratch.root.path) => continue,
+        match lease.allocation.scratch.root.path.try_exists() {
+            Ok(true) if !clear(&lease.allocation.scratch.root.path) => continue,
             Ok(_) => {}
             Err(error) => {
                 report_failure(failure_log, &key, &error.to_string(), &mut failures);
@@ -1062,21 +1553,14 @@ pub(crate) fn collect_released_test_temp_with_failures(
         {
             continue;
         }
-        let mut attempt = release(&scratch);
-        if matches!(attempt, ReleaseAttempt::Released) {
-            // A placement may have journalled a root it could not give back;
-            // the lease stays until Barge confirms each one.
-            for discarded in &lease.allocation.discarded {
-                attempt = release(discarded);
-                if !matches!(attempt, ReleaseAttempt::Released) {
-                    break;
-                }
-            }
-        }
-        match attempt {
+        match release_lease_roots(&lease, &mut release) {
             ReleaseAttempt::Released => {
-                let removed = fs::remove_file(entry.path())
-                    .and_then(|()| nucleus_core::durability::sync_all(&fs::File::open(&leases)?));
+                let removed = with_lease_lock(&leases, |state| {
+                    fs::remove_file(entry.path())?;
+                    nucleus_core::durability::sync_all(&fs::File::open(&leases)?)?;
+                    state.generation = state.generation.saturating_add(1);
+                    Ok(())
+                });
                 match removed {
                     Ok(()) => failure_log.clear(&key),
                     Err(error) => {
@@ -1092,6 +1576,39 @@ pub(crate) fn collect_released_test_temp_with_failures(
     }
     failure_log.retain_keys(&seen_keys);
     Ok(failures)
+}
+
+fn release_alias_symlinks(lease: &Lease) -> Result<(), String> {
+    let mut owned_targets: Vec<&PathBuf> = vec![&lease.allocation.scratch.root.path];
+    for alias in &lease.allocation.assigned_paths {
+        owned_targets.push(alias);
+    }
+    for discarded in &lease.allocation.discarded {
+        owned_targets.push(&discarded.root.path);
+    }
+    if let Some(pending) = &lease.allocation.pending_recovery {
+        owned_targets.extend(&pending.from_paths);
+        owned_targets.push(&pending.target.root.path);
+    }
+    for alias in &lease.allocation.assigned_paths {
+        match fs::symlink_metadata(alias) {
+            Ok(metadata) if metadata.file_type().is_symlink() => {
+                let Ok(target) = fs::read_link(alias) else {
+                    continue;
+                };
+                if owned_targets.iter().any(|owned| owned.as_path() == target) {
+                    match fs::remove_file(alias) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == ErrorKind::NotFound => {}
+                        Err(error) => return Err(error.to_string()),
+                    }
+                }
+            }
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Ok(_) | Err(_) => {}
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn release_test_temp_with(
@@ -1138,9 +1655,294 @@ pub(crate) fn release_test_temp_attempt(
     scratch.release_attempt(barge, sweep_trash)
 }
 
+#[derive(Deserialize)]
+struct BargePin {
+    schema: String,
+    root_id: String,
+    reason: String,
+}
+
+struct ActiveTestTempLeases {
+    by_root: HashMap<(String, String), Vec<String>>,
+    complete: bool,
+}
+
+fn collect_active_test_temp_leases(leases: &Path) -> Result<ActiveTestTempLeases, ServiceError> {
+    let mut by_root: HashMap<(String, String), Vec<String>> = HashMap::new();
+    match leases.symlink_metadata() {
+        Ok(metadata) if metadata.is_dir() => {}
+        Ok(_) => return Err(ServiceError::Ticket),
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(ActiveTestTempLeases {
+                by_root,
+                complete: true,
+            });
+        }
+        Err(error) => return Err(error.into()),
+    }
+    let entries = match fs::read_dir(leases) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => {
+            return Ok(ActiveTestTempLeases {
+                by_root,
+                complete: true,
+            });
+        }
+        Err(error) => return Err(error.into()),
+    };
+    let mut complete = true;
+    for entry in entries {
+        let Ok(entry) = entry else {
+            complete = false;
+            continue;
+        };
+        let key = entry.file_name();
+        if key.len() != 12 || !key.as_encoded_bytes().iter().all(u8::is_ascii_hexdigit) {
+            continue;
+        }
+        let Ok(kind) = entry.file_type() else {
+            complete = false;
+            continue;
+        };
+        if !kind.is_file() {
+            continue;
+        }
+        let Ok(bytes) = fs::read(entry.path()) else {
+            complete = false;
+            continue;
+        };
+        let Ok(lease) = serde_json::from_slice::<Lease>(&bytes) else {
+            complete = false;
+            continue;
+        };
+        if !lease.allocation.local_only {
+            by_root
+                .entry((
+                    lease.allocation.scratch.area_key.clone(),
+                    lease.allocation.scratch.root.id.clone(),
+                ))
+                .or_default()
+                .push(lease.instance.clone());
+            if let Some(pending) = &lease.allocation.pending_recovery
+                && (pending.target.area_key != lease.allocation.scratch.area_key
+                    || pending.target.root.id != lease.allocation.scratch.root.id)
+            {
+                by_root
+                    .entry((
+                        pending.target.area_key.clone(),
+                        pending.target.root.id.clone(),
+                    ))
+                    .or_default()
+                    .push(lease.instance);
+            }
+        }
+    }
+    Ok(ActiveTestTempLeases { by_root, complete })
+}
+
+struct PinCandidate {
+    area: barge::Area,
+    area_key: String,
+    root_id: String,
+    snapshot_instances: Option<Vec<String>>,
+}
+
+struct PinScanState<'a> {
+    failure_log: &'a mut FailureLog,
+    seen_keys: &'a mut Vec<OsString>,
+    failures: &'a mut Vec<String>,
+    candidates: Vec<PinCandidate>,
+}
+
+fn collect_area_pin_candidates(
+    area: &barge::Area,
+    area_key: &str,
+    leases: &ActiveTestTempLeases,
+    scan: &mut PinScanState<'_>,
+    should_unpin: &mut impl FnMut(&str) -> bool,
+) {
+    let Ok(location) = area.location() else {
+        return;
+    };
+    let Some(area_dir) = location.path() else {
+        return;
+    };
+    let pins_dir = area_dir.join(BARGE_DIR).join(PINS_DIR);
+    let entries = match fs::read_dir(&pins_dir) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == ErrorKind::NotFound => return,
+        Err(error) => {
+            let key = OsString::from(format!("pins:{area_key}"));
+            scan.seen_keys.push(key.clone());
+            report_failure(scan.failure_log, &key, &error.to_string(), scan.failures);
+            return;
+        }
+    };
+    for entry in entries {
+        let Ok(entry) = entry else {
+            continue;
+        };
+        if !entry.file_type().is_ok_and(|kind| kind.is_file()) {
+            continue;
+        }
+        if entry.path().extension().and_then(|ext| ext.to_str()) != Some("json") {
+            continue;
+        }
+        let Ok(bytes) = fs::read(entry.path()) else {
+            continue;
+        };
+        let Ok(pin) = serde_json::from_slice::<BargePin>(&bytes) else {
+            continue;
+        };
+        if pin.schema != barge::pin::PIN_SCHEMA
+            || pin.reason != TEST_TEMP_PIN_REASON
+            || entry.file_name().to_str() != Some(format!("{}.json", pin.root_id).as_str())
+        {
+            continue;
+        }
+        let snapshot_instances = leases
+            .by_root
+            .get(&(area_key.to_owned(), pin.root_id.clone()))
+            .cloned();
+        let unpin = match &snapshot_instances {
+            None => leases.complete,
+            Some(instances) => instances.iter().all(|instance| should_unpin(instance)),
+        };
+        if !unpin {
+            continue;
+        }
+        scan.candidates.push(PinCandidate {
+            area: area.clone(),
+            area_key: area_key.to_owned(),
+            root_id: pin.root_id,
+            snapshot_instances,
+        });
+    }
+}
+
+fn pin_still_unpinned(candidate: &PinCandidate, current: &ActiveTestTempLeases) -> bool {
+    match current
+        .by_root
+        .get(&(candidate.area_key.clone(), candidate.root_id.clone()))
+    {
+        None => current.complete,
+        Some(now_instances) => {
+            candidate.snapshot_instances.as_deref() == Some(now_instances.as_slice())
+        }
+    }
+}
+
+/// Unpin any `Nucleus test temp` pin whose task is terminal, missing or has no
+/// active lease.
+pub(crate) fn sweep_stale_test_temp_pins(
+    root: &StorageDirectory,
+    barge: Option<&barge::Barge>,
+    failure_log: &mut FailureLog,
+    should_unpin: impl FnMut(&str) -> bool,
+) -> Result<Vec<String>, ServiceError> {
+    sweep_stale_test_temp_pins_with(root, barge, failure_log, should_unpin, || {})
+}
+
+fn sweep_stale_test_temp_pins_with(
+    root: &StorageDirectory,
+    barge: Option<&barge::Barge>,
+    failure_log: &mut FailureLog,
+    mut should_unpin: impl FnMut(&str) -> bool,
+    on_after_snapshot: impl FnOnce(),
+) -> Result<Vec<String>, ServiceError> {
+    let opened;
+    let barge = match barge {
+        Some(barge) => barge,
+        None if cfg!(test) => {
+            failure_log.clear_all();
+            return Ok(Vec::new());
+        }
+        None => match barge::Barge::open() {
+            Ok(barge) => {
+                opened = barge;
+                &opened
+            }
+            Err(_) => return Ok(Vec::new()),
+        },
+    };
+    let leases_dir = root.path().join(LEASES);
+    let (snapshot_gen, leases) = with_lease_lock(&leases_dir, |state| {
+        Ok((
+            state.generation,
+            collect_active_test_temp_leases(&leases_dir)?,
+        ))
+    })?;
+    on_after_snapshot();
+
+    let mut seen_keys = Vec::new();
+    let mut failures = Vec::new();
+    let areas = match barge.areas() {
+        Ok(areas) => areas,
+        Err(error) => {
+            let key = OsString::from("barge-areas");
+            seen_keys.push(key.clone());
+            report_failure(failure_log, &key, &error.to_string(), &mut failures);
+            failure_log.retain_keys(&seen_keys);
+            return Ok(failures);
+        }
+    };
+    let mut scan = PinScanState {
+        failure_log,
+        seen_keys: &mut seen_keys,
+        failures: &mut failures,
+        candidates: Vec::new(),
+    };
+    for area in areas {
+        let area_key = area.key().label();
+        if !area_key.starts_with("scratch-") || !area_key.ends_with("/nucleus") {
+            continue;
+        }
+        collect_area_pin_candidates(&area, &area_key, &leases, &mut scan, &mut should_unpin);
+    }
+    let candidates = scan.candidates;
+    if !candidates.is_empty() {
+        with_lease_lock(&leases_dir, |state| {
+            let mut revalidated: Option<(u64, ActiveTestTempLeases)> = None;
+            for candidate in &candidates {
+                let still_stale = if state.generation == snapshot_gen {
+                    true
+                } else {
+                    let current = match &revalidated {
+                        Some((generation, cached)) if *generation == state.generation => cached,
+                        _ => {
+                            let fresh = collect_active_test_temp_leases(&leases_dir)?;
+                            revalidated = Some((state.generation, fresh));
+                            &revalidated.as_ref().expect("revalidated snapshot").1
+                        }
+                    };
+                    pin_still_unpinned(candidate, current)
+                };
+                if !still_stale {
+                    continue;
+                }
+                let pin_key =
+                    OsString::from(format!("pin:{}:{}", candidate.area_key, candidate.root_id));
+                seen_keys.push(pin_key.clone());
+                match candidate.area.unpin(&candidate.root_id) {
+                    Ok(()) => failure_log.clear(&pin_key),
+                    Err(error) if error.kind() == barge::ErrorKind::NotFound => {
+                        failure_log.clear(&pin_key);
+                    }
+                    Err(error) => {
+                        report_failure(failure_log, &pin_key, &error.to_string(), &mut failures);
+                    }
+                }
+            }
+            Ok(())
+        })?;
+    }
+    failure_log.retain_keys(&seen_keys);
+    Ok(failures)
+}
+
 #[cfg(test)]
 mod tests {
-    use std::{cell::Cell, os::unix::net::UnixListener, sync::Arc};
+    use std::{os::unix::net::UnixListener, sync::Arc};
 
     use nucleus_forge::GitHub;
     use serde_json::json;
@@ -1387,12 +2189,14 @@ mod tests {
 
         let (unlisted_run, _, unlisted_key, unlisted_barge) =
             provision_barge_run(root, &fixture.barge, &unlisted_instance);
-        let ram_area = fixture.barge.find_area(&unlisted_barge.area_key).unwrap();
+        let area = fixture.barge.find_area(&unlisted_barge.area_key).unwrap();
+        let area_dir = area.location().unwrap().path().unwrap().to_path_buf();
+        let pins_before = pin_count(&area_dir);
+        assert!(pin_exists(&area_dir, &unlisted_barge.root.id));
         // Drop Barge's root marker so the root is unlisted while its directory remains on disk.
         fs::remove_file(unlisted_barge.root.path.join(".barge-root.json")).unwrap();
         assert!(
-            ram_area
-                .list_without_bytes()
+            area.list_without_bytes()
                 .unwrap()
                 .get(&unlisted_barge.root.id)
                 .is_none()
@@ -1421,6 +2225,8 @@ mod tests {
                 local_only: false,
                 fallback_reason: None,
                 discarded: Vec::new(),
+                assigned_paths: Vec::new(),
+                pending_recovery: None,
             },
         };
         record(&root.path().join(LEASES).join(&absent_key), &absent_lease).unwrap();
@@ -1433,6 +2239,8 @@ mod tests {
             })
             .await;
 
+        assert!(!pin_exists(&area_dir, &unlisted_barge.root.id));
+        assert_eq!(pin_count(&area_dir), pins_before - 1);
         assert!(!root.path().join(LEASES).join(&unlisted_key).exists());
         assert!(!root.path().join(LEASES).join(&absent_key).exists());
         assert!(unlisted_run.path.is_dir());
@@ -1524,6 +2332,8 @@ mod tests {
                 local_only: false,
                 fallback_reason: None,
                 discarded: Vec::new(),
+                assigned_paths: Vec::new(),
+                pending_recovery: None,
             },
         };
         record(
@@ -1652,20 +2462,52 @@ mod tests {
         (home, os, barge, ram)
     }
 
-    /// The area directory a Barge root belongs in, as Barge reports it.
-    fn area_of(scratch: &BargeScratch) -> Option<(PathBuf, Option<BargeScratch>)> {
-        scratch
-            .root
-            .path
-            .parent()
-            .map(|area| (area.to_path_buf(), None))
+    fn pin_exists(area_dir: &Path, root_id: &str) -> bool {
+        area_dir
+            .join(BARGE_DIR)
+            .join(PINS_DIR)
+            .join(format!("{root_id}.json"))
+            .exists()
     }
 
-    fn release_of<'a>(
-        root: &'a StorageDirectory,
-        barge: &'a barge::Barge,
-    ) -> impl Fn(&BargeScratch) -> bool + 'a {
-        move |scratch| release_test_temp_with(root, scratch, Some(barge))
+    fn pin_count(area_dir: &Path) -> usize {
+        let pins_dir = area_dir.join(BARGE_DIR).join(PINS_DIR);
+        let Ok(entries) = fs::read_dir(pins_dir) else {
+            return 0;
+        };
+        entries
+            .filter_map(Result::ok)
+            .filter(|entry| entry.path().extension().and_then(|ext| ext.to_str()) == Some("json"))
+            .count()
+    }
+
+    fn provision_ram_run(
+        root: &StorageDirectory,
+        barge: &barge::Barge,
+        instance: &str,
+        socket_budget: usize,
+    ) -> (PathBuf, PathBuf, BargeScratch) {
+        let run = root.path().join(relative_path(instance));
+        let role = provision(
+            root,
+            instance,
+            &run,
+            |disk, label, journal| {
+                preferred_test_temp(
+                    barge,
+                    disk,
+                    label,
+                    TestTempPlacement::Ram,
+                    socket_budget,
+                    journal,
+                )
+            },
+            |scratch| scratch.pin(barge),
+            |scratch| scratch.release(barge, || false),
+        )
+        .unwrap();
+        let lease = lease_of(root, instance);
+        (role, run, lease.allocation.scratch)
     }
 
     fn lease_of(root: &StorageDirectory, instance: &str) -> Lease {
@@ -1691,60 +2533,147 @@ mod tests {
             .len()
     }
 
-    /// A recorded RAM root, as a run reserved before the budget rule has. The
-    /// area exists on the volume and the root is a directory on the assigned
-    /// test temp.
-    fn recorded_ram_root(
+    #[test]
+    fn a_released_lease_whose_marker_was_removed_or_path_changed_leaves_no_pin() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let (_, run_unmarked, unmarked) =
+            provision_ram_run(root, &barge, "task-t-unmarked-run-1", 4096);
+        let (_, run_relocated, relocated) =
+            provision_ram_run(root, &barge, "task-t-relocated-run-1", 4096);
+        let area = barge.find_area(&unmarked.area_key).unwrap();
+        let area_dir = area.location().unwrap().path().unwrap().to_path_buf();
+
+        // Removing the Barge marker drops the root from `list_without_bytes()`,
+        // yet releasing the lease still unpins it by root id.
+        fs::remove_file(unmarked.root.path.join(".barge-root.json")).unwrap();
+        assert!(
+            area.list_without_bytes()
+                .unwrap()
+                .get(&unmarked.root.id)
+                .is_none()
+        );
+        assert!(pin_exists(&area_dir, &unmarked.root.id));
+        assert!(unmarked.release(&barge, || false));
+        assert!(!pin_exists(&area_dir, &unmarked.root.id));
+
+        // When `listed.path != self.root.path` and the leased path is gone,
+        // releasing still unpins by root id.
+        let mut stale_path = relocated.clone();
+        stale_path.root.path = relocated.root.path.with_file_name("moved-elsewhere");
+        assert!(pin_exists(&area_dir, &stale_path.root.id));
+        assert!(stale_path.release(&barge, || false));
+        assert!(!pin_exists(&area_dir, &stale_path.root.id));
+
+        let _ = (run_unmarked, run_relocated);
+    }
+
+    fn pin_and_lease_ram_root(
         root: &StorageDirectory,
         barge: &barge::Barge,
+        area: &barge::Area,
+        area_key: &str,
         instance: &str,
-    ) -> (PathBuf, PathBuf) {
-        let (warm, warm_root) = barge
-            .scratch_preferred(&[RAM], "nucleus", "warm", ORPHAN_TTL)
+        label: &str,
+    ) -> barge::Root {
+        let (_, created) = barge
+            .scratch_preferred(&[RAM], "nucleus", label, ORPHAN_TTL)
             .unwrap();
-        assert_eq!(warm.area().key().label(), RAM_AREA);
-        assert!(
-            BargeScratch {
-                area_key: RAM_AREA.into(),
-                volume_name: RAM.into(),
-                root: BargeRoot {
-                    id: warm_root.id,
-                    path: warm_root.path,
-                },
-                restored: None,
-            }
-            .release(barge, || false)
-        );
-        // A canonical directory on the assigned test temp, as a Barge root is.
-        let target = root.path().join("recorded").join(relative_path(instance));
-        fs::create_dir_all(target.parent().unwrap()).unwrap();
-        fs::create_dir(&target).unwrap();
-        let role = provision(
-            root,
-            instance,
-            &root.path().join(relative_path(instance)),
-            |_, _, _| {
-                Ok(Allocation {
+        area.pin(&created.id, TEST_TEMP_PIN_REASON).unwrap();
+        fs::create_dir_all(root.path().join(relative_path(instance))).unwrap();
+        let key = relative_path(instance).file_name().unwrap().to_owned();
+        record(
+            &root.path().join(LEASES).join(key),
+            &Lease {
+                instance: instance.to_owned(),
+                allocation: Allocation {
                     scratch: BargeScratch {
-                        area_key: RAM_AREA.into(),
+                        area_key: area_key.to_owned(),
                         volume_name: RAM.into(),
                         root: BargeRoot {
-                            id: "5316a81b47c37f21".into(),
-                            path: target.clone(),
+                            id: created.id.clone(),
+                            path: created.path.clone(),
                         },
                         restored: None,
                     },
                     local_only: false,
                     fallback_reason: None,
                     discarded: Vec::new(),
-                })
+                    assigned_paths: Vec::new(),
+                    pending_recovery: None,
+                },
             },
-            |_| Ok(()),
-            |_| true,
         )
         .unwrap();
-        assert_eq!(role, target);
-        (role, root.path().join(relative_path(instance)))
+        created
+    }
+
+    #[tokio::test]
+    async fn sweep_unpins_stale_test_temp_pins_while_keeping_active_run_and_run_scratch_pins() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (active_task, _, _) =
+            crate::tests::reservation("t-pin-active", nucleus_core::Entry::Brief, &head);
+        let (done_task, done_instance) = done_reservation("t-pin-done", &head);
+        let active_instance = active_task.run().unwrap().launch().instance.clone();
+        record_tasks(&service, &[&active_task, &done_task]).await;
+
+        let (_, _, active_barge) = provision_ram_run(root, &fixture.barge, &active_instance, 4096);
+        let ram_area = fixture.barge.find_area(&active_barge.area_key).unwrap();
+        let ram_area_dir = ram_area.location().unwrap().path().unwrap().to_path_buf();
+
+        // Stale pin with no lease (e.g. marker removed and lease already dropped).
+        let (_, orphan_root) = fixture
+            .barge
+            .scratch_preferred(&[RAM], "nucleus", "orphanpin", ORPHAN_TTL)
+            .unwrap();
+        ram_area.pin(&orphan_root.id, TEST_TEMP_PIN_REASON).unwrap();
+        fs::remove_file(orphan_root.path.join(".barge-root.json")).unwrap();
+
+        // Stale pins whose task is terminal or missing while a legacy run
+        // directory still retains its test-temp lease.
+        let done_root = pin_and_lease_ram_root(
+            root,
+            &fixture.barge,
+            &ram_area,
+            &active_barge.area_key,
+            &done_instance,
+            "donepin",
+        );
+        let missing_root = pin_and_lease_ram_root(
+            root,
+            &fixture.barge,
+            &ram_area,
+            &active_barge.area_key,
+            "task-t-pin-missing-run-1",
+            "missingpin",
+        );
+
+        // A `Nucleus run scratch` pin in the same area format must not be touched.
+        let (_, run_scratch_root) = fixture
+            .barge
+            .scratch_preferred(&[RAM], "nucleus", "runpin", ORPHAN_TTL)
+            .unwrap();
+        ram_area
+            .pin(&run_scratch_root.id, "Nucleus run scratch")
+            .unwrap();
+
+        let runtime = tokio::runtime::Handle::current();
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            })
+            .await;
+
+        assert!(!pin_exists(&ram_area_dir, &orphan_root.id));
+        assert!(!pin_exists(&ram_area_dir, &done_root.id));
+        assert!(!pin_exists(&ram_area_dir, &missing_root.id));
+        assert!(pin_exists(&ram_area_dir, &active_barge.root.id));
+        assert!(pin_exists(&ram_area_dir, &run_scratch_root.id));
+        assert_eq!(pin_count(&ram_area_dir), 2);
     }
 
     #[test]
@@ -2017,233 +2946,1038 @@ mod tests {
     }
 
     #[test]
-    fn an_interrupted_restore_repeats_the_recorded_identity() {
+    fn a_lost_root_is_recreated_through_a_fresh_barge_allocation_and_leaves_no_pin_on_release() {
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch();
         let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-identity-first";
-        let (role, run) = recorded_ram_root(root, &barge, instance);
-        // A pass recorded the identity, then stopped before creating anything.
-        let token = "a".repeat(32);
-        let Some(TestTemp::Barge(mut scratch)) = TestTemp::read(&run).unwrap() else {
-            panic!("a recorded Barge root")
-        };
-        scratch.restored = Some(RestoredRoot {
-            token: token.clone(),
-        });
-        record(&run.join(RECEIPT), &TestTemp::Barge(scratch)).unwrap();
-        fs::remove_dir_all(&role).unwrap();
-
+        let instance = "task-role-path-restored";
+        let (old_role, run, old_scratch) = provision_ram_run(root, &barge, instance, 4096);
+        let link = run.join(TEMP_LEAF);
+        assert_eq!(fs::read_link(&link).unwrap(), old_role);
+        let area = barge.find_area(RAM_AREA).unwrap();
+        let area_dir = area.location().unwrap().path().unwrap().to_path_buf();
+        assert!(pin_exists(&area_dir, &old_scratch.root.id));
         let custody = nucleus_work::Custody::default();
-        recover_test_temp(
+
+        // The volume lost the root directory while the old pin remained on disk.
+        fs::remove_dir_all(&old_role).unwrap();
+        assert!(!link.try_exists().unwrap());
+        assert!(pin_exists(&area_dir, &old_scratch.root.id));
+
+        recover_test_temp_with(
             root,
             instance,
             &run,
             &custody,
-            area_of,
-            release_of(root, &barge),
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
         )
         .unwrap();
-        assert!(role.is_dir() && !role.is_symlink());
-        assert_eq!(read_marker(&role).unwrap().token, token);
-        assert_eq!(
-            lease_of(root, instance)
-                .allocation
-                .scratch
-                .restored
-                .unwrap()
-                .token,
-            token
-        );
-    }
 
-    #[test]
-    fn a_replacement_after_recorded_intent_is_never_claimed() {
-        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
-        let root = service.storage.scratch();
-        let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-intent";
-        let (role, run) = recorded_ram_root(root, &barge, instance);
-        // A pass recorded the identity, then stopped before creating anything,
-        // and another party made a directory at the path.
-        let token = "c".repeat(32);
-        let Some(TestTemp::Barge(mut scratch)) = TestTemp::read(&run).unwrap() else {
-            panic!("a recorded Barge root")
+        let Some(TestTemp::Barge(new_scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("the recovery records a fresh Barge root");
         };
-        scratch.restored = Some(RestoredRoot {
-            token: token.clone(),
-        });
-        record(&run.join(RECEIPT), &TestTemp::Barge(scratch.clone())).unwrap();
-        let mut lease = lease_of(root, instance);
-        lease.allocation.scratch = scratch;
+        assert_ne!(new_scratch.root.id, old_scratch.root.id);
+        assert_ne!(new_scratch.root.path, old_scratch.root.path);
+        assert!(new_scratch.root.path.is_dir() && !new_scratch.root.path.is_symlink());
+        assert!(new_scratch.root.path.join(".barge-root.json").is_file());
+        assert_eq!(fs::read_link(&link).unwrap(), new_scratch.root.path);
+        assert_eq!(fs::read_link(&old_role).unwrap(), new_scratch.root.path);
+
+        // An already-running worker continues reading and writing through its
+        // original assigned path, landing directly inside the new Barge root.
+        fs::write(old_role.join("worker-temp.txt"), b"live").unwrap();
+        assert_eq!(
+            fs::read(new_scratch.root.path.join("worker-temp.txt")).unwrap(),
+            b"live"
+        );
+
+        let listed = area.list_without_bytes().unwrap();
+        assert_eq!(listed.roots.len(), 1);
+        assert!(listed.stragglers.is_empty());
+        assert_eq!(listed.roots[0].id, new_scratch.root.id);
+        assert!(listed.roots[0].pinned);
+        assert!(!pin_exists(&area_dir, &old_scratch.root.id));
+        assert!(pin_exists(&area_dir, &new_scratch.root.id));
+        assert_eq!(pin_count(&area_dir), 1);
+
+        let lease = lease_of(root, instance);
+        assert_eq!(lease.allocation.scratch.root.id, new_scratch.root.id);
+        assert!(lease.allocation.discarded.is_empty());
+        assert_eq!(lease.allocation.assigned_paths, vec![old_role.clone()]);
+        assert!(lease.allocation.pending_recovery.is_none());
+        assert!(logged(instance, "test temp root restored"));
+
+        // A second root loss rebinds both the original path and the second path.
+        fs::remove_dir_all(&new_scratch.root.path).unwrap();
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        let Some(TestTemp::Barge(third_scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("the second recovery records a third Barge root");
+        };
+        assert_eq!(fs::read_link(&old_role).unwrap(), third_scratch.root.path);
+        assert_eq!(
+            fs::read_link(&new_scratch.root.path).unwrap(),
+            third_scratch.root.path
+        );
+        fs::write(old_role.join("after-second-loss.txt"), b"ok").unwrap();
+        assert_eq!(
+            fs::read(third_scratch.root.path.join("after-second-loss.txt")).unwrap(),
+            b"ok"
+        );
+
+        // Releasing the run removes the new root, its pin, compatibility symlinks and its lease.
+        fs::remove_dir_all(&run).unwrap();
+        collect_released_test_temp(
+            root,
+            &custody,
+            |_| true,
+            |_| true,
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert!(!third_scratch.root.path.exists());
+        assert!(old_role.symlink_metadata().is_err());
+        assert!(new_scratch.root.path.symlink_metadata().is_err());
+        assert_eq!(ram_roots(&barge), 0);
+        assert_eq!(pin_count(&area_dir), 0);
         let label = relative_path(instance).file_name().unwrap().to_owned();
-        record(&root.path().join(LEASES).join(label), &lease).unwrap();
-        fs::remove_dir_all(&role).unwrap();
-        fs::create_dir(&role).unwrap();
-        fs::write(role.join("someone-elses"), "kept").unwrap();
+        assert!(!root.path().join(LEASES).join(label).exists());
+    }
 
+    #[test]
+    fn a_lost_root_and_its_area_are_recreated_under_barges_custody() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let instance = "task-role-path-area-lost";
+        let (old_path, run, old_scratch) = provision_ram_run(root, &barge, instance, 4096);
+        let area = old_path.parent().unwrap().to_path_buf();
+
+        // The RAM volume came back empty: both the root and its Barge scratch area are gone.
+        fs::remove_dir_all(&area).unwrap();
+        assert!(!area.exists());
         let custody = nucleus_work::Custody::default();
-        recover_test_temp(
+        recover_test_temp_with(
             root,
             instance,
             &run,
             &custody,
-            area_of,
-            release_of(root, &barge),
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
         )
         .unwrap();
-        assert!(
-            read_marker(&role).is_none(),
-            "recorded intent does not identify the directory at the path"
+
+        assert!(area.is_dir(), "Barge re-established the scratch area");
+        let Some(TestTemp::Barge(new_scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("the recovery records a fresh Barge root");
+        };
+        assert_ne!(new_scratch.root.id, old_scratch.root.id);
+        assert!(new_scratch.root.path.is_dir() && !new_scratch.root.path.is_symlink());
+        assert!(new_scratch.root.path.join(".barge-root.json").is_file());
+        assert_eq!(
+            fs::read_link(run.join(TEMP_LEAF)).unwrap(),
+            new_scratch.root.path
         );
+        assert_eq!(fs::read_link(&old_path).unwrap(), new_scratch.root.path);
+        fs::write(old_path.join("via-old-path.txt"), b"works").unwrap();
+        assert_eq!(
+            fs::read(new_scratch.root.path.join("via-old-path.txt")).unwrap(),
+            b"works"
+        );
+        let listing = barge
+            .find_area(RAM_AREA)
+            .unwrap()
+            .list_without_bytes()
+            .unwrap();
+        assert_eq!(listing.roots.len(), 1);
+        assert!(listing.roots[0].pinned);
+        assert!(listing.stragglers.is_empty());
+        assert!(pin_exists(&area, &new_scratch.root.id));
+        assert!(logged(instance, "test temp root restored"));
+
         fs::remove_dir_all(&run).unwrap();
         collect_released_test_temp(
             root,
             &custody,
             |_| true,
             |_| true,
-            |scratch| scratch.release(&barge, || false),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
         )
         .unwrap();
-        assert_eq!(
-            fs::read_to_string(role.join("someone-elses")).unwrap(),
-            "kept"
-        );
-        // Barge holds no trash for the path, so the lease can go; the foreign
-        // directory and its data are what must survive.
-        assert!(role.join("someone-elses").is_file());
+        assert_eq!(ram_roots(&barge), 0);
+        assert_eq!(pin_count(&area), 0);
+        assert!(old_path.symlink_metadata().is_err());
     }
 
     #[test]
-    fn a_foreign_directory_is_never_claimed() {
+    fn recovery_is_restartable_across_every_write_boundary() {
+        let boundaries = [
+            RecoveryBoundary::LeaseJournal,
+            RecoveryBoundary::Pin,
+            RecoveryBoundary::Receipt,
+            RecoveryBoundary::Symlink,
+            RecoveryBoundary::AliasBindings,
+        ];
+        let custody = nucleus_work::Custody::default();
+
+        for (index, stop_at) in boundaries.into_iter().enumerate() {
+            let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+            let root = service.storage.scratch();
+            let (_fixture, _os, barge, _ram) = real_barge(root.path());
+            let instance = format!("task-boundary-{index}-run-1");
+            let (old_role, run, old_scratch) = provision_ram_run(root, &barge, &instance, 4096);
+            let area_dir = old_role.parent().unwrap().to_path_buf();
+            fs::remove_dir_all(&old_role).unwrap();
+
+            let mut tripped = false;
+            let interrupted = recover_test_temp_inner(
+                root,
+                &instance,
+                &run,
+                &custody,
+                Some(&barge),
+                4096,
+                |disk, label, placement, socket_budget, journal| {
+                    preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+                },
+                |scratch| scratch.pin(&barge),
+                |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+                |boundary| {
+                    if boundary == stop_at && !tripped {
+                        tripped = true;
+                        return Err(ServiceError::Ticket);
+                    }
+                    Ok(())
+                },
+            );
+            assert!(interrupted.is_err());
+            assert!(
+                lease_of(root, &instance)
+                    .allocation
+                    .pending_recovery
+                    .is_some()
+            );
+
+            // Retry must resume the journalled transition without allocating another root.
+            recover_test_temp_with(
+                root,
+                &instance,
+                &run,
+                &custody,
+                Some(&barge),
+                4096,
+                |_, _, _, _, _| panic!("retry must finish pending transition without allocating"),
+                |scratch| scratch.pin(&barge),
+                |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+            )
+            .unwrap();
+
+            let Some(TestTemp::Barge(new_scratch)) = TestTemp::read(&run).unwrap() else {
+                panic!("resumed recovery recorded Barge receipt");
+            };
+            assert_ne!(new_scratch.root.id, old_scratch.root.id);
+            assert_eq!(
+                fs::read_link(run.join(TEMP_LEAF)).unwrap(),
+                new_scratch.root.path
+            );
+            assert_eq!(fs::read_link(&old_role).unwrap(), new_scratch.root.path);
+            assert!(
+                lease_of(root, &instance)
+                    .allocation
+                    .pending_recovery
+                    .is_none()
+            );
+            fs::write(old_role.join("ok"), b"resumed").unwrap();
+            assert_eq!(
+                fs::read(new_scratch.root.path.join("ok")).unwrap(),
+                b"resumed"
+            );
+
+            fs::remove_dir_all(&run).unwrap();
+            collect_released_test_temp(
+                root,
+                &custody,
+                |_| true,
+                |_| true,
+                |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+            )
+            .unwrap();
+            assert_eq!(ram_roots(&barge), 0);
+            assert_eq!(pin_count(&area_dir), 0);
+            assert!(old_role.symlink_metadata().is_err());
+        }
+    }
+
+    #[test]
+    fn recovery_reallocates_when_target_vanishes_after_receipt_write() {
+        // If the replacement root also vanishes after `Receipt` (while
+        // `<run>/tmp` still names the old root), retry allocates cleanly
+        // instead of rejecting with `Ticket`.
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch();
         let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-foreign";
-        let (role, run) = recorded_ram_root(root, &barge, instance);
-        // An empty directory nobody recorded is not evidence that Nucleus
-        // created it.
-        fs::remove_dir_all(&role).unwrap();
-        fs::create_dir(&role).unwrap();
         let custody = nucleus_work::Custody::default();
-        recover_test_temp(
+        let instance = "task-boundary-lost-target-run-1";
+        let (old_role, run, _) = provision_ram_run(root, &barge, instance, 4096);
+        let area_dir = old_role.parent().unwrap().to_path_buf();
+        fs::remove_dir_all(&old_role).unwrap();
+        let err = recover_test_temp_inner(
             root,
             instance,
             &run,
             &custody,
-            area_of,
-            release_of(root, &barge),
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+            |boundary| {
+                if boundary == RecoveryBoundary::Receipt {
+                    return Err(ServiceError::Ticket);
+                }
+                Ok(())
+            },
+        );
+        assert!(err.is_err());
+        let Some(TestTemp::Barge(lost_second)) = TestTemp::read(&run).unwrap() else {
+            panic!("receipt updated to second root");
+        };
+        assert_eq!(fs::read_link(run.join(TEMP_LEAF)).unwrap(), old_role);
+        fs::remove_dir_all(&lost_second.root.path).unwrap();
+
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
         )
         .unwrap();
-        assert!(read_marker(&role).is_none());
-        assert!(matches!(
-            TestTemp::read(&run).unwrap(),
-            Some(TestTemp::Barge(scratch)) if scratch.restored.is_none()
-        ));
+        let Some(TestTemp::Barge(third)) = TestTemp::read(&run).unwrap() else {
+            panic!("third root allocated");
+        };
+        assert_ne!(third.root.id, lost_second.root.id);
+        assert_eq!(fs::read_link(run.join(TEMP_LEAF)).unwrap(), third.root.path);
+        assert_eq!(fs::read_link(&old_role).unwrap(), third.root.path);
+        assert_eq!(
+            fs::read_link(&lost_second.root.path).unwrap(),
+            third.root.path
+        );
+        assert!(!pin_exists(&area_dir, &lost_second.root.id));
+        assert!(pin_exists(&area_dir, &third.root.id));
+    }
 
-        // It may receive data; cleanup keeps it and the lease.
-        fs::write(role.join("someone-elses"), "kept").unwrap();
+    #[test]
+    fn recovery_keeps_pending_until_alias_binding_succeeds() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let custody = nucleus_work::Custody::default();
+        let instance = "task-alias-fail-retry-run-1";
+        let (old_role, run, old_scratch) = provision_ram_run(root, &barge, instance, 4096);
+        let area_dir = old_role.parent().unwrap().to_path_buf();
+        fs::remove_dir_all(&old_role).unwrap();
+
+        // Fail alias creation right after updating `<run>/tmp` by making the
+        // old parent read-only.
+        let blocked = recover_test_temp_inner(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+            |boundary| {
+                if boundary == RecoveryBoundary::Symlink {
+                    fs::set_permissions(&area_dir, fs::Permissions::from_mode(0o500)).unwrap();
+                }
+                Ok(())
+            },
+        );
+        fs::set_permissions(&area_dir, fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(blocked.is_err());
+
+        let Some(TestTemp::Barge(new_scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("receipt recorded replacement root");
+        };
+        assert_ne!(new_scratch.root.id, old_scratch.root.id);
+        assert_eq!(
+            fs::read_link(run.join(TEMP_LEAF)).unwrap(),
+            new_scratch.root.path
+        );
+        assert!(old_role.symlink_metadata().is_err());
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_some(),
+            "pending_recovery must remain until old_role is bound"
+        );
+
+        // An unverified blocking entry at `old_role` also fails recovery cleanly
+        // without clearing `pending_recovery` or allocating again.
+        fs::write(&old_role, b"foreign").unwrap();
+        let occupied = recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |_, _, _, _, _| panic!("retry must not allocate a duplicate root"),
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        );
+        assert!(occupied.is_err());
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_some()
+        );
+        fs::remove_file(&old_role).unwrap();
+
+        // Once the blocker clears, retrying commits the alias and clears pending state.
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |_, _, _, _, _| panic!("retry must not allocate a duplicate root"),
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert_eq!(fs::read_link(&old_role).unwrap(), new_scratch.root.path);
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_none()
+        );
+        fs::write(old_role.join("recovered.txt"), b"alias-ready").unwrap();
+        assert_eq!(
+            fs::read(new_scratch.root.path.join("recovered.txt")).unwrap(),
+            b"alias-ready"
+        );
+    }
+
+    #[test]
+    fn recovery_keeps_pending_while_alias_parent_volume_is_unavailable() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, os, barge, ram) = real_barge(root.path());
+        let custody = nucleus_work::Custody::default();
+        let instance = "task-alias-parent-absent-run-1";
+        let (old_role, run, _) = provision_ram_run(root, &barge, instance, 4096);
+        let area_dir = old_role.parent().unwrap().to_path_buf();
+
+        // RAM fills up so recovery falls back to Scratch disk, and the RAM
+        // volume unmounts before the alias symlink can be bound.
+        os.fake.set_free(&ram, 1);
+        fs::remove_dir_all(&area_dir).unwrap();
+        let err = recover_test_temp_inner(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+            |boundary| {
+                if boundary == RecoveryBoundary::Symlink {
+                    fs::remove_dir_all(&ram).unwrap();
+                }
+                Ok(())
+            },
+        );
+        assert!(err.is_err());
+        let Some(TestTemp::Barge(disk_target)) = TestTemp::read(&run).unwrap() else {
+            panic!("disk fallback target recorded");
+        };
+        assert_eq!(disk_target.volume_name, "Scratch");
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_some()
+        );
+
+        // Once the RAM mount returns, retry binds `old_role -> disk_target`
+        // without reallocating and clears `pending_recovery`.
+        fs::create_dir_all(&ram).unwrap();
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |_, _, _, _, _| panic!("retry must finish pending alias without reallocating"),
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert_eq!(fs::read_link(&old_role).unwrap(), disk_target.root.path);
+        assert!(
+            lease_of(root, instance)
+                .allocation
+                .pending_recovery
+                .is_none()
+        );
+        fs::write(old_role.join("after-ram-back.txt"), b"ok").unwrap();
+        assert_eq!(
+            fs::read(disk_target.root.path.join("after-ram-back.txt")).unwrap(),
+            b"ok"
+        );
+    }
+
+    #[test]
+    fn legacy_restored_unconfirmed_discarded_with_alias_finishes_on_closeout() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let (_, bootstrap) = barge
+            .scratch_preferred(&[RAM], "nucleus", "legacyunconf", ORPHAN_TTL)
+            .unwrap();
+        let area = barge.find_area(RAM_AREA).unwrap();
+        area.evict(&bootstrap.id).unwrap();
+        let area_dir = area.location().unwrap().path().unwrap().to_path_buf();
+        root.ensure_child(Path::new(LEASES)).unwrap();
+
+        let custody = nucleus_work::Custody::default();
+        let instance = "task-t-legacy-unconfirmed-run-1";
+        let run = root.path().join(relative_path(instance));
+        let old_dir = area_dir.join("legacy-unconfirmed-folder");
+        let (lease_key, legacy_scratch) = seed_legacy_restored_lease(
+            root,
+            instance,
+            &old_dir,
+            "4142434445464748",
+            "tok-unconf",
+            b"data",
+        );
+        allocate(root, instance, &run).unwrap();
+        record(&run.join(RECEIPT), &TestTemp::Barge(legacy_scratch)).unwrap();
+        symlink(&old_dir, run.join(TEMP_LEAF)).unwrap();
+
+        fs::remove_dir_all(&old_dir).unwrap();
+        // Force `release` to leave the legacy record in `discarded` while the
+        // alias symlink is created at `old_dir`.
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(lease_of(root, instance).allocation.discarded.len(), 1);
+        assert!(old_dir.symlink_metadata().unwrap().file_type().is_symlink());
+
         fs::remove_dir_all(&run).unwrap();
         collect_released_test_temp(
             root,
             &custody,
             |_| true,
             |_| true,
-            |scratch| scratch.release(&barge, || false),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
         )
         .unwrap();
-        // The data stays; Barge holds no trash for the path, so the lease can go.
-        assert_eq!(
-            fs::read_to_string(role.join("someone-elses")).unwrap(),
-            "kept"
-        );
+        assert_eq!(ram_roots(&barge), 0);
+        assert_eq!(pin_count(&area_dir), 0);
+        assert!(old_dir.symlink_metadata().is_err());
+        assert!(!root.path().join(LEASES).join(&lease_key).exists());
     }
 
     #[test]
-    fn a_marked_directory_is_adopted_from_an_earlier_interruption() {
+    fn legacy_restored_recovery_interrupted_at_alias_binding_finishes_cleanup() {
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch();
         let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-marked";
-        let (role, run) = recorded_ram_root(root, &barge, instance);
-        // A pass wrote the marker first and stopped before recording it.
-        fs::remove_dir_all(&role).unwrap();
-        let restored = RestoredRoot {
-            token: "d".repeat(32),
-        };
-        assert!(create_restored(role.parent().unwrap(), &role, &restored).unwrap());
+        let (_, bootstrap) = barge
+            .scratch_preferred(&[RAM], "nucleus", "legacyboot", ORPHAN_TTL)
+            .unwrap();
+        let area = barge.find_area(RAM_AREA).unwrap();
+        area.evict(&bootstrap.id).unwrap();
+        let area_dir = area.location().unwrap().path().unwrap().to_path_buf();
+        root.ensure_child(Path::new(LEASES)).unwrap();
 
         let custody = nucleus_work::Custody::default();
-        recover_test_temp(
+        let instance = "task-t-legacy-recover-interrupt-run-1";
+        let run = root.path().join(relative_path(instance));
+        let old_dir = area_dir.join("legacy-lost-folder");
+        let (lease_key, legacy_scratch) = seed_legacy_restored_lease(
+            root,
+            instance,
+            &old_dir,
+            "3132333435363738",
+            "legacy-tok",
+            b"lost-soon",
+        );
+        allocate(root, instance, &run).unwrap();
+        record(&run.join(RECEIPT), &TestTemp::Barge(legacy_scratch)).unwrap();
+        symlink(&old_dir, run.join(TEMP_LEAF)).unwrap();
+
+        // Simulate the legacy restored directory disappearing before recovery,
+        // and interrupt right after `AliasBindings` creates the new symlink.
+        fs::remove_dir_all(&old_dir).unwrap();
+        let interrupted = recover_test_temp_inner(
             root,
             instance,
             &run,
             &custody,
-            area_of,
-            release_of(root, &barge),
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+            |boundary| {
+                if boundary == RecoveryBoundary::AliasBindings {
+                    return Err(ServiceError::Ticket);
+                }
+                Ok(())
+            },
+        );
+        assert!(interrupted.is_err());
+
+        let mid_lease = lease_of(root, instance);
+        assert!(
+            mid_lease.allocation.discarded.is_empty(),
+            "confirmed discarded legacy release must be journalled before binding alias"
+        );
+        assert!(mid_lease.allocation.pending_recovery.is_some());
+        assert_eq!(
+            fs::read_link(&old_dir).unwrap(),
+            mid_lease.allocation.scratch.root.path
+        );
+
+        // Retry completes cleanly and final release leaves no root, pin, alias, or lease.
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |_, _, _, _, _| panic!("resumed legacy recovery must not reallocate"),
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
         )
         .unwrap();
-        assert_eq!(read_marker(&role).unwrap().token, restored.token);
-        let Some(TestTemp::Barge(scratch)) = TestTemp::read(&run).unwrap() else {
-            panic!("a recorded Barge root")
-        };
-        assert_eq!(scratch.restored.unwrap().token, restored.token);
-        assert_eq!(
-            lease_of(root, instance)
-                .allocation
-                .scratch
-                .restored
-                .unwrap()
-                .token,
-            restored.token
-        );
-    }
-
-    #[test]
-    fn an_interrupted_restore_repairs_the_lease_identity() {
-        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
-        let root = service.storage.scratch();
-        let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-lease-stale";
-        let (role, run) = recorded_ram_root(root, &barge, instance);
-        fs::remove_dir_all(&role).unwrap();
-        let restored = RestoredRoot {
-            token: "b".repeat(32),
-        };
-        assert!(create_restored(role.parent().unwrap(), &role, &restored).unwrap());
-        let Some(TestTemp::Barge(mut scratch)) = TestTemp::read(&run).unwrap() else {
-            panic!("a recorded Barge root")
-        };
-        scratch.restored = Some(restored.clone());
-        record(&run.join(RECEIPT), &TestTemp::Barge(scratch)).unwrap();
         assert!(
             lease_of(root, instance)
                 .allocation
-                .scratch
-                .restored
-                .is_none(),
-            "the lease write was interrupted"
+                .pending_recovery
+                .is_none()
         );
 
+        fs::remove_dir_all(&run).unwrap();
+        collect_released_test_temp(
+            root,
+            &custody,
+            |_| true,
+            |_| true,
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert_eq!(ram_roots(&barge), 0);
+        assert_eq!(pin_count(&area_dir), 0);
+        assert!(old_dir.symlink_metadata().is_err());
+        assert!(!root.path().join(LEASES).join(&lease_key).exists());
+    }
+
+    #[test]
+    fn pin_sweep_revalidates_and_keeps_concurrently_allocated_live_pin() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+
+        // Seed one genuinely stale pin with no lease, and one live run whose
+        // lost root will be recovered concurrently during the sweep.
+        let (_, stale_root) = barge
+            .scratch_preferred(&[RAM], "nucleus", "stalepin", ORPHAN_TTL)
+            .unwrap();
+        let area = barge.find_area(RAM_AREA).unwrap();
+        let area_dir = area.location().unwrap().path().unwrap().to_path_buf();
+        area.pin(&stale_root.id, TEST_TEMP_PIN_REASON).unwrap();
+        assert!(pin_exists(&area_dir, &stale_root.id));
+
+        let recover_instance = "task-t-concurrent-recover-run-1";
+        let (lost_role, recover_run, _) = provision_ram_run(root, &barge, recover_instance, 4096);
+        fs::remove_dir_all(&lost_role).unwrap();
         let custody = nucleus_work::Custody::default();
-        recover_test_temp(
+
+        // Interleave a concurrent active preparation and recovery between the
+        // sweep's lease snapshot and its Barge area scan/unpin.
+        let live_instance = "task-t-concurrent-live-run-1";
+        let live_run = root.path().join(relative_path(live_instance));
+        let mut live_scratch_id = None;
+        let mut recovered_id = None;
+        let mut failure_log = FailureLog::default();
+        let failures = sweep_stale_test_temp_pins_with(
+            root,
+            Some(&barge),
+            &mut failure_log,
+            |_| true,
+            || {
+                let (_, allocated_run, live_scratch) =
+                    provision_ram_run(root, &barge, live_instance, 4096);
+                assert_eq!(allocated_run, live_run);
+                live_scratch_id = Some(live_scratch.root.id);
+                recover_test_temp_with(
+                    root,
+                    recover_instance,
+                    &recover_run,
+                    &custody,
+                    Some(&barge),
+                    4096,
+                    |disk, label, placement, socket_budget, journal| {
+                        preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+                    },
+                    |scratch| scratch.pin(&barge),
+                    |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+                )
+                .unwrap();
+                let Some(TestTemp::Barge(new_scratch)) = TestTemp::read(&recover_run).unwrap()
+                else {
+                    panic!("concurrent recovery recorded Barge receipt");
+                };
+                recovered_id = Some(new_scratch.root.id);
+            },
+        )
+        .unwrap();
+        assert!(failures.is_empty(), "{failures:?}");
+
+        let live_id = live_scratch_id.unwrap();
+        let recovered_id = recovered_id.unwrap();
+        assert!(!pin_exists(&area_dir, &stale_root.id));
+        for kept_id in [&live_id, &recovered_id] {
+            assert!(pin_exists(&area_dir, kept_id));
+            assert!(
+                area.list_without_bytes()
+                    .unwrap()
+                    .get(kept_id)
+                    .unwrap()
+                    .pinned
+            );
+        }
+    }
+
+    fn seed_legacy_restored_lease(
+        root: &StorageDirectory,
+        instance: &str,
+        dir: &Path,
+        root_id: &str,
+        token: &str,
+        payload: &[u8],
+    ) -> (std::ffi::OsString, BargeScratch) {
+        fs::create_dir_all(dir).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::write(dir.join("data.txt"), payload).unwrap();
+        record(
+            &dir.join(RESTORED_MARKER),
+            &RestoredRoot {
+                token: token.into(),
+            },
+        )
+        .unwrap();
+        let scratch = BargeScratch {
+            area_key: RAM_AREA.into(),
+            volume_name: RAM.into(),
+            root: BargeRoot {
+                id: root_id.into(),
+                path: dir.to_path_buf(),
+            },
+            restored: Some(RestoredRoot {
+                token: token.into(),
+            }),
+        };
+        let key = relative_path(instance).file_name().unwrap().to_owned();
+        record(
+            &root.path().join(LEASES).join(&key),
+            &Lease {
+                instance: instance.into(),
+                allocation: Allocation {
+                    scratch: scratch.clone(),
+                    local_only: false,
+                    fallback_reason: None,
+                    discarded: Vec::new(),
+                    assigned_paths: Vec::new(),
+                    pending_recovery: None,
+                },
+            },
+        )
+        .unwrap();
+        (key, scratch)
+    }
+
+    #[tokio::test]
+    async fn upgrade_preserves_identity_checked_cleanup_and_live_legacy_restored_roots() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let (_, legacy_done) = barge
+            .scratch_preferred(&[RAM], "nucleus", "legacydone", ORPHAN_TTL)
+            .unwrap();
+        let area = barge.find_area(RAM_AREA).unwrap();
+        let area_dir = area.location().unwrap().path().unwrap().to_path_buf();
+        area.pin(&legacy_done.id, TEST_TEMP_PIN_REASON).unwrap();
+        fs::remove_file(legacy_done.path.join(".barge-root.json")).unwrap();
+        root.ensure_child(Path::new(LEASES)).unwrap();
+
+        let stale_pin_id = legacy_done.id.as_str();
+        let legacy_done_dir = legacy_done.path.clone();
+        let (done_key, _) = seed_legacy_restored_lease(
+            root,
+            "task-t-legacy-done-run-1",
+            &legacy_done_dir,
+            stale_pin_id,
+            "tok-match",
+            b"legacy-temp",
+        );
+
+        let legacy_mismatch = BargeScratch {
+            area_key: RAM_AREA.into(),
+            volume_name: RAM.into(),
+            root: BargeRoot {
+                id: "1112131415161718".into(),
+                path: area_dir.join("legacy-mismatch-folder"),
+            },
+            restored: Some(RestoredRoot {
+                token: "expected-token".into(),
+            }),
+        };
+        fs::create_dir_all(&legacy_mismatch.root.path).unwrap();
+        record(
+            &legacy_mismatch.root.path.join(RESTORED_MARKER),
+            &RestoredRoot {
+                token: "different-token".into(),
+            },
+        )
+        .unwrap();
+        assert!(!legacy_mismatch.release(&barge, || false));
+        assert!(legacy_mismatch.root.path.is_dir());
+
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (live_task, _, _) =
+            crate::tests::reservation("t-legacy-live", nucleus_core::Entry::Brief, &head);
+        let live_instance = live_task.run().unwrap().launch().instance.clone();
+        record_tasks(&service, &[&live_task]).await;
+        let live_run = root.path().join(relative_path(&live_instance));
+        let live_dir = area_dir.join("legacy-live-folder");
+        let (live_key, live_scratch) = seed_legacy_restored_lease(
+            root,
+            &live_instance,
+            &live_dir,
+            "2122232425262728",
+            "live-token",
+            b"still-used",
+        );
+        allocate(root, &live_instance, &live_run).unwrap();
+        record(&live_run.join(RECEIPT), &TestTemp::Barge(live_scratch)).unwrap();
+        symlink(&live_dir, live_run.join(TEMP_LEAF)).unwrap();
+
+        let custody = nucleus_work::Custody::default();
+        recover_test_temp_with(
+            root,
+            &live_instance,
+            &live_run,
+            &custody,
+            Some(&barge),
+            4096,
+            |_, _, _, _, _| panic!("live legacy restored root stays usable without reallocating"),
+            |_| panic!("nothing new pinned"),
+            |_| false,
+        )
+        .unwrap();
+        assert_eq!(fs::read(live_dir.join("data.txt")).unwrap(), b"still-used");
+
+        let runtime = tokio::runtime::Handle::current();
+        service
+            .sweep_released_test_temp_with(Some(barge.clone()), move |scratch_root| {
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            })
+            .await;
+        assert!(!legacy_done_dir.exists());
+        assert!(!pin_exists(&area_dir, stale_pin_id));
+        assert!(!root.path().join(LEASES).join(&done_key).exists());
+        assert!(live_dir.is_dir());
+        assert!(root.path().join(LEASES).join(&live_key).is_file());
+
+        fs::remove_dir_all(&live_run).unwrap();
+        collect_released_test_temp(
+            root,
+            &custody,
+            |_| true,
+            |_| true,
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert!(!live_dir.exists());
+        assert!(!root.path().join(LEASES).join(&live_key).exists());
+    }
+
+    #[test]
+    fn an_unconfirmed_old_root_release_during_recovery_stays_journalled() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let instance = "task-role-path-area-release";
+        let (old_path, run, old_scratch) = provision_ram_run(root, &barge, instance, 4096);
+        let area_dir = old_path.parent().unwrap().to_path_buf();
+        fs::remove_dir_all(&old_path).unwrap();
+
+        // The old root's release cannot be confirmed right now, so it must stay
+        // journalled in `discarded` until housekeeping confirms it.
+        let custody = nucleus_work::Custody::default();
+        recover_test_temp_with(
             root,
             instance,
             &run,
             &custody,
-            area_of,
-            release_of(root, &barge),
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |_| false,
         )
         .unwrap();
-        assert_eq!(
-            lease_of(root, instance)
-                .allocation
-                .scratch
-                .restored
-                .unwrap()
-                .token,
-            restored.token
-        );
+        let lease = lease_of(root, instance);
+        assert_ne!(lease.allocation.scratch.root.id, old_scratch.root.id);
+        assert!(lease.allocation.scratch.root.path.is_dir());
+        assert_eq!(lease.allocation.discarded.len(), 1);
+        assert_eq!(lease.allocation.discarded[0].root.id, old_scratch.root.id);
+        assert!(pin_exists(&area_dir, &old_scratch.root.id));
+
+        // Housekeeping releases both the active root and the discarded old root.
+        fs::remove_dir_all(&run).unwrap();
+        collect_released_test_temp(
+            root,
+            &custody,
+            |_| true,
+            |_| true,
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        assert_eq!(ram_roots(&barge), 0);
+        assert_eq!(pin_count(&area_dir), 0);
+        assert!(old_path.symlink_metadata().is_err());
+        let label = relative_path(instance).file_name().unwrap().to_owned();
+        assert!(!root.path().join(LEASES).join(label).exists());
+    }
+
+    #[test]
+    fn an_unavailable_volume_keeps_the_recorded_binding_until_it_returns() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let (_fixture, _os, barge, _ram) = real_barge(root.path());
+        let instance = "task-role-path-waits";
+        let (old_role, run, old_scratch) = provision_ram_run(root, &barge, instance, 4096);
+        let link = run.join(TEMP_LEAF);
+        fs::remove_dir_all(&old_role).unwrap();
+        let custody = nucleus_work::Custody::default();
+
+        // An absent volume, an unopenable Barge or an unreadable state all read
+        // as unavailable: keep the receipt, retry, never downgrade the run.
+        for _ in 0..2 {
+            recover_test_temp_with(
+                root,
+                instance,
+                &run,
+                &custody,
+                None,
+                4096,
+                |_, _, _, _, _| Err(Placement::Local("volume unavailable".into())),
+                |_| unreachable!(),
+                |_| false,
+            )
+            .unwrap();
+            assert!(matches!(
+                TestTemp::read(&run).unwrap(),
+                Some(TestTemp::Barge(ref s)) if s.root.id == old_scratch.root.id
+            ));
+            assert!(!old_role.exists());
+            assert_eq!(fs::read_link(&link).unwrap(), old_role);
+            assert!(!run.join(TEMP_LEAF).is_dir());
+        }
+        assert!(!logged(instance, "test temp fallback"));
+
+        // The volume is back: a fresh Barge root is allocated, pinned and linked.
+        recover_test_temp_with(
+            root,
+            instance,
+            &run,
+            &custody,
+            Some(&barge),
+            4096,
+            |disk, label, placement, socket_budget, journal| {
+                preferred_test_temp(&barge, disk, label, placement, socket_budget, journal)
+            },
+            |scratch| scratch.pin(&barge),
+            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
+        )
+        .unwrap();
+        let Some(TestTemp::Barge(new_scratch)) = TestTemp::read(&run).unwrap() else {
+            panic!("fresh Barge allocation recorded");
+        };
+        assert_ne!(new_scratch.root.id, old_scratch.root.id);
+        assert!(new_scratch.root.path.is_dir() && !new_scratch.root.path.is_symlink());
+        assert!(new_scratch.root.path.join(".barge-root.json").is_file());
+        assert_eq!(fs::read_link(&link).unwrap(), new_scratch.root.path);
+        assert!(logged(instance, "test temp root restored"));
     }
 
     #[test]
@@ -2368,282 +4102,6 @@ mod tests {
     }
 
     #[test]
-    fn a_lost_root_is_restored_with_its_marker_and_released_only_by_it() {
-        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
-        let root = service.storage.scratch();
-        let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-restored";
-        let (role, run) = recorded_ram_root(root, &barge, instance);
-        let link = run.join(TEMP_LEAF);
-        assert_eq!(fs::read_link(&link).unwrap(), role);
-        let custody = nucleus_work::Custody::default();
-
-        fs::remove_dir_all(&role).unwrap();
-        assert!(!link.try_exists().unwrap());
-        recover_test_temp(
-            root,
-            instance,
-            &run,
-            &custody,
-            area_of,
-            release_of(root, &barge),
-        )
-        .unwrap();
-        assert_eq!(fs::read_link(&link).unwrap(), role);
-        assert!(role.is_dir() && !role.is_symlink());
-        assert!(role.join(RESTORED_MARKER).is_file());
-        let Some(TestTemp::Barge(restored)) = TestTemp::read(&run).unwrap() else {
-            panic!("the restoration keeps the recorded binding");
-        };
-        let token = restored.restored.as_ref().unwrap().token.clone();
-        assert_eq!(
-            lease_of(root, instance)
-                .allocation
-                .scratch
-                .restored
-                .unwrap()
-                .token,
-            token
-        );
-        assert!(logged(instance, "restored in place"));
-
-        // Release removes only the directory carrying the recorded marker.
-        fs::remove_dir_all(&run).unwrap();
-        collect_released_test_temp(
-            root,
-            &custody,
-            |_| true,
-            |_| true,
-            |scratch| scratch.release(&barge, || false),
-        )
-        .unwrap();
-        assert!(!role.exists());
-        let label = relative_path(instance).file_name().unwrap().to_owned();
-        assert!(!root.path().join(LEASES).join(label).exists());
-    }
-
-    #[test]
-    fn a_lost_root_and_its_area_are_recreated_under_barges_custody() {
-        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
-        let root = service.storage.scratch();
-        let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-area-lost";
-        // A real RAM root, recorded the way an earlier reservation recorded it.
-        let (_scratch, recorded_root) = barge
-            .scratch_preferred(&[RAM], "nucleus", "recorded", ORPHAN_TTL)
-            .unwrap();
-        let path = recorded_root.path.clone();
-        let area = path.parent().unwrap().to_path_buf();
-        let run = root.path().join(relative_path(instance));
-        provision(
-            root,
-            instance,
-            &run,
-            |_, _, _| {
-                Ok(Allocation {
-                    scratch: BargeScratch {
-                        area_key: RAM_AREA.into(),
-                        volume_name: RAM.into(),
-                        root: BargeRoot {
-                            id: recorded_root.id.clone(),
-                            path: path.clone(),
-                        },
-                        restored: None,
-                    },
-                    local_only: false,
-                    fallback_reason: None,
-                    discarded: Vec::new(),
-                })
-            },
-            |_| Ok(()),
-            |_| true,
-        )
-        .unwrap();
-
-        // The RAM volume came back empty: the root and its Barge scratch area
-        // are both gone, so staging has no parent to build in.
-        fs::remove_dir_all(&area).unwrap();
-        assert!(!area.exists());
-        let custody = nucleus_work::Custody::default();
-        recover_test_temp(
-            root,
-            instance,
-            &run,
-            &custody,
-            |scratch| ready_area(&barge, scratch),
-            release_of(root, &barge),
-        )
-        .unwrap();
-        assert!(area.is_dir(), "Barge re-established the scratch area");
-        assert!(path.is_dir() && !path.is_symlink());
-        assert!(read_marker(&path).is_some());
-        assert_eq!(fs::read_link(run.join(TEMP_LEAF)).unwrap(), path);
-        assert!(logged(instance, "restored in place"));
-        // The allocation that rebuilt the area was handed straight back.
-        assert_eq!(ram_roots(&barge), 0);
-    }
-
-    #[test]
-    fn a_rebuilt_area_root_stays_journalled_until_its_release_is_confirmed() {
-        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
-        let root = service.storage.scratch();
-        let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-area-release";
-        let (_scratch, recorded_root) = barge
-            .scratch_preferred(&[RAM], "nucleus", "recorded", ORPHAN_TTL)
-            .unwrap();
-        let path = recorded_root.path.clone();
-        let area = path.parent().unwrap().to_path_buf();
-        let run = root.path().join(relative_path(instance));
-        provision(
-            root,
-            instance,
-            &run,
-            |_, _, _| {
-                Ok(Allocation {
-                    scratch: BargeScratch {
-                        area_key: RAM_AREA.into(),
-                        volume_name: RAM.into(),
-                        root: BargeRoot {
-                            id: recorded_root.id.clone(),
-                            path: path.clone(),
-                        },
-                        restored: None,
-                    },
-                    local_only: false,
-                    fallback_reason: None,
-                    discarded: Vec::new(),
-                })
-            },
-            |_| Ok(()),
-            |_| true,
-        )
-        .unwrap();
-        fs::remove_dir_all(&area).unwrap();
-
-        // The rebuild's allocation cannot be given back right now, so it must
-        // stay journalled rather than vanish from every later pass.
-        let custody = nucleus_work::Custody::default();
-        recover_test_temp(
-            root,
-            instance,
-            &run,
-            &custody,
-            |scratch| ready_area(&barge, scratch),
-            |_| false,
-        )
-        .unwrap();
-        assert!(path.is_dir(), "the role's path is restored regardless");
-        let lease = lease_of(root, instance);
-        assert_eq!(lease.allocation.discarded.len(), 1);
-        assert_eq!(lease.allocation.discarded[0].volume_name, "RAM");
-        assert_eq!(ram_roots(&barge), 1, "the rebuild root is still allocated");
-
-        // Housekeeping retries both roots and clears the lease.
-        fs::remove_dir_all(&run).unwrap();
-        collect_released_test_temp(
-            root,
-            &custody,
-            |_| true,
-            |_| true,
-            |scratch| release_test_temp_with(root, scratch, Some(&barge)),
-        )
-        .unwrap();
-        assert_eq!(ram_roots(&barge), 0);
-        let label = relative_path(instance).file_name().unwrap().to_owned();
-        assert!(!root.path().join(LEASES).join(label).exists());
-    }
-
-    #[test]
-    fn an_unavailable_volume_keeps_the_recorded_binding_until_it_returns() {
-        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
-        let root = service.storage.scratch();
-        let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-waits";
-        let (role, run) = recorded_ram_root(root, &barge, instance);
-        let link = run.join(TEMP_LEAF);
-        fs::remove_dir_all(&role).unwrap();
-        let custody = nucleus_work::Custody::default();
-
-        // An absent volume, an unopenable Barge or an unreadable state all read
-        // as unavailable: keep the receipt, retry, never downgrade the run.
-        for _ in 0..2 {
-            recover_test_temp(root, instance, &run, &custody, |_| None, |_| false).unwrap();
-            assert!(matches!(
-                TestTemp::read(&run).unwrap(),
-                Some(TestTemp::Barge(_))
-            ));
-            assert!(!role.exists());
-            assert_eq!(fs::read_link(&link).unwrap(), role);
-            assert!(!run.join(TEMP_LEAF).is_dir());
-        }
-        assert!(!logged(instance, "test temp fallback"));
-
-        // The volume is back: the same path is recreated.
-        recover_test_temp(
-            root,
-            instance,
-            &run,
-            &custody,
-            area_of,
-            release_of(root, &barge),
-        )
-        .unwrap();
-        assert!(role.is_dir() && !role.is_symlink());
-        assert_eq!(fs::read_link(&link).unwrap(), role);
-        assert!(logged(instance, "restored in place"));
-    }
-
-    #[test]
-    fn cleanup_retains_the_lease_when_a_replacement_stands_at_the_restored_path() {
-        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
-        let root = service.storage.scratch();
-        let (_fixture, _os, barge, _ram) = real_barge(root.path());
-        let instance = "task-role-path-replaced";
-        let (role, run) = recorded_ram_root(root, &barge, instance);
-        let custody = nucleus_work::Custody::default();
-        fs::remove_dir_all(&role).unwrap();
-        recover_test_temp(
-            root,
-            instance,
-            &run,
-            &custody,
-            area_of,
-            release_of(root, &barge),
-        )
-        .unwrap();
-
-        // Something else now lives at the recorded path: its contents are not
-        // Nucleus's to delete.
-        fs::remove_dir_all(&role).unwrap();
-        fs::create_dir(&role).unwrap();
-        fs::write(role.join("someone-elses"), "kept").unwrap();
-        fs::remove_dir_all(&run).unwrap();
-        let released = Cell::new(0);
-        collect_released_test_temp(
-            root,
-            &custody,
-            |_| true,
-            |_| true,
-            |scratch| {
-                released.set(released.get() + 1);
-                scratch.release(&barge, || false)
-            },
-        )
-        .unwrap();
-        assert_eq!(released.get(), 1);
-        assert!(
-            role.join("someone-elses").is_file(),
-            "unverified data stays"
-        );
-        let label = relative_path(instance).file_name().unwrap().to_owned();
-        assert!(
-            root.path().join(LEASES).join(label).exists(),
-            "the lease stays while the directory is unverified"
-        );
-    }
-
-    #[test]
     fn released_test_temp_retries_cleanup_until_barge_confirms() {
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch();
@@ -2669,6 +4127,8 @@ mod tests {
                     local_only: false,
                     fallback_reason: None,
                     discarded: Vec::new(),
+                    assigned_paths: Vec::new(),
+                    pending_recovery: None,
                 })
             },
             |_| Ok(()),
@@ -2733,13 +4193,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn released_restored_test_temp_with_readonly_nested_dirs_and_external_symlink_removes_in_one_pass()
-     {
+    async fn released_test_temp_with_readonly_nested_dirs_and_external_symlink_removes_in_one_pass()
+    {
         let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
         let root = service.storage.scratch();
         let fixture = open_test_barge(root.path(), 10_000_000);
         let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
-        let (done_task, done_instance) = done_reservation("t-restored-readonly", &head);
+        let (done_task, done_instance) = done_reservation("t-barge-readonly", &head);
         record_tasks(&service, &[&done_task]).await;
 
         let external = tempfile::tempdir().unwrap();
@@ -2751,53 +4211,17 @@ mod tests {
             mode: 0o700,
         };
 
-        let area_dir = fixture.ram.join("gone-area");
-        fs::create_dir_all(&area_dir).unwrap();
-        let restored_path = area_dir.join("restored-root");
-        fs::create_dir_all(&restored_path).unwrap();
-        fs::set_permissions(&restored_path, fs::Permissions::from_mode(0o700)).unwrap();
-        let token = "restored-readonly-token".to_owned();
-        write_marker(
-            &restored_path,
-            &RestoredRoot {
-                token: token.clone(),
-            },
-        )
-        .unwrap();
-        let nested_pkg = restored_path.join("node_modules/pkg");
+        let (_, _, key, barge_scratch) = provision_barge_run(root, &fixture.barge, &done_instance);
+        let nested_pkg = barge_scratch.root.path.join("node_modules/pkg");
         fs::create_dir_all(&nested_pkg).unwrap();
         fs::write(nested_pkg.join("index.js"), b"module.exports = {};").unwrap();
-        symlink(&outside_dir, restored_path.join("ext-dir")).unwrap();
+        symlink(&outside_dir, barge_scratch.root.path.join("ext-dir")).unwrap();
         fs::set_permissions(&nested_pkg, fs::Permissions::from_mode(0o555)).unwrap();
         fs::set_permissions(
-            restored_path.join("node_modules"),
+            barge_scratch.root.path.join("node_modules"),
             fs::Permissions::from_mode(0o555),
         )
         .unwrap();
-
-        let key = relative_path(&done_instance)
-            .file_name()
-            .unwrap()
-            .to_owned();
-        let lease = Lease {
-            instance: done_instance,
-            allocation: Allocation {
-                scratch: BargeScratch {
-                    area_key: "scratch-00000000000000000000000000000000/nucleus".into(),
-                    volume_name: RAM.into(),
-                    root: BargeRoot {
-                        id: "33445566778899aa".into(),
-                        path: restored_path.clone(),
-                    },
-                    restored: Some(RestoredRoot { token }),
-                },
-                local_only: false,
-                fallback_reason: None,
-                discarded: Vec::new(),
-            },
-        };
-        root.ensure_child(Path::new(LEASES)).unwrap();
-        record(&root.path().join(LEASES).join(&key), &lease).unwrap();
 
         let runtime = tokio::runtime::Handle::current();
         service
@@ -2806,7 +4230,7 @@ mod tests {
             })
             .await;
 
-        assert!(!restored_path.exists());
+        assert!(!barge_scratch.root.path.exists());
         assert!(!root.path().join(LEASES).join(&key).exists());
         assert_eq!(
             fs::symlink_metadata(&outside_dir)
@@ -2824,23 +4248,12 @@ mod tests {
         let root = service.storage.scratch();
         let fixture = open_test_barge(root.path(), 10_000_000);
         let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
-        let (done_task, done_instance) = done_reservation("t-restored-persist", &head);
+        let (done_task, done_instance) = done_reservation("t-barge-persist", &head);
         record_tasks(&service, &[&done_task]).await;
 
-        let area_dir = fixture.ram.join("locked-area");
-        fs::create_dir_all(&area_dir).unwrap();
-        let restored_path = area_dir.join("restored-stuck");
-        fs::create_dir_all(&restored_path).unwrap();
-        fs::set_permissions(&restored_path, fs::Permissions::from_mode(0o700)).unwrap();
-        let token = "restored-stuck-token".to_owned();
-        write_marker(
-            &restored_path,
-            &RestoredRoot {
-                token: token.clone(),
-            },
-        )
-        .unwrap();
-        let nested = restored_path.join("readonly");
+        let (_, _, key, barge_scratch) = provision_barge_run(root, &fixture.barge, &done_instance);
+        let area_dir = barge_scratch.root.path.parent().unwrap().to_path_buf();
+        let nested = barge_scratch.root.path.join("readonly");
         fs::create_dir(&nested).unwrap();
         fs::write(nested.join("item"), b"stuck").unwrap();
         fs::set_permissions(&nested, fs::Permissions::from_mode(0o555)).unwrap();
@@ -2850,31 +4263,8 @@ mod tests {
             mode: 0o700,
         };
 
-        let key = relative_path(&done_instance)
-            .file_name()
-            .unwrap()
-            .to_owned();
         let key_text = key.to_string_lossy().into_owned();
-        let lease = Lease {
-            instance: done_instance,
-            allocation: Allocation {
-                scratch: BargeScratch {
-                    area_key: "scratch-00000000000000000000000000000000/nucleus".into(),
-                    volume_name: RAM.into(),
-                    root: BargeRoot {
-                        id: "445566778899aabb".into(),
-                        path: restored_path.clone(),
-                    },
-                    restored: Some(RestoredRoot { token }),
-                },
-                local_only: false,
-                fallback_reason: None,
-                discarded: Vec::new(),
-            },
-        };
-        root.ensure_child(Path::new(LEASES)).unwrap();
         let lease_path = root.path().join(LEASES).join(&key);
-        record(&lease_path, &lease).unwrap();
 
         for _ in 0..2 {
             let barge = fixture.barge.clone();
@@ -2884,8 +4274,7 @@ mod tests {
                     runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
                 })
                 .await;
-            assert!(restored_path.is_dir());
-            assert!(restored_path.join(RESTORED_MARKER).is_file());
+            assert!(barge_scratch.root.path.is_dir());
             assert!(lease_path.is_file());
         }
 
@@ -2906,7 +4295,7 @@ mod tests {
                 runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
             })
             .await;
-        assert!(!restored_path.exists());
+        assert!(!barge_scratch.root.path.exists());
         assert!(!lease_path.exists());
     }
 
@@ -2926,6 +4315,8 @@ mod tests {
                 local_only: false,
                 fallback_reason: None,
                 discarded: Vec::new(),
+                assigned_paths: Vec::new(),
+                pending_recovery: None,
             },
         }
     }

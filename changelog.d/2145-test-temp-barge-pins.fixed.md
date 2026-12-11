@@ -1,0 +1,1 @@
+Test temp release now unpins Barge roots by ID across all release paths, housekeeping sweeps stale `Nucleus test temp` pins for terminal, missing or unleased tasks, and lost test temp roots are recreated through fresh Barge allocations instead of unmarked directories.

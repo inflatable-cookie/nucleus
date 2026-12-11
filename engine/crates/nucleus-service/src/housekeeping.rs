@@ -249,6 +249,7 @@ impl Service {
         let root = self.storage.scratch().clone();
         let state = Arc::clone(&self.state);
         let failure_log = Arc::clone(&self.test_temp_failures);
+        let pin_failure_log = Arc::clone(&self.test_temp_pin_failures);
         let result = self
             .volume
             .run(
@@ -262,29 +263,35 @@ impl Service {
                     let mut failure_log = failure_log
                         .lock()
                         .expect("test temp failure log lock poisoned");
-                    scratch::collect_released_test_temp_with_failures(
+                    let mut pin_failure_log = pin_failure_log
+                        .lock()
+                        .expect("test temp pin failure log lock poisoned");
+                    let instance_inactive = |instance: &str| {
+                        let Some(task) = scratch::task_id_from_instance(instance) else {
+                            return false;
+                        };
+                        runtime.block_on(async {
+                            state.lock().await.store.row(task).is_ok_and(|row| {
+                                row.is_none_or(|row| {
+                                    if row.task.phase().is_terminal() {
+                                        return true;
+                                    }
+                                    let active = row
+                                        .task
+                                        .run()
+                                        .is_some_and(|run| run.launch().instance == instance);
+                                    let launching = row.task.next_launch_instance().ok().as_deref()
+                                        == Some(instance);
+                                    !active && !launching
+                                })
+                            })
+                        })
+                    };
+                    let mut failures = scratch::collect_released_test_temp_with_failures(
                         &root,
                         &custody,
                         &mut failure_log,
-                        |instance| {
-                            let Some(task) = scratch::task_id_from_instance(instance) else {
-                                return false;
-                            };
-                            runtime.block_on(async {
-                                state.lock().await.store.row(task).is_ok_and(|row| {
-                                    row.is_none_or(|row| {
-                                        let active = row
-                                            .task
-                                            .run()
-                                            .is_some_and(|run| run.launch().instance == instance);
-                                        let launching = !row.task.phase().is_terminal()
-                                            && row.task.next_launch_instance().ok().as_deref()
-                                                == Some(instance);
-                                        !active && !launching
-                                    })
-                                })
-                            })
-                        },
+                        instance_inactive,
                         |path| {
                             if let Some(capture) = capture.take() {
                                 census = Some(capture(&root));
@@ -295,7 +302,14 @@ impl Service {
                             )
                         },
                         |lease| scratch::release_test_temp_attempt(&root, lease, barge.as_ref()),
-                    )
+                    )?;
+                    failures.extend(scratch::sweep_stale_test_temp_pins(
+                        &root,
+                        barge.as_ref(),
+                        &mut pin_failure_log,
+                        instance_inactive,
+                    )?);
+                    Ok::<_, ServiceError>(failures)
                 },
             )
             .await;
