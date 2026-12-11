@@ -181,6 +181,9 @@ updates and exits.
 When a running role, or a role idle without a proven terminal run, has no
 observed thread update for one hour after its send, Nucleus marks it Needs
 attention and names the inactivity. A fresh update clears the signal. This is
+also sent once to the responsible planner for each quiet spell, with the role,
+profile and recovery command. The durable notice intent prevents a duplicate
+after a service restart; fresh progress permits a later notice. This is
 advisory: it does not stop, retry or replace the run, and an unavailable or
 incomplete host observation is not proof of inactivity. See
 [attention](../../../engine/crates/nucleus-service/src/attention.rs) and

@@ -1,6 +1,7 @@
 //! One local read model for the board, next and native task rows.
 
-use nucleus_core::{Host, Observed, Phase, RunState, Task, WaitReason};
+use nucleus_core::{Host, Observed, Phase, Role, RunState, Task, WaitReason};
+use nucleus_hosts::T3;
 use nucleus_store::TaskRow;
 
 use crate::{Service, ServiceError, State};
@@ -271,6 +272,72 @@ impl Service {
             self.title_wake.notify_one();
             self.publish(id, row.version);
             self.publish_batch_progress(&mut state, id)?;
+        }
+        drop(state);
+        if changed && quiet {
+            // A quiet observation always has both timestamps, as checked by role_quiet.
+            let since = run.last_send_at_ms().zip(progress).map(|(a, b)| a.max(b));
+            if let Some(since) = since {
+                self.notify_quiet_role(row, run, since).await?;
+            }
+        }
+        Ok(())
+    }
+
+    async fn notify_quiet_role(
+        &self,
+        row: &TaskRow,
+        run: &nucleus_core::Run,
+        since: u64,
+    ) -> Result<(), ServiceError> {
+        let _fence = self.effect(row).await?;
+        let id = &row.task.identity().id;
+        let instance = &run.launch().instance;
+        let mut audit = crate::event("role_quiet_notified");
+        audit.detail = serde_json::json!({"instance": instance, "since": since}).to_string();
+        if self
+            .state
+            .lock()
+            .await
+            .store
+            .task_effect_recorded(id, &audit.kind, &audit.detail)?
+        {
+            return Ok(());
+        }
+        let Some(thread) = self.planner_notice_target(&row.task).await? else {
+            return Ok(());
+        };
+        let (role, phase) = match run.launch().role {
+            Role::Worker => ("worker", "working"),
+            Role::Reviewer => ("reviewer", "reviewing"),
+        };
+        let (provider, model) = run.launch().profile().map_or_else(
+            || ("unknown".to_owned(), "unknown".to_owned()),
+            |profile| (format!("{:?}", profile.provider), profile.model.clone()),
+        );
+        let minutes = crate::now_ms().saturating_sub(since) / 60_000;
+        let text = format!(
+            "{}: {}\nThe {role} ({provider}, {model}) has had no progress for {minutes} minutes.\nInspect the role; to restart it: nucleus move {id} {phase}",
+            row.reference(),
+            crate::titles::brief_title(&row.task)
+        );
+        let command = format!("task-{id}-quiet-{instance}-{since}");
+        let mut attempt = T3::prepare_notice(thread, command, &text)?;
+        let Some((authorization, _permit)) = self.prepare_planner_notice(row, &attempt).await?
+        else {
+            return Ok(());
+        };
+        let dispatch = authorization.record(&mut attempt)?;
+        if self
+            .state
+            .lock()
+            .await
+            .store
+            .claim_task_effect(id, &audit, false)?
+            .is_some()
+        {
+            // Claim before the write: an uncertain delivery must never be retried blindly.
+            let _ = self.send_notice_preserving_snooze(Some(id), dispatch).await;
         }
         Ok(())
     }

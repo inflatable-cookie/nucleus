@@ -931,6 +931,96 @@ pub(super) mod tests {
         server.abort();
     }
 
+    #[tokio::test]
+    async fn quiet_role_notices_are_once_per_progress_and_survive_a_cold_read_model() {
+        let (home, mut service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let checkout = service.fixture().checkout.clone();
+        let sent = Arc::new(Mutex::new(Vec::<Value>::new()));
+        let log = Arc::clone(&sent);
+        let (host, server) = native_fixture(move |request| {
+            if request["tag"] == "orchestration.dispatchCommand" {
+                log.lock().unwrap().push(request["payload"].clone());
+                json!({"_tag":"Exit","requestId":request["id"],"exit":{"_tag":"Success","value":{"sequence":3}}})
+            } else {
+                snapshot_reply(request, "planner", &checkout)
+            }
+        }).await;
+        service.host = host;
+        register_planners(&service, &["planner"]).await;
+        service.set_fixture_acp_provider("fixture-acp");
+        let old = crate::now_ms() - 7_200_000;
+        let (mut task, _, _) = crate::tests::reservation_at(
+            "quiet-notice",
+            Entry::Brief,
+            &service.fixture().start,
+            old,
+        );
+        let instance = task.run().unwrap().launch().instance.clone();
+        task.record_send(&instance, old).unwrap();
+        service
+            .state
+            .lock()
+            .await
+            .store
+            .create_with_facts(
+                &task,
+                &event("fixture"),
+                nucleus_store::TaskAdmissionFacts::default(),
+            )
+            .unwrap();
+        let row = service.task("quiet-notice").await.unwrap();
+        let observed = Observed::Known(Host::Current {
+            instance,
+            state: RunState::Running,
+        });
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old))
+            .await
+            .unwrap();
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old))
+            .await
+            .unwrap();
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        let host = service.host.clone();
+        drop(service);
+        let settings = crate::SettingsFile::open(&home.path().canonicalize().unwrap()).unwrap();
+        let service = Service::open_projects(
+            settings.lock_profile().unwrap(),
+            "fixture-acp".into(),
+            host,
+            GitHub::new("fixture").unwrap(),
+            "127.0.0.1:9".parse().unwrap(),
+            std::env::current_exe().unwrap(),
+        )
+        .unwrap();
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old))
+            .await
+            .unwrap();
+        assert_eq!(sent.lock().unwrap().len(), 1);
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(crate::now_ms()))
+            .await
+            .unwrap();
+        service
+            .observe_role_progress(&row, task.run().unwrap(), &observed, Some(old + 1_000))
+            .await
+            .unwrap();
+        let sends = sent.lock().unwrap();
+        assert_eq!(sends.len(), 2);
+        let wire = sends[0].to_string();
+        assert!(wire.contains("quiet-notice"));
+        assert!(wire.contains("Synthetic change"));
+        assert!(wire.contains("worker"));
+        assert!(wire.contains("unknown"));
+        assert!(wire.contains("120 minutes"));
+        assert!(wire.contains("nucleus move quiet-notice working"));
+        assert!(sends.iter().all(|send| send["type"] == "message.dispatch"));
+        drop(sends);
+        server.abort();
+    }
+
     fn snapshot_reply(req: &Value, strongest: &str, checkout: &Path) -> Value {
         let mut projection = match req["tag"].as_str() {
             Some("orchestration.subscribeShell") => json!({"snapshot": {
