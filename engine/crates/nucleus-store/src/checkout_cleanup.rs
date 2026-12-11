@@ -67,6 +67,11 @@ pub enum CleanupResolution {
         reason: String,
         disposition: CleanupDisposition,
     },
+    Operator {
+        actor: String,
+        reason: String,
+        disposition: CleanupDisposition,
+    },
 }
 
 impl Store {

@@ -722,8 +722,11 @@ A detached task directory with files and no Git registration stays in place.
 An empty detached directory can enter recoverable trash under the same guards
 when it has no unresolved cleanup obligation.
 When an observation shows that files remain and safe retirement cannot be
-proved, Nucleus records one cleanup obligation in task history. Closing a
-merged task with local changes or a Git lock at the exact merged PR head
+proved, Nucleus records one cleanup obligation in task history, logs it once
+for that obligation rather than on every pass, and surfaces it through `next`
+and a single planner notice to the responsible planner. When the project has
+no eligible planner, Nucleus falls back to the operator through task attention.
+Closing a merged task with local changes or a Git lock at the exact merged PR head
 records Done and the obligation for that directory in one transaction.
 Nucleus rechecks the task, route, Dispatch and checkout evidence before closing.
 The retained files and Git registration stay in place.
@@ -756,9 +759,12 @@ Acknowledging a notice leaves the obligation open.
 Archiving the task's project leaves its checkout obligations actionable. Cleanup
 prefers the verified, routable origin when eligible, then the eligible claimant
 and other verified planners in the task's current project. An origin in an
-archived project is ineligible for cleanup in an active destination. The same
-authority governs list, detail and disposition, and Nucleus rechecks it when
-recording a disposition. See [project removal](service-boundary.md#planner-actions).
+archived project is ineligible for cleanup in an active destination. When no
+responsible planner qualifies for a task, the operator or a verified planner of
+an active project can list, read and dispose of the obligation; unattached
+controllers and archived-project planners stay refused. The same authority
+governs list, detail and disposition, and Nucleus rechecks it when recording a
+disposition. See [project removal](service-boundary.md#planner-actions).
 
 The permanent removal transaction blocks on unresolved obligations bound to a
 retained merged close. Cleanup findings first opened during ordinary terminal

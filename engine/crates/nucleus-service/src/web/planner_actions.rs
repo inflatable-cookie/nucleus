@@ -53,13 +53,19 @@ pub(super) fn cleanup_routes() -> Router<Api> {
 
 async fn checkout_cleanups(
     State(api): State<Api>,
+    Extension(authority): Extension<nucleus_core::Authority>,
     Extension(scope): Extension<ControllerScope>,
 ) -> Result<Json<Vec<CleanupView>>, ApiError> {
-    Ok(Json(api.service.planner_checkout_cleanups(&scope).await?))
+    Ok(Json(
+        api.service
+            .planner_checkout_cleanups(&authority, &scope)
+            .await?,
+    ))
 }
 
 async fn checkout_cleanup(
     State(api): State<Api>,
+    Extension(authority): Extension<nucleus_core::Authority>,
     Extension(scope): Extension<ControllerScope>,
     Path(selector): Path<String>,
 ) -> Result<Json<CleanupView>, ApiError> {
@@ -68,12 +74,15 @@ async fn checkout_cleanup(
         .resolve_cleanup_reference(&selector, &scope)
         .await?;
     Ok(Json(
-        api.service.planner_checkout_cleanup(&scope, &id).await?,
+        api.service
+            .planner_checkout_cleanup(&authority, &scope, &id)
+            .await?,
     ))
 }
 
 async fn dispose_checkout(
     State(api): State<Api>,
+    Extension(authority): Extension<nucleus_core::Authority>,
     Extension(scope): Extension<ControllerScope>,
     Path(selector): Path<String>,
     input: Result<Json<DispositionRequest>, JsonRejection>,
@@ -84,7 +93,7 @@ async fn dispose_checkout(
         .await?;
     Ok(Json(
         api.service
-            .dispose_checkout(&scope, &id, body(input)?)
+            .dispose_checkout(&authority, &scope, &id, body(input)?)
             .await?,
     ))
 }

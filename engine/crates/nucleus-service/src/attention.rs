@@ -103,11 +103,15 @@ impl State {
         let id = &task.identity().id;
         let wait = self.wait_reason(id);
         if task.phase().is_terminal() {
-            return Ok(if wait == Some(WaitReason::ParentBindingBlocked) {
-                TaskAttention::Attention
-            } else {
-                TaskAttention::Finished
-            });
+            return Ok(
+                if wait == Some(WaitReason::ParentBindingBlocked)
+                    || self.cleanup_needs_operator_attention(task)?
+                {
+                    TaskAttention::Attention
+                } else {
+                    TaskAttention::Finished
+                },
+            );
         }
         if self.has_open_usage_decision(task)?
             || matches!(

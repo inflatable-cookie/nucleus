@@ -300,17 +300,12 @@ impl Service {
         let worktrees = self.worktrees();
         let checkout = worktrees.registered(&route.checkout, &task.identity().repository, id)?;
         let observed = self.retained_checkout_entry(&checkout).await?;
-        let checkout = if let Some(pending) = &pending {
-            let object = pending.object.ok_or_else(cleanup_unverified)?;
-            if checkout.path().to_str() != Some(&pending.finding.checkout)
-                || (observed != CheckoutEntry::Absent
-                    && observed != CheckoutEntry::Identified(object))
-            {
-                return Err(cleanup_unverified());
+        let checkout = match &pending {
+            Some(pending) => {
+                self.verified_pending_cleanup_checkout(row, pending, checkout, observed)
+                    .await?
             }
-            checkout.for_cleanup(pending.id, object)
-        } else {
-            checkout
+            None => checkout,
         };
         let result = self
             .retire_terminal_checkout(row, &route, host, &checkout, pending.is_some())
@@ -318,16 +313,78 @@ impl Service {
         let evidence = match result {
             Ok(evidence) => evidence,
             Err(error) => {
-                return Err(self
+                let retain_error = matches!(
+                    error,
+                    ServiceError::CheckoutUnproved(_)
+                        | ServiceError::ReportCheckout(_)
+                        | ServiceError::Workspace(WorkError::Locked)
+                ) || (pending.is_some()
+                    && matches!(&error, ServiceError::CheckoutRetained(msg) if msg.contains("could not be verified")));
+                let error = self
                     .record_checkout_retention(row, &checkout, observed, error)
-                    .await?);
+                    .await?;
+                if retain_error {
+                    self.notify_open_cleanup(row, &error).await?;
+                }
+                return Err(error);
             }
         };
-        if let Some(pending) = pending {
-            self.confirm_checkout_cleanup(row, &checkout, pending.id, evidence.as_ref())
-                .await?;
+        if let Some(pending) = pending
+            && let Err(error) = self
+                .confirm_checkout_cleanup(row, &checkout, pending.id, evidence.as_ref())
+                .await
+        {
+            if matches!(error, ServiceError::CheckoutRetained(_)) {
+                self.notify_open_cleanup(row, &error).await?;
+            }
+            return Err(error);
         }
         Ok((Action::Nothing, evidence))
+    }
+
+    async fn verified_pending_cleanup_checkout<'a>(
+        &self,
+        row: &TaskRow,
+        pending: &nucleus_store::CleanupRecord,
+        checkout: Checkout<'a>,
+        observed: CheckoutEntry,
+    ) -> Result<Checkout<'a>, ServiceError> {
+        let Some(object) = pending.object else {
+            let error = cleanup_unverified();
+            self.handle_open_cleanup_obligation(row, pending, &error)
+                .await?;
+            return Err(error);
+        };
+        if checkout.path().to_str() != Some(&pending.finding.checkout)
+            || (observed != CheckoutEntry::Absent && observed != CheckoutEntry::Identified(object))
+        {
+            let error = cleanup_unverified();
+            self.handle_open_cleanup_obligation(row, pending, &error)
+                .await?;
+            return Err(error);
+        }
+        Ok(checkout.for_cleanup(pending.id, object))
+    }
+
+    async fn notify_open_cleanup(
+        &self,
+        row: &TaskRow,
+        error: &ServiceError,
+    ) -> Result<(), ServiceError> {
+        let id = &row.task.identity().id;
+        let cleanup = {
+            let state = self.state.lock().await;
+            if state.store.checkout_cleanup_resolution(id)?.is_none() {
+                state.store.checkout_cleanup(id)?
+            } else {
+                None
+            }
+        };
+        if let Some(cleanup) = cleanup {
+            self.handle_open_cleanup_obligation(row, &cleanup, error)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn retire_terminal_checkout(

@@ -467,6 +467,10 @@ struct State {
     title_candidates: BTreeMap<String, titles::TitleCandidate>,
     /// The held call last logged for each task, by when that call began.
     held_calls: BTreeMap<String, std::time::Instant>,
+    /// Tasks with an unresolved checkout cleanup obligation.
+    open_cleanups: BTreeSet<String>,
+    /// Open cleanup obligations that fell back to operator attention.
+    cleanup_operator_fallbacks: BTreeMap<String, i64>,
     /// Most recent dispatch `(timestamp_ms, dispatch_seq)` per lowercase repository origin.
     last_dispatched: BTreeMap<String, (u64, u64)>,
     dispatch_seq: u64,
@@ -534,6 +538,10 @@ impl ServiceError {
             Self::Workspace(WorkError::Storage(StorageError::CallHeld { .. }))
         )
     }
+
+    const fn logs_once_per_obligation(&self) -> bool {
+        matches!(self, Self::CheckoutRetained(_) | Self::ReportCheckout(_))
+    }
 }
 
 pub struct PassOutcome {
@@ -559,7 +567,9 @@ impl PassErrorLog {
                 self.pass_error = None;
                 for outcome in outcomes {
                     match &outcome.result {
-                        Err(error) if !error.is_held_call() => {
+                        Err(error)
+                            if !error.is_held_call() && !error.logs_once_per_obligation() =>
+                        {
                             let message = error.to_string();
                             if self
                                 .tasks
@@ -642,6 +652,20 @@ impl Service {
         native_inbox::supersede_obsolete_decisions(&mut store, &runtime_settings)?;
         let allowance_clock = allowance::Clock::new(store.allowance_elapsed()?);
         let dispatch_seed = store.latest_dispatches_by_repository()?;
+        let open_cleanups: BTreeSet<String> =
+            store.pending_checkout_cleanup()?.into_iter().collect();
+        let mut cleanup_operator_fallbacks = BTreeMap::new();
+        for id in &open_cleanups {
+            if let Some(cleanup) = store.checkout_cleanup(id)?
+                && store.task_effect_recorded(
+                    id,
+                    "checkout_cleanup_operator_fallback",
+                    &serde_json::json!({"obligationId": cleanup.id}).to_string(),
+                )?
+            {
+                cleanup_operator_fallbacks.insert(id.clone(), cleanup.id);
+            }
+        }
         // A stored Stop owes its runs a wake in every new process, whoever saved it.
         let stop_owed = runtime_settings
             .dispatch
@@ -693,6 +717,8 @@ impl Service {
                 thread_tasks: BTreeMap::new(),
                 title_candidates: BTreeMap::new(),
                 held_calls: BTreeMap::new(),
+                open_cleanups,
+                cleanup_operator_fallbacks,
                 last_dispatched: dispatch_seed.repositories,
                 dispatch_seq: dispatch_seed.max_event_sequence,
             })),
@@ -2143,6 +2169,7 @@ impl Service {
         let audit = presentation::decorate(&prior.task, task, audit, &state.store)?;
         let allowance = state.allowance_transition(&prior.task, task, &audit.kind);
         let (wait, state_changed) = state.task_wait_transition(&prior.task, task)?;
+        let has_cleanup = cleanup.is_some();
         let version = if let Some(cleanup) = cleanup {
             state.store.save_accounted_with_checkout_cleanup(
                 prior,
@@ -2162,6 +2189,9 @@ impl Service {
                 state_changed,
             )?
         };
+        if has_cleanup {
+            state.open_cleanups.insert(task.identity().id.clone());
+        }
         state.apply_task_wait(task, wait, state_changed);
         if subscription_group.is_some() {
             self.profile_usage_changes.send_replace(());
@@ -2206,6 +2236,10 @@ impl Service {
         }
         if prior.task.phase() != task.phase() || prior.task.brief() != task.brief() {
             self.wake_dependents(state, id);
+        }
+        if prior.task.phase().is_terminal() && !task.phase().is_terminal() {
+            state.open_cleanups.remove(id);
+            state.cleanup_operator_fallbacks.remove(id);
         }
         self.retire_native_decision(state, prior);
         if let Some(commit) = presentation::landing(&prior.task, task, audit) {

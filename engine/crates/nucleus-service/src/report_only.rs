@@ -53,6 +53,7 @@ pub(super) enum PlannerNotice {
     PrerequisiteRelease(i64),
     Completion,
     Profile,
+    CheckoutCleanup(i64),
 }
 
 struct NoticeOccurrence {
@@ -71,6 +72,7 @@ enum NoticeClaim {
     PrerequisiteRelease(i64),
     Completion(bool),
     Profile,
+    CheckoutCleanup,
 }
 
 enum SendOutcome {
@@ -126,6 +128,16 @@ impl PlannerNotice {
                 rejected_event: "profile_notice_rejected",
                 propagate_uncertain: false,
             },
+            Self::CheckoutCleanup(obligation_id) => NoticeOccurrence {
+                kind: self,
+                effect: "checkout-cleanup",
+                version: obligation_id,
+                release_version: None,
+                intent_event: "checkout_cleanup_notice_intent",
+                not_sent_event: "checkout_cleanup_notice_not_sent",
+                rejected_event: "checkout_cleanup_notice_rejected",
+                propagate_uncertain: false,
+            },
         }
     }
 }
@@ -149,6 +161,42 @@ impl NoticeOccurrence {
                 Ok(Some(store.planner_notice_rejected(task_id, Some(release))?))
             }
             PlannerNotice::Profile => Ok(Some(false)),
+            PlannerNotice::CheckoutCleanup(obligation_id) => {
+                if store.checkout_cleanup_resolution(task_id)?.is_some()
+                    || store
+                        .checkout_cleanup(task_id)?
+                        .is_none_or(|cleanup| cleanup.id != obligation_id)
+                {
+                    return Ok(None);
+                }
+                let first_command = format!("task-{task_id}-checkout-cleanup-{obligation_id}");
+                let first_detail =
+                    checkout_cleanup_notice_detail(&first_command, obligation_id, false);
+                let retry_detail = checkout_cleanup_notice_detail(
+                    &format!("{first_command}-retry"),
+                    obligation_id,
+                    true,
+                );
+                if store.task_effect_recorded_after(
+                    task_id,
+                    self.intent_event,
+                    &retry_detail,
+                    self.not_sent_event,
+                )? {
+                    return Ok(None);
+                }
+                if store.task_effect_recorded_after(
+                    task_id,
+                    self.intent_event,
+                    &first_detail,
+                    self.not_sent_event,
+                )? {
+                    return Ok(store
+                        .task_effect_recorded(task_id, self.rejected_event, &first_detail)?
+                        .then_some(true));
+                }
+                Ok(Some(false))
+            }
         }
     }
 
@@ -196,6 +244,13 @@ impl NoticeOccurrence {
                 .store
                 .claim_task_effect_after(id, audit, false, Some(self.not_sent_event))?
                 .map(|_| NoticeClaim::Profile)),
+            PlannerNotice::CheckoutCleanup(_) => Ok(service
+                .state
+                .lock()
+                .await
+                .store
+                .claim_task_effect_after(id, audit, false, Some(self.not_sent_event))?
+                .map(|_| NoticeClaim::CheckoutCleanup)),
         }
     }
 }
@@ -230,13 +285,22 @@ impl NoticeClaim {
                     outcome,
                 )?;
             }
-            Self::Profile => {
+            Self::Profile | Self::CheckoutCleanup => {
                 let mut state = service.state.lock().await;
                 state.store.record_task_effect(id, outcome)?;
             }
         }
         Ok(())
     }
+}
+
+fn checkout_cleanup_notice_detail(command: &str, obligation_id: i64, retry: bool) -> String {
+    serde_json::json!({
+        "command": command,
+        "obligationId": obligation_id,
+        "retry": retry,
+    })
+    .to_string()
 }
 
 impl SendOutcome {
@@ -855,16 +919,28 @@ impl Service {
         notice: PlannerNotice,
         text: &str,
     ) -> Result<NoticeProgress, ServiceError> {
+        let _fence = self.effect(row).await?;
+        self.advance_planner_notice_fenced(row, notice, text).await
+    }
+
+    pub(super) async fn advance_planner_notice_fenced(
+        &self,
+        row: &TaskRow,
+        notice: PlannerNotice,
+        text: &str,
+    ) -> Result<NoticeProgress, ServiceError> {
         use NoticeProgress::{NoPlanner, Pending, Spent};
 
-        let _fence = self.effect(row).await?;
         let task = &row.task;
         let id = &task.identity().id;
         let occurrence = notice.occurrence(row.version);
         let Some(retry) = occurrence.retry(&self.state.lock().await.store, row)? else {
             return Ok(Spent);
         };
-        let Some(thread) = self.planner_notice_target(task).await? else {
+        let Some(thread) = (match notice {
+            PlannerNotice::CheckoutCleanup(_) => self.cleanup_notice_target(task).await?,
+            _ => self.planner_notice_target(task).await?,
+        }) else {
             return Ok(NoPlanner);
         };
         let profile_notice = matches!(notice, PlannerNotice::Profile);
@@ -884,19 +960,23 @@ impl Service {
         };
         let dispatch = authorization.record(&mut attempt)?;
         let mut audit = event(occurrence.intent_event);
-        audit.detail = if profile_notice {
-            // Keep one intent per refusal even if the responsible planner changes.
-            serde_json::json!({"command": attempt.command})
-        } else {
-            serde_json::json!({
+        audit.detail = match notice {
+            PlannerNotice::Profile => {
+                // Keep one intent per refusal even if the responsible planner changes.
+                serde_json::json!({"command": attempt.command}).to_string()
+            }
+            PlannerNotice::CheckoutCleanup(obligation_id) => {
+                checkout_cleanup_notice_detail(&attempt.command, obligation_id, retry)
+            }
+            _ => serde_json::json!({
                 "command": attempt.command,
                 "recipient": attempt.thread,
                 "releaseVersion": occurrence.release_version,
                 "version": occurrence.version,
                 "retry": retry,
             })
-        }
-        .to_string();
+            .to_string(),
+        };
         let Some(claim) = occurrence.claim(self, row, retry, &audit).await? else {
             return Ok(Spent);
         };

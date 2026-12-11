@@ -26,6 +26,7 @@ struct CleanupFixture {
     shell: Value,
     path: PathBuf,
     closed_first: Arc<AtomicBool>,
+    notices: Arc<std::sync::Mutex<Vec<Value>>>,
 }
 
 impl CleanupFixture {
@@ -55,9 +56,22 @@ impl CleanupFixture {
         }});
         let closed_first = Arc::new(AtomicBool::new(false));
         let closed = closed_first.clone();
+        let notices = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sent_notices = notices.clone();
         let (host, host_server) = native_fixture(move |request| {
             if request["tag"] == "orchestration.getArchivedShellSnapshot" {
                 return archive_snapshot_reply(request, 5, &roles);
+            }
+            if request["tag"] == "orchestration.dispatchCommand" {
+                sent_notices
+                    .lock()
+                    .unwrap()
+                    .push(request["payload"].clone());
+                return json!({
+                    "_tag": "Exit",
+                    "requestId": request["id"],
+                    "exit": {"_tag": "Success", "value": {"sequence": 17}}
+                });
             }
             assert_eq!(request["tag"], "orchestration.subscribeThread");
             let id = request["payload"]["threadId"].as_str().unwrap();
@@ -73,9 +87,11 @@ impl CleanupFixture {
             let archived_at =
                 (id == FIRST && closed.load(Ordering::Relaxed)).then_some("2026-12-03T14:00:00Z");
             json!({"_tag":"Chunk","requestId":request["id"],"values":[
-                {"kind":"snapshot","projection":{"thread":{
-                    "id":id,"projectId":project,"archivedAt":archived_at
-                }}},
+                {"kind":"snapshot","snapshotSequence":5,"projection":{
+                    "thread":{"id":id,"projectId":project,"archivedAt":archived_at},
+                    "runs":[],
+                    "messages":[]
+                }},
                 {"kind":"synchronized"}
             ]})
         })
@@ -90,6 +106,7 @@ impl CleanupFixture {
             shell,
             path: checkout_path,
             closed_first,
+            notices,
         }
     }
 
@@ -102,6 +119,7 @@ impl CleanupFixture {
             shell,
             path,
             closed_first,
+            notices,
         } = self;
         let mut service = Arc::into_inner(service).expect("all requests have finished");
         let endpoint = service.host.endpoint().to_owned();
@@ -126,6 +144,7 @@ impl CleanupFixture {
             shell,
             path,
             closed_first,
+            notices,
         }
     }
 
@@ -864,4 +883,166 @@ async fn an_obsolete_obligations_trash_cannot_settle_the_same_directory_again() 
     ));
     assert_eq!(fixture.get(DETAIL, FIRST).await, new);
     assert_eq!(fs::read(old_trash.join("draft.bin")).unwrap(), CONTENTS);
+}
+
+#[tokio::test]
+async fn new_obligation_notifies_responsible_planner_once_and_logs_once_across_passes_and_restart()
+{
+    let mut fixture = CleanupFixture::new().await;
+    fixture.claim(FIRST).await;
+    fs::write(fixture.path.join("draft.bin"), CONTENTS).unwrap();
+
+    let id = fixture.row.task.identity().id.clone();
+    let needle = format!("{id}: The task checkout was retained");
+    let matching_logs = || {
+        crate::diagnostics::TEST_LINES
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.contains(&needle))
+            .count()
+    };
+
+    let mut pass_errors = crate::PassErrorLog::default();
+    for _ in 0..3 {
+        fixture.service.state.lock().await.schedule.wake(
+            &id,
+            tokio::time::Instant::now(),
+            Priority::Closeout,
+        );
+        let outcomes = fixture.service.pass().await;
+        assert!(
+            pass_errors.record(&outcomes).is_empty(),
+            "checkout cleanup obligations must not repeat via PassErrorLog"
+        );
+        let error = outcomes
+            .unwrap()
+            .into_iter()
+            .find(|outcome| outcome.task == id)
+            .unwrap()
+            .result
+            .unwrap_err();
+        assert!(matches!(error, ServiceError::CheckoutRetained(_)));
+    }
+
+    assert_eq!(matching_logs(), 1, "expected exactly one cleanup log line");
+    {
+        let sent = fixture.notices.lock().unwrap();
+        assert_eq!(sent.len(), 1, "expected one planner notice: {sent:?}");
+        assert_eq!(sent[0]["threadId"], FIRST);
+        let message = sent[0]["text"].as_str().unwrap_or("");
+        assert!(message.contains("checkout.cleanup"), "{message}");
+        assert!(message.contains("checkout.dispose"), "{message}");
+    }
+
+    fixture = fixture.restart();
+    for _ in 0..2 {
+        assert!(matches!(
+            fixture.pass().await,
+            Err(ServiceError::CheckoutRetained(_))
+        ));
+    }
+
+    assert_eq!(
+        matching_logs(),
+        1,
+        "restart and repeat passes must not log a second line for the same obligation"
+    );
+    assert_eq!(
+        fixture.notices.lock().unwrap().len(),
+        1,
+        "restart and repeat passes must not send a second notice for the same obligation"
+    );
+}
+
+#[tokio::test]
+async fn unclaimed_project_obligation_falls_back_to_operator_attention_and_disposal() {
+    let fixture = CleanupFixture::new().await;
+    fs::write(fixture.path.join("draft.bin"), CONTENTS).unwrap();
+    let id = fixture.row.task.identity().id.clone();
+    let needle = format!("{id}: The task checkout was retained");
+    let matching_logs = || {
+        crate::diagnostics::TEST_LINES
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line.contains(&needle))
+            .count()
+    };
+
+    for _ in 0..2 {
+        assert!(matches!(
+            fixture.pass().await,
+            Err(ServiceError::CheckoutRetained(_))
+        ));
+    }
+
+    assert!(
+        fixture.notices.lock().unwrap().is_empty(),
+        "an unclaimed project has no planner to notify"
+    );
+    assert_eq!(matching_logs(), 1);
+
+    let (status, list) = fixture
+        .request(Method::GET, LIST, OPERATOR, Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list.as_array().unwrap().len(), 1, "{list}");
+    let obligation_id = list[0]["obligationId"].as_i64().unwrap();
+
+    let (status, next) = fixture
+        .request(
+            Method::GET,
+            &format!("/v1/tasks/{id}/next"),
+            OPERATOR,
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+    assert_eq!(next["attention"], "attention");
+    assert_eq!(next["checkoutCleanup"]["obligationId"], obligation_id);
+
+    let (status, detail) = fixture
+        .request(
+            Method::GET,
+            &format!("/v1/tasks/{id}"),
+            OPERATOR,
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{detail}");
+    assert_eq!(detail["attention"], "attention");
+
+    let (status, resolved) = fixture
+        .request(
+            Method::POST,
+            DETAIL,
+            OPERATOR,
+            json!({
+                "obligationId": obligation_id,
+                "reason": "Operator removed the synthetic retained checkout",
+                "disposition": {"outcome": "removed"}
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{resolved}");
+    assert_eq!(resolved["resolution"]["source"], "operator");
+
+    let (status, list_after) = fixture
+        .request(Method::GET, LIST, OPERATOR, Value::Null)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{list_after}");
+    assert_eq!(list_after, json!([]));
+
+    let (status, next_after) = fixture
+        .request(
+            Method::GET,
+            &format!("/v1/tasks/{id}/next"),
+            OPERATOR,
+            Value::Null,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{next_after}");
+    assert_eq!(next_after["attention"], "finished");
+    assert!(next_after.get("checkoutCleanup").is_none());
 }
