@@ -8,7 +8,7 @@ Governing refs: the format is owned by Nucleus, `docs/knowledge/contracts/008-po
 (nucleus main 361bea7, PR #41, which amended it after Queue's worker found gaps; amended again at
 nucleus 88084db, PR #76, section "Real-data rules", after the first live seed import); [Spec 028](../028-store-backups.md) (backups),
 [Spec 018](../018-queue-owned-closeout-and-durable-outcomes.md) (outcomes),
-[Spec 026](../026-planning-records.md) and [Spec 027](../027-multi-repository-projects.md)
+[Spec 026](026-planning-records.md) and [Spec 027](../027-multi-repository-projects.md)
 (planning records and projects); the seed's stream position is [Spec 034](034-shadow-run-stream.md)
 (contract 009 "Shadow-run stream", snapshot boundary); Spec 043 stage history landed in Nucleus 008 at
 `4a3ec1b4628a2a1e9cb390a72a9c860b93bc258f`, and the guard now pins 008 at

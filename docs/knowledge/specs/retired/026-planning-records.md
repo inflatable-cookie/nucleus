@@ -5,10 +5,10 @@ Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-26
 Decision owner: Tom
 Governing refs: nucleus `docs/knowledge/contracts/002-core-requirements.md#planning-records`
-and `006-bb-workspace-experience.md#direction` (main 7029b40), [Spec 019](retired/019-lanes.md)
-(lanes, many-to-many since its 2026-09-26 revision), [Spec 023](retired/023-brief-drafts.md)
+and `006-bb-workspace-experience.md#direction` (main 7029b40), [Spec 019](019-lanes.md)
+(lanes, many-to-many since its 2026-09-26 revision), [Spec 023](023-brief-drafts.md)
 (drafts, approval, promotion), [Spec 024](024-papercuts.md) (papercuts),
-[Spec 025](025-outcome-query.md) (outcome search). Nucleus piloted this for the separate retired Nucleus system.
+[Spec 025](../025-outcome-query.md) (outcome search). Nucleus piloted this for the separate retired Nucleus system.
 
 ## Problem
 
@@ -88,7 +88,7 @@ reopening `reason`, `by` and `at`, plus the prior drop's `reason` and time even
 though the current dropped-state fields (`dropReason`, `closedAt`) cleared. A
 lead dropped again after a reopen appends another episode with its own prior
 drop. The audit is Nucleus-local and never exported (the portable-record export
-was retired, [Spec 029](retired/029-portable-records.md)): a reopened lead reads
+was retired, [Spec 029](029-portable-records.md)): a reopened lead reads
 `open` with no drop residue. Repeated or simultaneous requests refuse
 whole, so the audit never doubles and nothing is partially written.
 
@@ -181,7 +181,7 @@ papercuts by name. Migrate every existing papercut without losing data.
 - **Papercut rows** are tagged leads carrying `tags`, `closure`,
   `papercut {area, happened, impact, fix, source, draftId}` and state `closed`.
   The portable-record exporter and importer retired on 2026-10-31
-  ([Spec 029](retired/029-portable-records.md)); the stored lead shape is
+  ([Spec 029](029-portable-records.md)); the stored lead shape is
   unchanged.
 
 ## Revision: lead and lane-document version storage (2026-10-25)
@@ -278,7 +278,7 @@ rather than something the encoder hides.
 ## Revision: lead reads never parse a history to answer a narrower question (2026-10-25)
 
 Tom's performance audit item B7. The read shapes are owned by
-[the service boundary](../contracts/service-boundary.md), "Responsiveness":
+[the service boundary](../../contracts/service-boundary.md), "Responsiveness":
 
 - `lead.get` carries the current version in full and every earlier version as
   metadata, with the superseded bodies removed inside SQLite. Every version is
@@ -335,7 +335,7 @@ lane row and every retained version of its plan, and the Planning tab read one
   and leaves it unplanned if that save omitted it. Idle counts only open Now lanes.
 
 The cache rule itself is owned by
-[the service boundary](../contracts/service-boundary.md), "Responsiveness". The
+[the service boundary](../../contracts/service-boundary.md), "Responsiveness". The
 isolated benchmark and its population are recorded in
 `evidence/plans-read-20261025.json` in Git history.
 
@@ -449,7 +449,7 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   and the admitted version, digest and repository. The admitted approval retains
   its base and head; later checks, approvals or metadata edits cannot admit that
   version again. A refusal records the fresh check and admits nothing. That recheck includes the independent-review routing
-  preflight ([Spec 030](030-routing-changes.md)): a required worker/reviewer pair
+  preflight ([Spec 030](../030-routing-changes.md)): a required worker/reviewer pair
   that shares a profile or the same normalized model fails the lead check before
   Ready and fails promotion before any task is bound. A promoted lead task keeps the selected base branch through
   worker dispatch, PR identity, exact-head review, merge verification and sync.
@@ -698,7 +698,7 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   - The standalone web board follows `prefers-color-scheme`. In a T3 pane the
     board also applies the environment's appearance and any colours the host
     makes available. Paseo continues to supply its own theme.
-    [T3 host adapter](t3code-host-adapter.md#board-appearance-in-the-browser-pane)
+    [T3 host adapter](../t3code-host-adapter.md#board-appearance-in-the-browser-pane)
   - **Detail only:** routing sentences, host identity and kind, profile names, host
     waits beyond "on the host", attempt counts, report headlines beyond the status
     line, prerequisite counts and promotion, a decision's choices, a lane's aim, and the
@@ -769,7 +769,7 @@ so a lead or papercut can be followed through to its merged outcome (Spec 025).
   selection even when the new name re-sorts the row. In TypeScript, Remove from Nucleus sits below
   a divider; it leaves the picker and opens the shared removal dialog, with its
   open-work blockers and confirmation, and never removes in one click. Rust project
-  actions follow [Spec 070 ruling 8](070-small-engine.md#rulings). Every save goes
+  actions follow [Spec 070 ruling 8](../070-small-engine.md#rulings). Every save goes
   through the project's version and then refreshes the board and Settings' project
   list. The chevron shows on hover or keyboard focus with a hover pointer, and stays
   visible on touch and in the compact picker. Escape, or back in the compact picker,
@@ -875,7 +875,7 @@ shells. That screen was retired in nucleus#1941 after it became unreachable. The
 
 ## Planning tab
 
-> [Spec 041](retired/041-planning-roadmap.md) records the historical roadmap and lane close-out design. Current planning records are owned by [Spec 070](070-small-engine.md#planning-model), and runway wakes and lane completion by [Spec 076](076-lane-runways.md).
+> [Spec 041](041-planning-roadmap.md) records the historical roadmap and lane close-out design. Current planning records are owned by [Spec 070](../070-small-engine.md#planning-model), and runway wakes and lane completion by [Spec 076](../076-lane-runways.md).
 >
 > **Idle on purpose retired (nucleus#2053, 2026-12-09).** The plan `idle` mark
 > and the **Idle on purpose** group below are retired: nothing produced the
@@ -933,7 +933,7 @@ lanes as columns 2. Just go with first lane 3. Land the read view first"):
   context, including for a lane outside the selected projects. Loading, failed
   and stale reads remain distinct from an empty result; an incomplete read does
   not clear the selection or present a first page as a total. See the historical
-  [Planning tab](retired/041-planning-roadmap.md#planning-tab).
+  [Planning tab](041-planning-roadmap.md#planning-tab).
 - **Plan read failures:** an unreadable plan shows an error with Retry, never an
   empty plan. A failed refresh keeps the last readable version, marked possibly
   out of date, with Retry; Edit plan, Reopen, Mark done and Save wait for a fresh
@@ -1107,7 +1107,7 @@ repositories}` link facts when an open decision links it, keeping decision
 lanes and scoping intact. The projection is rebuilt when a lead, papercut or
 decision write advances its own planning-list revision, and reused between
 writes (the rule itself is owned by
-[the service boundary](../contracts/service-boundary.md), "Responsiveness", which
+[the service boundary](../../contracts/service-boundary.md), "Responsiveness", which
 keys the planning list on its own revision). Opening
 a record still reads the complete body, approval and history through
 `lead.get`. Fixture measurement (2026-10-20,
@@ -1163,7 +1163,7 @@ event, telemetry write or observation.
 
 This supersedes the query key in the 2026-11-09 revision. Leads, open decisions and
 plans key on their own revision from the board's `planning` field
-([service boundary](../contracts/service-boundary.md)), so an unrelated board
+([service boundary](../../contracts/service-boundary.md)), so an unrelated board
 revision refetches none of them. The decision pills and the board share the
 decision read under the same `decisions` key. Each list keeps its previous result
 on screen while a new revision loads; a failed refresh keeps the last loaded list

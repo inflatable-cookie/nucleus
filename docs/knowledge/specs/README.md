@@ -29,9 +29,9 @@ implementation it describes.
 | [020 — Briefs stored in Nucleus](020-briefs-stored-in-queue.md) | implemented |
 | [021 — Task numbers](021-task-numbers.md) | implemented |
 | [022 — Nucleus projects without manifests](022-queue-projects-without-manifests.md) | implemented |
-| [024 — Papercuts in Nucleus](024-papercuts.md) | implemented |
+| [024 — Papercuts in Nucleus](retired/024-papercuts.md) | retired 2026-12-11; Rust items and `item.*` live in Spec 070 (Planning model) and Spec 071 (Leads and papercuts), and run papercuts in Spec 070 ruling 89 and the service boundary |
 | [025 — Outcome query](025-outcome-query.md) | historical TypeScript implementation; not part of the Rust engine |
-| [026 — Planning records in Nucleus](026-planning-records.md) | implemented |
+| [026 — Planning records in Nucleus](retired/026-planning-records.md) | retired 2026-12-11; Rust planning records, plan projections and project activity live in Spec 070 (Planning model), board transport and planning read failures in the service boundary, item views in Spec 071 and runways in Spec 076 |
 | [027 — Multi-repository projects](027-multi-repository-projects.md) | implemented |
 | [028 — Fresh sibling checkouts](028-fresh-sibling-checkouts.md) | historical TypeScript implementation; not part of the Rust engine |
 | [028 — Store backups](028-store-backups.md) | historical TypeScript store record; the Rust capture in the file owns current backups |
@@ -43,7 +43,7 @@ implementation it describes.
 | [037 — Structured review findings](retired/037-structured-review-verdicts.md) | retired 2026-11-02 (Spec 058 cutover 2); verdicts stay ordinary reviewer evidence |
 | [038 — Bounded uncertain-merge reconciliation](retired/038-bounded-uncertain-merge-reconciliation.md) | retired 2026-12-11; lost-merge readback, retry and operator handoff live in the orchestration contract (Lost merge responses) and Spec 070 rulings 13, 77 and 83 |
 | [040 — Merge hold owners and release prompts](retired/040-merge-hold-release-prompts.md) | retired 2026-12-10 (red-pen); TypeScript hold reminders and escalation are history. Hold and merge-hold rules live in Spec 070 ruling 54 |
-| [041 — Planning roadmap and lane close-out](retired/041-planning-roadmap.md) | retired 2026-12-11; roadmap lives in Spec 026, planning in Spec 070, runways in Spec 076 and milestones in Spec 075 |
+| [041 — Planning roadmap and lane close-out](retired/041-planning-roadmap.md) | retired 2026-12-11; roadmap read behavior lives in Spec 070 and the service boundary, planning in Spec 070, runways in Spec 076 and milestones in Spec 075 |
 | [045 — Durable task worker exclusions](045-durable-worker-exclusions.md) | historical TypeScript implementation; not part of the Rust engine |
 | [046 — Self-lifting merge holds](retired/046-self-lifting-merge-holds.md) | retired 2026-12-10 (red-pen); never built in Rust. Holds follow Spec 070 ruling 54 |
 | [050 — Owner task controls](050-owner-task-controls.md) | implemented (TypeScript command history). Spec 070 owns current commands. |

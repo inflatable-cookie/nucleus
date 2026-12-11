@@ -357,10 +357,30 @@ checks and verifies forge evidence only when submitted. See
 Opening a view does not refresh native threads. The typed browser adapter keeps
 shared views behind the Rust boundary. A failed or malformed project plan read
 shows an error and retry on that project while healthy projects remain usable.
-A successful refresh clears the error; older reads cannot replace newer diagnostics.
-A stalled project plan read does not hold later Planning pushes or another
-project’s save and editing controls. Pending saves are scoped to their project;
-committed writes win over reads started before them.
+A failed refresh keeps the last readable version, marked possibly out of date,
+with Retry while `Edit plan`, `Reopen`, `Mark done` and `Save` wait for a fresh
+read and keep any open draft. That retained version is scoped per project and
+pairing and is dropped on expired authorization, an archived or removed project,
+or a new pairing. A successful refresh clears the error; each project publishes
+independently as its read settles, and older reads cannot replace newer results
+or diagnostics. A stalled project plan read does not hold later Planning pushes
+or another project’s save and editing controls. Pending saves are scoped to
+their project; committed writes win over reads started before them. A committed
+board `plan.set` acknowledges the PUT revision and canonical order without
+waiting for registry or session verification; cache publication checks the same
+pairing and project access and leaves failed publication to a later refresh,
+keeping known finished lanes out of active columns and retaining any newer
+observed revision without changing the acknowledged revision. A failed later
+refresh keeps that acknowledged version and never retries the write; an
+overlapping older read cannot replace it, while a newer read can. Planning
+`History` reads each saved version as stored through `plan.get`. `Find lanes`
+searches within the header's project selection or the labelled all-projects
+scope, keeping the originating plan context when opening a result and keeping
+loading, failed and stale reads distinct from an empty result without clearing
+the selection or presenting a first page as a total. Task counts on roadmap
+cards, in the plan editor and on the lane page (including `Mark done`'s
+live-task line) come from the engine task list and show loading or unavailable
+state rather than zeros when unread or failed.
 Authentication failures retain the board's global handling. See the [paired planning handlers](../../../engine/crates/nucleus-service/src/web/planning.rs),
 [board adapter](../../../client/web/rust-adapter.ts) and
 [live board transport](../../../client/web/rust-board.ts). See the

@@ -15,7 +15,7 @@ work just before promotion against live `main`.
 A plan never authorizes itself. An operator go-ahead authorizes only the next
 segment, ending at the next operator checkpoint or the end of the lane. A
 segment may include one or more peer-work checkpoints. Existing task admission, dispatch, review and
-merge gates remain in force. [Spec 026](../026-planning-records.md) owns planning
+merge gates remain in force. [Spec 026](026-planning-records.md) owns planning
 records, [Spec 032](../032-operator-decisions.md) owns operator decisions and
 [Spec 070](../070-small-engine.md) owns engine transitions and authority. This
 spec adds sequence mechanics to those contracts, not a new task lifecycle.

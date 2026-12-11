@@ -95,7 +95,7 @@ Later decisions carry their own attribution.
    - its verified planners, shown from their live bindings;
    - an archived toggle;
    - removal. Tom, 2026-11-24, after the port had left only the archived toggle: "Yeah, let's get removal back in, as per your spec". The planner's proposal he accepted:
-     - The board's project selector offers Archive and Remove. Its saved filter binds to project identity across registry changes. A saved filter in the old slug format asks the operator to choose the project again or clear the selection. The board and Settings accept project names up to the registry limit of 240 UTF-8 bytes. Project names use regular-weight card title text, with full foreground on hovered, focused, checked or open rows (Tom, 2026-11-24). The Rust board applies Spec 026’s two-item, three-day activity rule using work timestamps and linked planning items. Housekeeping events leave the last work timestamp unchanged.
+     - The board's project selector offers Archive and Remove. Its saved filter binds to project identity across registry changes. A saved filter in the old slug format asks the operator to choose the project again or clear the selection. The board and Settings accept project names up to the registry limit of 240 UTF-8 bytes. Project names use regular-weight card title text, with full foreground on hovered, focused, checked or open rows (Tom, 2026-11-24). The Rust board applies the [two-item, three-day activity rule](#planning-model) using work timestamps and linked planning items. Housekeeping events leave the last work timestamp unchanged.
      - Archive hides the project from the selector and refreshes the board's planning counts. Browser Planning discovers accessible, unarchived projects from the Projects domain alone; registry changes invalidate its project and planning reads, and re-pairing clears session-scoped access decisions. Profiles, Dispatch, Hosts and Storage reads do not gate Planning.
        Restore in Settings → Projects reverses it. Both actions write the same archived flag. Settings → Projects shows an archived project's current archive actor, reason and time, or notes when the current archive audit is unavailable. A refused archive or restore shows the engine's error on that project's row, and its button stays enabled, so pressing it again is the retry.
        Verified planners can write it by command under ruling 75.
@@ -441,9 +441,10 @@ Later decisions carry their own attribution.
     passed T3's 120,000-character limit: "worker and reviewer prompts need to
     stay lean". A role prompt carries run facts, the held brief and only the
     context the brief pins. Lane membership adds the lane's title and aim. A
-    lane document is inlined only when the brief links or cites it, and is
-    also written read-only to the run scratch (TS `queueLaneDocumentBlock`,
-    Spec 026). The role protocol is prompt source, not skill text (ruling 29 as
+    lane document is inlined only when the brief links or cites it via
+    `queue.laneDocuments`, and is also written read-only to the run scratch; any
+    unresolved key is named in the prompt (TS `queueLaneDocumentBlock`,
+    retired [Spec 026](retired/026-planning-records.md)). The role protocol is prompt source, not skill text (ruling 29 as
     amended). Every launch
     records its prompt's per-section character counts in the run scratch
     (TS `measureRunPrompt`). An assignment that would pass the host's message
@@ -849,7 +850,7 @@ Later decisions carry their own attribution.
 
     Tom added a quality gate for 0.2.0 on 2026-12-02. The final source revision must score at least 8/10 across every assessed part and integration before release certification.
 
-    On 2026-12-03 Tom chose to repair the remaining plan-save acknowledgment failure before publishing 0.2.0 (decision `d-4887e60675cb27c23c9a304ee754a2f5`). The acceptance review at `aa98e78d` reproduced a failed project-registry read after the service had committed the plan. Verify the committed-write behavior in [Spec 026](026-planning-records.md#planning-tab) at the repaired source and run full milestone QA at the same pin before release certification.
+    On 2026-12-03 Tom chose to repair the remaining plan-save acknowledgment failure before publishing 0.2.0 (decision `d-4887e60675cb27c23c9a304ee754a2f5`). The acceptance review at `aa98e78d` reproduced a failed project-registry read after the service had committed the plan. Verify the committed-write behavior in [the service boundary](../contracts/service-boundary.md#local-web-board) at the repaired source and run full milestone QA at the same pin before release certification.
 
 74. **Author models never need the operator.** Tom, 2026-12-01, after a planner asked him to confirm a declaration for a PR its own thread submitted: "Why do planners keep asking me for a declaration? [A project] just asked for one for me to confirm it was that thread submitting the task? It's utterly redundant and a waste of time?" Since ruling 64 a shared model never blocks a review, so author models only steer reviewer selection. The planner submitting a review entry records the author models itself at admission, on its own authority, and Nucleus stores them as that planner's attestation. When none are given, Nucleus reads them from the PR's commit trailers where it can. Otherwise the review launches on the best usable profile with the ruling 64 notice. Missing author models never raise an operator Inbox decision or hold a launch. An agent that contributed to the work still can't review it. This supersedes ruling 72 and Spec 017's operator-attestation boundary for author models.
 
@@ -1324,8 +1325,35 @@ Planning is plain record-keeping in the Rust service. It never calls a host (rul
 A plan has no step-count cap. The store checks the expected version, known
 lane keys, no duplicate keys and each `doneWhen`; the request is also subject
 to the byte bound. `doneWhen` may be empty, but otherwise is a single line
-without CR or LF, capped at 300 UTF-16 code units. See the historical
-[roadmap ruling](retired/041-planning-roadmap.md#roadmap).
+without CR or LF, capped at 300 UTF-16 code units. A `now` or `next` lane
+without `doneWhen` can be saved, and its roadmap card reads `done-when not set`.
+See the historical [roadmap ruling](retired/041-planning-roadmap.md#roadmap).
+
+`plan.get` remains the exact saved-version read when a version is requested.
+For the board's live plan projection (`GET /plan`), the service keeps `lanes` as
+the canonical saved order for wire callers and supplies `activeLanes` (open lanes
+in the saved plan), `finishedLanes` (built from the last retained save naming
+each lane and its `done` or `abandoned` disposition, with native close times
+from `planning_history`), and `idle` (true when no open lane has horizon `now`).
+A closed lane omitted from the latest save remains in `finishedLanes`; reopening
+it removes it from `finishedLanes` and leaves it unplanned if that save omitted
+it. `planning_history` retention keeps the latest occurrence of each plan lane
+and the latest lane status event so these projections survive history compaction.
+
+Rust items have `kind` (`lead` or `papercut`) and no arbitrary tags; the board
+receives only a synthetic `papercut` discriminator for `kind: papercut` and shows
+no free-form tag filter.
+
+**Project activity and dormancy.** A project is active when at least two
+distinct substantive work items have activity less than three days old or are
+executing (`dispatching`, `working`, `reviewing`, `verifying`, `syncing`,
+`merging` or `closing`). An item is a task (counted once across its work
+timestamps and executing phase) or a planning `Item`, with any item linked to a
+task folded into that task's item. Housekeeping events leave a task's last work
+timestamp unchanged. A project with fewer than two recent items appears under
+Dormant regardless of planner registration; leaving a project alone makes it
+Dormant, and new work makes it active again with no reactivation action (project
+parking is retired).
 
 The board and `item.drop --disposition completed|deprecated` preserve the closing
 disposition and the separate reason. The CLI accepts an optional expected

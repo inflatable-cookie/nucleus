@@ -4,7 +4,7 @@ Status: implemented
 Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-29
 Decision owner: Tom ("I approve the decisions proposal", Nucleus thread, 2026-09-29)
-Governing refs: [Spec 026 planning records and board](026-planning-records.md), [Spec 030 routing](030-routing-changes.md),
+Governing refs: [Spec 026 planning records and board](retired/026-planning-records.md), [Spec 030 routing](030-routing-changes.md),
 [orchestration contract](../contracts/orchestration.md)
 
 ## Problem

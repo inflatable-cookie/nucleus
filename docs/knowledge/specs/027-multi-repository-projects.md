@@ -7,7 +7,7 @@ Decision owner: Tom
 Governing refs: nucleus `docs/knowledge/contracts/002-core-requirements.md#projects-and-repositories`
 (main e257881), [Spec 021](021-task-numbers.md) (task numbers),
 [Spec 022](022-queue-projects-without-manifests.md) (per-repository settings),
-[Spec 026](026-planning-records.md) (per-project lane order, board scope).
+[Spec 026](retired/026-planning-records.md) (historical per-project lane order, board scope; current planning and dormancy rules live in [Spec 070](070-small-engine.md#planning-model)).
 Nucleus piloted this for the separate retired Nucleus system.
 
 ## Problem
@@ -106,8 +106,7 @@ nothing.
 
 **Retired (Tom, 2026-11-22):** "we can get rid of the concept of parked projects -
 just leaving projects alone will mark them as dormant and not require any ceremony
-to reactivate them.. parking is too fiddly and unnecessary." Dormancy (Spec 026,
-"Active and dormant projects") replaces it, and the Dormant group stays. nucleus#1530
+to reactivate them.. parking is too fiddly and unnecessary." Dormancy ([Spec 070](070-small-engine.md#planning-model); originally Spec 026) replaces it, and the Dormant group stays. nucleus#1530
 removes parking.
 
 - **No visibility.** A project record has no `visibility` field and there are no
