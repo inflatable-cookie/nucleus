@@ -1,0 +1,1 @@
+The board confirms its pairing as soon as the live stream opens, so a missed first frame no longer leaves it on "Connecting". A refused pairing now asks you to pair again instead of retrying silently.

@@ -328,10 +328,14 @@ journal sequence or board timestamp changes. Prerequisites use current task
 states on every read. Open planning records use periodic reads while the
 stream is disconnected. After 45 seconds without a complete stream frame (three
 server heartbeat intervals), the browser only reconnects; a missed heartbeat
-never starts initial reads by itself. Session confirmation waits for the
-stream's refresh frame (including the first one after subscribing), which
-re-reads the session before the board renders or refreshes. Reconnection
-resynchronizes open views and stops those periodic reads. A browser view,
+never starts initial reads by itself. Each opened stream re-reads the session
+before the board renders or refreshes, so a missed first frame never leaves the
+pairing unconfirmed; the subscription's opening refresh frame adds no second
+read, and later refresh frames re-read it again. Reconnection resynchronizes
+open views and stops those periodic reads. A 401 (expired) or 403 (refused,
+such as a planner pairing whose enrollment the engine refuses) from the stream
+or the session read is permanent: the board stops retrying and asks for a fresh
+pairing. Other session read failures retry. A browser view,
 Settings read or ordinary planning read consumes the store and cached host
 facts. Lifecycle preflight has one conditional read exception when `next`
 opens: for a planner needing merge-hold standing, it resolves the responsible

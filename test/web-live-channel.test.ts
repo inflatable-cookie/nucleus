@@ -185,6 +185,7 @@ void test("stalled streams reconnect after complete frames stop, and teardown ca
   const send = (value: string) => controllers.at(-1)!.enqueue(new TextEncoder().encode(value));
   try {
     await flush();
+    assert.equal(refreshes, 1, "an opened stream resyncs before any frame");
     t.mock.timers.tick(44_999);
     await flush();
     assert.deepEqual(states, ["live"]);
@@ -195,9 +196,13 @@ void test("stalled streams reconnect after complete frames stop, and teardown ca
     t.mock.timers.tick(3000);
     await flush();
     assert.equal(controllers.length, 2);
+    assert.equal(refreshes, 2, "a reconnect resyncs the board");
+    send("event: refresh\ndata: {}\n\n");
+    await flush();
+    assert.equal(refreshes, 2, "the opening marker is already covered by the open");
     send("event: refresh\ndata: {}\n\n: keep");
     await flush();
-    assert.equal(refreshes, 1);
+    assert.equal(refreshes, 3, "a later refresh marker resyncs again");
     t.mock.timers.tick(44_000);
     send("alive\n\n");
     await flush();
@@ -267,4 +272,141 @@ void test("a stalled request times out, while an authentication failure does not
   assert.deepEqual(states, ["retrying", "expired"]);
   t.mock.timers.tick(100_000);
   assert.equal(calls, 2);
+});
+
+// The engine's paired authority middleware answers a refused planner pairing with
+// 403 and its ApiError body: {"error": <the refusal>}.
+const refusal = () =>
+  new Response(JSON.stringify({ error: "The T3 planner thread is archived or gone." }), {
+    status: 403,
+    headers: { "content-type": "application/json" },
+  });
+const flushTurns = async () => {
+  for (let i = 0; i < 20; i++) await Promise.resolve();
+};
+const sessionBody = (id: string) =>
+  new Response(JSON.stringify({ id, canEditSettings: false }), {
+    headers: { "content-type": "application/json" },
+  });
+
+void test("a refused stream stops for re-pairing instead of retrying silently", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { createRustBoardTransport, listenForRustChanges } =
+    await import("../client/web/rust-board");
+  const states: string[] = [];
+  let calls = 0;
+  let resyncs = 0;
+  const fetcher: typeof fetch = () => {
+    calls++;
+    return Promise.resolve(refusal());
+  };
+  await listenForRustChanges(
+    () => {},
+    new AbortController().signal,
+    {
+      resync: () => resyncs++,
+      settingsChanged: () => {},
+      storageChanged: () => {},
+      planningChanged: () => {},
+      profileUsageChanged: () => {},
+      connection: (state) => states.push(state),
+    },
+    createRustBoardTransport(fetcher),
+  );
+  t.mock.timers.tick(100_000);
+  assert.deepEqual(states, ["refused"]);
+  assert.equal(calls, 1);
+  assert.equal(resyncs, 0);
+});
+
+void test("pairing is confirmed through the session endpoint without any stream frame", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { createRustBoardTransport, createSessionConfirmer, listenForRustChanges } =
+    await import("../client/web/rust-board");
+  const { createRustAdapter } = await import("../client/web/rust-adapter");
+  const { createRustApi } = await import("../client/web/rust-api");
+  const paths: string[] = [];
+  const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
+  let session = "first";
+  const fetcher: typeof fetch = (url) => {
+    const path = String(url);
+    paths.push(path);
+    if (path === "/api/engine/session") return Promise.resolve(sessionBody(session));
+    // The stream opens but its first frame never arrives.
+    return Promise.resolve(
+      new Response(new ReadableStream({ start: (controller) => streams.push(controller) }), {
+        headers: { "content-type": "text/event-stream" },
+      }),
+    );
+  };
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const abort = new AbortController();
+  const outcomes: string[] = [];
+  const confirm = createSessionConfirmer(() => adapter.refreshSession(), abort.signal, {
+    confirmed: () => outcomes.push("confirmed"),
+    changed: () => outcomes.push("changed"),
+    refused: () => outcomes.push("refused"),
+  });
+  const listening = listenForRustChanges(
+    () => {},
+    abort.signal,
+    {
+      resync: confirm,
+      settingsChanged: () => {},
+      storageChanged: () => {},
+      planningChanged: () => {},
+      profileUsageChanged: () => {},
+      connection: () => {},
+    },
+    createRustBoardTransport(fetcher),
+  );
+  try {
+    await flushTurns();
+    assert.deepEqual(outcomes, ["confirmed"]);
+    assert.equal(paths.filter((path) => path === "/api/engine/session").length, 1);
+    // A reconnect re-reads the session; a different session starts a new pairing.
+    session = "second";
+    streams.at(-1)!.close();
+    await flushTurns();
+    t.mock.timers.tick(3000);
+    await flushTurns();
+    assert.equal(streams.length, 2);
+    assert.deepEqual(outcomes, ["confirmed", "changed"]);
+  } finally {
+    abort.abort();
+    await listening;
+  }
+});
+
+void test("a refused session read stops, while a transient failure retries", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { createSessionConfirmer } = await import("../client/web/rust-board");
+  const { createRustAdapter } = await import("../client/web/rust-adapter");
+  const { createRustApi } = await import("../client/web/rust-api");
+  const replies = [
+    () => new Response(JSON.stringify({ error: "board unavailable" }), { status: 503 }),
+    refusal,
+  ];
+  let reads = 0;
+  const fetcher: typeof fetch = () => Promise.resolve(replies[reads++]!());
+  const adapter = createRustAdapter(createRustApi(fetcher));
+  const outcomes: string[] = [];
+  const confirm = createSessionConfirmer(
+    () => adapter.refreshSession(),
+    new AbortController().signal,
+    {
+      confirmed: () => outcomes.push("confirmed"),
+      changed: () => outcomes.push("changed"),
+      refused: () => outcomes.push("refused"),
+    },
+  );
+  confirm();
+  await flushTurns();
+  assert.deepEqual(outcomes, []);
+  t.mock.timers.tick(2000);
+  await flushTurns();
+  assert.deepEqual(outcomes, ["refused"]);
+  t.mock.timers.tick(100_000);
+  await flushTurns();
+  assert.equal(reads, 2, "a refusal is not retried");
 });
