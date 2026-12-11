@@ -6,8 +6,8 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::{
     EngineStorage, StorageDirectory, StorageError, Store, StoreError, allowance, board_state,
-    checkout_cleanup, dependencies, inbox, mcp_tokens, numbers, parent_delivery, planner_actions,
-    planning, project_events, task_rows, tells, titles, usage,
+    checkout_cleanup, dependencies, idle, inbox, mcp_tokens, numbers, parent_delivery,
+    planner_actions, planning, project_events, task_rows, tells, titles, usage,
 };
 
 pub(crate) const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
@@ -195,6 +195,7 @@ impl Store {
         ) STRICT;",
         )?;
         tx.execute(board_state::SCHEMA, [])?;
+        tx.execute_batch(idle::SCHEMA)?;
         tx.execute_batch(project_events::SCHEMA)?;
         tx.execute(planner_actions::SCHEMA, [])?;
         if !tx.query_row(

@@ -197,9 +197,12 @@ pub trait TaskHost: Send + Sync {
         run: &Run,
     ) -> impl Future<Output = Result<ReplayAuthorization, HostError>> + Send;
 
-    fn send(
+    /// `ready` is awaited before the send check, and its value is held while the
+    /// check records the operator's snooze.
+    fn send<L: Send>(
         &self,
         dispatch: RunDispatch,
+        ready: impl Future<Output = L> + Send,
         record_snooze: impl FnMut(SnoozeUpdate) -> Result<(), HostError> + Send,
     ) -> impl Future<Output = Result<SendOutcome, HostError>> + Send;
 

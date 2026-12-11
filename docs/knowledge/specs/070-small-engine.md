@@ -1168,6 +1168,18 @@ Host request failures defer reads for 15 seconds, doubling up to four minutes. S
 
 Profile selection has its own waits for an unavailable required profile and an empty eligible pool. Missing author models never wait ([ruling 74](#rulings)). Profile refusals describe the blocking profile or eligibility rules and notify the task's responsible planner. Dispatch pauses and workspace limits have separate waits.
 
+### Time between role turns
+
+Time a task spends between role turns in a slot limits throughput (ruling 94).
+The engine records, for each task which has sent a run, what it waits on while no
+role works and whether Dispatch counts it against a slot then. Causes are the task's wait reasons, plus
+`turn_settling` (reported, not yet settled), `parent_delivery` (a T3 task-turn
+send is outstanding) and `engine_step` (nothing blocks the next step). A role's
+own turn is not counted, unless T3 shows it stopped for a person or without a
+report. `nucleus idle [--hours N]` reports counts and p50, p90 and maximum
+durations by cause and by whole slot-holding stretch. Segments are kept for two
+weeks. This is display only and never decides dispatch.
+
 ### Parent delivery storage and upgrade
 
 The database records only a task thread's first message: its command, frozen
@@ -1177,6 +1189,14 @@ restarts. The store commits an
 exhausted delivery and its history event together. Parent holds are not stored
 (ruling 92). Schema 35 deletes stored hold rows, including pending and blocked
 ones, and drops the unused refresh table.
+
+Every role send, notice and parent write waits up to 10 seconds for the state
+lock once its connection is open, and holds it only for the last check before
+the send. A parent write's check reads the task state, so one that gets no lock
+in time is not sent. A role send or notice reads it only to record an operator
+snooze; with none to record, it is sent after the wait. Giving up on a busy lock
+at once left the task idle in its slot. The limit exists because the send holds
+the host's one in-flight call while it waits.
 
 The delivery snooze journal records the destination, message and future
 operator horizon before a send. It includes pending parent-only records

@@ -134,7 +134,7 @@ async fn board_and_native_row_distinguish_a_recheck_from_an_owner_action() {
 
     fixture.child(&run.thread, true);
     fixture.sync().await;
-    assert!(fixture.commands().is_empty());
+    assert_eq!(fixture.commands(), Vec::<String>::new());
     fixture.child(&run.thread, false);
     fixture.sync().await;
     fixture.sync().await;
@@ -792,4 +792,70 @@ async fn a_reserved_reviewer_without_a_native_thread_allows_the_capacity_snooze(
         ["thread.snooze", "thread.unsnooze", "thread.snooze"]
     );
     fixture.observed_snooze().await;
+}
+
+#[tokio::test]
+async fn a_hold_waits_for_busy_task_state_and_sends_as_soon_as_it_is_free() {
+    let task = pending_task();
+    let fixture = Fixture::new(&task).await;
+    let service = &fixture.service;
+    let row = create_visibility_row(&fixture, &task).await;
+    fixture.native.lock().unwrap().until = json!(OPERATOR_SNOOZE);
+    fixture.publish_shell();
+
+    // Queue another state user behind the hold's own bookkeeping, so the lock
+    // is taken by the time the hold reaches its send check.
+    let first = service.state.lock().await;
+    let mut hold = std::pin::pin!(fixture.hold(&row, "Preparing the task thread."));
+    let mut other = std::pin::pin!(service.state.lock());
+    tokio::select! {
+        biased;
+        result = &mut hold => panic!("the hold passed a held lock: {result:?}"),
+        _ = &mut other => panic!("the other user passed a held lock"),
+        () = std::future::ready(()) => {}
+    }
+    drop(first);
+    let busy = tokio::select! {
+        biased;
+        result = &mut hold => panic!("the hold finished while the state was busy: {result:?}"),
+        guard = &mut other => guard,
+    };
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), &mut hold)
+            .await
+            .is_err(),
+        "the hold waits for the state instead of reporting an uncertain read"
+    );
+    let sends = || {
+        let commands = fixture.commands();
+        commands
+            .iter()
+            .filter(|kind| *kind == "message.dispatch")
+            .count()
+    };
+    assert_eq!(sends(), 0);
+    drop(busy);
+
+    hold.await.unwrap();
+    assert_eq!(sends(), 1);
+    // The send check also journaled the operator's snooze.
+    pending_delivery_snooze(service).await;
+}
+
+#[tokio::test]
+async fn a_send_gives_up_on_task_state_that_is_never_freed() {
+    let task = pending_task();
+    let fixture = Fixture::new(&task).await;
+    let service = &fixture.service;
+    let mut journal = service.delivery_snooze_journal(None);
+    let _stuck = service.state.lock().await;
+    tokio::time::pause();
+
+    // The wait ends, so the host's one in-flight call is not held forever.
+    let _lease = journal.ready().await;
+
+    assert!(matches!(
+        journal.authorize(None, |_| Ok(())),
+        Err(nucleus_hosts::HostError::Uncertain)
+    ));
 }

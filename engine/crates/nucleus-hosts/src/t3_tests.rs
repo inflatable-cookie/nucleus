@@ -1,4 +1,4 @@
-use std::{fs::Permissions, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
+use std::{fs::Permissions, future::ready, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
 
 use crate::{
     Binding, Dispatch, HostError, PruneOutcome, RoleProfile, RunRequest, SendOutcome, SnoozeUpdate,
@@ -1198,7 +1198,7 @@ async fn a_rejected_first_message_is_told_apart_from_a_rejected_thread() {
     let write =
         crate::T3::prepare_parent_launch(&binding, "fixture-acp", "Fixture", "Starting work", None);
     assert!(matches!(
-        host.write_parent(write, |_| Ok(())).await,
+        host.write_parent(write, ready(()), |_| Ok(())).await,
         Err(crate::ParentSendError::InitialMessageRejected)
     ));
     native.await.unwrap();
@@ -1239,7 +1239,7 @@ async fn a_hold_uses_the_shell_and_rechecks_binding_and_turn_at_the_wire() {
     host.rpc
         .fixture_shell(&json!({"kind":"thread.updated","sequence":17,"thread":row}));
     assert!(matches!(
-        host.write_parent(stale, |_| Ok(())).await,
+        host.write_parent(stale, ready(()), |_| Ok(())).await,
         Err(crate::ParentSendError::NotSent(HostError::Binding(_)))
     ));
     row["providerInstanceId"] = json!("fixture-acp");
@@ -1250,7 +1250,7 @@ async fn a_hold_uses_the_shell_and_rechecks_binding_and_turn_at_the_wire() {
     host.rpc
         .fixture_shell(&json!({"kind":"thread.updated","sequence":18,"thread":row}));
     assert!(matches!(
-        host.write_parent(first, |_| Ok(())).await,
+        host.write_parent(first, ready(()), |_| Ok(())).await,
         Err(crate::ParentSendError::NotSent(HostError::Uncertain))
     ));
     let crate::ParentShell::Listed(turn) = host.parent_shell(&binding, "fixture-acp").unwrap()
@@ -1262,8 +1262,12 @@ async fn a_hold_uses_the_shell_and_rechecks_binding_and_turn_at_the_wire() {
     assert_eq!(turn.finished_ms, None);
 
     // The same thread state names the same command; another attempt does not.
-    host.write_parent(prepare(0), |_| Ok(())).await.unwrap();
-    host.write_parent(prepare(0), |_| Ok(())).await.unwrap();
+    host.write_parent(prepare(0), ready(()), |_| Ok(()))
+        .await
+        .unwrap();
+    host.write_parent(prepare(0), ready(()), |_| Ok(()))
+        .await
+        .unwrap();
     assert_ne!(prepare(0).command_id(), prepare(1).command_id());
     let sent = native.await.unwrap();
     assert_eq!(sent[0].payload.get(), sent[1].payload.get());
@@ -1307,11 +1311,13 @@ async fn parent_unarchive_requires_current_archived_shell_evidence() {
     host.rpc.clear_shell();
     shell(18);
     assert!(matches!(
-        host.write_parent(stale, |_| Ok(())).await,
+        host.write_parent(stale, ready(()), |_| Ok(())).await,
         Err(crate::ParentSendError::NotSent(HostError::Uncertain))
     ));
     let write = prepare().await.unwrap().expect("the new archive evidence");
-    host.write_parent(write, |_| Ok(())).await.unwrap();
+    host.write_parent(write, ready(()), |_| Ok(()))
+        .await
+        .unwrap();
     let requests = native.await.unwrap();
     let payload: Value = serde_json::from_str(requests.last().unwrap().payload.get()).unwrap();
     assert_eq!(payload["type"], "thread.unarchive");
@@ -1419,7 +1425,7 @@ async fn send(pass: &impl TaskHost, task: &mut Task) -> Result<SendOutcome, Host
             .authorize_send(task.run().expect("reserved run"))
             .await?;
     }
-    pass.send(permit.record(task)?, |_| Ok(())).await
+    pass.send(permit.record(task)?, ready(()), |_| Ok(())).await
 }
 
 #[tokio::test]
@@ -2080,7 +2086,7 @@ async fn next_review_dispatches_to_a_settled_thread_with_an_operator_snooze() {
         .record(&mut task)
         .expect("record settled continuation");
     assert_eq!(
-        pass.send(dispatch, |_| Ok(())).await.unwrap(),
+        pass.send(dispatch, ready(()), |_| Ok(())).await.unwrap(),
         SendOutcome::Sent
     );
     let sent = server.await.expect("scripted host");
@@ -2190,7 +2196,7 @@ async fn pinned_worker_queues_while_busy_and_settled_without_workspace_custody()
         .fixture_shell(&json!({"kind":"thread.updated","sequence":17,"thread":row}));
     let mut recorded = false;
     assert_eq!(
-        pass.send(dispatch, |update| {
+        pass.send(dispatch, ready(()), |update| {
             if let SnoozeUpdate::Record(_, intent) = update {
                 assert_eq!(intent.thread, THREAD);
                 recorded = true;
@@ -2310,7 +2316,7 @@ async fn pinned_reviewer_can_replay_a_queued_send_without_idle_coverage() {
     let permit = pass.authorize_send(task.run().unwrap()).await.unwrap();
     let dispatch = permit.record(&mut task).unwrap();
     assert_eq!(
-        pass.send(dispatch, |_| Ok(())).await.unwrap(),
+        pass.send(dispatch, ready(()), |_| Ok(())).await.unwrap(),
         SendOutcome::Sent
     );
     let requests = native.await.unwrap();
@@ -2607,7 +2613,7 @@ async fn planner_notice_sends_through_snooze_and_queue_acceptance_is_not_deliver
     let dispatch = permit.record(&mut notice).expect("persist native marker");
     assert_eq!(
         client
-            .send_notice(dispatch, |_| Ok(()))
+            .send_notice(dispatch, ready(()), |_| Ok(()))
             .await
             .expect("queue planner notice"),
         NoticeOutcome::Accepted
@@ -2674,7 +2680,7 @@ async fn a_settled_recipient_gets_only_the_exact_recorded_notice() {
         .expect("record the original bytes");
     assert_eq!(
         client
-            .send_notice(dispatch, |_| Ok(()))
+            .send_notice(dispatch, ready(()), |_| Ok(()))
             .await
             .expect("confirmed outcome"),
         NoticeOutcome::Rejected
@@ -3607,7 +3613,7 @@ async fn pre_send_connection_failure_reports_not_sent_for_notice_and_role_dispat
     client.rpc.socket_clear_for_test();
     assert_eq!(
         client
-            .send_notice(notice_dispatch, |_| Ok(()))
+            .send_notice(notice_dispatch, ready(()), |_| Ok(()))
             .await
             .unwrap(),
         NoticeOutcome::NotSent(HostError::Unavailable)
@@ -3615,7 +3621,9 @@ async fn pre_send_connection_failure_reports_not_sent_for_notice_and_role_dispat
 
     client.rpc.clear_retry_for_test();
     assert_eq!(
-        pass.send(run_dispatch, |_| Ok(())).await.unwrap(),
+        pass.send(run_dispatch, ready(()), |_| Ok(()))
+            .await
+            .unwrap(),
         SendOutcome::NotSent(HostError::Unavailable)
     );
     assert!(!pass.sent_for_test());

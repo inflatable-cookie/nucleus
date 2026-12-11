@@ -423,6 +423,7 @@ impl T3 {
                 "orchestration.dispatchCommand",
                 payload,
                 Read::Background,
+                std::future::ready(()),
                 check,
             )
             .await

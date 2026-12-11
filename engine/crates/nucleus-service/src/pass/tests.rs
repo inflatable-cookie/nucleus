@@ -1731,15 +1731,16 @@ impl TaskHost for DisconnectingPass<'_> {
         self.pass.authorize_send(run).await
     }
 
-    async fn send(
+    async fn send<L: Send>(
         &self,
         dispatch: nucleus_hosts::RunDispatch,
+        ready: impl Future<Output = L> + Send,
         record_snooze: impl FnMut(nucleus_hosts::SnoozeUpdate) -> Result<(), HostError> + Send,
     ) -> Result<SendOutcome, HostError> {
         self.reject_tickets
             .store(true, std::sync::atomic::Ordering::Relaxed);
         self.host.fixture_disconnect();
-        self.pass.send(dispatch, record_snooze).await
+        self.pass.send(dispatch, ready, record_snooze).await
     }
 
     async fn write_control(&self, dispatch: ControlDispatch) -> Result<(), HostError> {

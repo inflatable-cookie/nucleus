@@ -3,12 +3,12 @@ use std::{
     io::Write as _,
     ops::{Deref, DerefMut},
     panic::Location,
-    sync::LazyLock,
+    sync::{Arc, LazyLock},
     time::Instant,
 };
 
 use serde_json::{Value, json};
-use tokio::sync::{Mutex, MutexGuard, TryLockError};
+use tokio::sync::{Mutex, MutexGuard, OwnedMutexGuard, TryLockError};
 
 use crate::State;
 
@@ -50,11 +50,27 @@ pub(super) fn record(event: &Value) {
     line(format_args!("nucleus_diagnostic {event}"));
 }
 
-pub(super) struct StateMutex(Mutex<State>);
+pub(super) struct StateMutex(Arc<Mutex<State>>);
 
 impl StateMutex {
     pub(super) fn new(state: State) -> Self {
-        Self(Mutex::new(state))
+        Self(Arc::new(Mutex::new(state)))
+    }
+
+    /// A guard with no borrow, for a lock that travels into a host call.
+    #[track_caller]
+    pub(super) fn lock_owned(&self) -> impl Future<Output = OwnedStateGuard> + Send + use<> {
+        let operation = enabled().then_some("send_check");
+        let site = Location::caller();
+        let state = Arc::clone(&self.0);
+        async move {
+            let started = operation.map(|operation| (operation, site, Instant::now()));
+            let guard = state.lock_owned().await;
+            OwnedStateGuard {
+                guard: Some(guard),
+                timing: started.map(LockTiming::acquired),
+            }
+        }
     }
 
     #[track_caller]
@@ -108,6 +124,38 @@ struct LockTiming {
     acquired: Instant,
 }
 
+impl LockTiming {
+    fn acquired(
+        (operation, site, started): (&'static str, &'static Location<'static>, Instant),
+    ) -> Self {
+        let acquired = Instant::now();
+        Self {
+            operation,
+            site,
+            wait_us: acquired.duration_since(started).as_micros(),
+            acquired,
+        }
+    }
+
+    /// Release the guard, then report how long the lock was waited for and held.
+    fn release<T>(timing: Option<&Self>, guard: Option<T>) {
+        let hold_us = timing.map(|timing| timing.acquired.elapsed().as_micros());
+        drop(guard);
+        if let Some((timing, hold_us)) = timing.zip(hold_us)
+            && (timing.operation != "acp_detail" || timing.wait_us + hold_us > 2_000_000)
+        {
+            record(&json!({
+                "kind": "state_lock",
+                "operation": timing.operation,
+                "file": timing.site.file(),
+                "line": timing.site.line(),
+                "wait_us": timing.wait_us,
+                "hold_us": hold_us,
+            }));
+        }
+    }
+}
+
 impl<'a> StateGuard<'a> {
     fn new(
         guard: MutexGuard<'a, State>,
@@ -115,15 +163,7 @@ impl<'a> StateGuard<'a> {
     ) -> Self {
         Self {
             guard: Some(guard),
-            timing: started.map(|(operation, site, started)| {
-                let acquired = Instant::now();
-                LockTiming {
-                    operation,
-                    site,
-                    wait_us: acquired.duration_since(started).as_micros(),
-                    acquired,
-                }
-            }),
+            timing: started.map(LockTiming::acquired),
         }
     }
 }
@@ -146,22 +186,26 @@ impl DerefMut for StateGuard<'_> {
 
 impl Drop for StateGuard<'_> {
     fn drop(&mut self) {
-        let hold_us = self
-            .timing
-            .as_ref()
-            .map(|timing| timing.acquired.elapsed().as_micros());
-        drop(self.guard.take());
-        if let Some((timing, hold_us)) = self.timing.as_ref().zip(hold_us)
-            && (timing.operation != "acp_detail" || timing.wait_us + hold_us > 2_000_000)
-        {
-            record(&json!({
-                "kind": "state_lock",
-                "operation": timing.operation,
-                "file": timing.site.file(),
-                "line": timing.site.line(),
-                "wait_us": timing.wait_us,
-                "hold_us": hold_us,
-            }));
-        }
+        LockTiming::release(self.timing.as_ref(), self.guard.take());
+    }
+}
+
+/// An owned guard, timed like [`StateGuard`].
+pub(super) struct OwnedStateGuard {
+    guard: Option<OwnedMutexGuard<State>>,
+    timing: Option<LockTiming>,
+}
+
+impl Deref for OwnedStateGuard {
+    type Target = State;
+
+    fn deref(&self) -> &State {
+        self.guard.as_deref().expect("state held until guard drop")
+    }
+}
+
+impl Drop for OwnedStateGuard {
+    fn drop(&mut self) {
+        LockTiming::release(self.timing.as_ref(), self.guard.take());
     }
 }

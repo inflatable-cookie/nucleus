@@ -2713,7 +2713,9 @@ impl Service {
             )
         };
         let mut journal = self.delivery_snooze_journal(Some(&task.identity().id));
-        let result = host.send(dispatch, |update| journal.record(update)).await;
+        let result = host
+            .send(dispatch, journal.ready(), |update| journal.record(update))
+            .await;
         journal.settle().await;
         let result = match result? {
             SendOutcome::NotSent(error) => {

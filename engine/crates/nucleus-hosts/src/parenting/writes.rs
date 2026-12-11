@@ -392,9 +392,10 @@ impl T3 {
     ///
     /// # Errors
     /// Returns an error when the write is vetoed or native acceptance is uncertain.
-    pub async fn write_parent(
+    pub async fn write_parent<L: Send>(
         &self,
         write: ParentWrite,
+        ready: impl Future<Output = L> + Send,
         mut authorize: impl FnMut(Option<SnoozeUpdate>) -> Result<(), HostError> + Send,
     ) -> Result<(), ParentSendError> {
         let expects_receipt = write.starts_turn();
@@ -420,6 +421,7 @@ impl T3 {
                 write.wire.method.rpc(),
                 write.wire.payload,
                 Read::One,
+                ready,
                 || {
                     if let Some(fence) = &write.fence
                         && thread_id

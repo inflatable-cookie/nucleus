@@ -414,18 +414,20 @@ impl T3 {
     ///
     /// # Errors
     /// Returns an error on deferral, changed recipient evidence or an uncertain reply.
-    pub async fn send_notice(
+    pub async fn send_notice<L: Send>(
         &self,
         dispatch: NoticeDispatch,
+        ready: impl Future<Output = L> + Send,
         mut record_snooze: impl FnMut(SnoozeUpdate) -> Result<(), HostError> + Send,
     ) -> Result<NoticeOutcome, HostError> {
         let authorization = &dispatch.authorization;
         let reply = self
             .rpc
-            .call_write(
+            .call_write_when(
                 "orchestration.dispatchCommand",
                 authorization.payload.as_ref(),
                 Read::Background,
+                ready,
                 || {
                     self.check_notice_target(authorization)
                         .map_err(|_| HostError::Deferred {

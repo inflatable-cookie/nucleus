@@ -42,6 +42,7 @@ use crate::{
     DependencyCommand, DependencyEdits, DependencyStatus, MAX_BRIEF_BYTES, Preflight, Service,
     ServiceError, State as EngineState,
     acp::{MintedSession, SessionAccess, WriteAccess},
+    idle::IdleReport,
     now_ms,
     presentation::{HistoryEvent, RunView},
 };
@@ -265,6 +266,7 @@ fn routes(
     };
     let controller = Router::new()
         .route("/v1/tasks", get(list))
+        .route("/v1/idle", get(idle))
         .route("/v1/tasks/{id}/acp", post(bind_acp))
         .route("/v1/tasks/{id}/next", get(next))
         .route("/v1/health", get(settings::health))
@@ -1535,6 +1537,23 @@ async fn history(
             .into_iter()
             .map(HistoryEvent::from)
             .collect(),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Window {
+    hours: Option<u32>,
+}
+
+async fn idle(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    Query(window): Query<Window>,
+) -> Result<Json<IdleReport>, ApiError> {
+    Ok(Json(
+        api.service
+            .idle_report(window.hours.unwrap_or(24), &scope)
+            .await?,
     ))
 }
 
