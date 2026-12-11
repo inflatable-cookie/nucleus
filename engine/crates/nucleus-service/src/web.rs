@@ -2239,6 +2239,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
             | nucleus_store::StoreError::MilestoneMembershipConflict { .. }
             | nucleus_store::StoreError::MilestoneRule(_)
             | nucleus_store::StoreError::PlanningConflict
+            | nucleus_store::StoreError::BaselineUnavailable { .. }
             | nucleus_store::StoreError::ProjectCleanupPending,
         ) => StatusCode::CONFLICT,
         _ => StatusCode::SERVICE_UNAVAILABLE,

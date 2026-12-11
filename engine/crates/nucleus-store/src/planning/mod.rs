@@ -1170,6 +1170,23 @@ pub fn valid_key(key: &str) -> bool {
     crate::bounded_key(key, 128)
 }
 
+pub(crate) fn verify_report_baselines(
+    db: &Connection,
+    report: &nucleus_core::ReportTask,
+) -> Result<(), StoreError> {
+    for pin in &report.baselines {
+        let matched = lane_version(db, &report.project, &pin.key, pin.version)?
+            .is_some_and(|lane| lane.artifact() == *pin);
+        if !matched {
+            return Err(StoreError::BaselineUnavailable {
+                key: pin.key.clone(),
+                version: pin.version,
+            });
+        }
+    }
+    Ok(())
+}
+
 fn lane_version(
     db: &Connection,
     project: &str,

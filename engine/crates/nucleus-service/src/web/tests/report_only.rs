@@ -2311,3 +2311,45 @@ async fn report_only_admission_validates_baseline_pins_and_text_reports() {
     .await;
     assert_eq!(write.status(), StatusCode::BAD_REQUEST);
 }
+
+#[tokio::test]
+async fn report_only_pinned_baseline_survives_service_compaction() {
+    let fixture = ReportFixture::new().await;
+    for version in 0..25 {
+        let saved = put_as(
+            &fixture.api,
+            &format!("/v1/planning/{PROJECT}/lanes/prev-qa"),
+            &BOARD_KEY,
+            &json!({
+                "version": version,
+                "title": "Previous QA",
+                "aim": "Baseline",
+                "document": format!("scorecard v{}", version + 1),
+            }),
+        )
+        .await;
+        assert_eq!(saved.status(), StatusCode::OK);
+    }
+
+    let brief = "---\nqueue:\n  complexity: low\n  reportLane: qa\n  baselineLane:\n    key: prev-qa\n    version: 1\n---\nCompare against v1.";
+    let admitted = post_as(
+        &fixture.api,
+        &format!("/v1/planning/{PROJECT}/tasks"),
+        &BOARD_KEY,
+        &json!({"id": TASK, "brief": brief, "planningCommit": fixture.head}),
+    )
+    .await;
+    assert_eq!(admitted.status(), StatusCode::CREATED);
+
+    nucleus_store::Store::compact_planning_history(
+        fixture.service.storage.database(),
+        i64::MAX,
+        60 * 86_400_000,
+    )
+    .unwrap();
+
+    let turn = fixture.reserve().await;
+    let body = json_body(get_as(&fixture.api, &turn.lane("prev-qa"), turn.key()).await).await;
+    assert_eq!(body["version"], 1);
+    assert_eq!(body["document"], "scorecard v1");
+}
