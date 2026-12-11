@@ -25,7 +25,7 @@ implementation it describes.
 | [016 — Live evidence before a recovery decision](016-live-evidence-before-recovery.md) | implemented |
 | [017 — Review entry for externally authored PRs](017-external-pr-review-entry.md) | implemented |
 | [018 — Nucleus-owned closeout and durable outcomes](018-queue-owned-closeout-and-durable-outcomes.md) | implemented |
-| [019 — Lanes](019-lanes.md) | implemented |
+| [019 — Lanes](retired/019-lanes.md) | retired 2026-12-11; lane membership lives in Spec 070 Planning model and completion in Spec 076 |
 | [020 — Briefs stored in Nucleus](020-briefs-stored-in-queue.md) | implemented |
 | [021 — Task numbers](021-task-numbers.md) | implemented |
 | [022 — Nucleus projects without manifests](022-queue-projects-without-manifests.md) | implemented |
@@ -43,7 +43,7 @@ implementation it describes.
 | [037 — Structured review findings](retired/037-structured-review-verdicts.md) | retired 2026-11-02 (Spec 058 cutover 2); verdicts stay ordinary reviewer evidence |
 | [038 — Bounded uncertain-merge reconciliation](retired/038-bounded-uncertain-merge-reconciliation.md) | retired 2026-12-11; lost-merge readback, retry and operator handoff live in the orchestration contract (Lost merge responses) and Spec 070 rulings 13, 77 and 83 |
 | [040 — Merge hold owners and release prompts](retired/040-merge-hold-release-prompts.md) | retired 2026-12-10 (red-pen); TypeScript hold reminders and escalation are history. Hold and merge-hold rules live in Spec 070 ruling 54 |
-| [041 — Planning roadmap and lane close-out](041-planning-roadmap.md) | implemented |
+| [041 — Planning roadmap and lane close-out](retired/041-planning-roadmap.md) | retired 2026-12-11; roadmap lives in Spec 026, planning in Spec 070, runways in Spec 076 and milestones in Spec 075 |
 | [045 — Durable task worker exclusions](045-durable-worker-exclusions.md) | historical TypeScript implementation; not part of the Rust engine |
 | [046 — Self-lifting merge holds](retired/046-self-lifting-merge-holds.md) | retired 2026-12-10 (red-pen); never built in Rust. Holds follow Spec 070 ruling 54 |
 | [050 — Owner task controls](050-owner-task-controls.md) | implemented (TypeScript command history). Spec 070 owns current commands. |

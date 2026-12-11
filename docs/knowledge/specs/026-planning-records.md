@@ -5,7 +5,7 @@ Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-26
 Decision owner: Tom
 Governing refs: nucleus `docs/knowledge/contracts/002-core-requirements.md#planning-records`
-and `006-bb-workspace-experience.md#direction` (main 7029b40), [Spec 019](019-lanes.md)
+and `006-bb-workspace-experience.md#direction` (main 7029b40), [Spec 019](retired/019-lanes.md)
 (lanes, many-to-many since its 2026-09-26 revision), [Spec 023](retired/023-brief-drafts.md)
 (drafts, approval, promotion), [Spec 024](024-papercuts.md) (papercuts),
 [Spec 025](025-outcome-query.md) (outcome search). Nucleus piloted this for the separate retired Nucleus system.
@@ -875,7 +875,7 @@ shells. That screen was retired in nucleus#1941 after it became unreachable. The
 
 ## Planning tab
 
-> Superseded in part by [Spec 041](041-planning-roadmap.md) (Tom, 2026-10-03): Now/Next/Later, `doneWhen`, the plan editor and lane close-out prompts. The read view below is nucleus#1531's.
+> [Spec 041](retired/041-planning-roadmap.md) records the historical roadmap and lane close-out design. Current planning records are owned by [Spec 070](070-small-engine.md#planning-model), and runway wakes and lane completion by [Spec 076](076-lane-runways.md).
 >
 > **Idle on purpose retired (nucleus#2053, 2026-12-09).** The plan `idle` mark
 > and the **Idle on purpose** group below are retired: nothing produced the
@@ -919,8 +919,14 @@ lanes as columns 2. Just go with first lane 3. Land the read view first"):
   version shows who saved it and when, its idle mark, and its Now, Next and Later lanes
   with the note and finish line saved for each; the latest also names the open lanes its
   save does not list yet, including any that joined the live plan since. Each project's
-  History opens on that project's latest save. Edit plan opens
-  the plan editor unchanged ([Spec 041](041-planning-roadmap.md)).
+  History opens on that project's latest save. Edit plan opens a draft with accessible
+  Up and Down, Move to Now / Next / Later, Add to plan, Save plan and Cancel.
+  A save uses the version the draft was based on; a conflict keeps the draft and
+  offers Reapply or Reload. The board acknowledges the version returned by a
+  committed save. A failed later refresh keeps that version and never retries the
+  write; an overlapping older read cannot replace it, while a newer read can.
+  Task counts on cards and in the editor come from the engine task list: an
+  unread or failed read says counts are loading or unavailable, never zero.
 - **Lane page:** opens in the detail pane from a lane card, with the breadcrumb
   Planning › Project › Lane. The header has the title and chips for its horizon in the
   plan it was opened from, open or closed, and the other plans that list it, with Mark

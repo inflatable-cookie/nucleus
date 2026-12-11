@@ -4,11 +4,11 @@ Status: implemented
 Owner: Nucleus runtime and UI maintainers
 Created: 2026-09-26
 Decision owner: Tom
-Governing refs: [orchestration](../contracts/orchestration.md),
-[Spec 018 durable outcomes](018-queue-owned-closeout-and-durable-outcomes.md),
+Governing refs: [orchestration](../../contracts/orchestration.md),
+[Spec 018 durable outcomes](../018-queue-owned-closeout-and-durable-outcomes.md),
 Northstar Spec 042 (Nucleus pilots features for the separate retired Nucleus system), nucleus
 `docs/knowledge/contracts/002-core-requirements.md#project-work-lanes` (the ruled
-membership model), [Spec 025](025-outcome-query.md) (outcome search by lane)
+membership model), [Spec 025](../025-outcome-query.md) (outcome search by lane)
 
 ## Problem
 
