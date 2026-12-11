@@ -417,12 +417,12 @@ Later decisions carry their own attribution.
     releases the ACP parent. A verified running role or a launch inside its
     delivery deadline holds it, and expiry publishes at the same task version.
     An authenticated report on the current unrevoked assignment ends that
-    assignment for reconciliation. Nucleus applies the report with the ordinary
-    head and forge checks, even while the role thread has activity or missing
-    background coverage. A stale report about an earlier PR head carries no
-    authority at the current head. Fresh role sends can proceed while a
-    retained role or local process is still active. A reviewer still needs the
-    exact clean head. Revoked runs still check local writer custody. A terminal
+    assignment for reconciliation. When T3 still shows the reporting turn
+    active, the next role waits for it to end. Nucleus applies the report with
+    the ordinary head and forge checks. A stale report about an earlier PR head
+    carries no authority at the current head. Activity on other retained roles
+    and local processes follows the checkout custody rules. A reviewer still
+    needs the exact clean head. Revoked runs still check local writer custody. A terminal
     role releases the parent once the held shell confirms settlement under
     ruling 11. A prepared report reminder does not extend that hold.
 
@@ -1172,11 +1172,20 @@ Profile selection has its own waits for an unavailable required profile and an e
 
 Time a task spends between role turns in a slot limits throughput (ruling 94).
 The engine records, for each task which has sent a run, what it waits on while no
-role works and whether Dispatch counts it against a slot then. Causes are the task's wait reasons, plus
-`turn_settling` (reported, not yet settled), `parent_delivery` (a T3 task-turn
-send is outstanding) and `engine_step` (nothing blocks the next step). A role's
-own turn is not counted, unless T3 shows it stopped for a person or without a
-report. `nucleus idle [--hours N]` reports counts and p50, p90 and maximum
+role works and whether Dispatch counts it against a slot then. Reported turns
+use `turn_settling_running` while activity is visible, `turn_settling_ended`
+once the held shell or exact run observation shows the turn ended, and
+`turn_settling_unknown` when evidence is unavailable. A shell update or
+resynchronization that confirms the end wakes the report handoff without a
+thread read. The synchronized shell also wakes durable reports before the
+first scheduler scan after restart. An ordinary handoff parks only while the
+shell shows the reporting turn active. For a revoked report on an ordinary
+move, a fresh, quiet shell row and the local writer check can settle the stop.
+Previously recorded `turn_settling` segments keep their original
+label. Other causes include the task's wait reasons, `parent_delivery` for an
+outstanding T3 task-turn send and `engine_step` when the next step can run. A
+role's own turn is not counted, unless T3 shows it stopped for a person or
+without a report. `nucleus idle [--hours N]` reports counts and p50, p90 and maximum
 durations by cause and by whole slot-holding stretch. Segments are kept for two
 weeks. This is display only and never decides dispatch.
 

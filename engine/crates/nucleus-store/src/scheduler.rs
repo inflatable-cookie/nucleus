@@ -173,6 +173,21 @@ impl Store {
         Ok(rows.collect::<Result<_, _>>()?)
     }
 
+    /// Sent, reported runs that still owe a handoff or a nonterminal stop.
+    /// # Errors
+    /// Returns an error if the active task index cannot be read.
+    pub fn reported_run_ids(&self) -> Result<Vec<String>, StoreError> {
+        let mut query = self.connection.prepare_cached(
+            "SELECT id FROM tasks INDEXED BY active_backstop_tasks
+             WHERE (phase NOT IN ('done','cancelled') OR run IS NOT NULL) = 1
+               AND phase NOT IN ('done','cancelled') AND run IS NOT NULL
+               AND json_extract(run, '$.last_send_at_ms') IS NOT NULL
+               AND json_type(run, '$.report') = 'object'",
+        )?;
+        let rows = query.query_map([], |row| row.get(0))?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    }
+
     /// Count other tasks whose possibly sent run holds a launch slot, including
     /// how many are heavy. An occupied slot with unknown weight counts as heavy.
     /// # Errors

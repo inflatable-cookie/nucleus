@@ -82,7 +82,7 @@ use nucleus_core::{
     QueuePriority, Report, ReportAcceptance, Role, Task, WaitReason, Workspace,
 };
 use nucleus_forge::{Branches, ForgeError, GitHub};
-use nucleus_hosts::{HostCalls, HostError, RunActivity, T3, ThreadHint};
+use nucleus_hosts::{HostCalls, HostError, RowChildren, RunActivity, T3, ThreadHint};
 use nucleus_store::{
     CheckoutCleanup, CheckoutObject, DispatchMode, EngineStorage, Event, EventDraft, LockedProfile,
     MERGE_RETRY_AUTHORIZED, MergeAttempts, SettingsFile, StorageError, Store, StoreError, TaskRow,
@@ -489,6 +489,7 @@ struct TrackedThread {
     seen: Option<ThreadHint>,
     role: bool,
     due: bool,
+    reported: bool,
 }
 
 /// One authenticated command, rechecked under each fence it takes.
@@ -1005,7 +1006,15 @@ impl Service {
                 .remove(&task.identity().id);
             return Box::pin(self.advance_terminal_task(row, host)).await;
         }
-        let parent = self.reconcile_live_parent(row).await;
+        // A reported role's end releases the handoff. Parent maintenance can
+        // resume on the new row and cannot delay applying this report.
+        let parent = if task.run().is_some_and(|run| run.report().is_some())
+            && self.reported_turn(&*self.state.lock().await, task) == RowChildren::Quiet
+        {
+            Ok(())
+        } else {
+            self.reconcile_live_parent(row).await
+        };
         if self.reconcile_prerequisites(row).await? {
             return Ok(Action::Nothing);
         }
@@ -1364,8 +1373,28 @@ impl Service {
         if state.observe_task_allowance(&row.task, wait)? {
             self.publish_detail(id, row.version);
         }
+        let reported_turn = self.reported_turn(&state, &row.task);
+        let waiting_for_reported_turn = matches!(result, Ok(Action::Wait(WaitReason::Running)))
+            && row.task.report_task().is_none()
+            && row.task.run().is_some_and(|run| run.report().is_some())
+            && state.store.batch_execution(id)?.is_none();
         if owner_action {
             state.schedule.park(id);
+        } else if waiting_for_reported_turn {
+            if reported_turn != RowChildren::Active {
+                let priority = if reported_turn == RowChildren::Quiet {
+                    Priority::Effect
+                } else {
+                    Priority::Decision
+                };
+                state
+                    .schedule
+                    .wake(id, now, priority.for_phase(row.task.phase()));
+            } else if state.schedule.due(id).is_none() {
+                // Leave a concurrent shell wake intact. A watched turn needs
+                // no scheduled refresh of its own.
+                state.schedule.park(id);
+            }
         } else if !checking_workspace {
             let waiting_on_forge = matches!(
                 wait,
@@ -1456,7 +1485,7 @@ impl Service {
                 result,
                 Err(ServiceError::ParentRetry { .. } | ServiceError::ParentNotSent { .. })
             );
-            state.observe_idle(&current.task, wait, parent_delivery)?;
+            state.observe_idle(&current.task, wait, parent_delivery, reported_turn)?;
         }
         if (owner_action || prior_wait == Some(WaitReason::Capacity)) && prior_wait != wait {
             state.wake_capacity(now);
@@ -2260,9 +2289,7 @@ impl Service {
             self.merges.landed(task.identity().clone(), commit);
         }
         self.track(state, task);
-        if let Err(error) = state.observe_idle(task, state.wait_reason(id), false) {
-            service_log!("{id}: idle time: {error}");
-        }
+        let turn = self.observe_committed_idle(state, &prior.task, task);
         state.clear_stale_role_observation(&prior.task, task);
         let shard = self.publish_batch_progress(state, id).unwrap_or(false);
         if shard
@@ -2314,12 +2341,12 @@ impl Service {
         {
             let _ = state.enqueue_capacity(task);
         }
-        self.wake_task(
-            state,
-            id,
-            version,
-            commit_priority(&prior.task, task, audit),
-        );
+        let priority = if turn == RowChildren::Quiet && audit.kind == "reported" {
+            Priority::Effect.for_phase(task.phase())
+        } else {
+            commit_priority(&prior.task, task, audit)
+        };
+        self.wake_task(state, id, version, priority);
     }
 
     async fn observe_commands(
@@ -2580,6 +2607,9 @@ fn commit_priority(prior: &Task, task: &Task, audit: &EventDraft) -> Priority {
         return Priority::Closeout;
     }
     if (task.phase() != prior.phase() && task.phase() == Phase::Merging)
+        || (matches!(task.phase(), Phase::Working | Phase::Reviewing)
+            && task.run().is_none()
+            && prior.run().is_some_and(|run| run.report().is_some()))
         || (task.run().is_some_and(nucleus_core::Run::revoked)
             && !prior.run().is_some_and(nucleus_core::Run::revoked))
     {
@@ -2639,22 +2669,20 @@ impl State {
 
     fn clear_stale_role_observation(&mut self, prior: &Task, task: &Task) {
         let id = &task.identity().id;
-        let sent_now = prior
+        let sent_now = task
             .run()
             .and_then(nucleus_core::Run::last_send_at_ms)
-            .is_none()
-            && task
-                .run()
-                .and_then(nucleus_core::Run::last_send_at_ms)
-                .is_some();
-        if task
-            .run()
-            .is_none_or(|run| run.revoked() || run.report().is_some())
+            .is_some_and(|sent| {
+                prior.run().and_then(nucleus_core::Run::last_send_at_ms) != Some(sent)
+            });
+        let changed_run = task.run().is_none_or(nucleus_core::Run::revoked)
             || task.run().map(|run| &run.launch().instance)
                 != prior.run().map(|run| &run.launch().instance)
-            || sent_now
-        {
+            || sent_now;
+        if changed_run {
             self.role_observations.remove(id);
+        }
+        if changed_run || task.run().is_some_and(|run| run.report().is_some()) {
             self.quiet_roles.remove(id);
             self.quiet_notices.remove(id);
         }
@@ -2709,6 +2737,10 @@ impl Service {
             let tracked = tracked.entry(thread.to_owned()).or_default();
             tracked.role = current_role == Some(thread) || roles.contains(&thread);
             tracked.due = threads.iter().any(|due| due == thread);
+            tracked.reported = current_role == Some(thread)
+                && task.run().is_some_and(|run| {
+                    !run.revoked() && run.report().is_some() && run.last_send_at_ms().is_some()
+                });
         }
     }
 }

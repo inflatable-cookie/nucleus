@@ -2,14 +2,20 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use nucleus_core::{Task, WaitReason};
+use nucleus_core::{RunState, Task, WaitReason};
+use nucleus_hosts::RowChildren;
 use nucleus_store::{IdleSegment, StoreError};
 use serde::Serialize;
 
 use crate::{ControllerScope, Service, ServiceError, State, now_ms, occupied_slot};
 
 /// What a task waits on while no role works, or nothing while one does.
-fn idle_cause(task: &Task, wait: Option<WaitReason>, parent_delivery: bool) -> Option<String> {
+fn idle_cause(
+    task: &Task,
+    wait: Option<WaitReason>,
+    parent_delivery: bool,
+    turn: RowChildren,
+) -> Option<String> {
     if task.phase().is_terminal() {
         return None;
     }
@@ -31,11 +37,67 @@ fn idle_cause(task: &Task, wait: Option<WaitReason>, parent_delivery: bool) -> O
     if parent_delivery {
         return Some("parent_delivery".into());
     }
-    let reported = run.is_some_and(|run| run.report().is_some());
     match wait {
-        None | Some(WaitReason::Running) if reported => Some("turn_settling".into()),
+        wait if settling_wait(wait) && run.is_some_and(|run| run.report().is_some()) => Some(
+            match turn {
+                RowChildren::Active => "turn_settling_running",
+                RowChildren::Quiet => "turn_settling_ended",
+                RowChildren::Unknown => "turn_settling_unknown",
+            }
+            .into(),
+        ),
         None | Some(WaitReason::Running) => Some("engine_step".into()),
         Some(reason) => label(reason),
+    }
+}
+
+pub(super) const fn settling_wait(wait: Option<WaitReason>) -> bool {
+    matches!(
+        wait,
+        None | Some(WaitReason::Running | WaitReason::Starting | WaitReason::HostUnknown)
+    )
+}
+
+impl Service {
+    pub(super) fn observe_committed_idle(
+        &self,
+        state: &State,
+        prior: &Task,
+        task: &Task,
+    ) -> RowChildren {
+        let id = &task.identity().id;
+        let newly_reported = prior.run().and_then(nucleus_core::Run::report).is_none()
+            && task.run().and_then(nucleus_core::Run::report).is_some();
+        // A wait from the previous pass describes the role before its report.
+        let wait = if newly_reported {
+            None
+        } else {
+            state.wait_reason(id)
+        };
+        let turn = self.reported_turn(state, task);
+        if let Err(error) = state.observe_idle(task, wait, false, turn) {
+            service_log!("{id}: idle time: {error}");
+        }
+        turn
+    }
+
+    pub(super) fn reported_turn(&self, state: &State, task: &Task) -> RowChildren {
+        let Some(run) = task.run().filter(|run| {
+            !run.revoked() && run.report().is_some() && run.last_send_at_ms().is_some()
+        }) else {
+            return RowChildren::Unknown;
+        };
+        match self.host.reported_turn(run) {
+            RowChildren::Unknown => match state.role_observation(task) {
+                // A cached terminal observation still proves this run ended.
+                // Running evidence from before the report may already be stale.
+                Some(RunState::Ended | RunState::ContextPressure | RunState::UsageLimited) => {
+                    RowChildren::Quiet
+                }
+                _ => RowChildren::Unknown,
+            },
+            turn => turn,
+        }
     }
 }
 
@@ -45,8 +107,9 @@ impl State {
         task: &Task,
         wait: Option<WaitReason>,
         parent_delivery: bool,
+        turn: RowChildren,
     ) -> Result<(), StoreError> {
-        let cause = idle_cause(task, wait, parent_delivery);
+        let cause = idle_cause(task, wait, parent_delivery, turn);
         self.store.record_idle(
             &task.identity().id,
             cause.as_deref().map(|cause| (cause, occupied_slot(task))),
