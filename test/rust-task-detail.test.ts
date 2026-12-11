@@ -1065,7 +1065,7 @@ void test("an audit with no PR finishes with Done and a reason", async () => {
   });
 });
 
-void test("Hold, Done, Accept report and Return each keep their own reason", async () => {
+void test("Hold, Accept report and Return each keep their own reason", async () => {
   const { ui, detail } = await open("drafts", {
     phase: "report_ready",
     stateLabel: "Report ready",
@@ -1087,8 +1087,8 @@ void test("Hold, Done, Accept report and Return each keep their own reason", asy
     ),
     commands: [
       { name: "hold", preflight: "ready" },
-      { name: "done", preflight: "ready" },
       { name: "move_work", preflight: "ready" },
+      { name: "done", preflight: "pending" },
     ],
   });
   ui.press("Complete");
@@ -1104,10 +1104,6 @@ void test("Hold, Done, Accept report and Return each keep their own reason", asy
   assert.equal(ui.get("Reason").props.value, "", "Hold does not inherit either");
   ui.type("Reason", "Waiting on a ruling");
   ui.press("Keep running");
-  ui.press("Done");
-  assert.equal(ui.get("Reason").props.value, "", "Done does not inherit the hold reason");
-  assert.equal(ui.get("Mark done").props.disabled, true);
-  ui.press("Keep open");
 
   // A successful command clears its own draft and leaves the others.
   postReplies.set("/tasks/drafts/commands", { status: 200, body: detail });
@@ -1125,6 +1121,85 @@ void test("Hold, Done, Accept report and Return each keep their own reason", asy
   assert.equal(ui.get("Acceptance reason").props.value, "Report accepted");
   ui.press("Return to work");
   assert.equal(ui.get("Revision instruction").props.value, "Cover the second module");
+});
+
+const reportSteps = (current: "working" | "report_ready") =>
+  steps(
+    { key: "queued", state: "done" },
+    { key: "working", state: current === "working" ? "current" : "done" },
+    { key: "report_ready", state: current === "report_ready" ? "current" : "todo" },
+  );
+
+void test("a delivered report offers one acceptance and no ordinary Done", async () => {
+  const artifact = { key: "audit", version: 4, digest: "e".repeat(64) };
+  const { ui } = await open("report-accept", {
+    phase: "report_ready",
+    stateLabel: "Report ready",
+    attention: "attention",
+    wait: null,
+    report: {
+      lane: "audit",
+      planningBase: head,
+      failure: null,
+      delivery: { artifact, summary: "Three findings" },
+    },
+    steps: reportSteps("report_ready"),
+    // The engine's `done` for a report is its exact acceptance, projected as pending.
+    commands: [
+      ...baseCommands.filter(({ name }) => name !== "move"),
+      { name: "move_work", preflight: "ready" },
+      { name: "done", preflight: "pending" },
+    ],
+  });
+  assert.deepEqual(panel(ui), ["Report ready"]);
+  assert.deepEqual(actions(ui), ["Hold", "Cancel", "Amend"], "no footer Done for a report");
+  assert.equal(ui.all("Complete").length, 1, "one acceptance");
+  assert.ok(ui.query("Return to work"));
+  ui.press("Complete");
+  ui.type("Acceptance reason", "Findings match the lane");
+  ui.press("Accept report");
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/report-accept/commands"),
+    5000,
+    "acceptance posted",
+  );
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/report-accept/commands")?.command, {
+    done: { version: 7, artifact, reason: "Findings match the lane" },
+  });
+});
+
+void test("a blocked report returns to work without a delivered artifact", async () => {
+  const { ui } = await open("report-return", {
+    phase: "blocked",
+    stateLabel: "Blocked",
+    attention: "attention",
+    wait: null,
+    report: {
+      lane: "audit",
+      planningBase: head,
+      failure: "The lane save was refused",
+      delivery: null,
+    },
+    steps: reportSteps("working"),
+    commands: [
+      { name: "cancel", preflight: "ready" },
+      { name: "move_work", preflight: "ready" },
+    ],
+  });
+  assert.deepEqual(panel(ui), ["Needs attention"]);
+  assert.ok(!ui.query("Complete"), "nothing to accept");
+  assert.ok(!ui.query("Done"));
+  ui.press("Return to work");
+  ui.type("Revision instruction", "Save the slice again");
+  ui.press("Send instruction");
+  await waitFor(
+    () => posts.some(({ path }) => path === "/tasks/report-return/commands"),
+    5000,
+    "return posted",
+  );
+  assert.deepEqual(posts.find(({ path }) => path === "/tasks/report-return/commands")?.command, {
+    move_work: { instruction: "Save the slice again" },
+  });
 });
 
 void test("every history record kind renders, and an unknown one is skipped", async () => {

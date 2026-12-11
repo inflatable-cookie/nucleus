@@ -366,6 +366,9 @@ export function RustTaskDialog({
       .find((record) => record.kind === "merged")?.commit ?? null;
   const promoted = detail.queuePriority === "promoted";
   const canPromote = offered("promote") || offered("demote");
+  // A report task's projected `done` is its exact acceptance, which only the report
+  // actions send; the engine refuses ordinary Done for it.
+  const canFinish = offered("done") && !detail.report;
   const activityExpanded = activityOpen ?? !attention;
 
   const progress = (
@@ -414,7 +417,7 @@ export function RustTaskDialog({
   const footerBar =
     !finished &&
     commands &&
-    (offered("hold") || moves.length > 0 || canPromote || offered("done") || offered("cancel")) ? (
+    (offered("hold") || moves.length > 0 || canPromote || canFinish || offered("cancel")) ? (
       <View
         style={{
           ...row,
@@ -502,7 +505,7 @@ export function RustTaskDialog({
               />
             )}
             <View style={{ flex: 1 }} />
-            {offered("done") && (
+            {canFinish && (
               <Button
                 c={c}
                 small
@@ -604,13 +607,13 @@ export function RustTaskDialog({
               onPress={() => run("release")}
             />
           )}
-          {attention.eyebrow === "Report ready" && (
+          {(offered("move_work") || attention.eyebrow === "Report ready") && (
             <ReportActions
               c={c}
               detail={detail}
               panel={panel}
               setPanel={setPanel}
-              canComplete={offered("done")}
+              canComplete={attention.eyebrow === "Report ready" && offered("done")}
               canReturn={offered("move_work")}
               busy={locked}
               drafts={drafts}
@@ -1084,13 +1087,14 @@ function ReportActions({
   setDraft: (action: ReasonAction) => (value: string) => void;
   run: (command: RustCommand, action: ReasonAction) => void;
 }) {
-  const artifact = detail.report?.delivery?.artifact;
-  if (!artifact) return null;
-  const action = panel === "complete" || panel === "move_work" ? panel : null;
+  // Only an artifact delivery waits for acceptance; a text-only report finishes on callback.
+  const artifact = canComplete ? detail.report?.delivery?.artifact : undefined;
+  const action =
+    (panel === "complete" && artifact) || (panel === "move_work" && canReturn) ? panel : null;
   const reason = action ? drafts[action] : "";
   return (
     <>
-      {canComplete && (
+      {artifact && (
         <Button
           c={c}
           small
@@ -1128,7 +1132,7 @@ function ReportActions({
             disabled={busy || !reason.trim()}
             onPress={() =>
               run(
-                panel === "complete"
+                action === "complete" && artifact
                   ? {
                       done: {
                         version: detail.version,
