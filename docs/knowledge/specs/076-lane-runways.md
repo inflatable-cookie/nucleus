@@ -157,11 +157,13 @@ resume or extend it before adding lane-tagged tasks.
 The **Board** reuses the existing Project plan, Roadmap and lane detail
 screens. A lane card shows its state, current phase, the wave in flight, the
 next three items, and gate, stalled or churn badges. Lane detail shows the
-full runway, linked tasks per phase and the edit history. The Board keeps projected
-runway membership and joins task phases from the current readable task list, falling
-back to the projection when a task is absent. A gate has a resume
-control for the operator. Its request names the displayed gate ID and is rejected
-if that gate is no longer current, so a delayed retry cannot pass another gate.
+full runway, linked tasks per phase and the edit history. The projection reads
+only linked task snapshots; unreadable snapshots are omitted, as in the task
+listing. The Board keeps projected runway membership and joins task phases from
+the current readable task list, falling back to the projection when a task is
+absent. A gate has a resume control for the operator. Its request names the
+displayed gate ID and is rejected if that gate is no longer current, so a
+delayed retry cannot pass another gate.
 After an uncertain response, the Board reads the runway directly before offering
 another attempt. No new header items.
 

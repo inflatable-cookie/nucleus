@@ -370,14 +370,15 @@ fn board_runways(
 ) -> Result<BTreeMap<String, BoardRunway>, ServiceError> {
     let mut runways = BTreeMap::new();
     let mut links: BTreeMap<String, Vec<BoardRunwayTask>> = BTreeMap::new();
+    let task_links = state.store.project_runway_links(project)?;
+    let ids: Vec<_> = task_links.iter().map(|(id, _)| id.as_str()).collect();
     let rows = state
         .store
-        .list()?
-        .readable
+        .runway_task_rows(&ids)?
         .into_iter()
         .map(|row| (row.task.identity().id.clone(), row))
         .collect::<BTreeMap<_, _>>();
-    for (id, link) in state.store.project_runway_links(project)? {
+    for (id, link) in task_links {
         if let Some(row) = rows.get(&id) {
             links
                 .entry(link.lane_key)
