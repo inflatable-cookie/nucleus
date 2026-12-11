@@ -8,10 +8,20 @@ import { createRustApi, dispatchSnapshot } from "../client/web/rust-api";
 const json = z.json();
 type Json = z.infer<typeof json>;
 
-function fixture(name: string): Json {
-  return json.parse(
-    JSON.parse(readFileSync(new URL(`./fixtures/rust-${name}.json`, import.meta.url), "utf8")),
-  );
+// Literal paths, not a template: the affected selector matches the path names
+// a test spells out, so a built-up name would hide each fixture from selection
+// (asserted in test/test-affected.test.ts).
+const FIXTURES = {
+  list: "./fixtures/rust-list.json",
+  detail: "./fixtures/rust-detail.json",
+  history: "./fixtures/rust-history.json",
+  planning: "./fixtures/rust-planning.json",
+  settings: "./fixtures/rust-settings.json",
+} as const;
+type FixtureName = keyof typeof FIXTURES;
+
+function fixture(name: FixtureName): Json {
+  return json.parse(JSON.parse(readFileSync(new URL(FIXTURES[name], import.meta.url), "utf8")));
 }
 
 // A parser may deliberately ignore engine-only fields. Each omission is named
