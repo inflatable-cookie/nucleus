@@ -43,6 +43,57 @@ async fn assert_board_runway_projection(api: &Router, service: &Service, phase_i
     assert_eq!(linked["reference"], row.reference().as_ref());
 }
 
+async fn add_unreadable_unrelated_task(
+    api: &Router,
+    service: &Service,
+    tasks: &str,
+) -> rusqlite::Connection {
+    // An unrelated row whose identity cannot be decoded must not make a plan
+    // read scan the task listing, even when the project has no runway links.
+    assert_eq!(
+        post_as(
+            api,
+            tasks,
+            &PLANNER_KEY,
+            &json!({"id":"unrelated", "brief":"---\nqueue: {complexity: low}\n---\n# Unrelated"}),
+        )
+        .await
+        .status(),
+        StatusCode::CREATED
+    );
+    let db = rusqlite::Connection::open(service.storage.database().path().join("engine.sqlite"))
+        .unwrap();
+    db.execute_batch("PRAGMA ignore_check_constraints=ON;")
+        .unwrap();
+    db.execute("UPDATE tasks SET entry='invalid' WHERE id='unrelated'", [])
+        .unwrap();
+    assert_eq!(
+        get_as(api, &format!("{PROJECT}/plan"), &PLANNER_KEY)
+            .await
+            .status(),
+        StatusCode::OK
+    );
+
+    db
+}
+
+async fn assert_damaged_link_is_omitted(api: &Router, db: &rusqlite::Connection) {
+    // A linked snapshot with a damaged brief remains omitted from the projection.
+    db.execute(
+        "UPDATE tasks SET brief=json_set(brief, '$.text', 'Changed') WHERE id='runway-task'",
+        [],
+    )
+    .unwrap();
+    let snapshot = json_body(get_as(api, &format!("{PROJECT}/plan"), &PLANNER_KEY).await).await;
+    assert!(
+        snapshot["runways"]["delivery"]["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|task| task["id"] != "runway-task")
+    );
+}
+
 #[tokio::test]
 async fn runway_admission_links_tasks_under_the_planners_current_phase() {
     let (_home, service, _host) = enrolled_fixture(GitHub::new("fixture").unwrap()).await;
@@ -59,6 +110,8 @@ async fn runway_admission_links_tasks_under_the_planners_current_phase() {
         put_as(&api, &lane, &PLANNER_KEY, &edit).await.status(),
         StatusCode::OK
     );
+
+    let db = add_unreadable_unrelated_task(&api, &service, &tasks).await;
 
     let add = |id: &str| {
         json!({
@@ -121,6 +174,8 @@ async fn runway_admission_links_tasks_under_the_planners_current_phase() {
     assert_eq!(link.phase_id.as_deref(), ready["items"][0]["id"].as_str());
 
     assert_board_runway_projection(&api, &service, &ready["items"][0]["id"]).await;
+
+    assert_damaged_link_is_omitted(&api, &db).await;
 
     // A bad runway edit must roll back the lane document and its version too.
     edit["version"] = json!(2);

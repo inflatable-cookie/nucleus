@@ -385,6 +385,31 @@ impl Store {
             .collect::<Result<_, _>>()?)
     }
 
+    /// Read only linked task snapshots visible in the board task listing.
+    /// Unreadable snapshots and batch execution rows are omitted, as in `list`.
+    ///
+    /// # Errors
+    /// Returns an error if the selected rows cannot be read.
+    pub fn runway_task_rows(&self, ids: &[&str]) -> Result<Vec<crate::TaskRow>, StoreError> {
+        let mut rows = Vec::new();
+        for chunk in ids.chunks(crate::LISTED_ROWS_PER_QUERY) {
+            let values = std::iter::repeat_n("?", chunk.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let decoded = self.decode_listed(
+                &format!(
+                    "SELECT {}, version, {}, {}, {} FROM tasks
+                     WHERE id IN ({values}) AND id NOT IN (SELECT execution_id FROM batch_executions)
+                     ORDER BY id",
+                    crate::TASK_COLUMNS, crate::PUBLIC_NUMBER, crate::PAPERCUT_TITLE, crate::BATCH_LIFECYCLE
+                ),
+                rusqlite::params_from_iter(chunk.iter().copied()),
+            )?;
+            rows.extend(decoded.readable);
+        }
+        Ok(rows)
+    }
+
     /// Link a stored task to the lane's current active phase. A repeat for the
     /// same task and lane returns the original phase even after advancement.
     ///
