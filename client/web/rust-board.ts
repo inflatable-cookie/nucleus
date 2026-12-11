@@ -808,6 +808,50 @@ export function createPushInvalidator(client: QueryClient) {
   };
 }
 
+/**
+ * Returns a function that confirms the pairing through the session endpoint.
+ * One read runs at a time; transient failures retry until `signal` aborts, and
+ * a 403 is a permanent refusal that stops here. An expired pairing (401) is
+ * left to the stream, which reports it.
+ */
+export function createSessionConfirmer(
+  refreshSession: () => Promise<boolean>,
+  signal: AbortSignal,
+  outcome: { confirmed: () => void; changed: () => void; refused: () => void },
+  retryMs = 2000,
+) {
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let reading = false;
+  const stop = () => clearTimeout(retry);
+  signal.addEventListener("abort", stop, { once: true });
+  const confirm = () => {
+    stop();
+    if (reading || signal.aborted) return;
+    reading = true;
+    void refreshSession().then(
+      (changed) => {
+        reading = false;
+        if (signal.aborted) return;
+        if (changed) outcome.changed();
+        else outcome.confirmed();
+      },
+      (error: unknown) => {
+        reading = false;
+        if (signal.aborted || isRustHttpError(error, 401)) return;
+        if (isRustHttpError(error, 403)) outcome.refused();
+        else retry = setTimeout(confirm, retryMs);
+      },
+    );
+  };
+  return confirm;
+}
+
+/**
+ * "expired" (401) and "refused" (403) are permanent: the engine no longer
+ * accepts this pairing, so the stream stops and the reader must pair again.
+ */
+export type RustConnectionState = "live" | "retrying" | "expired" | "refused";
+
 export async function listenForRustChanges(
   invalidate: RustInvalidation,
   signal: AbortSignal,
@@ -820,7 +864,7 @@ export async function listenForRustChanges(
     decisionsChanged?: () => void;
     themeChanged?: () => void;
     catalogChanged?: () => void;
-    connection: (state: "live" | "retrying" | "expired") => void;
+    connection: (state: RustConnectionState) => void;
   },
   boardTransport: RustBoardTransport = transport,
 ) {
@@ -845,12 +889,18 @@ export async function listenForRustChanges(
     resetDeadline();
     try {
       const response = await Promise.race([boardTransport.events(attempt.signal), stopped]);
-      if (response.status === 401) {
-        board?.connection("expired");
+      if (response.status === 401 || response.status === 403) {
+        board?.connection(response.status === 401 ? "expired" : "refused");
         return;
       }
       if (!response.ok || !response.body) throw new Error("Task activity stream unavailable");
       board?.connection("live");
+      // An opened stream re-reads the session and theme itself, so a missed first
+      // frame cannot leave the pairing unconfirmed and every reconnect refreshes.
+      // The subscription's own opening marker is then already covered.
+      board?.resync();
+      board?.themeChanged?.();
+      let opening = true;
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let pending = "";
@@ -867,6 +917,9 @@ export async function listenForRustChanges(
           pending = read.rest;
           if (read.frames.length) resetDeadline();
           for (const frame of read.frames) {
+            const marker = opening && frame.event === "refresh";
+            opening = false;
+            if (marker) continue;
             if (frame.event === "refresh" && board) board.resync();
             else rustInvalidationFromFrame(frame, invalidate);
             if (frame.event === "settings") board?.settingsChanged();

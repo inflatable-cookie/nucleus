@@ -13,6 +13,7 @@ import {
   rustTaskListKey,
   listenForRustChanges,
   isRustHttpError,
+  createSessionConfirmer,
 } from "./rust-board";
 import { listenForPlanningIssues, listenForPlanningProgress } from "./rust-planning";
 import { createRustAdapter } from "./rust-adapter";
@@ -69,7 +70,9 @@ export function WebApp() {
   const { appearance, theme } = useWebTheme(readRustTheme, themeRevision);
   const [live, setLive] = useState(false);
   const [ready, setReady] = useState(false);
-  const [authExpired, setAuthExpired] = useState(false);
+  // A pairing the engine expired (401) or refused (403) needs a fresh pairing;
+  // retrying the same cookie cannot recover it.
+  const [repair, setRepair] = useState<"expired" | "refused" | null>(null);
   // The live channel's last failure. A stream that drops reconnects below, and
   // the reader says why in the meantime instead of failing silently.
   const [liveError, setLiveError] = useState<string | null>(null);
@@ -129,35 +132,35 @@ export function WebApp() {
   useEffect(() => {
     const controller = new AbortController();
     const invalidateBoard = createPushInvalidator(query);
-    let confirmRetry: ReturnType<typeof setTimeout> | undefined;
     const refreshBoard = () => {
       if (!controller.signal.aborted) invalidateBoard({ queryKey: ["nucleus"] });
     };
     // A session the adapter has not read yet is confirmed here. A different session
     // from this adapter's last read starts a new pairing instead.
-    const confirmSession = () => {
-      clearTimeout(confirmRetry);
-      void adapter.refreshSession().then(
-        (changed) => {
-          if (controller.signal.aborted) return;
-          if (changed) {
-            startSession();
-            return;
-          }
+    const confirmSession = createSessionConfirmer(
+      () => adapter.refreshSession(),
+      controller.signal,
+      {
+        confirmed: () => {
           setReady(true);
           refreshBoard();
         },
-        (error: unknown) => {
-          // An expired pairing is reported by the stream; other failures retry.
-          if (controller.signal.aborted || isRustHttpError(error, 401)) return;
-          confirmRetry = setTimeout(confirmSession, 2000);
-        },
-      );
+        changed: startSession,
+        refused: () => refuse(),
+      },
+    );
+    // A refused pairing is permanent: stop this pairing's stream and session reads
+    // so nothing retries silently, and ask the reader to pair again.
+    const refuse = () => {
+      controller.abort();
+      setLive(false);
+      setRepair("refused");
+      setLiveError("The engine refused this board pairing. Run nucleus ui to pair again");
     };
     void listenForRustChanges(invalidateRust, controller.signal, {
+      // Every opened stream and every later refresh marker re-reads the session
+      // before the board renders or refreshes.
       resync: () => {
-        // Every marker, including the first one after the subscription opens, re-reads
-        // the session before the board renders or refreshes.
         invalidateRust();
         confirmSession();
       },
@@ -205,8 +208,12 @@ export function WebApp() {
         invalidateBoard({ queryKey: ["nucleus", "profiles", "compatibility"] });
       },
       connection: (state) => {
+        if (state === "refused") {
+          refuse();
+          return;
+        }
         setLive(state === "live");
-        setAuthExpired(state === "expired");
+        setRepair(state === "expired" ? "expired" : null);
         setLiveError(
           state === "expired"
             ? "The board link expired. Run nucleus ui to open a fresh one"
@@ -216,10 +223,7 @@ export function WebApp() {
         );
       },
     });
-    return () => {
-      controller.abort();
-      clearTimeout(confirmRetry);
-    };
+    return () => controller.abort();
   }, [adapter, query, invalidateRust, startSession]);
   useEffect(() => {
     document.documentElement.style.colorScheme = appearance;
@@ -258,11 +262,11 @@ export function WebApp() {
                 </p>
               )}
               <div style={{ display: "flex", flex: 1, minHeight: 0 }}>
-                {authExpired ? (
+                {repair ? (
                   <DevicePairPrompt
                     c={theme.colors}
                     onPaired={() => {
-                      setAuthExpired(false);
+                      setRepair(null);
                       setLiveError(null);
                       startSession();
                     }}

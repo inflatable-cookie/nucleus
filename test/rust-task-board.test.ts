@@ -28,6 +28,7 @@ import {
   rustTaskListKey,
   rustWaitDetail,
   type RustCommand,
+  type RustConnectionState,
   type RustTask,
 } from "../client/web/rust-board";
 import { projectDormantByActivity } from "../shared/project-activity";
@@ -895,7 +896,7 @@ function liveStreamBoard() {
     storageChanged: () => {},
     planningChanged: () => {},
     profileUsageChanged: () => {},
-    connection: (state: "live" | "retrying" | "expired") => {
+    connection: (state: RustConnectionState) => {
       states.push(state);
     },
   };
@@ -1717,7 +1718,11 @@ void test("a missed heartbeat cancels the stalled read and reconnects once", asy
   assert.deepEqual(states, ["live", "retrying", "live"]);
   probe.controllers[1]!.enqueue(new TextEncoder().encode("event: refresh\ndata: {}\n\n"));
   await flushTurns();
-  assert.equal(observed.resyncs, 1, "the replacement stream reaches the board");
+  assert.equal(
+    observed.resyncs,
+    2,
+    "each opened stream resyncs the board, and its opening marker adds no second read",
+  );
   t.mock.timers.tick(44_000);
   await flushTurns();
   probe.controllers[1]!.enqueue(new TextEncoder().encode(": keepalive\n\n"));
