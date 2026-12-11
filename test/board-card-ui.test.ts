@@ -530,9 +530,9 @@ void test("Leads and Papercuts list their own kinds with no tag filter; menu cou
       undefined,
       "the Leads list has no tag filter",
     );
-    assert.ok(tree.query(/^(?:Lead|Papercut): Idea lead, Status: /), "the first lead is listed");
+    await settle(() => Boolean(tree.query(/^(?:Lead|Papercut): Idea lead, Status: /)));
     assert.ok(tree.query(/^(?:Lead|Papercut): Plain lead, Status: /), "the second lead is listed");
-    assert.equal(tree.all(/^(?:Lead|Papercut): Papercut /).length, 0, "no papercut in Leads");
+    assert.equal(tree.raw.all(/^(?:Lead|Papercut): Papercut /).length, 0, "no papercut in Leads");
     assert.ok(tree.query("Leads, 2"), "the menu count is the inbox total");
     // Papercuts keep every card, with no filter header.
     openView(tree, "Papercuts");
