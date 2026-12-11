@@ -1,6 +1,6 @@
 # 023 — Brief drafts
 
-Status: retired (Tom, 2026-09-27); brief drafts folded into leads, [Spec 026](../026-planning-records.md)
+Status: retired (Tom, 2026-09-27); brief drafts folded into leads, [Spec 026](026-planning-records.md)
 Owner: Queue runtime and UI maintainers
 Created: 2026-09-26
 Decision owner: Tom

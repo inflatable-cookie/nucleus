@@ -6,7 +6,7 @@ Created: 2026-09-28
 Decision owner: Tom (request relayed by the Nucleus Chatterbox, 2026-09-28)
 Governing refs: [orchestration](../contracts/orchestration.md), [Spec 003
 disposition](003-post-dispatch-task-disposition.md), [Spec 026 planning
-records](026-planning-records.md), nucleus contract 002 (mirrors this spec)
+records](retired/026-planning-records.md), nucleus contract 002 (mirrors this spec)
 
 After worker intent, routing changes go through `reassign_roles`
 ([Spec 036](036-role-reassignment.md)).
