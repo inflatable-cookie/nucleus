@@ -102,12 +102,16 @@ impl Task {
                     && matches!(
                         &report, Report::ReportReady(delivery) if delivery.artifact.is_none()
                     );
+                let receipt = ReportReceipt {
+                    instance: instance.into(),
+                    credential: run.launch.credential.clone(),
+                    report: report.clone(),
+                };
                 if let Some(state) = &mut self.report_state {
-                    state.receipts.push(ReportReceipt {
-                        instance: instance.into(),
-                        credential: run.launch.credential.clone(),
-                        report: report.clone(),
-                    });
+                    state.receipts.push(receipt.clone());
+                }
+                if released && acknowledged {
+                    self.threads.acknowledgement = Some(Box::new(receipt));
                 }
                 run.report = Some(report);
                 if released {
@@ -140,12 +144,18 @@ impl Task {
         credential: &[u8; 32],
         report: &Report,
     ) -> Result<bool, CommandError> {
-        let Some(receipt) = self.report_state.as_ref().and_then(|state| {
+        let stored = self.report_state.as_ref().and_then(|state| {
             state
                 .receipts
                 .iter()
                 .find(|receipt| receipt.instance == instance)
-        }) else {
+        });
+        let acknowledgement = self
+            .threads
+            .acknowledgement
+            .as_deref()
+            .filter(|receipt| receipt.instance == instance);
+        let Some(receipt) = stored.or(acknowledgement) else {
             return Ok(false);
         };
         let digest: [u8; 32] = Sha256::digest(credential).into();

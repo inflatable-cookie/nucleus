@@ -213,6 +213,17 @@ reminded to report first, and the queued hold text rides with its next turn. A
 worker whose run already sent a finished report does not resume. That report
 settles the hold without a turn, and any queued note is dropped.
 
+A worker turn that was reserved but never sent when the planner releases carries
+the text frozen before the release. Nucleus retires that reservation when the host
+proves it unsent. Otherwise it revokes the reservation, and the host's observation
+clears it once the instance is quiescent. Either way the next turn is prepared from
+the queued continuation with the hold reason and the note. A revoked unsent turn is
+never sent.
+
+An accepted `blocked` acknowledgement is kept as a replay receipt for its instance.
+A lost reply can be retried identically after the run is revoked and after the next
+turn is reserved. A different report from that instance is refused.
+
 ### Role inactivity
 
 When a running role, or a role idle without a proven terminal run, has no

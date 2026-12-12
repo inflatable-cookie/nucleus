@@ -2310,13 +2310,10 @@ async fn mcp_task_list_dependencies_and_done_use_stored_state_and_guards() {
     assert_eq!(service.task(id).await.unwrap().task.phase(), Phase::Queued);
 }
 
-#[tokio::test]
-async fn mcp_holds_a_worker_question_and_releases_it_with_a_note() {
-    const HOLD_REASON: &str = "Keep #2073 as a draft and held.";
-    const RELEASE_NOTE: &str = "Use the draft PR as the base.";
-    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+/// Store a worker task whose run has settled with an open work question.
+async fn seed_worker_question(service: &crate::Service, id: &str) {
     let head = service.fixture().start.clone();
-    let (mut task, credential, observation) = reservation("worker-question", Entry::Brief, &head);
+    let (mut task, credential, observation) = reservation(id, Entry::Brief, &head);
     let instance = task.run().unwrap().launch().instance.clone();
     task.record_send(&instance, 2).unwrap();
     let report: nucleus_core::Report = serde_json::from_value(json!({"question": {
@@ -2330,7 +2327,15 @@ async fn mcp_holds_a_worker_question_and_releases_it_with_a_note() {
         task.reconcile(&observation),
         nucleus_core::Action::Ask(Question::Work { .. })
     ));
-    seed_task(&service, &task).await;
+    seed_task(service, &task).await;
+}
+
+#[tokio::test]
+async fn mcp_holds_a_worker_question_and_releases_it_with_a_note() {
+    const HOLD_REASON: &str = "Keep #2073 as a draft and held.";
+    const RELEASE_NOTE: &str = "Use the draft PR as the base.";
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    seed_worker_question(&service, "worker-question").await;
 
     let service = Arc::new(service);
     let api = router(
@@ -2391,7 +2396,10 @@ async fn mcp_holds_a_worker_question_and_releases_it_with_a_note() {
     .await;
     assert_ne!(answered["isError"], true, "{answered}");
     let held_task = service.task("worker-question").await.unwrap().task;
-    assert!(held_task.question().is_none(), "the hold closes the question");
+    assert!(
+        held_task.question().is_none(),
+        "the hold closes the question"
+    );
     assert!(held_task.hold().is_some());
 
     // The release carries its note, and the hold is gone once it is released.

@@ -272,9 +272,9 @@ impl Task {
                 self.amend(text)?;
             }
             Command::Hold(reason) => self.hold_task(reason, authority),
-            Command::Release => self.release(None, authority, task_planner)?,
+            Command::Release => self.release(None, authority, task_planner, observation)?,
             Command::ReleaseNote(note) => {
-                self.release(Some(&note), authority, task_planner)?;
+                self.release(Some(&note), authority, task_planner, observation)?;
             }
         }
         Ok(())
@@ -311,6 +311,7 @@ impl Task {
         note: Option<&str>,
         authority: &Authority,
         task_planner: bool,
+        observation: &Observation,
     ) -> Result<(), CommandError> {
         let Some(hold) = self.hold.clone() else {
             if note.is_some() {
@@ -321,6 +322,17 @@ impl Task {
             return Ok(());
         };
         if self.phase == Phase::Working && self.threads.get(Role::Worker).is_some() {
+            // A reserved worker turn that was never sent carries the text frozen before
+            // this release. Retire it when the host proves it unsent, so the next
+            // reservation is prepared from the queued continuation with both texts.
+            // Otherwise revoke it: a revoked unsent run is never sent, and the host's
+            // observation clears it once the instance is quiescent.
+            if self.unsent_worker_reservation()
+                && !self.discard_paused_reservation(observation)
+                && let Some(run) = &mut self.run
+            {
+                run.revoked = true;
+            }
             if self.run_awaits_acknowledgement() {
                 // The worker is still running and has not acknowledged the hold. Its run
                 // keeps its credential. The resume text is queued now, so the run's
@@ -340,6 +352,16 @@ impl Task {
         }
         self.hold = None;
         Ok(())
+    }
+
+    /// Whether the current run is a worker turn reserved but not yet sent.
+    fn unsent_worker_reservation(&self) -> bool {
+        self.run.as_ref().is_some_and(|run| {
+            !run.revoked
+                && run.report.is_none()
+                && run.last_send_at_ms.is_none()
+                && run.launch.role == Role::Worker
+        })
     }
 
     /// Whether the worker's run is live and has not reported, so it has not yet
