@@ -280,13 +280,15 @@ impl Task {
         Ok(())
     }
 
-    /// A hold closes an open work question. The hold reason is the record, so the
-    /// worker gets no turn until release.
+    /// A hold on a working worker closes its open work question. The hold reason is
+    /// the record, so the worker gets no turn until release. A reviewer's question
+    /// stays open, because the hold does not answer it.
     fn hold_task(&mut self, reason: String, authority: &Authority) {
-        if self
-            .question
-            .as_ref()
-            .is_some_and(|open| matches!(open.question, Question::Work { .. }))
+        if self.phase == Phase::Working
+            && self
+                .question
+                .as_ref()
+                .is_some_and(|open| matches!(open.question, Question::Work { .. }))
         {
             self.question = None;
         }
@@ -298,11 +300,12 @@ impl Task {
             }),
             actor: None,
             since_ms: None,
+            ..Hold::default()
         });
     }
 
-    /// Release a task hold. A held worker task resumes once, in a turn that carries
-    /// the hold reason and any release note. Without a task hold, a merge hold releases.
+    /// Release a task hold. A held worker resumes once, in a turn that carries the
+    /// hold reason and any release note. Without a task hold, a merge hold releases.
     fn release(
         &mut self,
         note: Option<&str>,
@@ -317,28 +320,107 @@ impl Task {
             self.merge_hold = None;
             return Ok(());
         };
-        if self.phase == Phase::Working
-            && self.threads.get(Role::Worker).is_some()
-            && self.held_worker_resumes()
-        {
-            // move_work revokes the parked run and carries the text in both task shapes.
-            self.move_work(&held_resume_text(&hold.reason, note))?;
+        if self.phase == Phase::Working && self.threads.get(Role::Worker).is_some() {
+            if self.run_awaits_acknowledgement() {
+                // The worker is still running and has not acknowledged the hold. Its run
+                // keeps its credential. The resume text is queued now, so the run's
+                // acknowledgement resumes the worker, and a run that ends without one
+                // relaunches with the text too.
+                let text = held_resume_text(&hold.reason, note);
+                if let Some(hold) = &mut self.hold {
+                    hold.released = true;
+                    hold.release_note = note.map(str::to_owned);
+                }
+                self.queue_held_text(&text);
+                return Ok(());
+            }
+            if self.held_worker_resumes() {
+                self.resume_held_worker(&held_resume_text(&hold.reason, note));
+            }
         }
         self.hold = None;
         Ok(())
     }
 
-    /// A held worker resumes unless its run already delivered a finishing report.
-    /// No run, an unreported run, a blocked acknowledgement and a question the hold
-    /// closed all resume. A finished report settles on release as it would have
-    /// without the hold.
+    /// Whether the worker's run is live and has not reported, so it has not yet
+    /// acknowledged a hold.
+    fn run_awaits_acknowledgement(&self) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|run| !run.revoked && run.report.is_none())
+    }
+
+    /// A settled worker resumes on release if it parked on a blocked acknowledgement
+    /// or a question. A finished report settles without a turn, and so does a run
+    /// that is already gone, which has nothing to resume.
     fn held_worker_resumes(&self) -> bool {
         match self.run.as_ref() {
             Some(run) if !run.revoked => matches!(
                 run.report,
-                None | Some(Report::Blocked(_) | Report::Question { .. })
+                Some(Report::Blocked(_) | Report::Question { .. })
             ),
             _ => true,
+        }
+    }
+
+    /// Issue the one resume turn of a held worker: revoke the parked run and queue the
+    /// text. The continuation's gates (a base-failure wait, a required new head, a
+    /// check rerun) and any open question stay in force.
+    fn resume_held_worker(&mut self, text: &str) {
+        self.queue_held_text(text);
+        self.revoke_run_for_resume();
+    }
+
+    /// Append the hold text to the outstanding instruction without changing its gates.
+    /// The text is the one the next turn carries.
+    fn queue_held_text(&mut self, text: &str) {
+        if let Some(report) = &mut self.report_state {
+            report.instruction = Some(appended(report.instruction.take(), text));
+            return;
+        }
+        let previous = self.work_continuation.take();
+        let held_context = appended(
+            previous.as_ref().and_then(|work| work.held_context.clone()),
+            text,
+        );
+        self.work_continuation = Some(WorkContinuation {
+            held_context: Some(held_context),
+            instruction: appended(previous.as_ref().map(|work| work.instruction.clone()), text),
+            require_new_head_from: previous
+                .as_ref()
+                .and_then(|work| work.require_new_head_from.clone()),
+            checks_may_rerun: previous.as_ref().is_some_and(|work| work.checks_may_rerun),
+            base_failure_allowed: previous
+                .as_ref()
+                .is_some_and(|work| work.base_failure_allowed),
+            base_failure: previous.and_then(|work| work.base_failure),
+        });
+    }
+
+    /// Revoke the worker's settled run so the queued text starts a new turn.
+    fn revoke_run_for_resume(&mut self) {
+        if let Some(run) = &mut self.run {
+            run.revoked = true;
+        }
+        if let Some(report) = &mut self.report_state {
+            report.delivery = None;
+            report.failure = None;
+            return;
+        }
+        if self.pr.as_ref().is_some_and(|pr| self.approves(&pr.head)) {
+            self.verdict = None;
+        }
+    }
+
+    /// Settle a held worker's run after it reported while the release was pending.
+    /// A blocked acknowledgement starts the queued turn. Any other report finishes
+    /// the turn, so the release settles without a new turn.
+    pub(super) fn settle_released_hold(&mut self, acknowledged: bool) {
+        if self.hold.take().is_none() {
+            return;
+        }
+        if acknowledged {
+            self.revoke_run_for_resume();
         }
     }
 
@@ -380,6 +462,7 @@ impl Task {
             self.move_to(Phase::Working);
         } else {
             self.request_work(WorkContinuation {
+                held_context: None,
                 instruction: instruction.to_owned(),
                 require_new_head_from: None,
                 checks_may_rerun: false,
@@ -562,7 +645,10 @@ impl Task {
                     self.brief.text
                 ))?;
             }
-            (Question::Work { .. }, Answer::Hold(reason)) => self.hold_task(reason, authority),
+            (Question::Work { .. }, Answer::Hold(reason)) => {
+                self.hold_task(reason, authority);
+                return Ok(());
+            }
             (Question::Allowance { .. }, Answer::Extend) => {
                 if !matches!(authority, Authority::Planner { .. }) {
                     return Err(CommandError::PlannerRequired);
@@ -615,6 +701,17 @@ impl Task {
             },
         });
         Ok(())
+    }
+}
+
+/// Append text to an outstanding instruction, keeping the instruction the worker
+/// already has.
+fn appended(previous: Option<String>, text: &str) -> String {
+    match previous {
+        Some(previous) if !previous.trim().is_empty() => {
+            format!("{}\n\n{text}", previous.trim_end())
+        }
+        _ => text.to_owned(),
     }
 }
 

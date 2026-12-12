@@ -9,7 +9,7 @@ use nucleus_core::{
 };
 use serde_json::json;
 
-use crate::tests::{REPOSITORY, reservation};
+use crate::tests::{REPOSITORY, reservation, reserved_reviewer};
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const HOLD: &str = "Keep #2073 as a draft and held.";
@@ -286,4 +286,90 @@ fn a_report_only_worker_resumes_on_release_with_the_hold_context() {
         .expect("the report-only resume carries its instruction");
     assert!(instruction.contains(HOLD), "{instruction}");
     assert!(instruction.contains(NOTE), "{instruction}");
+}
+
+/// A worker whose live run has not acknowledged the hold yet, and whose hold has
+/// been released. Its turn is the one the release queued.
+fn released_before_acknowledgement(
+    id: &str,
+) -> (Task, nucleus_core::CallbackCredential, Observation, String) {
+    let (mut task, _credential, mut observation) = open_question(id);
+    task.command(
+        Command::Answer(Answer::Work("Keep it held.".into())),
+        &planner(),
+        &observation,
+    )
+    .unwrap();
+    queueable(id, &mut observation);
+    let turn = launch_worker(&mut task, &observation, 3);
+    let instance = task.run().unwrap().launch().instance.clone();
+    task.command(Command::Hold(HOLD.into()), &planner(), &observation)
+        .unwrap();
+    task.command(Command::ReleaseNote(NOTE.into()), &planner(), &observation)
+        .unwrap();
+    (task, turn, observation, instance)
+}
+
+#[test]
+fn a_release_before_the_acknowledgement_keeps_the_run_and_resumes_once_on_the_ack() {
+    let (mut task, turn, observation, instance) =
+        released_before_acknowledgement("release-before-ack");
+
+    // The live run keeps its credential. No new turn starts while it runs.
+    assert!(task.run().is_some_and(|run| !run.revoked()));
+    assert!(task.hold().is_some_and(|hold| hold.released));
+    let action = task.reconcile(&observation);
+    assert!(!matches!(action, Action::Launch { .. }), "{action:?}");
+    assert!(task.run().is_some_and(|run| !run.revoked()));
+
+    // Its acknowledgement resumes the worker once, carrying the reason and the note.
+    task.record_report(&instance, turn.as_bytes(), blocked_report())
+        .unwrap();
+    assert!(task.hold().is_none());
+    assert!(task.run().is_none_or(nucleus_core::Run::revoked));
+    let instruction = task.work_instruction().expect("one resume turn");
+    assert!(instruction.contains(HOLD), "{instruction}");
+    assert!(instruction.contains(NOTE), "{instruction}");
+    assert_eq!(instruction.matches(HOLD).count(), 1, "{instruction}");
+}
+
+#[test]
+fn a_finished_report_during_a_pending_release_settles_without_a_turn() {
+    let (mut task, turn, observation, instance) = released_before_acknowledgement("pending-finish");
+    let work: Report = serde_json::from_value(json!({"work": {
+        "url": "https://github.com/inflatable-cookie/nucleus-fixture/pull/1",
+        "head": HEAD,
+        "summary": "Finished before the hold was acknowledged.",
+    }}))
+    .unwrap();
+    task.record_report(&instance, turn.as_bytes(), work)
+        .unwrap();
+
+    // The finished report ends the hold without a resume turn.
+    assert!(task.hold().is_none());
+    let action = task.reconcile(&observation);
+    assert!(!matches!(action, Action::Launch { .. }), "{action:?}");
+}
+
+#[test]
+fn a_reviewer_question_survives_a_hold_and_its_release() {
+    let head: Head = HEAD.parse().unwrap();
+    let (mut task, credential, observation) = reserved_reviewer("reviewer-hold", &head);
+    let instance = task.run().expect("reviewer run").launch().instance.clone();
+    task.record_report(&instance, credential.as_bytes(), question_report())
+        .unwrap();
+    assert!(matches!(
+        task.reconcile(&observation),
+        Action::Ask(Question::Work { .. })
+    ));
+
+    // A hold on a reviewing task does not answer the reviewer's question.
+    task.command(Command::Hold(HOLD.into()), &planner(), &observation)
+        .unwrap();
+    assert!(matches!(task.question(), Some(Question::Work { .. })));
+    task.command(Command::Release, &planner(), &observation)
+        .unwrap();
+    assert_eq!(task.phase(), Phase::Reviewing);
+    assert!(matches!(task.question(), Some(Question::Work { .. })));
+    assert!(task.work_instruction().is_none());
 }

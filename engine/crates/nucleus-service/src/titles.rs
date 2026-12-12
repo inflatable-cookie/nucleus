@@ -1028,6 +1028,7 @@ mod tests {
                         reason: reason.into(),
                         actor: None,
                         since_ms: None,
+                        ..Hold::default()
                     })
                     .split_whitespace()
                     .count(),

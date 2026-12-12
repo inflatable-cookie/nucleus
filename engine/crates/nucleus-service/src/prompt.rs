@@ -300,8 +300,20 @@ fn write_question(text: &mut String) {
     let _ = writeln!(text, "Planner question: {}", ReportKind::Question.example());
 }
 
-/// A held worker acknowledges the hold with a blocked report; its question is refused.
+/// A held worker acknowledges the hold with a blocked report, and its question is
+/// refused. The shape is the one a worker sends, so the acknowledgement is valid.
 fn write_hold_acknowledgement(text: &mut String) {
+    let _ = writeln!(
+        text,
+        "Blocked, to acknowledge a planner hold: {}",
+        ReportKind::Blocked.example()
+    );
+    write_hold_rule(text);
+}
+
+/// The rule for a held worker. A report-only assignment lists the blocked shape
+/// with its other shapes, so it states only the rule.
+fn write_hold_rule(text: &mut String) {
     let _ = writeln!(
         text,
         "If the planner holds the task while you work, send blocked with a summary that says so. A question is refused under a hold."
@@ -361,7 +373,7 @@ fn write_report_only_shapes(text: &mut String, lane: Option<&str>) {
         ReportKind::Blocked.example(),
         ReportKind::Error.example()
     );
-    write_hold_acknowledgement(text);
+    write_hold_rule(text);
 }
 
 impl Assignment {
@@ -777,6 +789,7 @@ impl Prompt<'_> {
                 if self.row.task.allows_base_failure() {
                     write_base_failure_shape(text);
                 }
+                write_hold_acknowledgement(text);
                 let _ = writeln!(text, "{TURN_ALLOWANCE} {WORKER_QUESTION}");
             }
             LaunchTarget::PrReview { pr, base } => {
@@ -975,6 +988,16 @@ mod tests {
             serde_json::from_str::<Report>(&example(&text, "Planner question: ")).unwrap(),
             Report::Question { .. },
         ));
+        // The hold acknowledgement is part of the first assignment, in the shape the engine accepts.
+        assert!(matches!(
+            serde_json::from_str::<Report>(&example(
+                &text,
+                "Blocked, to acknowledge a planner hold: "
+            ))
+            .unwrap(),
+            Report::Blocked(_),
+        ));
+        assert!(text.contains("A question is refused under a hold."));
     }
 
     #[test]

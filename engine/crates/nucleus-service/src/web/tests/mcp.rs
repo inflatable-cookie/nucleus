@@ -2309,3 +2309,117 @@ async fn mcp_task_list_dependencies_and_done_use_stored_state_and_guards() {
     assert_eq!(done["isError"], true, "{done}");
     assert_eq!(service.task(id).await.unwrap().task.phase(), Phase::Queued);
 }
+
+#[tokio::test]
+async fn mcp_holds_a_worker_question_and_releases_it_with_a_note() {
+    const HOLD_REASON: &str = "Keep #2073 as a draft and held.";
+    const RELEASE_NOTE: &str = "Use the draft PR as the base.";
+    let (_home, service) = registry_fixture(GitHub::new("fixture").unwrap());
+    let head = service.fixture().start.clone();
+    let (mut task, credential, observation) = reservation("worker-question", Entry::Brief, &head);
+    let instance = task.run().unwrap().launch().instance.clone();
+    task.record_send(&instance, 2).unwrap();
+    let report: nucleus_core::Report = serde_json::from_value(json!({"question": {
+        "prompt": "Keep #2073 as a draft, or close it?",
+        "options": ["Keep it draft and held", "Close it"],
+    }}))
+    .unwrap();
+    task.record_report(&instance, credential.as_bytes(), report)
+        .unwrap();
+    assert!(matches!(
+        task.reconcile(&observation),
+        nucleus_core::Action::Ask(Question::Work { .. })
+    ));
+    seed_task(&service, &task).await;
+
+    let service = Arc::new(service);
+    let api = router(
+        Arc::clone(&service),
+        [Controller {
+            credential: BOARD_KEY,
+            authority: Authority::Operator {
+                actor: "fixture".into(),
+            },
+        }],
+    );
+    let (_token_id, token) = create_mcp_token(&api, "gemini-desktop").await;
+
+    // The tool schema lists the hold answer and the release note.
+    let list = post_mcp(
+        &api,
+        Some(&token),
+        &json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    )
+    .await;
+    let list = json_body(list).await;
+    let tools = list["result"]["tools"].as_array().unwrap();
+    let schema =
+        |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap()["inputSchema"].clone();
+    assert!(
+        schema("task_answer")["properties"]["kind"]["enum"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("hold"))
+    );
+    assert!(schema("task_release")["properties"]["note"].is_object());
+
+    // A hold without its reason is refused, and the question stays open.
+    let refused = call_tool(
+        &api,
+        &token,
+        "task_answer",
+        json!({ "task": "worker-question", "kind": "hold" }),
+    )
+    .await;
+    assert_eq!(refused["isError"], true, "{refused}");
+    assert!(
+        service
+            .task("worker-question")
+            .await
+            .unwrap()
+            .task
+            .question()
+            .is_some()
+    );
+
+    let answered = call_tool(
+        &api,
+        &token,
+        "task_answer",
+        json!({ "task": "worker-question", "kind": "hold", "reason": HOLD_REASON }),
+    )
+    .await;
+    assert_ne!(answered["isError"], true, "{answered}");
+    let held_task = service.task("worker-question").await.unwrap().task;
+    assert!(held_task.question().is_none(), "the hold closes the question");
+    assert!(held_task.hold().is_some());
+
+    // The release carries its note, and the hold is gone once it is released.
+    let released = call_tool(
+        &api,
+        &token,
+        "task_release",
+        json!({ "task": "worker-question", "note": RELEASE_NOTE }),
+    )
+    .await;
+    assert_ne!(released["isError"], true, "{released}");
+    assert!(
+        service
+            .task("worker-question")
+            .await
+            .unwrap()
+            .task
+            .hold()
+            .is_none()
+    );
+
+    // A note needs a hold to attach to.
+    let unheld = call_tool(
+        &api,
+        &token,
+        "task_release",
+        json!({ "task": "worker-question", "note": RELEASE_NOTE }),
+    )
+    .await;
+    assert_eq!(unheld["isError"], true, "{unheld}");
+}

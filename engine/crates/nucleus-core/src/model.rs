@@ -354,7 +354,7 @@ pub enum Repair {
     MergeReceiptContradicted,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hold {
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -363,6 +363,13 @@ pub struct Hold {
     pub actor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since_ms: Option<u64>,
+    /// Set when the planner released a task hold while the worker's run had not
+    /// reported yet. The run keeps its credential, and its acknowledgement
+    /// resumes the worker with `release_note`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub released: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_note: Option<String>,
 }
 
 impl Hold {
@@ -828,6 +835,10 @@ pub(crate) struct WorkContinuation {
     /// When set, the task waits for the published base fix before resuming the worker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) base_failure: Option<BaseFailureWait>,
+    /// The hold context a planner release queued for this turn. Re-issuing the
+    /// instruction (for example after a base fix) keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) held_context: Option<String>,
 }
 
 /// Attested evidence of the models that contributed to an external PR.

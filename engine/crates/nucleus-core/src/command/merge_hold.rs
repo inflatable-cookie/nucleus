@@ -27,6 +27,7 @@ impl Task {
             by: Some(by),
             actor: Some(actor.clone()),
             since_ms: Some(since_ms),
+            ..Hold::default()
         });
         Ok(())
     }
@@ -70,6 +71,7 @@ impl Task {
             by: Some(HoldBy::Operator),
             actor: operator_actor,
             since_ms: Some(since_ms),
+            ..Hold::default()
         });
         Ok(())
     }

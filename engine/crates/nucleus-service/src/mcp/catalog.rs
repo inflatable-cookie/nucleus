@@ -720,7 +720,7 @@ fn task_control_tools() -> Vec<Value> {
         ),
         tool(
             "task_answer",
-            "Answer a planner-level open question on a task (`work`, `retry`, `extend`, or `accept`). Operator-only Inbox questions cannot be answered over MCP. Check `task_next` first for the required `answerForm`.",
+            "Answer a planner-level open question on a task (`work`, `hold`, `retry`, `extend`, or `accept`). `hold` holds the task and closes the question with no worker turn; the worker resumes on release. Operator-only Inbox questions cannot be answered over MCP. Check `task_next` first for the required `answerForm`.",
             json!({
                 "type": "object",
                 "properties": {
@@ -728,12 +728,12 @@ fn task_control_tools() -> Vec<Value> {
                     "shard": { "type": "integer", "minimum": 0, "description": "Batch shard index." },
                     "kind": {
                         "type": "string",
-                        "enum": ["work", "retry", "extend", "accept"],
+                        "enum": ["work", "hold", "retry", "extend", "accept"],
                         "description": "Answer form matching `task_next.answerForm`."
                     },
                     "text": { "type": "string", "description": "Required when `kind` is `work`." },
                     "head": { "type": "string", "description": "Full 40-hex SHA; required when `kind` is `accept`." },
-                    "reason": { "type": "string", "description": "Nonblank acceptance reason; required when `kind` is `accept`." }
+                    "reason": { "type": "string", "description": "Nonblank reason; required when `kind` is `hold` (the hold reason) or `accept` (the acceptance reason)." }
                 },
                 "required": ["task", "kind"],
                 "additionalProperties": false
@@ -773,11 +773,12 @@ fn task_control_tools() -> Vec<Value> {
         ),
         tool(
             "task_release",
-            "Release a task hold (or planner-owned brief merge hold when authorized). Cannot override an operator-owned merge hold.",
+            "Release a task hold (or planner-owned brief merge hold when authorized). Cannot override an operator-owned merge hold. `note` tells a held worker what changed; it is delivered with the hold reason on the one resume turn and needs a task hold.",
             json!({
                 "type": "object",
                 "properties": {
-                    "task": task_prop()
+                    "task": task_prop(),
+                    "note": { "type": "string", "description": "Optional guidance for the held worker on release; needs a task hold." }
                 },
                 "required": ["task"],
                 "additionalProperties": false

@@ -2513,3 +2513,145 @@ fn base_failure_report_is_refused_outside_ci_repair_continuations() {
         );
     }
 }
+
+#[test]
+fn a_hold_and_release_keep_a_parked_base_fix_wait() {
+    let failed = CheckState::FailedRequired(vec!["Test / Codex".into()]);
+    let mut task = ready_for_merge();
+    let blocked = open('a', failed);
+    assert_eq!(task.reconcile(&blocked), Action::Advance(Phase::Working));
+    let idle = retained(blocked.clone(), "worker", RetainedThread::Queueable);
+    let bearer = start(&mut task, &idle, Role::Worker, "worker", "ci repair");
+    report(
+        &mut task,
+        &bearer,
+        Report::BaseFailure(nucleus_core::BaseFailureReport {
+            base_head: sha('1'),
+            summary: "Test / Codex fails on main due to stale constructor in #714".into(),
+            fix_url: None,
+        }),
+    );
+    let ended = host(&task, blocked.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Working));
+    let mut task = restored(&task);
+    assert!(task.waiting_on_base_fix().is_some());
+
+    task.command(
+        Command::Hold("Hold for the base fix.".into()),
+        &operator(),
+        &blocked,
+    )
+    .expect("hold while parked");
+    task.command(
+        Command::ReleaseNote("Wait for the repaired base.".into()),
+        &operator(),
+        &blocked,
+    )
+    .expect("release while parked");
+
+    // The release keeps the base-fix wait, so no worker turn starts before the repair.
+    assert!(task.waiting_on_base_fix().is_some());
+    assert_eq!(
+        decide(&task, &blocked),
+        Action::Wait(WaitReason::BaseFixPending)
+    );
+    assert!(!task.resume_after_base_fix(&sha('1'), None));
+    assert!(task.resume_after_base_fix(&sha('2'), Some("effigy check")));
+
+    // The one resume turn carries the base repair and the hold context.
+    let resumed = task.work_instruction().expect("resumed instruction");
+    assert!(resumed.contains(sha('2').as_str()), "{resumed}");
+    assert!(resumed.contains("effigy check"), "{resumed}");
+    assert!(resumed.contains("Hold for the base fix."), "{resumed}");
+    assert!(resumed.contains("Wait for the repaired base."), "{resumed}");
+    assert!(task.allows_base_failure());
+}
+
+#[test]
+fn a_hold_and_release_keep_the_same_head_gate_of_a_revision() {
+    let (mut task, _bearer, review) = revising(false);
+    let worker = retained(review.clone(), "worker", RetainedThread::Queueable);
+    task.command(
+        Command::Hold("Hold the revision.".into()),
+        &operator(),
+        &worker,
+    )
+    .expect("hold the revision");
+    task.command(
+        Command::ReleaseNote("Keep the description fix.".into()),
+        &operator(),
+        &worker,
+    )
+    .expect("release the revision");
+
+    // The live run ends without a report, so the worker is reminded to report. The
+    // reminder's acknowledgement starts the turn that carries the queued hold text.
+    let ended = host(&task, review.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&ended), Action::RemindReport);
+    let reminder = remind(&mut task, &ended, "worker");
+    let reminded_instance = instance(&task);
+    task.record_report(
+        &reminded_instance,
+        reminder.as_bytes(),
+        serde_json::from_value(serde_json::json!({"blocked": {"summary": "Held: acknowledged."}}))
+            .unwrap(),
+    )
+    .expect("acknowledge the hold on the reminder");
+    assert!(task.hold().is_none());
+    let instruction = task.work_instruction().expect("revision instruction");
+    assert!(instruction.contains("Hold the revision."), "{instruction}");
+    assert!(
+        instruction.contains("Keep the description fix."),
+        "{instruction}"
+    );
+
+    // The same head still does not satisfy the revision gate.
+    let after = host(&task, review.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&after), Action::Advance(Phase::Working));
+    let idle = retained(review.clone(), "worker", RetainedThread::Queueable);
+    let bearer = start(&mut task, &idle, Role::Worker, "worker", "work-3");
+    let instance = instance(&task);
+    assert_eq!(
+        task.record_report(&instance, bearer.as_bytes(), Report::Work(pr('a').into())),
+        Err(CommandError::RevisionHeadUnchanged)
+    );
+}
+
+#[test]
+fn a_hold_and_release_keep_an_unrelated_retry_question() {
+    let (mut task, obs) = working();
+    start(&mut task, &obs, Role::Worker, "worker", "work-1");
+    let rejected = host(&task, obs.clone(), RunState::Rejected);
+    assert_eq!(task.reconcile(&rejected), Action::Relaunch(Role::Worker));
+    let idle = retained(obs.clone(), "worker", RetainedThread::Queueable);
+    start(&mut task, &idle, Role::Worker, "worker", "work-2");
+    task.record_send(&instance(&task), 2).unwrap();
+    let rejected = host(&task, obs.clone(), RunState::Rejected);
+    assert_eq!(task.reconcile(&rejected), Action::Relaunch(Role::Worker));
+    start(&mut task, &idle, Role::Worker, "worker", "work-3");
+    let gone = host(&task, obs, RunState::Gone);
+    assert_eq!(
+        task.reconcile(&gone),
+        Action::Ask(Question::Retry { role: Role::Worker })
+    );
+
+    task.command(
+        Command::Hold("Hold while the retry waits.".into()),
+        &operator(),
+        &idle,
+    )
+    .expect("hold beside a retry question");
+    task.command(Command::Release, &operator(), &idle)
+        .expect("release beside a retry question");
+
+    // Release keeps the retry question open for the planner to answer.
+    assert!(matches!(
+        task.question(),
+        Some(Question::Retry { role: Role::Worker })
+    ));
+    let instruction = task.work_instruction().expect("queued hold text");
+    assert!(
+        instruction.contains("Hold while the retry waits."),
+        "{instruction}"
+    );
+}

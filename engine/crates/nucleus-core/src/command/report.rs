@@ -95,6 +95,9 @@ impl Task {
             Some(prior) if prior != &report => Err(CommandError::ReportAlreadyReceived),
             Some(_) => Ok(()),
             None => {
+                let acknowledged = matches!(report, Report::Blocked(_)) && role == Role::Worker;
+                let released =
+                    role == Role::Worker && self.hold.as_ref().is_some_and(|hold| hold.released);
                 let finishes_task = self.hold.is_none()
                     && matches!(
                         &report, Report::ReportReady(delivery) if delivery.artifact.is_none()
@@ -107,6 +110,9 @@ impl Task {
                     });
                 }
                 run.report = Some(report);
+                if released {
+                    self.settle_released_hold(acknowledged);
+                }
                 if finishes_task {
                     self.advance(
                         Transition::Phase(Phase::Done),
