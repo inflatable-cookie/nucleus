@@ -79,6 +79,7 @@ pub enum CommandError {
     LaunchNoLongerApplies,
     InvalidReportCredential,
     ReportDoesNotMatch,
+    HeldQuestionRefused,
     ImplementationTaskReportRequiresPullRequest,
     ReportAlreadyReceived,
     RevisionHeadUnchanged,
@@ -132,6 +133,9 @@ impl fmt::Display for CommandError {
                 "the report does not authenticate against the current run"
             }
             Self::ReportDoesNotMatch => "the report does not match the current role or review head",
+            Self::HeldQuestionRefused => {
+                "the task is held, so a question is not recorded; report blocked to acknowledge the hold"
+            }
             Self::ImplementationTaskReportRequiresPullRequest => {
                 "this task is implementation work (no queue.reportOnly); open a PR, or ask the planner to finish it with done"
             }
@@ -257,20 +261,10 @@ impl Task {
                 }
                 self.amend(text)?;
             }
-            Command::Hold(reason) => {
-                self.hold = Some(Hold {
-                    reason,
-                    by: Some(match authority {
-                        Authority::Operator { .. } => HoldBy::Operator,
-                        Authority::Planner { .. } => HoldBy::Planner,
-                    }),
-                    actor: None,
-                    since_ms: None,
-                });
-            }
+            Command::Hold(reason) => self.hold_task(reason, authority),
             Command::Release => {
-                if self.hold.is_some() {
-                    self.hold = None;
+                if let Some(hold) = self.hold.take() {
+                    self.resume_acknowledged_worker(&hold.reason);
                 } else {
                     self.check_merge_hold_owner(authority, task_planner)?;
                     self.merge_hold = None;
@@ -278,6 +272,48 @@ impl Task {
             }
         }
         Ok(())
+    }
+
+    /// A hold on an open work question answers it. The hold reason is the
+    /// record, so the question closes and the worker resumes only on release.
+    fn hold_task(&mut self, reason: String, authority: &Authority) {
+        if self
+            .question
+            .as_ref()
+            .is_some_and(|open| matches!(open.question, Question::Work { .. }))
+        {
+            self.question = None;
+            if self
+                .run
+                .as_ref()
+                .is_none_or(|run| run.launch.role == Role::Worker)
+            {
+                self.request_work(held_resume(&reason));
+            }
+        }
+        self.hold = Some(Hold {
+            reason,
+            by: Some(match authority {
+                Authority::Operator { .. } => HoldBy::Operator,
+                Authority::Planner { .. } => HoldBy::Planner,
+            }),
+            actor: None,
+            since_ms: None,
+        });
+    }
+
+    /// A worker that acknowledged a hold with a blocked report resumes once, with
+    /// the hold reason, when the hold is released.
+    fn resume_acknowledged_worker(&mut self, reason: &str) {
+        if self.report_state.is_none()
+            && self.run.as_ref().is_some_and(|run| {
+                !run.revoked
+                    && run.launch.role == Role::Worker
+                    && matches!(run.report, Some(Report::Blocked(_)))
+            })
+        {
+            self.request_work(held_resume(reason));
+        }
     }
 
     /// Check the local phase and run gates for closing ordinary work without a merge.
@@ -552,6 +588,20 @@ impl Task {
             },
         });
         Ok(())
+    }
+}
+
+/// The turn that resumes a worker after a hold. The hold reason is the record.
+fn held_resume(reason: &str) -> WorkContinuation {
+    WorkContinuation {
+        instruction: format!(
+            "The planner held this task, and the hold is now released. Hold reason: {}\n\nContinue from the brief and the planner guidance it records.",
+            reason.trim()
+        ),
+        require_new_head_from: None,
+        checks_may_rerun: false,
+        base_failure_allowed: false,
+        base_failure: None,
     }
 }
 

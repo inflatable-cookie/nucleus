@@ -64,9 +64,15 @@ impl Task {
                 return Err(CommandError::ImplementationTaskReportRequiresPullRequest);
             }
             (Report::WaveComplete(_), Role::Worker, None) if wave => {}
+            // A held task cannot open a question. Its worker acknowledges the hold
+            // with a blocked report, which parks the run until release.
+            (Report::Question { .. }, Role::Worker, None) if self.hold.is_some() => {
+                return Err(CommandError::HeldQuestionRefused);
+            }
             (Report::Question { .. }, _, None)
             | (Report::Work(_) | Report::BaseFailure(_), Role::Worker, None)
             | (Report::Blocked(_) | Report::Error(_), Role::Worker, Some(_)) => {}
+            (Report::Blocked(_), Role::Worker, None) if self.hold.is_some() => {}
             (Report::ReportReady(delivery), Role::Worker, Some(state))
                 if delivery
                     .artifact

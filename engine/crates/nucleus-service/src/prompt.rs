@@ -291,12 +291,21 @@ fn write_reminder_shapes(text: &mut String, task: &Task, review_head: Option<&He
         if task.allows_base_failure() {
             write_base_failure_shape(text);
         }
+        write_hold_acknowledgement(text);
     }
     write_question(text);
 }
 
 fn write_question(text: &mut String) {
     let _ = writeln!(text, "Planner question: {}", ReportKind::Question.example());
+}
+
+/// A held worker acknowledges the hold with a blocked report; its question is refused.
+fn write_hold_acknowledgement(text: &mut String) {
+    let _ = writeln!(
+        text,
+        "If the planner holds the task while you work, send blocked with a summary that says so. A question is refused under a hold."
+    );
 }
 
 fn write_base_failure_shape(text: &mut String) {
@@ -352,6 +361,7 @@ fn write_report_only_shapes(text: &mut String, lane: Option<&str>) {
         ReportKind::Blocked.example(),
         ReportKind::Error.example()
     );
+    write_hold_acknowledgement(text);
 }
 
 impl Assignment {

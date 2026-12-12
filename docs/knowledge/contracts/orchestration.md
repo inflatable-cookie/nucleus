@@ -187,6 +187,16 @@ the task's identity and order. The
 and [Spec 070 commands](../specs/070-small-engine.md#commands) own the precise
 updates and exits.
 
+### Holds on worker questions
+
+A planner hold placed while a worker question is open answers that question.
+The hold reason is the record, so the question closes and no worker turn
+follows. The run stays parked until release. On release the worker resumes
+once, in a turn that carries the hold reason. A worker turn already running
+when the hold lands acknowledges it with a `blocked` report, which the engine
+accepts under the hold. A `question` from that worker is refused while the
+hold stands.
+
 ### Role inactivity
 
 When a running role, or a role idle without a proven terminal run, has no

@@ -1,0 +1,1 @@
+A planner hold on an open worker question now closes the question without waking the worker. The worker resumes once, on release, with the hold reason. A worker already running when the hold lands acknowledges it with a `blocked` report, which the engine accepts under the hold.
