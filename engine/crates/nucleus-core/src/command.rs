@@ -33,15 +33,22 @@ pub enum Command {
     Amend(String),
     Hold(String),
     Release,
+    ReleaseNote(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Answer {
     Work(String),
+    /// Answer an open work question by holding the task. One command, so dispatch never
+    /// sees the answer without the hold.
+    Hold(String),
     Retry,
     Extend,
-    Accept { head: Head, reason: String },
+    Accept {
+        head: Head,
+        reason: String,
+    },
 }
 
 impl Question {
@@ -52,7 +59,8 @@ impl Question {
             Self::Repair(Repair::MergeUnanswered | Repair::MergeReceiptContradicted)
             | Self::Retry { .. } => Some("retry"),
             Self::DirtyReview { .. } => None,
-            Self::Work { .. } | Self::Repair(_) => Some("work TEXT"),
+            Self::Work { .. } => Some("work TEXT or hold REASON"),
+            Self::Repair(_) => Some("work TEXT"),
             Self::Allowance { .. } => Some("extend"),
             Self::Accept { .. } => Some("accept HEAD REASON"),
             Self::BatchExceptions { .. } => Some("accept HEAD REASON | work TEXT"),
@@ -98,6 +106,7 @@ pub enum CommandError {
     DoneRoleRunning,
     DoneMergeInProgress,
     DoneReasonRequired,
+    ReleaseNoteNeedsHold,
 }
 
 impl fmt::Display for CommandError {
@@ -121,6 +130,7 @@ impl fmt::Display for CommandError {
             Self::DoneRoleRunning => "a task role has not settled",
             Self::DoneMergeInProgress => "the task is merging or closing a merge",
             Self::DoneReasonRequired => "done requires a nonblank reason",
+            Self::ReleaseNoteNeedsHold => "a release note needs a task hold to release",
             Self::OperatorRequired => "only the operator can give this answer",
             Self::PlannerRequired => "only a planner can extend task allowance",
             Self::CancelTerminal => "cannot cancel a finished or cancelled task",
@@ -262,20 +272,16 @@ impl Task {
                 self.amend(text)?;
             }
             Command::Hold(reason) => self.hold_task(reason, authority),
-            Command::Release => {
-                if let Some(hold) = self.hold.take() {
-                    self.resume_acknowledged_worker(&hold.reason);
-                } else {
-                    self.check_merge_hold_owner(authority, task_planner)?;
-                    self.merge_hold = None;
-                }
+            Command::Release => self.release(None, authority, task_planner)?,
+            Command::ReleaseNote(note) => {
+                self.release(Some(&note), authority, task_planner)?;
             }
         }
         Ok(())
     }
 
-    /// A hold on an open work question answers it. The hold reason is the
-    /// record, so the question closes and the worker resumes only on release.
+    /// A hold closes an open work question. The hold reason is the record, so the
+    /// worker gets no turn until release.
     fn hold_task(&mut self, reason: String, authority: &Authority) {
         if self
             .question
@@ -283,13 +289,6 @@ impl Task {
             .is_some_and(|open| matches!(open.question, Question::Work { .. }))
         {
             self.question = None;
-            if self
-                .run
-                .as_ref()
-                .is_none_or(|run| run.launch.role == Role::Worker)
-            {
-                self.request_work(held_resume(&reason));
-            }
         }
         self.hold = Some(Hold {
             reason,
@@ -302,17 +301,44 @@ impl Task {
         });
     }
 
-    /// A worker that acknowledged a hold with a blocked report resumes once, with
-    /// the hold reason, when the hold is released.
-    fn resume_acknowledged_worker(&mut self, reason: &str) {
-        if self.report_state.is_none()
-            && self.run.as_ref().is_some_and(|run| {
-                !run.revoked
-                    && run.launch.role == Role::Worker
-                    && matches!(run.report, Some(Report::Blocked(_)))
-            })
+    /// Release a task hold. A held worker task resumes once, in a turn that carries
+    /// the hold reason and any release note. Without a task hold, a merge hold releases.
+    fn release(
+        &mut self,
+        note: Option<&str>,
+        authority: &Authority,
+        task_planner: bool,
+    ) -> Result<(), CommandError> {
+        let Some(hold) = self.hold.clone() else {
+            if note.is_some() {
+                return Err(CommandError::ReleaseNoteNeedsHold);
+            }
+            self.check_merge_hold_owner(authority, task_planner)?;
+            self.merge_hold = None;
+            return Ok(());
+        };
+        if self.phase == Phase::Working
+            && self.threads.get(Role::Worker).is_some()
+            && self.held_worker_resumes()
         {
-            self.request_work(held_resume(reason));
+            // move_work revokes the parked run and carries the text in both task shapes.
+            self.move_work(&held_resume_text(&hold.reason, note))?;
+        }
+        self.hold = None;
+        Ok(())
+    }
+
+    /// A held worker resumes unless its run already delivered a finishing report.
+    /// No run, an unreported run, a blocked acknowledgement and a question the hold
+    /// closed all resume. A finished report settles on release as it would have
+    /// without the hold.
+    fn held_worker_resumes(&self) -> bool {
+        match self.run.as_ref() {
+            Some(run) if !run.revoked => matches!(
+                run.report,
+                None | Some(Report::Blocked(_) | Report::Question { .. })
+            ),
+            _ => true,
         }
     }
 
@@ -536,6 +562,7 @@ impl Task {
                     self.brief.text
                 ))?;
             }
+            (Question::Work { .. }, Answer::Hold(reason)) => self.hold_task(reason, authority),
             (Question::Allowance { .. }, Answer::Extend) => {
                 if !matches!(authority, Authority::Planner { .. }) {
                     return Err(CommandError::PlannerRequired);
@@ -591,18 +618,18 @@ impl Task {
     }
 }
 
-/// The turn that resumes a worker after a hold. The hold reason is the record.
-fn held_resume(reason: &str) -> WorkContinuation {
-    WorkContinuation {
-        instruction: format!(
-            "The planner held this task, and the hold is now released. Hold reason: {}\n\nContinue from the brief and the planner guidance it records.",
-            reason.trim()
-        ),
-        require_new_head_from: None,
-        checks_may_rerun: false,
-        base_failure_allowed: false,
-        base_failure: None,
-    }
+/// The text of the turn that resumes a held worker. The hold reason is the record,
+/// and the release note adds what the planner says on release.
+fn held_resume_text(reason: &str, note: Option<&str>) -> String {
+    let note = note
+        .map(str::trim)
+        .filter(|note| !note.is_empty())
+        .map(|note| format!("\n\nRelease note: {note}"))
+        .unwrap_or_default();
+    format!(
+        "The planner held this task, and the hold is now released.\n\nHold reason: {}{note}\n\nContinue from the brief and the planner guidance it records.",
+        reason.trim()
+    )
 }
 
 fn forge_at_head<'a>(

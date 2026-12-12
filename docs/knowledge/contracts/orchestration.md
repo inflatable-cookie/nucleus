@@ -189,13 +189,21 @@ updates and exits.
 
 ### Holds on worker questions
 
-A planner hold placed while a worker question is open answers that question.
-The hold reason is the record, so the question closes and no worker turn
-follows. The run stays parked until release. On release the worker resumes
-once, in a turn that carries the hold reason. A worker turn already running
-when the hold lands acknowledges it with a `blocked` report, which the engine
-accepts under the hold. A `question` from that worker is refused while the
-hold stands.
+A planner answers a worker question with hold intent through one command,
+`nucleus answer TASK hold REASON`. The answer closes the question and places the
+hold together, so dispatch never sees the answer without the hold. A hold placed
+with `nucleus hold TASK REASON` also closes an open work question. The hold
+reason is the record.
+
+While the hold stands, Nucleus starts no worker turn. A question from a worker is
+refused. A worker turn already running acknowledges the hold with a `blocked`
+report, which Nucleus accepts under the hold.
+
+On release, `nucleus release TASK --note TEXT` resumes a held worker task once.
+The turn carries the hold reason and the release note. The note is optional. A
+release without a note still carries the reason. A worker whose run already sent
+a finished report does not resume; that report settles as it would without the
+hold.
 
 ### Role inactivity
 

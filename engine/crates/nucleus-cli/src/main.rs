@@ -263,6 +263,9 @@ enum TaskControlAction {
         hold_id: Option<String>,
         #[arg(long, requires = "relayed")]
         reason: Option<String>,
+        /// What the planner tells the worker when releasing a task hold.
+        #[arg(long, conflicts_with = "relayed")]
+        note: Option<String>,
     },
 }
 
@@ -365,16 +368,27 @@ impl DependencyArgs {
 
 #[derive(Subcommand)]
 enum AnswerArgs {
-    Work { text: String },
+    /// Hold the task in place of an answer. The reason is the record; the worker
+    /// resumes once, on release.
+    Hold {
+        reason: String,
+    },
+    Work {
+        text: String,
+    },
     Retry,
     Extend,
-    Accept { head: Head, reason: String },
+    Accept {
+        head: Head,
+        reason: String,
+    },
 }
 
 impl From<AnswerArgs> for Answer {
     fn from(args: AnswerArgs) -> Self {
         match args {
             AnswerArgs::Work { text } => Self::Work(text),
+            AnswerArgs::Hold { reason } => Self::Hold(reason),
             AnswerArgs::Retry => Self::Retry,
             AnswerArgs::Extend => Self::Extend,
             AnswerArgs::Accept { head, reason } => Self::Accept { head, reason },
@@ -1132,10 +1146,14 @@ impl TaskControlAction {
                 version,
                 hold_id,
                 reason,
+                note,
             } => {
                 let id = id.ok_or("name the task to release")?;
                 match (relayed, version, hold_id, reason) {
-                    (None, None, None, None) => command_path(&id, Command::Release),
+                    (None, None, None, None) => match note {
+                        Some(note) => command_path(&id, Command::ReleaseNote(note)),
+                        None => command_path(&id, Command::Release),
+                    },
                     (Some(relayed), Some(version), Some(hold_id), Some(reason)) => command_path(
                         &id,
                         json!({"release": {"version":version,"holdId":hold_id,"reason":reason,"relayed":relayed}}),

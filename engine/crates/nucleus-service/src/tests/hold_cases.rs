@@ -3,15 +3,17 @@
 //! Every report here is the worker's own wire JSON, so the stored shapes are real.
 
 use nucleus_core::{
-    Action, Answer, Authority, Command, CommandError, Entry, Head, Host, Observed, Question,
-    Report, RetainedThread, Role, Task, decide,
+    Action, Answer, Authority, Command, CommandError, Entry, Forge, Head, Host, Identity,
+    LaunchInputs, Observation, Observed, Phase, Question, Report, RetainedThread, Role, Task,
+    Workspace, decide,
 };
 use serde_json::json;
 
-use crate::tests::{LaunchInputs, reservation};
+use crate::tests::{REPOSITORY, reservation};
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const HOLD: &str = "Keep #2073 as a draft and held.";
+const NOTE: &str = "Use the draft PR as the base.";
 
 fn planner() -> Authority {
     Authority::Planner {
@@ -52,6 +54,14 @@ fn open_question(
     );
     assert!(matches!(task.question(), Some(Question::Work { .. })));
     (task, credential, observation)
+}
+
+/// Observe the worker's retained thread as queueable, so its next turn can start.
+fn queueable(id: &str, observation: &mut nucleus_core::Observation) {
+    observation.host = Observed::Known(Host::Retained {
+        thread: format!("thread:{id}"),
+        state: RetainedThread::Queueable,
+    });
 }
 
 /// Start the next worker turn the way the service does: reserve, then record the send.
@@ -96,19 +106,19 @@ fn launch_worker(
 }
 
 #[test]
-fn a_hold_closes_an_open_question_without_a_worker_turn() {
+fn a_hold_closes_the_question_and_the_release_turn_carries_reason_and_note() {
     let (mut task, _credential, observation) = open_question("hold-first");
 
     task.command(Command::Hold(HOLD.into()), &planner(), &observation)
         .unwrap();
-
     assert!(task.question().is_none(), "the hold closes the question");
     assert!(task.hold().is_some());
-    assert_eq!(
-        task.work_instruction().map(|text| text.contains(HOLD)),
-        Some(true)
-    );
-    // A planner answer that arrives after the hold has no open question to answer.
+    // No turn before release.
+    assert_eq!(task.work_instruction(), None);
+    let action = task.reconcile(&observation);
+    assert!(!matches!(action, Action::Launch { .. }), "{action:?}");
+
+    // A planner answer after the hold finds no open question.
     assert_eq!(
         task.command(
             Command::Answer(Answer::Work("Keep it held.".into())),
@@ -117,15 +127,41 @@ fn a_hold_closes_an_open_question_without_a_worker_turn() {
         ),
         Err(CommandError::AnswerDoesNotMatch)
     );
-    // No worker turn may launch while the hold is in place.
-    let action = task.reconcile(&observation);
-    assert!(!matches!(action, Action::Launch { .. }), "{action:?}");
-    assert!(task.hold().is_some());
+
+    task.command(Command::ReleaseNote(NOTE.into()), &planner(), &observation)
+        .unwrap();
+    assert!(task.hold().is_none());
+    let instruction = task.work_instruction().expect("one resume turn");
+    assert!(instruction.contains(HOLD), "{instruction}");
+    assert!(instruction.contains(NOTE), "{instruction}");
 }
 
 #[test]
-fn an_answer_then_a_hold_before_the_send_sends_no_worker_turn() {
-    let (mut task, _credential, observation) = open_question("answer-then-hold");
+fn an_answer_that_holds_is_one_command_and_resumes_once_on_release() {
+    let (mut task, _credential, observation) = open_question("answer-hold");
+
+    task.command(
+        Command::Answer(Answer::Hold(HOLD.into())),
+        &planner(),
+        &observation,
+    )
+    .unwrap();
+    assert!(task.question().is_none());
+    assert!(task.hold().is_some());
+    assert_eq!(task.work_instruction(), None);
+    let action = task.reconcile(&observation);
+    assert!(!matches!(action, Action::Launch { .. }), "{action:?}");
+
+    task.command(Command::Release, &planner(), &observation)
+        .unwrap();
+    let instruction = task.work_instruction().expect("one resume turn");
+    assert!(instruction.contains(HOLD), "{instruction}");
+    assert!(!instruction.contains("Release note"), "{instruction}");
+}
+
+#[test]
+fn an_answer_then_a_hold_before_the_send_keeps_the_reason_for_release() {
+    let (mut task, _credential, mut observation) = open_question("answer-then-hold");
 
     task.command(
         Command::Answer(Answer::Work("Keep it held.".into())),
@@ -134,12 +170,18 @@ fn an_answer_then_a_hold_before_the_send_sends_no_worker_turn() {
     )
     .unwrap();
     assert!(task.question().is_none());
+    queueable("answer-then-hold", &mut observation);
     task.command(Command::Hold(HOLD.into()), &planner(), &observation)
         .unwrap();
 
     let action = task.reconcile(&observation);
     assert!(!matches!(action, Action::Launch { .. }), "{action:?}");
-    assert!(task.hold().is_some());
+
+    task.command(Command::ReleaseNote(NOTE.into()), &planner(), &observation)
+        .unwrap();
+    let instruction = task.work_instruction().expect("one resume turn");
+    assert!(instruction.contains(HOLD), "{instruction}");
+    assert!(instruction.contains(NOTE), "{instruction}");
 }
 
 #[test]
@@ -151,20 +193,14 @@ fn an_in_flight_turn_acknowledges_a_hold_and_resumes_once_on_release() {
         &observation,
     )
     .unwrap();
-    // The worker's retained thread is queueable, so the answer's turn can start.
-    observation.host = Observed::Known(Host::Retained {
-        thread: "thread:answer-then-in-flight".into(),
-        state: RetainedThread::Queueable,
-    });
+    queueable("answer-then-in-flight", &mut observation);
     // The answer's turn is sent before the hold lands.
     let turn = launch_worker(&mut task, &observation, 3);
 
     task.command(Command::Hold(HOLD.into()), &planner(), &observation)
         .unwrap();
-    assert!(task.question().is_none());
-
-    // The in-flight worker may not open a question under the hold...
     let instance = task.run().unwrap().launch().instance.clone();
+    // The in-flight worker may not open a question under the hold...
     assert_eq!(
         task.record_report(&instance, turn.as_bytes(), question_report()),
         Err(CommandError::HeldQuestionRefused)
@@ -176,14 +212,78 @@ fn an_in_flight_turn_acknowledges_a_hold_and_resumes_once_on_release() {
     assert!(!matches!(action, Action::Launch { .. }), "{action:?}");
     assert!(task.question().is_none());
 
-    // Release resumes the worker once, with the hold reason in the turn.
-    task.command(Command::Release, &planner(), &observation)
+    task.command(Command::ReleaseNote(NOTE.into()), &planner(), &observation)
         .unwrap();
     assert!(task.hold().is_none());
-    assert!(
-        task.work_instruction()
-            .is_some_and(|text| text.contains(HOLD)),
-        "{:?}",
-        task.work_instruction()
+    let instruction = task.work_instruction().expect("one resume turn");
+    assert!(instruction.contains(HOLD), "{instruction}");
+    assert!(instruction.contains(NOTE), "{instruction}");
+}
+
+#[test]
+fn a_release_note_without_a_task_hold_is_refused() {
+    let (mut task, _credential, observation) = open_question("note-without-hold");
+    assert_eq!(
+        task.command(Command::ReleaseNote(NOTE.into()), &planner(), &observation),
+        Err(CommandError::ReleaseNoteNeedsHold)
     );
+    assert!(task.question().is_some());
+}
+
+#[test]
+fn a_report_only_worker_resumes_on_release_with_the_hold_context() {
+    let head: Head = HEAD.parse().unwrap();
+    let mut task = Task::new_report_only(
+        Identity {
+            id: "report-only".into(),
+            reference: "report-only".into(),
+            repository: REPOSITORY.into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: None,
+        },
+        "---\nqueue:\n  complexity: low\n  reportOnly: true\n  notifyOriginOnCloseout: false\n---\nAudit the fixture.".into(),
+        "fixture-project".into(),
+        None,
+    );
+    let observation = Observation {
+        forge: Observed::Known(Forge::Absent),
+        host: Observed::Unknown,
+        workspace: Observed::Known(Workspace::Clean(head.clone())),
+    };
+    let _ = task.reconcile(&observation);
+    let credential = task
+        .reserve_grouped_launch(
+            &observation,
+            LaunchInputs {
+                scratch: None,
+                thread: "thread:report-only".into(),
+                started_at: 1,
+                input: "fixture-only wire".into(),
+            },
+            &[5; 32],
+            None,
+            "fixture-group".into(),
+        )
+        .expect("reserve the report-only worker");
+    let instance = task.run().unwrap().launch().instance.clone();
+    task.record_send(&instance, 2).unwrap();
+    // A report-only worker acknowledges a hold with blocked, which the engine accepts.
+    task.record_report(&instance, credential.as_bytes(), blocked_report())
+        .unwrap();
+    task.command(Command::Hold(HOLD.into()), &planner(), &observation)
+        .unwrap();
+    let action = task.reconcile(&observation);
+    assert!(!matches!(action, Action::Launch { .. }), "{action:?}");
+
+    task.command(Command::ReleaseNote(NOTE.into()), &planner(), &observation)
+        .unwrap();
+    assert_eq!(task.phase(), Phase::Working);
+    assert!(task.run().is_none_or(nucleus_core::Run::revoked));
+    let instruction = task
+        .report_task()
+        .and_then(|report| report.instruction.clone())
+        .expect("the report-only resume carries its instruction");
+    assert!(instruction.contains(HOLD), "{instruction}");
+    assert!(instruction.contains(NOTE), "{instruction}");
 }
