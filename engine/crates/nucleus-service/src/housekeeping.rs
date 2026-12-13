@@ -298,7 +298,7 @@ impl Service {
                             }
                             matches!(
                                 &census,
-                                Some(Ok(evidence)) if runtime.block_on(evidence.can_remove(path))
+                                Some(Ok(evidence)) if runtime.block_on(evidence.can_release(path))
                             )
                         },
                         |lease| scratch::release_test_temp_attempt(&root, lease, barge.as_ref()),

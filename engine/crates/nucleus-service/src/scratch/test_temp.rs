@@ -4299,6 +4299,88 @@ mod tests {
         assert!(!lease_path.exists());
     }
 
+    #[tokio::test]
+    async fn a_released_run_with_a_live_child_in_its_test_temp_keeps_root_and_lease() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (done_task, done_instance) = done_reservation("t-live-child-run", &head);
+        record_tasks(&service, &[&done_task]).await;
+        let (_run, _temp, key, barge) = provision_barge_run(root, &fixture.barge, &done_instance);
+        let lease_path = root.path().join(LEASES).join(&key);
+
+        // A child of the interrupted run is still working inside its test temp.
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .current_dir(&barge.root.path)
+            .spawn()
+            .unwrap();
+        let runtime = tokio::runtime::Handle::current();
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            })
+            .await;
+        assert!(barge.root.path.is_dir(), "the live child keeps its root");
+        assert!(lease_path.is_file(), "the live child keeps its lease");
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_quiet())
+            })
+            .await;
+        assert!(
+            !barge.root.path.exists(),
+            "a pass with no live child releases the root"
+        );
+        assert!(
+            !lease_path.exists(),
+            "a pass with no live child releases the lease"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_released_run_whose_census_lists_an_unreadable_child_keeps_root_and_lease() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (done_task, done_instance) = done_reservation("t-unreadable-child-run", &head);
+        record_tasks(&service, &[&done_task]).await;
+        let (_run, _temp, key, barge) = provision_barge_run(root, &fixture.barge, &done_instance);
+        let lease_path = root.path().join(LEASES).join(&key);
+
+        // The census cannot read a surviving process's working directory, so
+        // it may still be the run's: the root and lease stay.
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_unreadable_child())
+            })
+            .await;
+        assert!(
+            barge.root.path.is_dir(),
+            "an unreadable child keeps its root"
+        );
+        assert!(lease_path.is_file(), "an unreadable child keeps its lease");
+
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_quiet())
+            })
+            .await;
+        assert!(
+            !barge.root.path.exists(),
+            "a later pass with no child releases the root"
+        );
+        assert!(
+            !lease_path.exists(),
+            "a later pass with no child releases the lease"
+        );
+    }
+
     fn stale_lease(instance: &str, path: &Path) -> Lease {
         Lease {
             instance: instance.to_owned(),

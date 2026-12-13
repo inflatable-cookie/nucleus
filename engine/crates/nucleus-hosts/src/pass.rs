@@ -143,4 +143,31 @@ impl TrashCensus {
     pub async fn can_remove(&self, entry: &Path) -> bool {
         self.0.trash_clear(entry).await
     }
+
+    /// A test temp root is released only when no listed process works in it and
+    /// every listed process has a readable working directory. Workspace custody
+    /// counts an unreadable process as possibly the run's, so this census does too.
+    pub async fn can_release(&self, root: &Path) -> bool {
+        process::verify_roots(&[Some(root)]).await.is_ok()
+            && self
+                .0
+                .writer(&[Some(root)], &std::collections::HashSet::new())
+                .is_ok_and(|writer| writer.is_none())
+    }
+
+    /// One listed process at a readable working directory outside every root.
+    #[cfg(any(test, feature = "loopback-fixture"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn fixture_quiet() -> Self {
+        Self(Inventory::quiet_fixture())
+    }
+
+    /// One listed process whose working directory cannot be read.
+    #[cfg(any(test, feature = "loopback-fixture"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn fixture_unreadable_child() -> Self {
+        Self(Inventory::unreadable_child_fixture())
+    }
 }
