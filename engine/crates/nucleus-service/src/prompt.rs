@@ -16,7 +16,7 @@ const REPORTING: &str = "
 ### Reporting and contact
 
 Leave sibling worktrees, the registered checkout and the shared `git stash`
-untouched, and create a fresh directory for each fixture. If an older
+untouched, and create a fresh directory for each fixture. Make a scratch copy of a checkout with `git worktree add --detach` or `git clone`, never by copying the checkout directory. If an older
 assignment gives only run scratch, use it for test temp as well. Report
 unavailable scratch as an impediment.
 Read AGENTS.md for repository-specific scratch, validation and changelog rules.
@@ -102,7 +102,7 @@ Exercise your own judgment within the current brief. Your assignment flags any
 author model you share. Never read the worker's private transcript. Review the
 assigned exact head using the pinned checkout, public PR and comments, author
 evidence and recorded earlier verdicts.
-Read the named inputs yourself, inspect the diff and run the covering checks. On
+Read the named inputs yourself, inspect the diff and run the checks the held brief and the repository's AGENTS.md validation rules allow; where those say compile-only, run compile-only checks and do not execute tests. On
 re-review, read the current PR description from the forge, even if the head is
 unchanged. Verify each claimed fix and reconsider affected subjects. Pending
 checks are not a finding: the merge gate handles them, so judge the code at the
@@ -714,35 +714,46 @@ impl Prompt<'_> {
         }
     }
 
-    /// Name each prerequisite and readable report once.
+    /// Name each prerequisite and readable report once. The stage-report
+    /// command is printed once with a REF placeholder; the references that
+    /// it can read follow on one line each, so twenty earlier reports cost
+    /// one command instead of twenty.
     fn write_prerequisites(&self, text: &mut String) {
         let facts = &self.dependencies.dependencies;
         if !facts.is_empty() {
             let _ = writeln!(text, "\nRecorded prerequisites");
         }
         for fact in facts {
-            let _ = write!(text, "- {} ({})", fact.reference, fact.task_id);
-            if self.readable_reports.contains(&fact.reference) {
-                let _ = write!(text, ": {}", self.read_report(&fact.reference));
-            }
-            text.push('\n');
+            let _ = writeln!(text, "- {} ({})", fact.reference, fact.task_id);
         }
-        let mut earlier = self
+        let earlier: Vec<&String> = self
             .readable_reports
             .iter()
-            .filter(|reference| facts.iter().all(|fact| fact.reference != **reference))
-            .peekable();
-        if earlier.peek().is_some() {
-            let _ = writeln!(text, "\nEarlier phase reports");
+            .filter(|reference| facts.iter().all(|fact| fact.reference != ***reference))
+            .collect();
+        if !earlier.is_empty() {
+            let joined = earlier
+                .iter()
+                .map(|reference| reference.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let _ = writeln!(text, "\nEarlier phase reports: {joined}");
         }
-        for reference in earlier {
-            let _ = writeln!(text, "- {reference}: {}", self.read_report(reference));
+        if facts
+            .iter()
+            .any(|fact| self.readable_reports.contains(&fact.reference))
+            || !earlier.is_empty()
+        {
+            let command = self.stage_report_command();
+            let _ = writeln!(
+                text,
+                "Read a delivered report, read-only, with `{command}` (REF is one of the references above)."
+            );
         }
     }
 
-    fn read_report(&self, reference: &str) -> String {
-        let command = self.bound_command(&format!("stage-report {}", shell_quote(reference)));
-        format!("read the delivered report, read-only, with `{command}`")
+    fn stage_report_command(&self) -> String {
+        self.bound_command("stage-report REF")
     }
 
     fn write_brief(text: &mut String, brief: &Brief) {
@@ -1226,24 +1237,97 @@ mod tests {
                 readable_reports: &readable,
                 ..assignment(&row, role)
             };
-            let read = |reference: &str| prompt.read_report(reference);
+            let command = prompt.stage_report_command();
             let text = prompt.render().text;
+            assert!(text.contains(
+                "\nRecorded prerequisites\n- nucleus#635 (t-nucleus#635)\n- nucleus#637 (t-nucleus#637)\n",
+            ));
+            assert!(text.contains("\nEarlier phase reports: nucleus#636\n"));
             assert!(text.contains(&format!(
-                "\nRecorded prerequisites\n- nucleus#635 (t-nucleus#635): {}\n- nucleus#637 (t-nucleus#637)\n\nEarlier phase reports\n- nucleus#636: {}\n",
-                read("nucleus#635"),
-                read("nucleus#636"),
+                "Read a delivered report, read-only, with `{command}`"
             )));
             for reference in ["nucleus#635", "nucleus#636", "nucleus#637"] {
                 let lines = text.lines().filter(|line| line.contains(reference));
                 assert_eq!(lines.count(), 1, "{reference}");
             }
-            assert_eq!(text.matches(" stage-report ").count(), 2);
+            assert_eq!(text.matches(" stage-report ").count(), 1);
         }
 
         let none = assignment(&row, Role::Reviewer).render().text;
         assert!(!none.contains("stage-report"));
         assert!(!none.contains("Recorded prerequisites"));
         assert!(!none.contains("Earlier phase reports"));
+    }
+
+    #[test]
+    fn reviewer_validation_defers_to_brief_and_agents_rules() {
+        let row = fixture();
+        let reviewer = assignment(&row, Role::Reviewer).render().text;
+        let line = reviewer
+            .lines()
+            .find(|line| line.contains("where those say compile-only"))
+            .expect("reviewer validation line");
+        assert!(line.contains("held brief"));
+        assert!(line.contains("AGENTS.md"));
+        assert!(line.contains("do not execute tests"));
+        assert!(!reviewer.contains("run the covering checks"));
+        assert!(reviewer.contains(
+            "Make a scratch copy of a checkout with `git worktree add --detach` or `git clone`, never by copying the checkout directory."
+        ));
+        let worker = assignment(&row, Role::Worker).render().text;
+        assert!(worker.contains(
+            "Make a scratch copy of a checkout with `git worktree add --detach` or `git clone`, never by copying the checkout directory."
+        ));
+    }
+
+    #[test]
+    fn many_prerequisites_cost_one_command() {
+        let row = fixture();
+        let fact = |reference: String| crate::DependencyFact {
+            task_id: format!("t-{reference}"),
+            reference,
+            phase: None,
+            title: None,
+            status: crate::DependencyState::Pending,
+        };
+        let references: Vec<String> = (1..=20).map(|n| format!("nucleus#4{n:02}")).collect();
+        let dependencies = DependencyStatus {
+            dependencies: references.iter().take(10).cloned().map(fact).collect(),
+            ..DependencyStatus::default()
+        };
+        let readable: Vec<String> = references.clone();
+        let prompt = Prompt {
+            dependencies: &dependencies,
+            readable_reports: &readable,
+            ..assignment(&row, Role::Worker)
+        };
+        let text = prompt.render().text;
+        assert_eq!(text.matches(" stage-report ").count(), 1);
+        assert!(text.contains("stage-report REF"));
+        let earlier = text
+            .lines()
+            .find(|line| line.starts_with("Earlier phase reports: "))
+            .expect("earlier reports on one line");
+        for n in 11..=20 {
+            assert!(
+                earlier.contains(&format!("nucleus#4{n:02}")),
+                "nucleus#4{n:02}"
+            );
+        }
+        for reference in &references {
+            let lines = text.lines().filter(|line| line.contains(reference));
+            assert_eq!(lines.count(), 1, "{reference}");
+        }
+        let prerequisites: usize = text
+            .lines()
+            .skip_while(|line| *line != "Recorded prerequisites")
+            .take_while(|line| !line.starts_with("Earlier phase reports: "))
+            .map(|line| line.len() + 1)
+            .sum();
+        assert!(
+            prerequisites < 1_000,
+            "prerequisites section is {prerequisites}"
+        );
     }
 
     #[test]

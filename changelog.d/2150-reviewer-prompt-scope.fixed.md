@@ -1,0 +1,1 @@
+Reviewer prompts now defer validation to the held brief and the repository's AGENTS.md rules, staying compile-only where those say compile-only, and list earlier phase reports with one shared stage-report command instead of repeating it per report.

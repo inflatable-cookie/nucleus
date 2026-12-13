@@ -503,22 +503,27 @@ async fn assert_prompt_report_scope(
             .unwrap();
     }
     let (text, references) = report_prompt(registry, second, &[first, side, &other]).await;
-    let (prerequisites, earlier) = text.split_once("\nEarlier phase reports\n").unwrap();
-    assert!(prerequisites.contains(&format!(" stage-report '{}'", references[1])));
-    assert!(!prerequisites.contains(&format!(" stage-report '{}'", references[0])));
-    assert!(earlier.contains(&format!(" stage-report '{}'", references[0])));
-    assert!(!earlier.contains(&format!(" stage-report '{}'", references[1])));
-    assert_eq!(text.matches(" stage-report ").count(), 2);
+    let (prerequisites, earlier) = text.split_once("\nEarlier phase reports: ").unwrap();
+    assert!(prerequisites.contains(&references[1]));
+    assert!(!prerequisites.contains(&references[0]));
+    assert!(earlier.contains(&references[0]));
+    assert!(!earlier.contains(&references[1]));
+    assert!(text.contains("stage-report REF"));
+    assert_eq!(text.matches(" stage-report ").count(), 1);
     let instance = instance_of(registry, second).await;
+    for reference in &references {
+        let lines = text.lines().filter(|line| line.contains(reference));
+        assert_eq!(
+            lines.count(),
+            usize::from(reference != &references[2]),
+            "{reference}"
+        );
+    }
     for (reference, expected) in
         references
             .iter()
             .zip([StatusCode::OK, StatusCode::OK, StatusCode::FORBIDDEN])
     {
-        assert_eq!(
-            text.contains(&format!(" stage-report '{reference}'")),
-            expected == StatusCode::OK
-        );
         let response = post_as(
             &registry.api,
             &format!("/v1/runs/{second}/{instance}/stage-report"),
@@ -601,8 +606,14 @@ async fn assert_unresolvable_report_omitted(
     );
     let (text, references) = report_prompt(registry, caller, &[earlier, prerequisite]).await;
     assert_eq!(text.matches(" stage-report ").count(), 1);
-    assert!(!text.contains(&format!(" stage-report '{}'", references[0])));
-    assert!(text.contains(&format!(" stage-report '{}'", references[1])));
+    assert!(text.contains("stage-report REF"));
+    assert!(!text.lines().any(|line| line.contains(&references[0])));
+    assert!(
+        text.lines()
+            .filter(|line| line.contains(&references[1]))
+            .count()
+            >= 1
+    );
     let instance = instance_of(registry, caller).await;
     for (selector, expected) in [
         (&references[0][..], StatusCode::FORBIDDEN),
