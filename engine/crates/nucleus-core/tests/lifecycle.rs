@@ -2799,3 +2799,63 @@ fn a_lost_acknowledgement_retry_replays_after_release_and_after_the_next_reserva
         Err(CommandError::ReportAlreadyReceived)
     );
 }
+
+#[test]
+fn an_acknowledgement_accepted_before_release_replays_after_release_and_the_next_reservation() {
+    let (mut task, obs) = working();
+    let bearer = start(
+        &mut task,
+        &obs,
+        Role::Worker,
+        "worker",
+        "Build the greeting.",
+    );
+    let first = instance(&task);
+    task.record_send(&first, 1).expect("record the send");
+    let running = host(&task, obs.clone(), RunState::Running);
+    task.command(
+        Command::Hold("Hold for a check.".into()),
+        &operator(),
+        &running,
+    )
+    .expect("hold the running worker");
+
+    // The worker acknowledges while the hold stands, and the reply is lost.
+    let acknowledgement: Report =
+        serde_json::from_value(serde_json::json!({"blocked": {"summary": "Held: acknowledged."}}))
+            .unwrap();
+    task.record_report(&first, bearer.as_bytes(), acknowledgement.clone())
+        .expect("accept the acknowledgement under the hold");
+    task.record_report(&first, bearer.as_bytes(), acknowledgement.clone())
+        .expect("identical retry before release replays");
+
+    // The planner releases, which revokes the reported run.
+    task.command(
+        Command::ReleaseNote("Keep the old check.".into()),
+        &operator(),
+        &running,
+    )
+    .expect("release after the acknowledgement");
+    assert!(task.hold().is_none());
+    assert!(task.run().is_some_and(nucleus_core::Run::revoked));
+
+    // The retry after release still replays, though the run is revoked.
+    task.record_report(&first, bearer.as_bytes(), acknowledgement.clone())
+        .expect("retry after release replays");
+
+    let ended = host(&task, obs.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Working));
+    let idle = retained(obs.clone(), "worker", RetainedThread::Queueable);
+    start(&mut task, &idle, Role::Worker, "worker", "Resume.");
+    assert_ne!(instance(&task), first);
+
+    task.record_report(&first, bearer.as_bytes(), acknowledgement)
+        .expect("retry after the next reservation replays");
+    assert!(task.run().expect("new run").report().is_none());
+    let conflicting: Report =
+        serde_json::from_value(serde_json::json!({"blocked": {"summary": "Different."}})).unwrap();
+    assert_eq!(
+        task.record_report(&first, bearer.as_bytes(), conflicting),
+        Err(CommandError::ReportAlreadyReceived)
+    );
+}

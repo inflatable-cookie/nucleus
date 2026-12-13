@@ -220,9 +220,10 @@ clears it once the instance is quiescent. Either way the next turn is prepared f
 the queued continuation with the hold reason and the note. A revoked unsent turn is
 never sent.
 
-An accepted `blocked` acknowledgement is kept as a replay receipt for its instance.
-A lost reply can be retried identically after the run is revoked and after the next
-turn is reserved. A different report from that instance is refused.
+An accepted `blocked` acknowledgement is kept as a replay receipt for its instance,
+whether the release comes before or after it. A lost reply can be retried
+identically after the run is revoked and after the next turn is reserved. A
+different report from that instance is refused.
 
 ### Role inactivity
 

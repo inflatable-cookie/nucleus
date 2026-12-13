@@ -730,6 +730,22 @@ impl Run {
     }
 }
 
+/// The accepted blocked acknowledgements of held workers, one receipt per run.
+/// Boxed inside `Threads`, so the task's futures stay under the large-future limit.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Acknowledgements(Vec<ReportReceipt>);
+
+impl Acknowledgements {
+    pub(crate) fn push(&mut self, receipt: ReportReceipt) {
+        self.0.push(receipt);
+    }
+
+    pub(crate) fn find(&self, instance: &str) -> Option<&ReportReceipt> {
+        self.0.iter().find(|receipt| receipt.instance == instance)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Threads {
     /// The subscription and reset observed on the most recently settled role.
@@ -767,10 +783,11 @@ pub struct Threads {
     pub(crate) settled_scratch: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) missing_report_from: Option<String>,
-    /// The blocked acknowledgement that resumed a held worker. Its run is revoked
-    /// and the next turn gets a new run, so a lost-reply retry replays against this.
+    /// Accepted blocked acknowledgements of held workers. A run revoked by a release
+    /// or a later turn is gone, so a lost-reply retry replays against these receipts.
+    /// Boxed, so the task's futures stay under the large-future limit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(crate) acknowledgement: Option<Box<ReportReceipt>>,
+    pub(crate) acknowledgements: Option<Box<Acknowledgements>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) earlier_scratch: std::collections::BTreeMap<u64, PathBuf>,
 }

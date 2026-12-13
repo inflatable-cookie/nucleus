@@ -107,11 +107,14 @@ impl Task {
                     credential: run.launch.credential.clone(),
                     report: report.clone(),
                 };
-                if let Some(state) = &mut self.report_state {
-                    state.receipts.push(receipt.clone());
+                if acknowledged {
+                    self.threads
+                        .acknowledgements
+                        .get_or_insert_with(Default::default)
+                        .push(receipt.clone());
                 }
-                if released && acknowledged {
-                    self.threads.acknowledgement = Some(Box::new(receipt));
+                if let Some(state) = &mut self.report_state {
+                    state.receipts.push(receipt);
                 }
                 run.report = Some(report);
                 if released {
@@ -152,9 +155,9 @@ impl Task {
         });
         let acknowledgement = self
             .threads
-            .acknowledgement
+            .acknowledgements
             .as_deref()
-            .filter(|receipt| receipt.instance == instance);
+            .and_then(|log| log.find(instance));
         let Some(receipt) = stored.or(acknowledgement) else {
             return Ok(false);
         };
