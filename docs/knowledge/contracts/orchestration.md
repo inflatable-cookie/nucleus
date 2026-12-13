@@ -364,7 +364,8 @@ test-temp lease directory under the same lease lock used by preparation and
 recovery, scans `Nucleus test temp` pins in Barge scratch areas, revalidates
 under the lease lock before unpinning so a concurrent allocation or recovery is
 never unpinned, and unpins any pin whose task is terminal, missing or has no
-active lease. If a run's recorded Barge root disappears during a run, Nucleus
+active lease. A root the same pass held for the census keeps its pin until a
+later pass releases it. If a run's recorded Barge root disappears during a run, Nucleus
 journals a restartable recovery transition in the lease, allocates and pins a
 fresh Barge root (so it receives a Barge root marker, lease and pin, while
 retiring the lost root into `discarded`), updates the run's receipt and

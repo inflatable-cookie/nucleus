@@ -287,11 +287,12 @@ impl Service {
                             })
                         })
                     };
+                    let mut held = Vec::new();
                     let mut failures = scratch::collect_released_test_temp_with_failures(
                         &root,
                         &custody,
                         &mut failure_log,
-                        instance_inactive,
+                        &instance_inactive,
                         |path| {
                             if let Some(capture) = capture.take() {
                                 census = Some(capture(&root));
@@ -302,12 +303,16 @@ impl Service {
                             )
                         },
                         |lease| scratch::release_test_temp_attempt(&root, lease, barge.as_ref()),
+                        &mut held,
                     )?;
+                    // A root the census held stays pinned until a pass releases it.
                     failures.extend(scratch::sweep_stale_test_temp_pins(
                         &root,
                         barge.as_ref(),
                         &mut pin_failure_log,
-                        instance_inactive,
+                        |instance| {
+                            !held.iter().any(|held| held == instance) && instance_inactive(instance)
+                        },
                     )?);
                     Ok::<_, ServiceError>(failures)
                 },

@@ -126,7 +126,7 @@ impl T3Pass<'_> {
     }
 }
 
-/// A local cwd census used only to protect trash from deletion.
+/// A local cwd census used to protect trash and test temp from deletion.
 pub struct TrashCensus(pub(super) Inventory);
 
 impl TrashCensus {
@@ -169,5 +169,40 @@ impl TrashCensus {
     #[must_use]
     pub fn fixture_unreadable_child() -> Self {
         Self(Inventory::unreadable_child_fixture())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_test_temp_root_is_released_only_when_the_census_is_quiet() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap().join("test-temp");
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+
+        assert!(TrashCensus::fixture_quiet().can_release(&root).await);
+        assert!(
+            !TrashCensus::fixture_unreadable_child()
+                .can_release(&root)
+                .await,
+            "an unreadable process may be the run's"
+        );
+        assert!(
+            !TrashCensus(Inventory::cwd_fixture(&root.join("fixture")))
+                .can_release(&root)
+                .await,
+            "a process working in the root keeps it"
+        );
+        assert!(
+            TrashCensus(Inventory::cwd_fixture(&temp.path().join("elsewhere")))
+                .can_release(&root)
+                .await,
+            "a process working elsewhere does not keep it"
+        );
     }
 }
