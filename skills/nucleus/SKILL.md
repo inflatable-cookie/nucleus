@@ -154,7 +154,9 @@ with `done REF --version V --lane KEY --artifact-version N --digest DIGEST
 delivered report from an earlier phase in this run's lane or a recorded prerequisite (`queue.dependsOn`); role prompts list
 each readable prerequisite or earlier-phase task once, on one line with its bound
 `stage-report` command. The task's planner answers its work and retry questions
-and approves allowance extensions. See the
+and approves allowance extensions. To hold a task instead of answering, use
+`answer REF hold REASON`: it closes the question without waking the worker, and
+`release REF --note TEXT` resumes the worker once. See the
 [command list](https://github.com/inflatable-cookie/nucleus/blob/main/docs/knowledge/specs/070-small-engine.md#commands).
 
 `checkout.cleanup` lists your open checkout obligations and `checkout.cleanup
