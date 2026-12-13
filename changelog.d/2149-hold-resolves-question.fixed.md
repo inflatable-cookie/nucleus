@@ -1,0 +1,1 @@
+A planner can now answer a worker question with hold intent in one step, `nucleus answer TASK hold REASON`. A hold closes an open question without waking the worker. On release, the worker resumes once with the hold reason and an optional `nucleus release --note` text. A worker already running acknowledges the hold with a `blocked` report, which Nucleus accepts under the hold.

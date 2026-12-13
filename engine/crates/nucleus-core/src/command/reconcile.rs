@@ -270,6 +270,7 @@ impl Task {
             .map(|work| work.instruction.clone())
             .unwrap_or_default();
         self.work_continuation = Some(WorkContinuation {
+            held_context: None,
             instruction,
             require_new_head_from,
             checks_may_rerun: false,
@@ -433,7 +434,17 @@ impl Task {
                 .as_ref()
                 .and_then(|work| work.require_new_head_from.clone())
         });
+        // A held release that queued its context keeps that context for this turn.
+        let held_context = self
+            .work_continuation
+            .as_ref()
+            .and_then(|work| work.held_context.clone());
+        let instruction = match &held_context {
+            Some(held) => format!("{instruction}\n\n{held}"),
+            None => instruction,
+        };
         self.work_continuation = Some(WorkContinuation {
+            held_context,
             instruction,
             require_new_head_from,
             checks_may_rerun: false,

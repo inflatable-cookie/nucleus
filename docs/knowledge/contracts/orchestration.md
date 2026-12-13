@@ -187,6 +187,44 @@ the task's identity and order. The
 and [Spec 070 commands](../specs/070-small-engine.md#commands) own the precise
 updates and exits.
 
+### Holds on worker questions
+
+A planner answers a worker question with hold intent through one command,
+`nucleus answer TASK hold REASON`. The answer closes the question and places the
+hold together, so dispatch never sees the answer without the hold. A hold placed
+with `nucleus hold TASK REASON` on a working worker closes its open work question
+too. A reviewer's question is not closed by a hold. The hold reason is the record.
+
+While the hold stands, Nucleus starts no worker turn. A question from a worker is
+refused. The first assignment of every worker tells it to acknowledge a hold with
+a `blocked` report, and Nucleus accepts that report under the hold.
+
+On release, `nucleus release TASK --note TEXT` resumes a held worker task once.
+The turn carries the hold reason and the release note. The note is optional. A
+release without a note still carries the reason. Release keeps the worker's
+outstanding instruction and its gates: a base-fix wait, a required new head and a
+check rerun stay in force, and the hold text is appended to the instruction. An
+open question that is not the worker's question stays open.
+
+A worker whose run is still running when the planner releases has not
+acknowledged the hold yet. Its run keeps its credential. Its `blocked`
+acknowledgement starts the one resume turn. A run that ends without a report is
+reminded to report first, and the queued hold text rides with its next turn. A
+worker whose run already sent a finished report does not resume. That report
+settles the hold without a turn, and any queued note is dropped.
+
+A worker turn that was reserved but never sent when the planner releases carries
+the text frozen before the release. Nucleus retires that reservation when the host
+proves it unsent. Otherwise it revokes the reservation, and the host's observation
+clears it once the instance is quiescent. Either way the next turn is prepared from
+the queued continuation with the hold reason and the note. A revoked unsent turn is
+never sent.
+
+An accepted `blocked` acknowledgement is kept as a replay receipt for its instance,
+whether the release comes before or after it. A lost reply can be retried
+identically after the run is revoked and after the next turn is reserved. A
+different report from that instance is refused.
+
 ### Role inactivity
 
 When a running role, or a role idle without a proven terminal run, has no

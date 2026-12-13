@@ -2513,3 +2513,349 @@ fn base_failure_report_is_refused_outside_ci_repair_continuations() {
         );
     }
 }
+
+#[test]
+fn a_hold_and_release_keep_a_parked_base_fix_wait() {
+    let failed = CheckState::FailedRequired(vec!["Test / Codex".into()]);
+    let mut task = ready_for_merge();
+    let blocked = open('a', failed);
+    assert_eq!(task.reconcile(&blocked), Action::Advance(Phase::Working));
+    let idle = retained(blocked.clone(), "worker", RetainedThread::Queueable);
+    let bearer = start(&mut task, &idle, Role::Worker, "worker", "ci repair");
+    report(
+        &mut task,
+        &bearer,
+        Report::BaseFailure(nucleus_core::BaseFailureReport {
+            base_head: sha('1'),
+            summary: "Test / Codex fails on main due to stale constructor in #714".into(),
+            fix_url: None,
+        }),
+    );
+    let ended = host(&task, blocked.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Working));
+    let mut task = restored(&task);
+    assert!(task.waiting_on_base_fix().is_some());
+
+    task.command(
+        Command::Hold("Hold for the base fix.".into()),
+        &operator(),
+        &blocked,
+    )
+    .expect("hold while parked");
+    task.command(
+        Command::ReleaseNote("Wait for the repaired base.".into()),
+        &operator(),
+        &blocked,
+    )
+    .expect("release while parked");
+
+    // The release keeps the base-fix wait, so no worker turn starts before the repair.
+    assert!(task.waiting_on_base_fix().is_some());
+    assert_eq!(
+        decide(&task, &blocked),
+        Action::Wait(WaitReason::BaseFixPending)
+    );
+    assert!(!task.resume_after_base_fix(&sha('1'), None));
+    assert!(task.resume_after_base_fix(&sha('2'), Some("effigy check")));
+
+    // The one resume turn carries the base repair and the hold context.
+    let resumed = task.work_instruction().expect("resumed instruction");
+    assert!(resumed.contains(sha('2').as_str()), "{resumed}");
+    assert!(resumed.contains("effigy check"), "{resumed}");
+    assert!(resumed.contains("Hold for the base fix."), "{resumed}");
+    assert!(resumed.contains("Wait for the repaired base."), "{resumed}");
+    assert!(task.allows_base_failure());
+}
+
+#[test]
+fn a_hold_and_release_keep_the_same_head_gate_of_a_revision() {
+    let (mut task, _bearer, review) = revising(false);
+    // The revision turn is live: the test below expects the run to end unreported.
+    let live = instance(&task);
+    task.record_send(&live, 1)
+        .expect("record the revision send");
+    let worker = retained(review.clone(), "worker", RetainedThread::Queueable);
+    task.command(
+        Command::Hold("Hold the revision.".into()),
+        &operator(),
+        &worker,
+    )
+    .expect("hold the revision");
+    task.command(
+        Command::ReleaseNote("Keep the description fix.".into()),
+        &operator(),
+        &worker,
+    )
+    .expect("release the revision");
+
+    // The live run ends without a report, so the worker is reminded to report. The
+    // reminder's acknowledgement starts the turn that carries the queued hold text.
+    let ended = host(&task, review.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&ended), Action::RemindReport);
+    let reminder = remind(&mut task, &ended, "worker");
+    let reminded_instance = instance(&task);
+    task.record_report(
+        &reminded_instance,
+        reminder.as_bytes(),
+        serde_json::from_value(serde_json::json!({"blocked": {"summary": "Held: acknowledged."}}))
+            .unwrap(),
+    )
+    .expect("acknowledge the hold on the reminder");
+    assert!(task.hold().is_none());
+    let instruction = task.work_instruction().expect("revision instruction");
+    assert!(instruction.contains("Hold the revision."), "{instruction}");
+    assert!(
+        instruction.contains("Keep the description fix."),
+        "{instruction}"
+    );
+
+    // The same head still does not satisfy the revision gate.
+    let after = host(&task, review.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&after), Action::Advance(Phase::Working));
+    let idle = retained(review.clone(), "worker", RetainedThread::Queueable);
+    let bearer = start(&mut task, &idle, Role::Worker, "worker", "work-3");
+    let instance = instance(&task);
+    assert_eq!(
+        task.record_report(&instance, bearer.as_bytes(), Report::Work(pr('a').into())),
+        Err(CommandError::RevisionHeadUnchanged)
+    );
+}
+
+#[test]
+fn a_hold_and_release_keep_an_unrelated_retry_question() {
+    let (mut task, obs) = working();
+    start(&mut task, &obs, Role::Worker, "worker", "work-1");
+    let rejected = host(&task, obs.clone(), RunState::Rejected);
+    assert_eq!(task.reconcile(&rejected), Action::Relaunch(Role::Worker));
+    let idle = retained(obs.clone(), "worker", RetainedThread::Queueable);
+    start(&mut task, &idle, Role::Worker, "worker", "work-2");
+    task.record_send(&instance(&task), 2).unwrap();
+    let rejected = host(&task, obs.clone(), RunState::Rejected);
+    assert_eq!(task.reconcile(&rejected), Action::Relaunch(Role::Worker));
+    start(&mut task, &idle, Role::Worker, "worker", "work-3");
+    let gone = host(&task, obs, RunState::Gone);
+    assert_eq!(
+        task.reconcile(&gone),
+        Action::Ask(Question::Retry { role: Role::Worker })
+    );
+
+    task.command(
+        Command::Hold("Hold while the retry waits.".into()),
+        &operator(),
+        &idle,
+    )
+    .expect("hold beside a retry question");
+    task.command(Command::Release, &operator(), &idle)
+        .expect("release beside a retry question");
+
+    // Release keeps the retry question open for the planner to answer.
+    assert!(matches!(
+        task.question(),
+        Some(Question::Retry { role: Role::Worker })
+    ));
+    let instruction = task.work_instruction().expect("queued hold text");
+    assert!(
+        instruction.contains("Hold while the retry waits."),
+        "{instruction}"
+    );
+}
+
+/// A worker whose bound thread has a resumed turn reserved but never sent. Its
+/// acknowledged hold left the queued continuation with the first hold text.
+fn resumed_worker_with_unsent_turn() -> (Task, Observation) {
+    let (mut task, obs) = working();
+    let bearer = start(
+        &mut task,
+        &obs,
+        Role::Worker,
+        "worker",
+        "Build the greeting.",
+    );
+    let first = instance(&task);
+    task.record_send(&first, 1).expect("record the send");
+    let running = host(&task, obs.clone(), RunState::Running);
+    task.command(
+        Command::Hold("Hold for a check.".into()),
+        &operator(),
+        &running,
+    )
+    .expect("hold the running worker");
+    task.command(Command::Release, &operator(), &running)
+        .expect("release while the worker runs");
+    let acknowledgement: Report =
+        serde_json::from_value(serde_json::json!({"blocked": {"summary": "Held: acknowledged."}}))
+            .unwrap();
+    task.record_report(&first, bearer.as_bytes(), acknowledgement)
+        .expect("accept the acknowledgement");
+    let ended = host(&task, obs.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Working));
+    let idle = retained(obs.clone(), "worker", RetainedThread::Queueable);
+    start(&mut task, &idle, Role::Worker, "worker", "Resume.");
+    (task, obs)
+}
+
+#[test]
+fn a_proven_unsent_reservation_is_retired_on_release_and_the_next_turn_carries_both_texts() {
+    let (mut task, obs) = resumed_worker_with_unsent_turn();
+    let ready = host(&task, obs.clone(), RunState::ReadyToSend);
+    task.command(
+        Command::Hold("Hold for the review.".into()),
+        &operator(),
+        &ready,
+    )
+    .expect("hold before the reserved turn is sent");
+    task.command(
+        Command::ReleaseNote("Use the new flag.".into()),
+        &operator(),
+        &ready,
+    )
+    .expect("release with the host proving the reservation unsent");
+
+    // The frozen reservation is retired, so the next reservation is prepared from the
+    // queued continuation, which carries the hold reason and the note.
+    assert!(task.run().is_none());
+    assert!(task.hold().is_none());
+    let instruction = task.work_instruction().expect("queued resume instruction");
+    assert!(
+        instruction.contains("Hold for the review."),
+        "{instruction}"
+    );
+    assert!(instruction.contains("Use the new flag."), "{instruction}");
+}
+
+#[test]
+fn an_unproven_unsent_reservation_is_revoked_and_cleared_only_once_the_host_shows_it_unsent() {
+    let (mut task, obs) = resumed_worker_with_unsent_turn();
+    task.command(Command::Hold("Hold.".into()), &operator(), &obs)
+        .expect("hold");
+    task.command(Command::ReleaseNote("Note.".into()), &operator(), &obs)
+        .expect("release without host proof");
+
+    // The frozen turn is revoked, so it cannot be sent with the stale text. The
+    // host's observation of the instance settles it.
+    assert!(task.run().is_some_and(nucleus_core::Run::revoked));
+    assert!(task.hold().is_none());
+
+    let ready = host(&task, obs.clone(), RunState::ReadyToSend);
+    assert_eq!(task.reconcile(&ready), Action::Advance(Phase::Working));
+    assert!(task.run().is_none());
+    let instruction = task.work_instruction().expect("queued resume instruction");
+    assert!(instruction.contains("Note."), "{instruction}");
+}
+
+#[test]
+fn a_lost_acknowledgement_retry_replays_after_release_and_after_the_next_reservation() {
+    let (mut task, obs) = working();
+    let bearer = start(
+        &mut task,
+        &obs,
+        Role::Worker,
+        "worker",
+        "Build the greeting.",
+    );
+    let first = instance(&task);
+    task.record_send(&first, 1).expect("record the send");
+    let running = host(&task, obs.clone(), RunState::Running);
+    task.command(
+        Command::Hold("Hold for a check.".into()),
+        &operator(),
+        &running,
+    )
+    .expect("hold the running worker");
+    task.command(
+        Command::ReleaseNote("Keep the old check.".into()),
+        &operator(),
+        &running,
+    )
+    .expect("release while the worker runs");
+
+    let acknowledgement: Report =
+        serde_json::from_value(serde_json::json!({"blocked": {"summary": "Held: acknowledged."}}))
+            .unwrap();
+    task.record_report(&first, bearer.as_bytes(), acknowledgement.clone())
+        .expect("accept the acknowledgement");
+    assert!(task.hold().is_none());
+
+    // The reply is lost, so the identical retry arrives after the run was revoked.
+    task.record_report(&first, bearer.as_bytes(), acknowledgement.clone())
+        .expect("identical retry replays the accepted acknowledgement");
+
+    // The revoked run settles, and the next turn reserves a new run.
+    let ended = host(&task, obs.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Working));
+    let idle = retained(obs.clone(), "worker", RetainedThread::Queueable);
+    start(&mut task, &idle, Role::Worker, "worker", "Resume.");
+    assert_ne!(instance(&task), first);
+
+    // The retry still replays after the continuation is reserved, and it grants nothing.
+    task.record_report(&first, bearer.as_bytes(), acknowledgement.clone())
+        .expect("retry after the reservation replays");
+    assert!(task.run().expect("new run").report().is_none());
+
+    let conflicting: Report =
+        serde_json::from_value(serde_json::json!({"blocked": {"summary": "Different."}})).unwrap();
+    assert_eq!(
+        task.record_report(&first, bearer.as_bytes(), conflicting),
+        Err(CommandError::ReportAlreadyReceived)
+    );
+}
+
+#[test]
+fn an_acknowledgement_accepted_before_release_replays_after_release_and_the_next_reservation() {
+    let (mut task, obs) = working();
+    let bearer = start(
+        &mut task,
+        &obs,
+        Role::Worker,
+        "worker",
+        "Build the greeting.",
+    );
+    let first = instance(&task);
+    task.record_send(&first, 1).expect("record the send");
+    let running = host(&task, obs.clone(), RunState::Running);
+    task.command(
+        Command::Hold("Hold for a check.".into()),
+        &operator(),
+        &running,
+    )
+    .expect("hold the running worker");
+
+    // The worker acknowledges while the hold stands, and the reply is lost.
+    let acknowledgement: Report =
+        serde_json::from_value(serde_json::json!({"blocked": {"summary": "Held: acknowledged."}}))
+            .unwrap();
+    task.record_report(&first, bearer.as_bytes(), acknowledgement.clone())
+        .expect("accept the acknowledgement under the hold");
+    task.record_report(&first, bearer.as_bytes(), acknowledgement.clone())
+        .expect("identical retry before release replays");
+
+    // The planner releases, which revokes the reported run.
+    task.command(
+        Command::ReleaseNote("Keep the old check.".into()),
+        &operator(),
+        &running,
+    )
+    .expect("release after the acknowledgement");
+    assert!(task.hold().is_none());
+    assert!(task.run().is_some_and(nucleus_core::Run::revoked));
+
+    // The retry after release still replays, though the run is revoked.
+    task.record_report(&first, bearer.as_bytes(), acknowledgement.clone())
+        .expect("retry after release replays");
+
+    let ended = host(&task, obs.clone(), RunState::Ended);
+    assert_eq!(task.reconcile(&ended), Action::Advance(Phase::Working));
+    let idle = retained(obs.clone(), "worker", RetainedThread::Queueable);
+    start(&mut task, &idle, Role::Worker, "worker", "Resume.");
+    assert_ne!(instance(&task), first);
+
+    task.record_report(&first, bearer.as_bytes(), acknowledgement)
+        .expect("retry after the next reservation replays");
+    assert!(task.run().expect("new run").report().is_none());
+    let conflicting: Report =
+        serde_json::from_value(serde_json::json!({"blocked": {"summary": "Different."}})).unwrap();
+    assert_eq!(
+        task.record_report(&first, bearer.as_bytes(), conflicting),
+        Err(CommandError::ReportAlreadyReceived)
+    );
+}

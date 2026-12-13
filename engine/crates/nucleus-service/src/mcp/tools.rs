@@ -1161,6 +1161,17 @@ async fn task_answer(service: &Service, actor: &McpActor, arguments: Value) -> T
             })?;
             Answer::Work(text)
         }
+        "hold" => {
+            let reason = args.reason.ok_or_else(|| {
+                ToolError::Message("`reason` is required when `kind` is `hold`".into())
+            })?;
+            if reason.trim().is_empty() {
+                return Err(ToolError::Message(
+                    "`reason` must not be blank when `kind` is `hold`".into(),
+                ));
+            }
+            Answer::Hold(reason)
+        }
         "retry" => Answer::Retry,
         "extend" => Answer::Extend,
         "accept" => {
@@ -1174,7 +1185,7 @@ async fn task_answer(service: &Service, actor: &McpActor, arguments: Value) -> T
         }
         other => {
             return Err(ToolError::Message(format!(
-                "invalid answer kind `{other}`; expected `work`, `retry`, `extend`, or `accept`"
+                "invalid answer kind `{other}`; expected `work`, `hold`, `retry`, `extend`, or `accept`"
             )));
         }
     };
@@ -1220,9 +1231,20 @@ async fn task_hold(service: &Service, actor: &McpActor, arguments: Value) -> Too
     run_task_command(service, actor, &args.task, Command::Hold(args.reason), None).await
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TaskReleaseArgs {
+    task: String,
+    note: Option<String>,
+}
+
 async fn task_release(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {
-    let args: TaskArgs = parse_args(arguments)?;
-    run_task_command(service, actor, &args.task, Command::Release, None).await
+    let args: TaskReleaseArgs = parse_args(arguments)?;
+    let command = match args.note {
+        Some(note) => Command::ReleaseNote(note),
+        None => Command::Release,
+    };
+    run_task_command(service, actor, &args.task, command, None).await
 }
 
 async fn task_cancel(service: &Service, actor: &McpActor, arguments: Value) -> ToolResult {

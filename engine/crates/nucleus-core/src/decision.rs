@@ -415,7 +415,9 @@ fn signal(task: &Task, observation: &Observation) -> Signal {
     if observation.supersedes_question(task) || observation.resolves_repair(task) {
         return Signal::Refresh(task.phase);
     }
-    if task.hold.is_some() {
+    // A released hold whose worker has not acknowledged keeps its run. The run is
+    // settled like any other, and its acknowledgement resumes the worker.
+    if task.hold.as_ref().is_some_and(|hold| !hold.released) {
         return Signal::Wait(WaitReason::Hold);
     }
     if task.phase == Phase::Reviewing
@@ -872,6 +874,7 @@ impl MergeRecovery {
             "Report the published head for fresh review."
         };
         WorkContinuation {
+            held_context: None,
             instruction: format!("{instruction} {suffix}"),
             require_new_head_from: Some(head),
             checks_may_rerun: is_failed_required,

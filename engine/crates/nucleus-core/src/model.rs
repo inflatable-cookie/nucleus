@@ -354,7 +354,7 @@ pub enum Repair {
     MergeReceiptContradicted,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Hold {
     pub reason: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -363,6 +363,13 @@ pub struct Hold {
     pub actor: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub since_ms: Option<u64>,
+    /// Set when the planner released a task hold while the worker's run had not
+    /// reported yet. The run keeps its credential, and its acknowledgement
+    /// resumes the worker with `release_note`.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub released: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_note: Option<String>,
 }
 
 impl Hold {
@@ -723,6 +730,22 @@ impl Run {
     }
 }
 
+/// The accepted blocked acknowledgements of held workers, one receipt per run.
+/// Boxed inside `Threads`, so the task's futures stay under the large-future limit.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Acknowledgements(Vec<ReportReceipt>);
+
+impl Acknowledgements {
+    pub(crate) fn push(&mut self, receipt: ReportReceipt) {
+        self.0.push(receipt);
+    }
+
+    pub(crate) fn find(&self, instance: &str) -> Option<&ReportReceipt> {
+        self.0.iter().find(|receipt| receipt.instance == instance)
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Threads {
     /// The subscription and reset observed on the most recently settled role.
@@ -760,6 +783,11 @@ pub struct Threads {
     pub(crate) settled_scratch: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) missing_report_from: Option<String>,
+    /// Accepted blocked acknowledgements of held workers. A run revoked by a release
+    /// or a later turn is gone, so a lost-reply retry replays against these receipts.
+    /// Boxed, so the task's futures stay under the large-future limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) acknowledgements: Option<Box<Acknowledgements>>,
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) earlier_scratch: std::collections::BTreeMap<u64, PathBuf>,
 }
@@ -828,6 +856,10 @@ pub(crate) struct WorkContinuation {
     /// When set, the task waits for the published base fix before resuming the worker.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) base_failure: Option<BaseFailureWait>,
+    /// The hold context a planner release queued for this turn. Re-issuing the
+    /// instruction (for example after a base fix) keeps it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) held_context: Option<String>,
 }
 
 /// Attested evidence of the models that contributed to an external PR.
