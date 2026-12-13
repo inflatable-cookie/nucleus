@@ -1,0 +1,1 @@
+Test temp is no longer released while an interrupted run's processes may still be using it. Housekeeping keeps the root, its lease and its pin when the process census lists a process in the root or cannot read a listed process's working directory, and retries on a later pass once the census is clear. A new run of the same task still gets its own root.

@@ -347,8 +347,10 @@ A receipt beside the run's scratch claim freezes the selection across retries.
 and is never the directory the assignment names.
 Nucleus journals Barge allocations and pins the root it assigns with reason
 `Nucleus test temp`. Unpinned allocations can expire. In the minute
-housekeeping sweep, once a run is inactive and the Barge root has no writers,
-Nucleus unpins by root ID through Barge (treating `NotFound` as done) on every
+housekeeping sweep, once a run is inactive and the process census shows no
+listed process in the Barge root, with a readable working directory for every
+listed process, Nucleus unpins by root ID through Barge (treating `NotFound` as
+done) on every
 release path and evicts the test temp root without waiting for run scratch
 reclaim; run scratch keeps its 7-day retention. A root already gone from Barge
 (its area or entry is not listed, or its path is missing on disk) still unpins
@@ -362,7 +364,8 @@ test-temp lease directory under the same lease lock used by preparation and
 recovery, scans `Nucleus test temp` pins in Barge scratch areas, revalidates
 under the lease lock before unpinning so a concurrent allocation or recovery is
 never unpinned, and unpins any pin whose task is terminal, missing or has no
-active lease. If a run's recorded Barge root disappears during a run, Nucleus
+active lease. A root the same pass held for the census keeps its pin until a
+later pass releases it. If a run's recorded Barge root disappears during a run, Nucleus
 journals a restartable recovery transition in the lease, allocates and pins a
 fresh Barge root (so it receives a Barge root marker, lease and pin, while
 retiring the lost root into `discarded`), updates the run's receipt and

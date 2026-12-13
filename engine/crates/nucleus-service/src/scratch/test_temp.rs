@@ -1413,6 +1413,7 @@ pub(crate) fn collect_released_test_temp(
                 ReleaseAttempt::Pending
             }
         },
+        &mut Vec::new(),
     )?;
     Ok(())
 }
@@ -1485,6 +1486,7 @@ pub(crate) fn collect_released_test_temp_with_failures(
     mut inactive: impl FnMut(&str) -> bool,
     mut clear: impl FnMut(&Path) -> bool,
     mut release: impl FnMut(&BargeScratch) -> ReleaseAttempt,
+    held: &mut Vec<String>,
 ) -> Result<Vec<String>, ServiceError> {
     let leases = root.path().join(LEASES);
     match leases.symlink_metadata() {
@@ -1539,10 +1541,16 @@ pub(crate) fn collect_released_test_temp_with_failures(
         {
             continue;
         }
+        // A root the census holds keeps its pin as well as its lease, so the
+        // stale pin sweep in the same pass must not unpin it.
         match lease.allocation.scratch.root.path.try_exists() {
-            Ok(true) if !clear(&lease.allocation.scratch.root.path) => continue,
+            Ok(true) if !clear(&lease.allocation.scratch.root.path) => {
+                held.push(lease.instance.clone());
+                continue;
+            }
             Ok(_) => {}
             Err(error) => {
+                held.push(lease.instance.clone());
                 report_failure(failure_log, &key, &error.to_string(), &mut failures);
                 continue;
             }
@@ -2580,6 +2588,8 @@ mod tests {
         let (_, created) = barge
             .scratch_preferred(&[RAM], "nucleus", label, ORPHAN_TTL)
             .unwrap();
+        // A census verifies a test temp root as a private directory, as Barge makes it.
+        fs::set_permissions(&created.path, fs::Permissions::from_mode(0o700)).unwrap();
         area.pin(&created.id, TEST_TEMP_PIN_REASON).unwrap();
         fs::create_dir_all(root.path().join(relative_path(instance))).unwrap();
         let key = relative_path(instance).file_name().unwrap().to_owned();
@@ -2661,10 +2671,11 @@ mod tests {
             .pin(&run_scratch_root.id, "Nucleus run scratch")
             .unwrap();
 
-        let runtime = tokio::runtime::Handle::current();
+        // This test asserts pin handling, so its census is quiet. A held root
+        // keeps its pin by design; the held-pin tests cover that.
         service
-            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
-                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_quiet())
             })
             .await;
 
@@ -4299,6 +4310,122 @@ mod tests {
         assert!(!lease_path.exists());
     }
 
+    #[tokio::test]
+    async fn a_released_run_with_a_live_child_in_its_test_temp_keeps_root_and_lease() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (done_task, done_instance) = done_reservation("t-live-child-run", &head);
+        record_tasks(&service, &[&done_task]).await;
+        let (_run, _temp, key, barge) = provision_barge_run(root, &fixture.barge, &done_instance);
+        let lease_path = root.path().join(LEASES).join(&key);
+        let area_dir = fixture
+            .barge
+            .find_area(&barge.area_key)
+            .unwrap()
+            .location()
+            .unwrap()
+            .path()
+            .unwrap()
+            .to_path_buf();
+
+        // A child of the interrupted run is still working inside its test temp.
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg("60")
+            .current_dir(&barge.root.path)
+            .spawn()
+            .unwrap();
+        let runtime = tokio::runtime::Handle::current();
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
+                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            })
+            .await;
+        assert!(barge.root.path.is_dir(), "the live child keeps its root");
+        assert!(lease_path.is_file(), "the live child keeps its lease");
+        assert!(
+            pin_exists(&area_dir, &barge.root.id),
+            "the live child keeps its pin"
+        );
+
+        child.kill().unwrap();
+        child.wait().unwrap();
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_quiet())
+            })
+            .await;
+        assert!(
+            !barge.root.path.exists(),
+            "a pass with no live child releases the root"
+        );
+        assert!(
+            !lease_path.exists(),
+            "a pass with no live child releases the lease"
+        );
+        assert!(
+            !pin_exists(&area_dir, &barge.root.id),
+            "a pass with no live child releases the pin"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_released_run_whose_census_lists_an_unreadable_child_keeps_root_and_lease() {
+        let (_home, service) = crate::tests::fixture(GitHub::new("fixture").unwrap());
+        let root = service.storage.scratch();
+        let fixture = open_test_barge(root.path(), 10_000_000);
+        let head: nucleus_core::Head = "0123456789abcdef0123456789abcdef01234567".parse().unwrap();
+        let (done_task, done_instance) = done_reservation("t-unreadable-child-run", &head);
+        record_tasks(&service, &[&done_task]).await;
+        let (_run, _temp, key, barge) = provision_barge_run(root, &fixture.barge, &done_instance);
+        let lease_path = root.path().join(LEASES).join(&key);
+        let area_dir = fixture
+            .barge
+            .find_area(&barge.area_key)
+            .unwrap()
+            .location()
+            .unwrap()
+            .path()
+            .unwrap()
+            .to_path_buf();
+
+        // The census cannot read a surviving process's working directory, so
+        // it may still be the run's: the root and lease stay.
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_unreadable_child())
+            })
+            .await;
+        assert!(
+            barge.root.path.is_dir(),
+            "an unreadable child keeps its root"
+        );
+        assert!(lease_path.is_file(), "an unreadable child keeps its lease");
+        assert!(
+            pin_exists(&area_dir, &barge.root.id),
+            "an unreadable child keeps its pin"
+        );
+
+        service
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_quiet())
+            })
+            .await;
+        assert!(
+            !barge.root.path.exists(),
+            "a later pass with no child releases the root"
+        );
+        assert!(
+            !lease_path.exists(),
+            "a later pass with no child releases the lease"
+        );
+        assert!(
+            !pin_exists(&area_dir, &barge.root.id),
+            "a later pass with no child releases the pin"
+        );
+    }
+
     fn stale_lease(instance: &str, path: &Path) -> Lease {
         Lease {
             instance: instance.to_owned(),
@@ -4352,6 +4479,7 @@ mod tests {
                 released += 1;
                 ReleaseAttempt::Released
             },
+            &mut Vec::new(),
         );
         fs::set_permissions(&leases, fs::Permissions::from_mode(0o700)).unwrap();
         let failures = failures.unwrap();
@@ -4369,6 +4497,7 @@ mod tests {
             |_| true,
             |_| true,
             |_| ReleaseAttempt::Released,
+            &mut Vec::new(),
         )
         .unwrap();
         assert!(again.is_empty(), "{again:?}");

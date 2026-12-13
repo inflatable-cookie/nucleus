@@ -96,6 +96,20 @@ impl Inventory {
         Self::process_fixture(2, path)
     }
 
+    /// A listed process whose working directory cannot be read.
+    #[cfg(any(test, feature = "loopback-fixture"))]
+    pub(crate) fn unreadable_child_fixture() -> Self {
+        let mut inventory = Self::quiet_fixture();
+        inventory.processes.insert(
+            2,
+            ProcessPaths {
+                parent: 1,
+                ..ProcessPaths::default()
+            },
+        );
+        inventory
+    }
+
     #[cfg(test)]
     fn process_fixture(pid: u32, path: &Path) -> Self {
         let mut inventory = Self::quiet_fixture();
