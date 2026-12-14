@@ -65,6 +65,9 @@ impl Store {
         directory.ensure()?;
         let path = directory.path().join(DATABASE_FILE);
         let mut connection = Self::connect_database(&path, OpenFlags::SQLITE_OPEN_CREATE)?;
+        if connection.pragma_query_value(None, "page_count", |row| row.get::<_, i64>(0))? == 0 {
+            connection.pragma_update(None, "auto_vacuum", "INCREMENTAL")?;
+        }
         // Schema upgrades may rebuild a table referenced by existing rows.
         connection.pragma_update(None, "foreign_keys", false)?;
         let tx = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;

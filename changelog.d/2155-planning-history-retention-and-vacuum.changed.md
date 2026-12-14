@@ -1,0 +1,1 @@
+Planning history compaction now trims finished items older than 30 days to their latest version, collapses older pre-native import-era item snapshots to their latest copy, and enables incremental SQLite auto-vacuum (converting existing databases once after a verified backup) so reclaimed space shrinks the database file.

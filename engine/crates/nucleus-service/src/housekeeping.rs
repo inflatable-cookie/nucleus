@@ -46,10 +46,26 @@ impl Service {
                     let now = now_ms();
                     if let Some(sequence) = Store::scheduled_backup(&database, &root, now)? {
                         Store::compact_planning_history(&database, sequence, now)?;
+                        return Store::needs_incremental_vacuum(&database);
                     }
-                    Ok::<_, StoreError>(())
+                    Ok::<_, StoreError>(false)
                 })
                 .await;
+                let result = match result {
+                    Ok(Ok(true)) => {
+                        let database = self.storage.database().clone();
+                        let background = self.volume.background.clone();
+                        let _state = self.state.lock().await;
+                        tokio::task::spawn_blocking(move || {
+                            let _operation = background.start("incremental vacuum conversion");
+                            Store::enable_incremental_vacuum(&database).map(|_| ())
+                        })
+                        .await
+                    }
+                    Ok(Ok(false)) => Ok(Ok(())),
+                    Ok(Err(error)) => Ok(Err(error)),
+                    Err(error) => Err(error),
+                };
                 let failed = match result {
                     Ok(Ok(())) => false,
                     Ok(Err(error)) => {

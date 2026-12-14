@@ -2747,3 +2747,539 @@ fn admission_rejects_baseline_compacted_before_write_transaction() {
         ItemState::Open
     );
 }
+
+fn seed_item_edits(store: &mut Store, id: &str, kind: ItemKind, edits: usize, start_ms: u64) {
+    let content = |v: usize| ItemContent {
+        title: format!("{id} v{v}"),
+        body: format!("body {id} v{v}"),
+        lanes: vec![],
+    };
+    store
+        .add_item_with_author_project(
+            "project",
+            id.into(),
+            kind,
+            content(0),
+            None,
+            WriteAt {
+                actor: "planner",
+                at_ms: start_ms,
+            },
+        )
+        .unwrap();
+    for v in 1..=edits {
+        store
+            .edit_item(
+                "project",
+                id,
+                content(v),
+                None,
+                WriteAt {
+                    actor: "planner",
+                    at_ms: start_ms + u64::try_from(v).unwrap() * 1_000,
+                },
+            )
+            .unwrap();
+    }
+}
+
+fn seed_import_era_item(db: &Connection, id: &str, state: &str, iso: &str, at_ms: i64) {
+    let mut final_snap = serde_json::json!({
+        "id": id,
+        "kind": "lead",
+        "author": "legacy-import",
+        "title": format!("{id} title"),
+        "body": format!("{id} body"),
+        "lanes": [],
+        "state": state,
+    });
+    if state == "promoted" {
+        final_snap["taskId"] = serde_json::json!(format!("legacy-task-{id}"));
+    }
+    db.execute(
+        "INSERT INTO planning_items (project, id, snapshot) VALUES ('project', ?1, ?2)",
+        rusqlite::params![id, final_snap.to_string()],
+    )
+    .unwrap();
+    let legacy_version = serde_json::json!({
+        "id": id,
+        "createdAt": iso,
+        "title": format!("{id} legacy v1"),
+        "body": format!("{id} legacy body v1"),
+    });
+    let legacy_snapshot = serde_json::json!({
+        "id": id,
+        "createdAt": iso,
+        "updatedAt": iso,
+        "state": state,
+        "title": format!("{id} legacy snap"),
+        "body": format!("{id} legacy body snap"),
+    });
+    let import_snap = serde_json::json!({
+        "id": id,
+        "kind": "lead",
+        "author": "legacy-import",
+        "title": format!("{id} import"),
+        "body": format!("{id} body import"),
+        "lanes": [],
+        "state": state,
+    });
+    for (action, snap) in [
+        ("legacy_version", legacy_version),
+        ("legacy_snapshot", legacy_snapshot),
+        ("import", import_snap),
+        ("project_import", final_snap),
+    ] {
+        db.execute(
+            "INSERT INTO planning_history (project, kind, id, actor, at_ms, action, snapshot)
+             VALUES ('project', 'item', ?1, 'import', ?2, ?3, ?4)",
+            rusqlite::params![id, at_ms, action, snap.to_string()],
+        )
+        .unwrap();
+    }
+}
+
+fn seed_promoted_item(
+    store: &mut Store,
+    db: &Connection,
+    item_id: &str,
+    task_id: &str,
+    phase: &str,
+    day: u64,
+) {
+    let t = task(task_id, &format!("fixture#{task_id}"));
+    let make = |title: String| ItemContent {
+        title,
+        body: t.brief().text.clone(),
+        lanes: vec![],
+    };
+    store
+        .add_item_with_author_project(
+            "project",
+            item_id.into(),
+            ItemKind::Lead,
+            make(item_id.into()),
+            None,
+            WriteAt {
+                actor: "planner",
+                at_ms: 10 * day,
+            },
+        )
+        .unwrap();
+    for v in 1..=3 {
+        store
+            .edit_item(
+                "project",
+                item_id,
+                make(format!("{item_id} v{v}")),
+                None,
+                WriteAt {
+                    actor: "planner",
+                    at_ms: 10 * day + u64::try_from(v).unwrap() * 1_000,
+                },
+            )
+            .unwrap();
+    }
+    promote_item(
+        store,
+        &ItemSource {
+            project_id: "project".into(),
+            item_id: item_id.into(),
+        },
+        &t,
+        &event("admitted"),
+        WriteAt {
+            actor: "planner",
+            at_ms: 12 * day,
+        },
+    )
+    .unwrap();
+    db.execute(
+        "UPDATE tasks SET phase = ?1 WHERE id = ?2",
+        rusqlite::params![phase, task_id],
+    )
+    .unwrap();
+}
+
+#[test]
+fn compaction_trims_finished_items_older_than_30_days_and_keeps_active_items() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).expect("store");
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    let day = 86_400_000_u64;
+    let now = 90 * day;
+
+    seed_item_edits(&mut store, "old-dropped", ItemKind::Papercut, 4, 10 * day);
+    store
+        .set_item_state(
+            "project",
+            "old-dropped",
+            ItemState::Dropped {
+                disposition: ItemDisposition::Deprecated,
+                reason: Some("Done".into()),
+            },
+            WriteAt {
+                actor: "planner",
+                at_ms: 11 * day,
+            },
+        )
+        .unwrap();
+
+    seed_item_edits(&mut store, "recent-dropped", ItemKind::Lead, 3, 10 * day);
+    store
+        .set_item_state(
+            "project",
+            "recent-dropped",
+            ItemState::Dropped {
+                disposition: ItemDisposition::Completed,
+                reason: Some("Recently closed".into()),
+            },
+            WriteAt {
+                actor: "planner",
+                at_ms: 80 * day,
+            },
+        )
+        .unwrap();
+
+    for (item_id, task_id, phase) in [
+        ("promoted-done", "t-done", "done"),
+        ("promoted-cancelled", "t-cancelled", "cancelled"),
+        ("promoted-working", "t-working", "working"),
+    ] {
+        seed_promoted_item(&mut store, &db, item_id, task_id, phase, day);
+    }
+
+    seed_item_edits(&mut store, "old-open", ItemKind::Lead, 4, 10 * day);
+    seed_item_edits(&mut store, "old-parked", ItemKind::Papercut, 3, 10 * day);
+    store
+        .set_item_state(
+            "project",
+            "old-parked",
+            ItemState::Parked {
+                reason: "Later".into(),
+                revisit_at: None,
+            },
+            WriteAt {
+                actor: "planner",
+                at_ms: 11 * day,
+            },
+        )
+        .unwrap();
+
+    Store::compact_planning_history(storage.database(), i64::MAX, now).unwrap();
+
+    for (id, expected_action) in [
+        ("old-dropped", "drop"),
+        ("promoted-done", "promote"),
+        ("promoted-cancelled", "promote"),
+    ] {
+        let history = store
+            .planning_history("project", RecordKind::Item, id)
+            .unwrap();
+        assert_eq!(history.len(), 1, "{id} should keep only its latest version");
+        assert_eq!(history[0].action, expected_action);
+    }
+    assert!(matches!(
+        store.item("project", "old-dropped").unwrap().unwrap().state,
+        ItemState::Dropped { .. }
+    ));
+
+    for id in [
+        "recent-dropped",
+        "promoted-working",
+        "old-open",
+        "old-parked",
+    ] {
+        assert_eq!(
+            store
+                .planning_history("project", RecordKind::Item, id)
+                .unwrap()
+                .len(),
+            5,
+            "{id} should keep today's retention rule"
+        );
+    }
+}
+
+#[test]
+fn compaction_collapses_import_era_item_rows_respecting_30_day_guard() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).expect("store");
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    let day = 86_400_000_u64;
+    let now = 90 * day;
+    let old_iso = "1970-01-11T00:00:00.000Z";
+    let recent_iso = "1970-03-22T00:00:00.000Z";
+
+    seed_import_era_item(
+        &db,
+        "open-imported",
+        "open",
+        old_iso,
+        (10 * day).cast_signed(),
+    );
+    for v in 1..=2 {
+        store
+            .edit_item(
+                "project",
+                "open-imported",
+                ItemContent {
+                    title: format!("native v{v}"),
+                    body: format!("native body v{v}"),
+                    lanes: vec![],
+                },
+                None,
+                WriteAt {
+                    actor: "planner",
+                    at_ms: 15 * day + v * 1_000,
+                },
+            )
+            .unwrap();
+    }
+    seed_import_era_item(
+        &db,
+        "legacy-promoted",
+        "promoted",
+        old_iso,
+        (10 * day).cast_signed(),
+    );
+    seed_import_era_item(
+        &db,
+        "recent-imported",
+        "open",
+        recent_iso,
+        (80 * day).cast_signed(),
+    );
+
+    let max_seq: i64 = db
+        .query_row("SELECT max(sequence) FROM planning_history", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    Store::compact_planning_history(storage.database(), max_seq, now).unwrap();
+
+    let open_imported: Vec<_> = store
+        .planning_history("project", RecordKind::Item, "open-imported")
+        .unwrap()
+        .into_iter()
+        .map(|h| h.action)
+        .collect();
+    assert_eq!(open_imported, vec!["project_import", "edit", "edit"]);
+
+    let legacy_promoted = store
+        .planning_history("project", RecordKind::Item, "legacy-promoted")
+        .unwrap();
+    assert_eq!(legacy_promoted.len(), 1);
+    assert_eq!(legacy_promoted[0].action, "project_import");
+
+    assert_eq!(
+        store
+            .planning_history("project", RecordKind::Item, "recent-imported")
+            .unwrap()
+            .len(),
+        4
+    );
+}
+
+#[test]
+fn compaction_preserves_lane_versions_delivered_by_report_tasks() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).expect("store");
+    let db = Connection::open(storage.database().path().join("engine.sqlite")).unwrap();
+    let day = 86_400_000_u64;
+    let now = 90 * day;
+
+    let mut lane_doc = LaneDocument {
+        title: "Report lane".into(),
+        aim: "Deliver".into(),
+        document: "delivery v1".into(),
+    };
+    for version in 0..25 {
+        lane_doc.document = format!("delivery v{}", version + 1);
+        store
+            .put_lane(
+                "project",
+                "report-lane",
+                version,
+                lane_doc.clone(),
+                WriteAt {
+                    actor: "planner",
+                    at_ms: 10 * day + version * 1_000,
+                },
+            )
+            .unwrap();
+    }
+    let delivered_v1 = store
+        .lane_version("project", "report-lane", 1)
+        .unwrap()
+        .unwrap()
+        .artifact();
+    let report = Task::new_report_only(
+        Identity {
+            id: "t-report-delivered".into(),
+            reference: "fixture#report".into(),
+            repository: "fixture/repo".into(),
+            base: "main".into(),
+            entry: Entry::Brief,
+            origin_thread: None,
+        },
+        "---\nqueue:\n  complexity: low\n  reportLane: report-lane\n---\nReport.".into(),
+        "project".into(),
+        Some(("report-lane".into(), "1".repeat(40).parse().unwrap())),
+    );
+    store
+        .create_with_facts(&report, &event("admitted"), TaskAdmissionFacts::default())
+        .unwrap();
+    db.execute(
+        "UPDATE tasks SET phase = 'done', report_task = json_set(report_task, '$.delivery', json(?1)) WHERE id = 't-report-delivered'",
+        [serde_json::json!({
+            "headline": "Delivered",
+            "summary": "Done",
+            "artifact": delivered_v1,
+        })
+        .to_string()],
+    )
+    .unwrap();
+
+    Store::compact_planning_history(storage.database(), i64::MAX, now).unwrap();
+
+    let survived = store
+        .lane_version("project", "report-lane", 1)
+        .unwrap()
+        .expect("delivered report artifact version survives compaction");
+    assert_eq!(survived.document.document, "delivery v1");
+    assert!(
+        store
+            .lane_version("project", "report-lane", 2)
+            .unwrap()
+            .is_none(),
+        "unpinned old lane version is trimmed"
+    );
+}
+
+fn seed_large_dropped_items(store: &mut Store, prefix: &str, day: u64) {
+    let big_body = "x".repeat(64 * 1024);
+    for item_idx in 0..8 {
+        let id = format!("{prefix}-{item_idx}");
+        store
+            .add_item_with_author_project(
+                "project",
+                id.clone(),
+                ItemKind::Lead,
+                ItemContent {
+                    title: format!("{id} v0"),
+                    body: format!("{prefix}-v0-{big_body}"),
+                    lanes: vec![],
+                },
+                None,
+                WriteAt {
+                    actor: "planner",
+                    at_ms: 10 * day,
+                },
+            )
+            .unwrap();
+        for v in 1..=6 {
+            store
+                .edit_item(
+                    "project",
+                    &id,
+                    ItemContent {
+                        title: format!("{id} v{v}"),
+                        body: format!("{prefix}-v{v}-{big_body}"),
+                        lanes: vec![],
+                    },
+                    None,
+                    WriteAt {
+                        actor: "planner",
+                        at_ms: 10 * day + u64::try_from(v).unwrap() * 1_000,
+                    },
+                )
+                .unwrap();
+        }
+        store
+            .set_item_state(
+                "project",
+                &id,
+                ItemState::Dropped {
+                    disposition: ItemDisposition::Deprecated,
+                    reason: Some("Done".into()),
+                },
+                WriteAt {
+                    actor: "planner",
+                    at_ms: 11 * day,
+                },
+            )
+            .unwrap();
+    }
+}
+
+#[test]
+fn incremental_vacuum_converts_legacy_store_once_and_shrinks_file_after_compaction() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let store = Store::open(&storage).expect("store");
+    let db_path = storage.database().path().join("engine.sqlite");
+
+    assert!(!Store::needs_incremental_vacuum(storage.database()).unwrap());
+    assert!(!Store::enable_incremental_vacuum(storage.database()).unwrap());
+    drop(store);
+
+    // Simulate a legacy store created with auto_vacuum = 0 (NONE).
+    {
+        let db = Connection::open(&db_path).unwrap();
+        db.pragma_update(None, "auto_vacuum", "NONE").unwrap();
+        db.execute_batch("VACUUM; PRAGMA wal_checkpoint(TRUNCATE);")
+            .unwrap();
+    }
+    assert!(Store::needs_incremental_vacuum(storage.database()).unwrap());
+
+    let day = 86_400_000_u64;
+    let now = 90 * day;
+    let mut store = Store::open(&storage).expect("reopen legacy store");
+    seed_large_dropped_items(&mut store, "big-old", day);
+    drop(store);
+    Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    let size_before_conversion = std::fs::metadata(&db_path).unwrap().len();
+    assert!(size_before_conversion > 2 * 1024 * 1024);
+
+    assert_eq!(
+        Store::compact_planning_history(storage.database(), i64::MAX, now).unwrap(),
+        8 * 7
+    );
+    assert!(Store::enable_incremental_vacuum(storage.database()).unwrap());
+    assert!(!Store::needs_incremental_vacuum(storage.database()).unwrap());
+    let size_after_conversion = std::fs::metadata(&db_path).unwrap().len();
+    assert!(size_after_conversion < size_before_conversion / 2);
+
+    // One-off conversion runs only once.
+    assert!(!Store::enable_incremental_vacuum(storage.database()).unwrap());
+
+    // Subsequent compaction shrinks the file via PRAGMA incremental_vacuum alone.
+    let mut store = Store::open(&storage).expect("reopen incremental store");
+    seed_large_dropped_items(&mut store, "big-next", day);
+    drop(store);
+    Connection::open(&db_path)
+        .unwrap()
+        .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);")
+        .unwrap();
+    let size_after_growth = std::fs::metadata(&db_path).unwrap().len();
+    assert!(size_after_growth > size_after_conversion + 2 * 1024 * 1024);
+
+    assert_eq!(
+        Store::compact_planning_history(storage.database(), i64::MAX, now).unwrap(),
+        8 * 7
+    );
+    let size_after_incremental = std::fs::metadata(&db_path).unwrap().len();
+    assert!(size_after_incremental < size_after_growth / 2);
+    let freelist: i64 = Connection::open(&db_path)
+        .unwrap()
+        .pragma_query_value(None, "freelist_count", |r| r.get(0))
+        .unwrap();
+    assert_eq!(freelist, 0);
+}
