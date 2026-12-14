@@ -35,9 +35,10 @@ filter = 'package(nucleus-service) and (test(trash_watcher_retries_batches_and_y
 threads-required = 'num-test-threads'
 
 # Each release test stages its own copy of the engine binary in test temp and
-# runs real engines from it.
+# runs real engines from it. Bound the largest fixtures to one installation at
+# a time so they do not exhaust the shared test volume.
 [test-groups]
-release-activation = { max-threads = 2 }
+release-activation = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = 'package(nucleus-cli) and binary(release)'
