@@ -18,6 +18,80 @@ const PLANNER: &str = "planner-report";
 const BRIEF: &str = "---\ntitle: Milestone QA\nqueue:\n  complexity: low\n  lanes: [qa, notes]\n  reportOnly: true\n  reportLane: qa\n---\nQualify the pinned commit.";
 
 #[tokio::test]
+async fn planner_reads_delivered_reports_and_the_exact_lane_version() {
+    for lane_backed in [false, true] {
+        let fixture = ReportFixture::new().await;
+        if lane_backed {
+            fixture.admit().await;
+        } else {
+            let brief =
+                "---\nqueue:\n  complexity: low\n  reportOnly: true\n---\nAudit the fixture.";
+            assert_eq!(
+                post_as(
+                    &fixture.api,
+                    &format!("/v1/planning/{PROJECT}/tasks"),
+                    &BOARD_KEY,
+                    &json!({"id": TASK, "brief": brief})
+                )
+                .await
+                .status(),
+                StatusCode::CREATED
+            );
+        }
+        let turn = fixture.reserve().await;
+        let summary = format!("First line\n{}", "long report body ".repeat(500));
+        let mut delivery = json!({"headline":"Audit complete", "summary":summary});
+        if lane_backed {
+            let saved = fixture.write(&turn, 1, "delivered lane document").await;
+            delivery["artifact"] = saved["artifact"].clone();
+            delivery["head"] = json!(fixture.head);
+        }
+        fixture
+            .report(&turn, &json!({"report_ready": delivery}))
+            .await;
+        if lane_backed {
+            let ready = fixture.settle(&turn).await;
+            fixture.observe_worker(&fixture.idle_worker());
+            assert_eq!(fixture.command(json!({"done":{"version":ready.version,"artifact":delivery["artifact"],"reason":"accepted"}})).await.status(), StatusCode::OK);
+            for version in 2..27 {
+                fixture.planner_write("later lane document", version).await;
+            }
+            nucleus_store::Store::compact_planning_history(
+                fixture.service.storage.database(),
+                i64::MAX,
+                u64::MAX,
+            )
+            .unwrap();
+        }
+        let response = fixture
+            .api
+            .clone()
+            .oneshot(
+                Request::get(format!("/v1/tasks/{TASK}/report"))
+                    .header("host", LOCAL_HOST)
+                    .header(
+                        "authorization",
+                        format!("Bearer {}", hex::encode(PLANNER_KEY)),
+                    )
+                    .header("x-nucleus-t3-caller", PLANNER)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let result = json_body(response).await;
+        assert_eq!(result["delivery"]["summary"], summary);
+        if lane_backed {
+            assert_eq!(result["lane"]["document"], "delivered lane document");
+            assert_eq!(result["lane"]["version"], 2);
+        } else {
+            assert!(result["lane"].is_null());
+        }
+    }
+}
+
+#[tokio::test]
 async fn board_and_worker_lane_edits_both_refresh_paired_planning() {
     let fixture = ReportFixture::new().await;
     fixture.admit().await;

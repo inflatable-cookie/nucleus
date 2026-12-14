@@ -44,7 +44,12 @@ impl Presentation {
         for run in &transcript.cards {
             let answer = (transcript.question_owner.as_ref() == Some(&run.instance))
                 .then(|| answer_action(transcript, detail.operator_inbox));
-            let card = Card::from_run(run, answer.as_deref());
+            let mut card = Card::from_run(run, answer.as_deref());
+            if matches!(run.outcome, Some(Outcome::Report { .. }))
+                && let Some(delivery) = detail.report.as_ref().and_then(|r| r.delivery.as_ref())
+            {
+                card.body = Some(report_pointer(delivery, &detail.identity.reference));
+            }
             let previous = self.cards.get(&run.instance);
             if !replay && previous == Some(&card) {
                 continue;
@@ -166,6 +171,23 @@ impl Card {
         json!({"sessionUpdate":kind,"toolCallId":instance,
             "title":self.title,"kind":"other","status":self.status,"content":content})
     }
+}
+
+fn report_pointer(delivery: &nucleus_core::ReportDelivery, reference: &str) -> String {
+    let headline = delivery
+        .headline
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| delivery.summary.lines().next().unwrap_or(""));
+    let headline: String = headline.trim().chars().take(200).collect();
+    let reference = reference.replace('\'', "'\\''");
+    let mut text = format!(
+        "Report ready\n\n{headline}\n\nRead the full report: nucleus report.get '{reference}'"
+    );
+    if let Some(artifact) = &delivery.artifact {
+        let _ = write!(text, "\nLane {} v{}", artifact.key, artifact.version);
+    }
+    text
 }
 
 fn outcome_text(outcome: &Outcome, answer: Option<&str>) -> String {
@@ -414,6 +436,40 @@ pub(crate) fn message(text: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn report_delivery_pointer_excludes_long_body() {
+        for artifact in [
+            None,
+            Some(nucleus_core::ReportArtifact {
+                key: "qa".into(),
+                version: 7,
+                digest: "abc".into(),
+            }),
+        ] {
+            let delivery = nucleus_core::ReportDelivery {
+                headline: Some("Audit complete".into()),
+                summary: format!("First line\n{}", "private body ".repeat(500)),
+                artifact,
+                head: None,
+            };
+            let text = report_pointer(&delivery, "nucleus#42");
+            assert!(text.len() < 300);
+            assert!(text.contains("Audit complete"));
+            assert!(text.contains("nucleus report.get 'nucleus#42'"));
+            assert!(!text.contains("private body"));
+            if delivery.artifact.is_some() {
+                assert!(text.contains("qa v7"));
+            }
+        }
+        let delivery = nucleus_core::ReportDelivery {
+            headline: None,
+            summary: format!("{}\nbody", "é".repeat(400)),
+            artifact: None,
+            head: None,
+        };
+        assert!(report_pointer(&delivery, "nucleus#42").chars().count() < 300);
+    }
 
     #[test]
     fn a_different_merge_commit_is_presented_as_a_receipt_conflict() {

@@ -296,6 +296,7 @@ fn routes(
         .route_layer(middleware::from_fn_with_state(api.clone(), authorize));
     let tasks = Router::new()
         .route("/v1/tasks/{id}", get(detail))
+        .route("/v1/tasks/{id}/report", get(delivered_report))
         .route("/v1/tasks/{id}/history", get(history))
         .route("/v1/tasks/{id}/commands", post(command))
         .route("/v1/tasks/{id}/events", get(task_events))
@@ -945,6 +946,39 @@ async fn detail(
         run,
         shards: batch.shards,
     }))
+}
+
+async fn delivered_report(
+    State(api): State<Api>,
+    TaskPath(id): TaskPath,
+    Extension(scope): Extension<ControllerScope>,
+) -> Result<Json<Value>, ApiError> {
+    let state = api.service.state.lock().await;
+    let row = api.service.lookup(&state, &id)?;
+    scope.task(&state, row.task.identity())?;
+    let report = row
+        .task
+        .report_task()
+        .ok_or_else(|| ServiceError::ReportInput("Task has no delivered report.".into()))?;
+    let delivery = report
+        .delivery
+        .as_ref()
+        .ok_or_else(|| ServiceError::ReportInput("Task has no delivered report.".into()))?;
+    let lane = if let Some(artifact) = &delivery.artifact {
+        let lane = state
+            .store
+            .lane_version(&report.project, &artifact.key, artifact.version)?
+            .filter(|lane| lane.artifact() == *artifact)
+            .ok_or_else(|| {
+                ServiceError::ReportInput(
+                    "Delivered lane version is unavailable or its digest does not match.".into(),
+                )
+            })?;
+        Some(lane)
+    } else {
+        None
+    };
+    Ok(Json(json!({"delivery": delivery, "lane": lane})))
 }
 
 pub(crate) async fn task_detail_for(
