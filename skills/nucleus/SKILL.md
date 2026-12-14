@@ -127,7 +127,7 @@ see [batch tasks](batch.md).
 
 ## Tasks
 
-`tasks`, `task REF` and `history REF` read tasks. `idle [--hours N]` shows how
+`tasks`, `task REF` and `history REF` read tasks. `report.get REF` reads a delivered report and its exact lane document, if any. `idle [--hours N]` shows how
 long tasks sat between role turns and on what; use it when slots are full but few
 agents are running. Start decisions with `next
 REF`, the public reference such as `'repo#42'`, and follow its wait and command

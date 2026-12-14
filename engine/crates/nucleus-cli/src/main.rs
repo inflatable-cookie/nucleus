@@ -145,6 +145,9 @@ enum TaskQueryAction {
     Tasks,
     /// Read the task detail.
     Task { id: String },
+    /// Read the full delivered report and its exact lane document.
+    #[command(name = "report.get")]
+    ReportGet { id: String },
     /// Read the task's next commands and current wait.
     Next {
         id: String,
@@ -910,6 +913,7 @@ async fn ticket_post(ticket: &Path, suffix: &str, body: Value) -> Result<()> {
     send_control_response(
         run_ticket_request(ticket, Method::POST, suffix, Some(body))?,
         false,
+        false,
     )
     .await
 }
@@ -949,9 +953,9 @@ async fn next_control(endpoint: SocketAddr, id: &str) -> Result<()> {
         )?
         .send()
         .await?;
-        return print_control_response(fallback, false, &hex::encode(key)).await;
+        return print_control_response(fallback, false, false, &hex::encode(key)).await;
     }
-    print_control_response(response, false, &hex::encode(key)).await
+    print_control_response(response, false, false, &hex::encode(key)).await
 }
 
 fn run_ticket_request(
@@ -1071,6 +1075,11 @@ impl TaskQueryAction {
             Self::Task { id } => Ok((
                 Method::GET,
                 format!("/v1/tasks/{}", task_segment(&id)?),
+                None,
+            )),
+            Self::ReportGet { id } => Ok((
+                Method::GET,
+                format!("/v1/tasks/{}/report", task_segment(&id)?),
                 None,
             )),
             Self::Watch { id, .. } => Ok((
@@ -1270,6 +1279,7 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
     let (key, actor) = control_caller()?;
     let action = resolve_mcp_token_action(endpoint, action, &key, actor.as_deref()).await?;
     let board_link = matches!(action, A::TaskQuery(TaskQueryAction::Ui { revoke: false }));
+    let report = matches!(action, A::TaskQuery(TaskQueryAction::ReportGet { .. }));
     let (method, path, body) = match action {
         A::Planning(action) => action.request()?,
         A::TaskQuery(query) => query.request()?,
@@ -1280,11 +1290,16 @@ async fn control(endpoint: SocketAddr, action: Action) -> Result<()> {
     send_control_response(
         request(endpoint, method, &path, &key, body, actor.as_deref())?,
         board_link,
+        report,
     )
     .await
 }
 
-async fn send_control_response(builder: RequestBuilder, board_link: bool) -> Result<()> {
+async fn send_control_response(
+    builder: RequestBuilder,
+    board_link: bool,
+    report: bool,
+) -> Result<()> {
     let (client, request) = builder.build_split();
     let request = request?;
     let bearer = request
@@ -1294,12 +1309,13 @@ async fn send_control_response(builder: RequestBuilder, board_link: bool) -> Res
         .to_str()?;
     let secret = bearer.trim_start_matches("Bearer ").to_owned();
     let response = client.execute(request).await?;
-    print_control_response(response, board_link, &secret).await
+    print_control_response(response, board_link, report, &secret).await
 }
 
 async fn print_control_response(
     response: reqwest::Response,
     board_link: bool,
+    report: bool,
     secret: &str,
 ) -> Result<()> {
     let status = response.status();
@@ -1329,6 +1345,25 @@ async fn print_control_response(
     let result = result?;
     if board_link {
         println!("{}", result["url"].as_str().ok_or("invalid board link")?);
+    } else if report {
+        println!(
+            "{}",
+            result["delivery"]["summary"]
+                .as_str()
+                .ok_or("invalid report summary")?
+        );
+        if !result["lane"].is_null() {
+            println!(
+                "\nLane {} v{}\n\n{}",
+                result["lane"]["key"].as_str().ok_or("invalid lane key")?,
+                result["lane"]["version"]
+                    .as_u64()
+                    .ok_or("invalid lane version")?,
+                result["lane"]["document"]
+                    .as_str()
+                    .ok_or("invalid lane document")?
+            );
+        }
     } else {
         println!("{}", serde_json::to_string_pretty(&result)?);
     }

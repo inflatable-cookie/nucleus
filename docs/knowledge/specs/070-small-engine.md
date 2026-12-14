@@ -67,6 +67,7 @@ Later decisions carry their own attribution.
      does not start the clock. The task retains its worker and reviewer bindings
      between runs.
    - Each worker or reviewer run is one `tool_call`, titled with its role and what it's doing ("Worker: adding the retry test", "Reviewer: checking round 2"). It's updated in place with the agent's current activity and elapsed time, drawn from the observed turn: the running command, a file being edited or tests running.
+   - A delivered report’s ACP outcome gives the headline and `nucleus report.get REF`, plus the lane key and version when present. The command reads the full stored summary and exact delivered lane document under task-read authority.
    - A role's outcome is one message on its card. The transcript also records the task's finish and any decisions made outside a run.
    - No noise. Retries, timeouts, deferrals, unknown reads and repeated identical states produce nothing. A state that persists becomes a status change, shown once.
 
