@@ -315,28 +315,35 @@ impl Host {
 }
 
 /// One pass after the host shows the current state of the planner and workers.
-async fn pass(service: &crate::Service, host: &Host) -> Vec<crate::PassOutcome> {
+/// Publishing that snapshot is the thread change the real host announces, so wake
+/// the task instead of waiting out the scheduler's host-recheck delay.
+async fn pass(service: &crate::Service, host: &Host, id: &str) -> Vec<crate::PassOutcome> {
     host.publish(service);
+    service.state.lock().await.schedule.wake(
+        id,
+        tokio::time::Instant::now(),
+        crate::schedule::Priority::Decision,
+    );
     service.pass().await.unwrap()
 }
 
 /// Run `count` passes.
-async fn passes(service: &crate::Service, host: &Host, count: usize) {
+async fn passes(service: &crate::Service, host: &Host, id: &str, count: usize) {
     for _ in 0..count {
-        pass(service, host).await;
+        pass(service, host, id).await;
     }
 }
 
 /// Pass until the host has accepted a send after `before`, then one more pass, so a
 /// second send would show.
-async fn pass_until_sent(service: &crate::Service, host: &Host, before: usize) {
+async fn pass_until_sent(service: &crate::Service, host: &Host, id: &str, before: usize) {
     for _ in 0..6 {
-        pass(service, host).await;
+        pass(service, host, id).await;
         if host.sent_count() > before {
             break;
         }
     }
-    pass(service, host).await;
+    pass(service, host, id).await;
 }
 
 /// Store a queued worker task, pass until the worker is delegated, and have the
@@ -362,7 +369,7 @@ async fn worker_with_open_question(
         )
         .unwrap();
     for _ in 0..12 {
-        pass(service, host).await;
+        pass(service, host, id).await;
         let delegated = host
             .sent
             .lock()
@@ -400,7 +407,7 @@ async fn worker_with_open_question(
         String::from_utf8_lossy(&body)
     );
     host.done.lock().unwrap().insert(launch.thread.clone());
-    passes(service, host, 3).await;
+    passes(service, host, id, 3).await;
     assert!(
         service.task(id).await.unwrap().task.question().is_some(),
         "the worker's question is open"
@@ -443,14 +450,14 @@ async fn hold_first_sends_one_release_turn_with_the_reason_and_note() {
         .await
         .unwrap();
     assert!(service.task(id).await.unwrap().task.question().is_none());
-    passes(&service, &host, 3).await;
+    passes(&service, &host, id, 3).await;
     assert_eq!(host.sent_count(), before, "no send while held");
 
     service
         .command(id, &operator(), Command::ReleaseNote(NOTE.into()))
         .await
         .unwrap();
-    pass_until_sent(&service, &host, before).await;
+    pass_until_sent(&service, &host, id, before).await;
     let released = host.texts_since(before);
     assert_eq!(released.len(), 1, "exactly one send after release");
     assert!(released[0].contains(HOLD), "{}", released[0]);
@@ -483,14 +490,14 @@ async fn answer_then_hold_sends_one_release_turn_with_the_reason_and_note() {
         .await
         .unwrap();
     assert!(service.task(id).await.unwrap().task.question().is_none());
-    passes(&service, &host, 3).await;
+    passes(&service, &host, id, 3).await;
     assert_eq!(host.sent_count(), before, "no send while held");
 
     service
         .command(id, &operator(), Command::ReleaseNote(NOTE.into()))
         .await
         .unwrap();
-    pass_until_sent(&service, &host, before).await;
+    pass_until_sent(&service, &host, id, before).await;
     let released = host.texts_since(before);
     assert_eq!(released.len(), 1, "exactly one send after release");
     assert!(released[0].contains(HOLD), "{}", released[0]);
