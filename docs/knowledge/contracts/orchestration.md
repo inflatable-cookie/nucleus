@@ -377,11 +377,15 @@ alias transition without allocating again, while if the volume or Barge's state
 is unavailable it keeps the recorded binding and retries on the next pass rather
 than downgrading the run. A launch whose recorded root is gone uses the
 run-scratch directory.
-Nextest names the assigned directory in `NUCLEUS_TEST_TMPDIR` for test
-processes, and its setup script publishes the physical path of that directory as
-`TMPDIR`, `TMP` and `TEMP`. Oxide manages build temp and hands the caller's temp
+Nextest runs at most one release-activation fixture at a time to bound staged
+engine binaries on the shared test volume. Nextest names the assigned directory
+in `NUCLEUS_TEST_TMPDIR` for test processes, and its setup script publishes the
+physical path of that directory as `TMPDIR`, `TMP` and `TEMP`. Oxide manages build temp and hands the caller's temp
 to test binaries canonicalised, so the script and the test compare physical
-paths and agree whichever wrapper ran them. See
+paths and agree whichever wrapper ran them. A failed engine nextest run names
+the assigned folder when output indicates ENOSPC or SQLite full, and flags
+SQLite I/O errors as possible exhaustion. The diagnostic is evidence to inspect,
+not proof that every I/O error was caused by test temp. See
 [run test temp](../../../engine/crates/nucleus-service/src/scratch/test_temp.rs)
 and [Nextest setup scripts](https://nexte.st/docs/configuration/setup-scripts/).
 
