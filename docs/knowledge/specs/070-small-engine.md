@@ -698,12 +698,23 @@ Later decisions carry their own attribution.
       matched to its recorded task agents or parent bindings, are deleted once
       in bounded batches.
     - Planning history keeps every version from the last 30 days plus the
-      newest 20 versions of each record. Older versions are compacted after a
-      verified backup. Byte-identical snapshots count once per record, at their
-      earliest sequence. Imported versions use their original timestamp when
-      available. Item timestamps, edit revisions and artifacts awaiting
-      acceptance survive compaction. Existing backups keep the full history until they age
-      out.
+      newest 20 versions of each record. Finished items (dropped leads or
+      papercuts, or promoted items whose task is Done or Cancelled) whose last
+      change is more than 30 days old keep only their latest version. For any
+      item, import-era rows (`legacy_snapshot`, `legacy_version`,
+      `project_import`, `import`) older than its first native change collapse to
+      the latest of them once older than 30 days. Lanes keep the 30-day and
+      newest-20 rule, including versions delivered by or pinned as baselines for
+      report tasks. Older versions are compacted after a verified backup.
+      Byte-identical snapshots count once per record, at their earliest
+      sequence. Imported versions use their original timestamp when available.
+      Item timestamps, edit revisions and artifacts awaiting acceptance survive
+      compaction. Existing backups keep the full history until they age out.
+      Fresh stores enable `PRAGMA auto_vacuum = INCREMENTAL` on creation;
+      existing stores convert once with a full `VACUUM` after a verified backup
+      while the engine holds the database exclusively, and each subsequent
+      compaction pass reclaims free pages in bounded `PRAGMA incremental_vacuum`
+      steps (Tom, 2026-12-14).
     - Scheduled database backups retain 24 six-hourly copies, 14 daily copies
       and eight weekly copies. These quotas are fixed. See
       [Rust engine capture](retired/028-store-backups.md#rust-engine-capture).

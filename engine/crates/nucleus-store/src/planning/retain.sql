@@ -8,14 +8,54 @@ WITH copies AS MATERIALIZED (
            row_number() OVER (PARTITION BY snapshot COLLATE BINARY ORDER BY sequence) AS copy
     FROM planning_history WHERE project=?1 AND kind=?2 AND id=?3 AND sequence<=?4
 ), versions AS (
-    SELECT sequence, coalesce(round(original_seconds*1000), at_ms) AS version_ms,
+    SELECT sequence, action, coalesce(round(original_seconds*1000), at_ms) AS version_ms,
            row_number() OVER (ORDER BY sequence DESC) AS recency
     FROM copies WHERE copy=1
+), first_native AS (
+    SELECT min(sequence) AS seq
+    FROM planning_history
+    WHERE project=?1 AND kind='item' AND id=?3
+      AND action NOT IN ('legacy_snapshot','legacy_version','project_import','import')
+), pre_native_imports AS (
+    SELECT sequence, version_ms,
+           row_number() OVER (ORDER BY sequence DESC) AS import_recency
+    FROM versions
+    WHERE ?2='item'
+      AND action IN ('legacy_snapshot','legacy_version','project_import','import')
+      AND ((SELECT seq FROM first_native) IS NULL OR sequence < (SELECT seq FROM first_native))
+), finished_item AS (
+    SELECT 1 AS ok
+    WHERE ?2='item'
+      AND EXISTS (
+          SELECT 1 FROM planning_items pi
+          WHERE pi.project=?1 AND pi.id=?3
+            AND (
+                json_extract(pi.snapshot, '$.state')='dropped'
+                OR (
+                    json_extract(pi.snapshot, '$.state')='promoted'
+                    AND NOT EXISTS (
+                        SELECT 1 FROM tasks t
+                        WHERE t.id=json_extract(pi.snapshot, '$.taskId')
+                          AND t.phase NOT IN ('done','cancelled')
+                    )
+                )
+            )
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM planning_history newer
+          WHERE newer.project=?1 AND newer.kind='item' AND newer.id=?3
+            AND newer.sequence>?4
+      )
+      AND coalesce((SELECT max(coalesce(round(original_seconds*1000), at_ms)) FROM copies), ?5) < ?5
 )
 DELETE FROM planning_history WHERE sequence IN (
     SELECT sequence FROM copies WHERE copy>1
     UNION ALL
     SELECT sequence FROM versions WHERE recency>20 AND version_ms<?5
+    UNION ALL
+    SELECT sequence FROM versions WHERE recency>1 AND EXISTS (SELECT 1 FROM finished_item)
+    UNION ALL
+    SELECT sequence FROM pre_native_imports WHERE import_recency>1 AND version_ms<?5
 )
 AND (?2!='lane' OR NOT EXISTS (
     SELECT 1 FROM tasks WHERE json_extract(report_task,'$.project')=?1 AND (
