@@ -57,7 +57,7 @@ async fn board_wire_fixtures_match_engine_responses() {
         let response = get_as(&api, path, &BOARD_KEY).await;
         assert_eq!(response.status(), StatusCode::OK, "{path}");
         let actual = json_body(response).await;
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        let path = crate_manifest_dir()
             .join("../../../test/fixtures")
             .join(name);
         if std::env::var_os("NUCLEUS_UPDATE_WIRE_FIXTURES").is_some() {
