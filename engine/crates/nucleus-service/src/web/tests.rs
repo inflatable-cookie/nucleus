@@ -55,6 +55,13 @@ const BOARD_KEY: [u8; 32] = [2; 32];
 const PLANNER_KEY: [u8; 32] = [5; 32];
 const LOCAL_HOST: &str = "127.0.0.1:9";
 
+fn crate_manifest_dir() -> std::path::PathBuf {
+    std::path::PathBuf::from(
+        std::env::var_os("CARGO_MANIFEST_DIR")
+            .expect("run this test through Cargo or nextest so CARGO_MANIFEST_DIR is set"),
+    )
+}
+
 fn without_transcript(lifecycle: &Value) -> serde_json::Map<String, Value> {
     let mut map = lifecycle.as_object().unwrap().clone();
     map.remove("transcript");
@@ -1072,7 +1079,7 @@ async fn run_mounted_board(
     address: std::net::SocketAddr,
     cookie: &str,
 ) -> std::process::Output {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let root = crate_manifest_dir().join("../../..");
     let jsdom = tokio::process::Command::new("node")
         .current_dir(&root)
         .args([

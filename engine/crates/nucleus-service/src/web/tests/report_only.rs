@@ -488,8 +488,7 @@ async fn board_next_wire_fixture_matches_a_report_ready_task() {
         );
         actual["stateSinceMs"] = json!(0);
     }
-    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../test/fixtures/rust-next.json");
+    let path = crate_manifest_dir().join("../../../test/fixtures/rust-next.json");
     if std::env::var_os("NUCLEUS_UPDATE_WIRE_FIXTURES").is_some() {
         std::fs::write(
             &path,
