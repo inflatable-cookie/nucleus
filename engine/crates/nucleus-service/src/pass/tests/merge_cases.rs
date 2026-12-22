@@ -2,6 +2,8 @@ use std::os::unix::fs::PermissionsExt;
 
 use super::*;
 
+mod runner_retries;
+
 #[tokio::test]
 #[expect(
     clippy::too_many_lines,

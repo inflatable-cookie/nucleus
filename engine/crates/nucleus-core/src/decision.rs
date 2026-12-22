@@ -122,6 +122,15 @@ pub struct WorkflowRunRef {
 pub struct PreStartCancelled {
     pub checks: Vec<String>,
     pub workflow_runs: Vec<WorkflowRunRef>,
+    pub runner_shortage: Option<RunnerShortage>,
+}
+
+/// Positive GitHub evidence for every cancellation in this rerun batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RunnerShortage {
+    pub first_cancelled_ms: u64,
+    pub last_cancelled_ms: u64,
+    pub checks_pending: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,7 +142,7 @@ pub enum CheckState {
     BaseMoved,
     FailedRequired(Vec<String>),
     /// Required GitHub Actions checks ended `cancelled` with zero steps run
-    /// (pre-start runner-acquisition failure) and can be rerun by workflow run.
+    /// and can be rerun by workflow run.
     PreStartCancelled(Box<PreStartCancelled>),
     Ready,
 }
@@ -193,6 +202,8 @@ pub enum WaitReason {
     WorkspaceUnknown,
     WorkspaceBlocked,
     ChecksPending,
+    #[serde(rename = "github_runners")]
+    GitHubRunners,
     BaseFixPending,
     Prerequisite,
     Capacity,
@@ -225,6 +236,11 @@ pub enum Action {
         via: Launch,
     },
     Wait(WaitReason),
+    WaitForGitHubRunners {
+        attempts: u32,
+        next_retry_ms: Option<u64>,
+        exhausted: bool,
+    },
     Advance(Phase),
     Revoke,
     Merge {

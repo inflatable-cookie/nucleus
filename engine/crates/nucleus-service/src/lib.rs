@@ -434,6 +434,7 @@ enum WaitDetail {
     /// The slot pool and counts shown on the board and in Next.
     SlotCap(String),
     BaseFix(String),
+    GitHubRunners(String),
     Archive(String),
     Prerequisites(Vec<String>),
 }
@@ -1441,6 +1442,12 @@ impl Service {
                     | ServiceError::ParentHoldBackoff { until }
                     | ServiceError::ParentRetry { until, .. },
                 ) => *until,
+                Ok(Action::WaitForGitHubRunners { next_retry_ms, .. }) => {
+                    let next = next_retry_ms.map_or(delay, |at| {
+                        delay.min(Duration::from_millis(at.saturating_sub(now_ms())))
+                    });
+                    now + self.forge_backoff().max(next)
+                }
                 _ if waiting_on_forge => now + self.forge_backoff().max(delay),
                 _ if archive_due || wait == Some(WaitReason::HostUnknown) => {
                     (now + delay).max(self.host.request_retry_at().unwrap_or(now))

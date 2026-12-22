@@ -384,13 +384,20 @@ fn wait_label(task: &Task, wait: Option<WaitReason>) -> Option<&'static str> {
         Some(WaitReason::ReviewPublicationBlocked) => "publication",
         Some(WaitReason::WorkspaceUnknown | WaitReason::WorkspaceBlocked) => "workspace",
         Some(WaitReason::ChecksPending) => "checks",
+        Some(WaitReason::GitHubRunners) if task.phase() == Phase::Merging => {
+            "waiting for GitHub runners"
+        }
         Some(WaitReason::BaseFixPending) => "base fix",
         Some(WaitReason::AssignmentTooLarge) => "size",
         Some(WaitReason::Stopping) => "stopping",
         Some(WaitReason::EngineBlocked) => "blocked",
         Some(WaitReason::OperatorDeclined) => "declined",
         Some(
-            WaitReason::Running | WaitReason::Hold | WaitReason::MergeHold | WaitReason::Capacity,
+            WaitReason::Running
+            | WaitReason::Hold
+            | WaitReason::MergeHold
+            | WaitReason::Capacity
+            | WaitReason::GitHubRunners,
         )
         | None => return None,
     })
@@ -1002,6 +1009,7 @@ mod tests {
             W::WorkspaceUnknown,
             W::WorkspaceBlocked,
             W::ChecksPending,
+            W::GitHubRunners,
             W::BaseFixPending,
             W::Prerequisite,
             W::Capacity,

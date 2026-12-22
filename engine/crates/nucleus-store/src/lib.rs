@@ -54,7 +54,7 @@ use serde_json::{Value, json};
 pub use allowance::{Allowance, AllowanceExtension, AllowanceObservation, AllowanceView};
 pub use check_rerun::{
     CheckRerunBinding, CheckRerunBlock, CheckRerunClaim, CheckRerunRecord, MAX_PRE_START_RERUNS,
-    RERUN_SPACING_MS,
+    RERUN_SPACING_MS, RunnerReruns,
 };
 pub use completion_notices::CompletionNotice;
 pub use dependencies::{

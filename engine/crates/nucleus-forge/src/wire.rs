@@ -1,6 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use nucleus_core::{CheckState, Forge, Head, PreStartCancelled, PullRequest, WorkflowRunRef};
+use nucleus_core::{
+    CheckState, Forge, Head, PreStartCancelled, PullRequest, RunnerShortage, WorkflowRunRef,
+};
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -169,6 +171,10 @@ enum NamedCheck {
     #[serde(rename_all = "camelCase")]
     CheckRun {
         name: String,
+        #[serde(default)]
+        details_url: Option<String>,
+        #[serde(skip)]
+        runner_evidence: Option<RunnerEvidence>,
         #[serde(deserialize_with = "Deserialize::deserialize")]
         conclusion: Option<String>,
         #[serde(rename = "isRequired")]
@@ -222,14 +228,60 @@ impl NamedCheck {
         self.workflow_run()
     }
 
+    fn runner_candidate(&self, repository: &crate::Repository) -> Option<(WorkflowRunRef, u64)> {
+        let Self::CheckRun { details_url, .. } = self else {
+            return None;
+        };
+        let run = self.pre_start_workflow_run()?;
+        let url = reqwest::Url::parse(details_url.as_deref()?).ok()?;
+        if url.scheme() != "https" || url.host_str() != Some("github.com") {
+            return None;
+        }
+        let path = url.path().split('/').skip(1).collect::<Vec<_>>();
+        let ([owner, repo, "actions", "runs", run_id, "job", job_id]
+        | [owner, repo, "runs", run_id, "jobs", job_id]) = path.as_slice()
+        else {
+            return None;
+        };
+        if !repository.matches(owner, repo) || run_id.parse::<u64>().ok()? != run.run_id {
+            return None;
+        }
+        Some((run, job_id.parse().ok().filter(|id| *id > 0)?))
+    }
+
+    fn set_runner_evidence(&mut self, evidence: RunnerEvidence) {
+        if let Self::CheckRun {
+            runner_evidence, ..
+        } = self
+        {
+            *runner_evidence = Some(evidence);
+        }
+    }
+
+    fn runner_cancelled_ms(&self) -> Option<u64> {
+        if let Self::CheckRun {
+            runner_evidence: Some(RunnerEvidence::Unavailable(ms)),
+            ..
+        } = self
+        {
+            return Some(*ms);
+        }
+        None
+    }
+
     fn result(&self) -> (&str, CheckResult) {
         use CheckResult::{Failed, Passed, Pending, PreStartCancelled, Unknown};
         match self {
             Self::CheckRun {
-                name, conclusion, ..
+                name,
+                conclusion,
+                runner_evidence,
+                ..
             } => (
                 name,
-                if self.pre_start_workflow_run().is_some() {
+                if matches!(runner_evidence, Some(RunnerEvidence::Stale)) {
+                    Unknown
+                } else if self.pre_start_workflow_run().is_some() {
                     PreStartCancelled
                 } else {
                     match conclusion.as_deref() {
@@ -254,6 +306,11 @@ impl NamedCheck {
             ),
         }
     }
+}
+
+pub(super) enum RunnerEvidence {
+    Stale,
+    Unavailable(u64),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -392,6 +449,40 @@ impl GraphReply {
 }
 
 impl Checks {
+    pub(super) fn runner_candidates(
+        &self,
+        repository: &crate::Repository,
+    ) -> impl Iterator<Item = (usize, WorkflowRunRef, u64)> {
+        let contexts = self
+            .status_check_rollup
+            .as_ref()
+            .and_then(|rollup| rollup.contexts.as_ref());
+        let any_required = contexts
+            .is_some_and(|contexts| contexts.nodes.iter().flatten().any(NamedCheck::is_required));
+        contexts
+            .into_iter()
+            .flat_map(|contexts| contexts.nodes.iter().enumerate())
+            .filter_map(move |(index, check)| {
+                let check = check
+                    .as_ref()
+                    .filter(|check| !any_required || check.is_required())?;
+                let (run, job_id) = check.runner_candidate(repository)?;
+                Some((index, run, job_id))
+            })
+    }
+
+    pub(super) fn set_runner_evidence(&mut self, index: usize, evidence: RunnerEvidence) {
+        if let Some(check) = self
+            .status_check_rollup
+            .as_mut()
+            .and_then(|rollup| rollup.contexts.as_mut())
+            .and_then(|contexts| contexts.nodes.get_mut(index))
+            .and_then(Option::as_mut)
+        {
+            check.set_runner_evidence(evidence);
+        }
+    }
+
     pub(crate) fn next_cursor(&self) -> Option<&str> {
         let page = &self
             .status_check_rollup
@@ -446,6 +537,10 @@ impl Checks {
         }
         let mut results = BTreeMap::new();
         let mut pre_start_runs: BTreeMap<&str, BTreeSet<WorkflowRunRef>> = BTreeMap::new();
+        let mut runner_runs = BTreeSet::new();
+        let mut runner_checks = BTreeSet::new();
+        let mut first_cancelled_ms = u64::MAX;
+        let mut last_cancelled_ms = 0;
         for check in contexts
             .nodes
             .iter()
@@ -456,6 +551,15 @@ impl Checks {
             if name.trim().is_empty() {
                 return CheckState::Unknown;
             }
+            if let Some(run) = check.pre_start_workflow_run()
+                && let Some(cancelled_ms) = check.runner_cancelled_ms()
+            {
+                runner_runs.insert(run);
+                runner_checks.insert(name);
+                first_cancelled_ms = first_cancelled_ms.min(cancelled_ms);
+                last_cancelled_ms = last_cancelled_ms.max(cancelled_ms);
+                continue;
+            }
             if let Some(run) = check.pre_start_workflow_run() {
                 pre_start_runs.entry(name).or_default().insert(run);
             }
@@ -464,10 +568,8 @@ impl Checks {
                 .and_modify(|prior: &mut CheckResult| *prior = (*prior).max(result))
                 .or_insert(result);
         }
-        if results
-            .values()
-            .any(|result| *result == CheckResult::Failed)
-        {
+        let has = |wanted| results.values().any(|result| *result == wanted);
+        if has(CheckResult::Failed) {
             let failures = results
                 .iter()
                 .filter(|(_, result)| {
@@ -477,31 +579,42 @@ impl Checks {
                 .collect::<Vec<_>>();
             return CheckState::FailedRequired(failures);
         }
-        if incomplete
-            || results
-                .values()
-                .any(|result| *result == CheckResult::Unknown)
-        {
+        if incomplete || has(CheckResult::Unknown) {
             return CheckState::Unknown;
         }
-        if results
-            .values()
-            .any(|result| *result == CheckResult::Pending)
-        {
-            return CheckState::Pending;
-        }
+        let gating_pending = has(CheckResult::Pending);
         let cancelled_checks = results
             .iter()
             .filter(|(_, result)| **result == CheckResult::PreStartCancelled)
             .map(|(name, _)| (*name).to_owned())
             .collect::<Vec<_>>();
         if !cancelled_checks.is_empty() {
+            if gating_pending {
+                return CheckState::Pending;
+            }
             return pre_start_cancelled_state(
                 contexts,
                 &results,
                 &pre_start_runs,
                 cancelled_checks,
             );
+        }
+        if !runner_runs.is_empty() {
+            let checks_pending = contexts.nodes.iter().flatten().any(|check| {
+                check.workflow_run().is_some() && check.result().1 == CheckResult::Pending
+            }) || gating_pending;
+            return CheckState::PreStartCancelled(Box::new(PreStartCancelled {
+                checks: runner_checks.into_iter().map(str::to_owned).collect(),
+                workflow_runs: runner_runs.into_iter().collect(),
+                runner_shortage: Some(RunnerShortage {
+                    first_cancelled_ms,
+                    last_cancelled_ms,
+                    checks_pending,
+                }),
+            }));
+        }
+        if gating_pending {
+            return CheckState::Pending;
         }
         CheckState::Ready
     }
@@ -589,6 +702,7 @@ fn pre_start_cancelled_state(
         CheckState::PreStartCancelled(Box::new(PreStartCancelled {
             checks: cancelled_checks,
             workflow_runs,
+            runner_shortage: None,
         }))
     }
 }
