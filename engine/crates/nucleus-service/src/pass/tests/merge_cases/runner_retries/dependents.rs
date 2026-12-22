@@ -440,6 +440,53 @@ async fn a_refused_retry_does_not_settle_an_earlier_uncertain_send() {
     server.abort();
 }
 
+/// GitHub's own list of runs settles a rerun, whatever its check now gates.
+#[tokio::test]
+async fn an_unsettled_rerun_holds_the_head_after_its_check_becomes_optional() {
+    let optional = |mut check: Value| {
+        check["isRequired"] = json!(false);
+        check
+    };
+    // The pre-start rerun has no outcome, and the shortage is due.
+    let (_home, service, facts, server) = shortage().await;
+    facts.lock().unwrap().beside = vec![unexplained(RUN + 1, 1)];
+    assert_reruns(&service, &facts, 1, 0, &[RUN + 1]).await;
+    facts.lock().unwrap().beside = vec![optional(unexplained(RUN + 1, 1))];
+    for minute in [2, 10] {
+        assert_reruns(&service, &facts, minute, 0, &[RUN + 1]).await;
+    }
+    facts.lock().unwrap().other_attempt = 2;
+    assert_reruns(&service, &facts, 11, 1, &[RUN + 1]).await;
+    server.abort();
+
+    // Then the other way round, until GitHub or the budget settles it.
+    for advances in [true, false] {
+        let (_home, service, facts, server) = shortage().await;
+        assert_reruns(&service, &facts, 2, 1, &[]).await;
+        {
+            let mut facts = facts.lock().unwrap();
+            facts.optional = vec![MACOS];
+            facts.beside = vec![unexplained(RUN + 1, 1)];
+        }
+        let waits = Action::Wait(WaitReason::ChecksPending);
+        for minute in [3, 10] {
+            assert_eq!(step(&service, START + minute * MINUTE).await, waits);
+            assert!(facts.lock().unwrap().other_reruns.is_empty());
+        }
+        if advances {
+            facts.lock().unwrap().attempt = 2;
+            for minute in [11, 12, 13] {
+                assert_eq!(step(&service, START + minute * MINUTE).await, waits);
+            }
+            assert_eq!(facts.lock().unwrap().other_reruns, [RUN + 1; 3]);
+        }
+        let end = START + if advances { 14 * MINUTE } else { DAY };
+        assert_eq!(step(&service, end).await, Action::Advance(Phase::Working));
+        assert_eq!(facts.lock().unwrap().reruns, 1);
+        server.abort();
+    }
+}
+
 #[tokio::test]
 async fn two_unexplained_runs_are_rerun_one_at_a_time() {
     for reply in [StatusCode::BAD_GATEWAY, StatusCode::CREATED] {

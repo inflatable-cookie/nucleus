@@ -4,7 +4,10 @@ use nucleus_core::{Action, Head, RunnerShortage, WaitReason, WorkflowRunRef};
 use nucleus_forge::{ForgeError, PullTarget, RerunWrite};
 use nucleus_store::{CheckRerunBinding, DispatchMode, RunnerReruns, TaskRow, TellSubmission};
 
-use crate::{Service, ServiceError, event, pass::record_forge_failure};
+use crate::{
+    Service, ServiceError, event,
+    pass::{capture_forge, record_forge_failure},
+};
 
 fn runner_wait(record: &RunnerReruns, next_retry_ms: Option<u64>, now: u64) -> Action {
     Action::WaitForGitHubRunners {
@@ -52,31 +55,63 @@ impl Service {
         Ok(runner_wait(&record, next, now))
     }
 
-    /// Whether a rerun was sent for the attempt these runs still show. Its
-    /// outcome is unknown until GitHub reports the next one.
-    pub(super) async fn shortage_rerun_unsettled(
+    pub(super) async fn shortage_record(
         &self,
         row: &TaskRow,
         head: &Head,
-        runs: &[WorkflowRunRef],
-    ) -> Result<bool, ServiceError> {
+    ) -> Result<Option<RunnerReruns>, ServiceError> {
         let task = &row.task;
         let binding = CheckRerunBinding {
             pull_url: task.pull_request().ok_or(ServiceError::Input)?.url.clone(),
             head: head.clone(),
         };
-        let record = self
-            .state
-            .lock()
-            .await
-            .store
-            .runner_reruns(&task.identity().id, &binding)?;
-        Ok(record.is_some_and(|record| runs.iter().any(|run| !record.can_target(*run))))
+        let state = self.state.lock().await;
+        Ok(state.store.runner_reruns(&task.identity().id, &binding)?)
     }
 
-    /// Rerun or keep waiting. `other_unsettled` keeps a due rerun back while
-    /// another one on this head has no known outcome. Breaks with the failed
-    /// checks the worker must see.
+    /// Whether a rerun recorded for this head still has no known outcome. Every
+    /// recorded send counts, even when its check no longer gates the merge. Only
+    /// a later attempt settles it: one in `observed`, or in GitHub's list of runs.
+    /// Sending `resend` again adds no other run to those in flight.
+    pub(super) async fn rerun_unsettled(
+        &self,
+        row: &TaskRow,
+        target: &PullTarget,
+        head: &Head,
+        observed: &[WorkflowRunRef],
+        resend: Option<WorkflowRunRef>,
+    ) -> Result<bool, ServiceError> {
+        let task = &row.task;
+        let id = &task.identity().id;
+        let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
+        let shortage = self.shortage_record(row, head).await?;
+        let pre_start = self.state.lock().await.store.check_reruns(id, url, head)?;
+        let mut sent = shortage
+            .map(|record| record.sent().to_vec())
+            .unwrap_or_default();
+        if let Some(record) = pre_start
+            && !resend.is_some_and(|run| record.is_unsettled(run))
+        {
+            sent.extend(record.unsettled());
+        }
+        sent.retain(|sent| {
+            !observed
+                .iter()
+                .any(|run| run.run_id == sent.run_id && run.run_attempt > sent.run_attempt)
+        });
+        if sent.is_empty() {
+            return Ok(false);
+        }
+        if sent.iter().any(|sent| observed.contains(sent)) {
+            return Ok(true);
+        }
+        let settled = capture_forge(self, self.forge.reruns_settled(target, head, &sent).await);
+        Ok(!settled.unwrap_or(false))
+    }
+
+    /// Rerun or keep waiting. A due rerun waits while another one on this head
+    /// has no known outcome. `observed` holds every cancelled run this pass saw.
+    /// Breaks with the failed checks the worker must see.
     pub(super) async fn retry_runner_shortage(
         &self,
         row: &TaskRow,
@@ -84,7 +119,7 @@ impl Service {
         head: &Head,
         shortage: &RunnerShortage,
         runs: &[WorkflowRunRef],
-        other_unsettled: bool,
+        observed: &[WorkflowRunRef],
     ) -> Result<ControlFlow<Vec<String>, Action>, ServiceError> {
         let task = &row.task;
         let id = &task.identity().id;
@@ -124,11 +159,16 @@ impl Service {
             .min_by_key(|run| (run.run_attempt, run.run_id))
             .filter(|_| runs.iter().all(|run| record.can_target(*run)));
         let next = run.map(|_| record.next_retry_ms());
-        let Some(run) = run.filter(|_| {
-            !other_unsettled && !shortage.checks_pending && record.next_retry_ms() <= now
-        }) else {
+        let Some(run) = run.filter(|_| !shortage.checks_pending && record.next_retry_ms() <= now)
+        else {
             return wait(&record, next.filter(|next| *next > now), now);
         };
+        if self
+            .rerun_unsettled(row, target, head, observed, None)
+            .await?
+        {
+            return wait(&record, None, now);
+        }
         if self.dispatch_mode().await == DispatchMode::Stopped {
             return wait(&record, None, now);
         }

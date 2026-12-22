@@ -901,7 +901,8 @@ Later decisions carry their own attribution.
     a time, for one run. The next waits until no workflow on the head is
     active and GitHub has refused the last one or shows that run's next
     attempt. Neither an uncertain send nor a spent allowance settles it, and a
-    refused or deferred retry says nothing about an earlier uncertain send. Only
+    refused or deferred retry says nothing about an earlier uncertain send. Every
+    recorded send counts, even when its check stops gating the merge. Only
     the same pre-start run may be sent again, within its three. Once those are
     spent, or if the shortage's own rerun never settles, it goes to the worker
     when the shortage ends or its budget runs out. The task's

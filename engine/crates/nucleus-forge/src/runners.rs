@@ -581,32 +581,63 @@ impl GitHub {
         head: &Head,
         observed: &[WorkflowRunRef],
     ) -> Result<bool, ForgeError> {
-        let mut matched = BTreeSet::new();
+        let runs = self.runs_on_head(Some(account), target, head).await?;
+        Ok(runs.is_some_and(|runs| {
+            runs.iter().all(|run| run.status == "completed")
+                && observed.iter().all(|wanted| {
+                    runs.iter()
+                        .any(|run| run.id == wanted.run_id && run.attempt == wanted.run_attempt)
+                })
+        }))
+    }
+
+    /// Whether GitHub shows a later attempt for every one of these runs. It
+    /// reads the head's runs, so it doesn't matter which checks gate the merge.
+    ///
+    /// # Errors
+    /// Returns an error when the runs can't be read.
+    pub async fn reruns_settled(
+        &self,
+        target: &PullTarget,
+        head: &Head,
+        sent: &[WorkflowRunRef],
+    ) -> Result<bool, ForgeError> {
+        let runs = self.runs_on_head(None, target, head).await?;
+        Ok(runs.is_some_and(|runs| {
+            sent.iter().all(|sent| {
+                runs.iter()
+                    .any(|run| run.id == sent.run_id && run.attempt > sent.run_attempt)
+            })
+        }))
+    }
+
+    /// Every Actions run on the head, or `None` when the list isn't complete.
+    async fn runs_on_head(
+        &self,
+        mut account: Option<&mut Account>,
+        target: &PullTarget,
+        head: &Head,
+    ) -> Result<Option<Vec<Run>>, ForgeError> {
+        let mut found = Vec::new();
         for page in 1..=MAX_CHECK_PAGES {
             let url = self.repository_url(
                 &target.branches,
                 &format!("actions/runs?head_sha={head}&per_page=100&page={page}"),
             )?;
-            let runs: Runs = self.get_in(account, url).await?;
-            for run in &runs.workflow_runs {
-                if run.head_sha != *head || run.status != "completed" {
-                    return Ok(false);
-                }
-                if let Some(wanted) = observed.iter().find(|wanted| wanted.run_id == run.id) {
-                    if run.attempt != wanted.run_attempt {
-                        return Ok(false);
-                    }
-                    matched.insert(run.id);
-                }
+            let runs: Runs = self.read_in(account.as_deref_mut(), url).await?;
+            let full = runs.workflow_runs.len() == 100;
+            found.extend(runs.workflow_runs);
+            if found.iter().any(|run| run.head_sha != *head) {
+                return Ok(None);
             }
-            if (page - 1) * 100 + runs.workflow_runs.len() >= runs.total_count {
-                return Ok(matched.len() == observed.len());
+            if found.len() >= runs.total_count {
+                return Ok(Some(found));
             }
-            if runs.workflow_runs.len() != 100 {
+            if !full {
                 break;
             }
         }
-        Ok(false)
+        Ok(None)
     }
 }
 

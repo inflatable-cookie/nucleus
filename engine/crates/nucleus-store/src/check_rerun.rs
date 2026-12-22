@@ -93,7 +93,9 @@ impl CheckRerunRecord {
         self.unsettled().contains(&run)
     }
 
-    fn unsettled(&self) -> BTreeSet<WorkflowRunRef> {
+    /// Every run attempt with a rerun that has no known outcome.
+    #[must_use]
+    pub fn unsettled(&self) -> BTreeSet<WorkflowRunRef> {
         self.workflow_runs
             .iter()
             .filter(|run| !self.settled.contains(run))
@@ -418,6 +420,12 @@ impl RunnerReruns {
                     .max()
                     .unwrap_or_default(),
             )
+    }
+
+    /// Run attempts that were sent a rerun GitHub didn't refuse.
+    #[must_use]
+    pub fn sent(&self) -> &[WorkflowRunRef] {
+        &self.claimed_runs
     }
 
     #[must_use]
