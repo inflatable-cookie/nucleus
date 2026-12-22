@@ -133,12 +133,33 @@ pub struct RunnerShortage {
     /// GitHub confirmed that a cancelled job never had a runner. Without that
     /// there is no shortage to rerun for, only evidence to read again.
     pub confirmed: bool,
+    /// The jobs GitHub confirmed.
+    pub jobs: Vec<StarvedJob>,
     pub checks_pending: bool,
     /// Failed gating checks that started after a cancellation in the same attempt.
     pub failures: Vec<ShortageFailure>,
     /// Gating cancellations in other runs that have no runner evidence. They
     /// keep their own bounded reruns.
     pub unexplained: Option<Box<PreStartCancelled>>,
+}
+
+/// A job GitHub cancelled because no runner took it. Its record is final.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StarvedJob {
+    pub job_id: u64,
+    pub run: WorkflowRunRef,
+    pub cancelled_ms: u64,
+}
+
+/// What earlier observations settled about one head's runner shortage. A later
+/// read that fails can't undo it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShortageProof {
+    pub head: Head,
+    pub jobs: Vec<StarvedJob>,
+    /// Failures shown to need a starved job.
+    pub needs: Vec<ShortageFailure>,
 }
 
 /// A failed check that is, or may be, a consequence of a runner shortage.

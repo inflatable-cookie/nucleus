@@ -429,8 +429,8 @@ impl Service {
             .map(|run| run.run_id)
             .collect::<BTreeSet<_>>();
         let mut claimed: Option<CheckRerunRecord> = None;
-        let mut any_queued = false;
-        let mut any_unknown = false;
+        // Runs whose rerun GitHub accepted or may have received.
+        let mut sent = BTreeSet::new();
         let mut deferred_until: Option<SystemTime> = None;
         let mut withheld = false;
         for run_id in run_ids {
@@ -470,8 +470,9 @@ impl Service {
                 }
             }
             match write {
-                RerunWrite::Queued => any_queued = true,
-                RerunWrite::Unknown => any_unknown = true,
+                RerunWrite::Queued | RerunWrite::Unknown => {
+                    sent.insert(run_id);
+                }
                 RerunWrite::Refused { .. } => {}
                 RerunWrite::Deferred { until } => {
                     deferred_until = Some(deferred_until.map_or(until, |prev| prev.max(until)));
@@ -483,31 +484,30 @@ impl Service {
                 }
             }
         }
-        if let Some(until) = deferred_until {
-            if !any_queued
-                && !any_unknown
-                && let Some(record) = claimed.as_ref()
-            {
-                let mut state = self.state.lock().await;
-                state
-                    .store
-                    .defer_check_rerun(id, record, self.merge_now())?;
+        if let Some(record) = claimed.as_ref() {
+            let settled = workflow_runs
+                .iter()
+                .filter(|run| !sent.contains(&run.run_id))
+                .copied()
+                .collect::<Vec<_>>();
+            let now = self.merge_now();
+            let mut state = self.state.lock().await;
+            if deferred_until.is_some() && sent.is_empty() {
+                state.store.defer_check_rerun(id, record, now)?;
+            } else if !settled.is_empty() {
+                state.store.settle_check_rerun(id, record, settled, now)?;
             }
+        }
+        if let Some(until) = deferred_until {
             let error = ForgeError::Deferred { until };
             record_forge_failure(self, &error);
             return Err(error.into());
         }
-        if withheld && !any_queued && !any_unknown {
-            return Ok(ControlFlow::Break(Action::Wait(WaitReason::DispatchPaused)));
-        }
-        if any_queued || any_unknown {
+        if !sent.is_empty() {
             return Ok(ControlFlow::Break(Action::Wait(WaitReason::ChecksPending)));
         }
-        if let Some(record) = claimed.as_ref() {
-            let mut state = self.state.lock().await;
-            state
-                .store
-                .refuse_check_rerun(id, record, self.merge_now())?;
+        if withheld {
+            return Ok(ControlFlow::Break(Action::Wait(WaitReason::DispatchPaused)));
         }
         Ok(ControlFlow::Continue(RerunBatch::AllRefused))
     }

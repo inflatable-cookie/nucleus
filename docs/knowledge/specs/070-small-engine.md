@@ -893,13 +893,15 @@ Later decisions carry their own attribution.
     that could depend only on that job waits up to five minutes while Nucleus
     tries again. Then it goes to the worker with no rerun. Every other failure
     goes to the worker at once, including a dependent that also needs another
-    job that failed.
+    job that failed. Confirmed cancellations and proven links are recorded for
+    the head, so a restart or a later failed read can't undo them.
 
     A gating cancellation without runner evidence in another run keeps its
     own three reruns beside the shortage. The head has one rerun in flight at
     a time, for one run. The next waits until no workflow on the head is
     active and GitHub has refused the last one or shows that run's next
-    attempt. Neither an uncertain send nor a spent allowance settles it. Only
+    attempt. Neither an uncertain send nor a spent allowance settles it, and a
+    refused or deferred retry says nothing about an earlier uncertain send. Only
     the same pre-start run may be sent again, within its three. Once those are
     spent, or if the shortage's own rerun never settles, it goes to the worker
     when the shortage ends or its budget runs out. The task's

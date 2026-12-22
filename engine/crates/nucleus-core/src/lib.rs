@@ -19,7 +19,7 @@ pub use command::{Answer, Command, CommandError};
 pub use decision::{
     Action, CheckState, CloseWorkspace, Forge, Host, Launch, Observation, Observed,
     PreStartCancelled, RetainedThread, RunState, RunnerShortage, ShortageFailure, ShortageLink,
-    WaitReason, WorkflowRunRef, Workspace, decide,
+    ShortageProof, StarvedJob, WaitReason, WorkflowRunRef, Workspace, decide,
 };
 pub use milestone_qa::{
     MilestoneQaEvaluation, MilestoneQaParseError, MilestoneQaRecord, MilestoneQaSlice,

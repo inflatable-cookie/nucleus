@@ -271,67 +271,68 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
         other_status: "completed",
         rerun_reply: StatusCode::BAD_GATEWAY,
     }));
-    let (forge, server) = serve_forge(
-        Router::new()
-            .route(
-                &format!("/repos/{REPOSITORY}/pulls/1"),
-                get(|State(facts): State<Facts>| async move { Json(facts.lock().unwrap().pull()) }),
-            )
-            .route(
-                "/graphql",
-                post(
-                    |State(facts): State<Facts>, Json(body): Json<Value>| async move {
-                        let facts = facts.lock().unwrap();
-                        let query = body["query"].as_str().unwrap();
-                        Json(if query.contains(":object(") {
-                            facts.files(query)
-                        } else {
-                            facts.graph()
-                        })
-                    },
-                ),
-            )
-            .route(
-                &format!("/repos/{REPOSITORY}/actions/jobs/{{job}}"),
-                get(github_job),
-            )
-            .route(
-                &format!("/repos/{REPOSITORY}/check-runs/{{job}}/annotations"),
-                get(github_annotations),
-            )
-            .merge(workflow_routes())
-            .route(
-                &format!("/repos/{REPOSITORY}/actions/runs/{{run}}/rerun-failed-jobs"),
-                post(
-                    |State(facts): State<Facts>, Path(run): Path<u64>| async move {
-                        let mut facts = facts.lock().unwrap();
-                        assert_eq!(facts.run_status, "completed");
-                        if run == RUN {
-                            facts.reruns += 1;
-                        } else {
-                            facts.other_reruns.push(run);
-                        }
-                        // Keep replaying the old check and run until the test advances them.
-                        facts.rerun_reply
-                    },
-                ),
-            )
-            .route(
-                &format!("/repos/{REPOSITORY}/pulls/1/merge"),
-                put(
-                    |State(facts): State<Facts>, Json(body): Json<Value>| async move {
-                        let mut facts = facts.lock().unwrap();
-                        assert_eq!(facts.check_conclusion, "SUCCESS");
-                        assert_eq!(body["sha"], json!(facts.head));
-                        facts.merged = true;
-                        Json(json!({"merged": true, "sha": "f".repeat(40)}))
-                    },
-                ),
-            )
-            .with_state(Arc::clone(&facts)),
-    )
-    .await;
+    let (forge, server) = serve_forge(routes(&facts)).await;
     (forge, facts, server)
+}
+
+fn routes(facts: &Facts) -> Router {
+    Router::new()
+        .route(
+            &format!("/repos/{REPOSITORY}/pulls/1"),
+            get(|State(facts): State<Facts>| async move { Json(facts.lock().unwrap().pull()) }),
+        )
+        .route(
+            "/graphql",
+            post(
+                |State(facts): State<Facts>, Json(body): Json<Value>| async move {
+                    let facts = facts.lock().unwrap();
+                    let query = body["query"].as_str().unwrap();
+                    Json(if query.contains(":object(") {
+                        facts.files(query)
+                    } else {
+                        facts.graph()
+                    })
+                },
+            ),
+        )
+        .route(
+            &format!("/repos/{REPOSITORY}/actions/jobs/{{job}}"),
+            get(github_job),
+        )
+        .route(
+            &format!("/repos/{REPOSITORY}/check-runs/{{job}}/annotations"),
+            get(github_annotations),
+        )
+        .merge(workflow_routes())
+        .route(
+            &format!("/repos/{REPOSITORY}/actions/runs/{{run}}/rerun-failed-jobs"),
+            post(
+                |State(facts): State<Facts>, Path(run): Path<u64>| async move {
+                    let mut facts = facts.lock().unwrap();
+                    assert_eq!(facts.run_status, "completed");
+                    if run == RUN {
+                        facts.reruns += 1;
+                    } else {
+                        facts.other_reruns.push(run);
+                    }
+                    // Keep replaying the old check and run until the test advances them.
+                    facts.rerun_reply
+                },
+            ),
+        )
+        .route(
+            &format!("/repos/{REPOSITORY}/pulls/1/merge"),
+            put(
+                |State(facts): State<Facts>, Json(body): Json<Value>| async move {
+                    let mut facts = facts.lock().unwrap();
+                    assert_eq!(facts.check_conclusion, "SUCCESS");
+                    assert_eq!(body["sha"], json!(facts.head));
+                    facts.merged = true;
+                    Json(json!({"merged": true, "sha": "f".repeat(40)}))
+                },
+            ),
+        )
+        .with_state(Arc::clone(facts))
 }
 
 async fn seed(service: &Service, head: &Head) {

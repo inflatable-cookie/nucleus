@@ -25,8 +25,8 @@ use nucleus_hosts::{ControlDispatch, StopMode, StopProgress};
 #[cfg(test)]
 use nucleus_store::CheckoutObject;
 use nucleus_store::{
-    CriticalReviewFallback, DispatchMode, EventDraft, ParentDelivery, ParentResult, StoreError,
-    TaskRow, TestTempPlacement, UNPREPARED_CHILD_LAUNCH,
+    CheckRerunBinding, CriticalReviewFallback, DispatchMode, EventDraft, ParentDelivery,
+    ParentResult, StoreError, TaskRow, TestTempPlacement, UNPREPARED_CHILD_LAUNCH,
 };
 #[cfg(test)]
 use nucleus_work::Retirement;
@@ -1210,7 +1210,20 @@ impl Service {
             return Ok((Forge::Absent, None, None));
         };
         let merge_gate = task.phase() == Phase::Merging && task.verdict().is_some();
-        let (forge, base) = if merge_gate || task.awaits_check_rerun() {
+        let reads_checks = merge_gate || task.awaits_check_rerun();
+        let target = match task.pull_request().filter(|_| reads_checks) {
+            Some(pr) => {
+                let binding = CheckRerunBinding {
+                    pull_url: pr.url.clone(),
+                    head: pr.head.clone(),
+                };
+                let state = self.state.lock().await;
+                let record = state.store.runner_reruns(&identity.id, &binding)?;
+                target.with_shortage(record.map(|record| record.proof()))
+            }
+            None => target,
+        };
+        let (forge, base) = if reads_checks {
             let (forge, base) =
                 capture_forge(self, self.forge.observe_merge_with_base(&target).await)?;
             (forge, Some(base))

@@ -422,6 +422,25 @@ async fn a_refused_rerun_is_settled() {
 }
 
 #[tokio::test]
+async fn a_refused_retry_does_not_settle_an_earlier_uncertain_send() {
+    let (_home, service, facts, server) = shortage().await;
+    facts.lock().unwrap().beside = vec![unexplained(RUN + 1, 1), unexplained(RUN + 2, 1)];
+    assert_reruns(&service, &facts, 1, 0, &[RUN + 1]).await;
+    facts.lock().unwrap().rerun_reply = StatusCode::FORBIDDEN;
+    // GitHub still shows the first attempt, so no other run may be sent.
+    assert_reruns(&service, &facts, 2, 0, &[RUN + 1; 2]).await;
+    assert_reruns(&service, &facts, 3, 0, &[RUN + 1; 3]).await;
+    assert_reruns(&service, &facts, 10, 0, &[RUN + 1; 3]).await;
+    {
+        let mut facts = facts.lock().unwrap();
+        facts.other_attempt = 2;
+        facts.beside[0] = unexplained(RUN + 1, 2);
+    }
+    assert_reruns(&service, &facts, 11, 1, &[RUN + 1; 3]).await;
+    server.abort();
+}
+
+#[tokio::test]
 async fn two_unexplained_runs_are_rerun_one_at_a_time() {
     for reply in [StatusCode::BAD_GATEWAY, StatusCode::CREATED] {
         let (_home, service, facts, server) = shortage().await;
@@ -589,14 +608,50 @@ async fn an_unread_cancellation_never_permits_a_rerun() {
     }
 }
 
+/// The proof is on record, so a new process keeps it through an outage that
+/// outlasts the five minutes allowed for unread evidence.
 #[tokio::test]
-async fn a_confirmed_cancellation_stays_confirmed() {
-    let (_home, service, facts, server) = shortage().await;
-    facts.lock().unwrap().beside = vec![failed(COVERAGE, RUN, START + 14_000)];
-    assert_reruns(&service, &facts, 1, 0, &[]).await;
-    facts.lock().unwrap().annotations = StatusCode::BAD_GATEWAY;
-    assert_reruns(&service, &facts, 2, 1, &[]).await;
-    server.abort();
+async fn a_restart_during_an_outage_keeps_the_proof() {
+    let aggregator = || failed(COVERAGE, RUN, START + 14_000);
+    for (before, after, workflow) in [
+        (vec![aggregator()], vec![aggregator()], StatusCode::OK),
+        (
+            vec![aggregator()],
+            vec![aggregator()],
+            StatusCode::BAD_GATEWAY,
+        ),
+        // Only the cancellation was confirmed before the restart.
+        (vec![], vec![aggregator()], StatusCode::OK),
+        (vec![], vec![], StatusCode::OK),
+    ] {
+        let (_home, mut service, facts, server) = shortage().await;
+        facts.lock().unwrap().beside = before;
+        assert_reruns(&service, &facts, 1, 0, &[]).await;
+        let (cold, cold_server) = serve_forge(routes(&facts)).await;
+        service.forge = cold;
+        let failures = if after.is_empty() {
+            Vec::new()
+        } else {
+            vec![failure(1, ShortageLink::Needs(MACOS.into()))]
+        };
+        {
+            let mut facts = facts.lock().unwrap();
+            facts.annotations = StatusCode::BAD_GATEWAY;
+            facts.workflow.0 = workflow;
+            facts.beside = after;
+            facts.other_status = "in_progress";
+        }
+        for minute in [2, 8] {
+            let at = START + minute * MINUTE;
+            assert_waiting_with(&service, at, (0, None, false), &failures).await;
+        }
+        facts.lock().unwrap().other_status = "completed";
+        let next = Some(START + 13 * MINUTE);
+        assert_waiting_with(&service, START + 9 * MINUTE, (1, next, false), &failures).await;
+        assert_eq!(facts.lock().unwrap().reruns, 1);
+        server.abort();
+        cold_server.abort();
+    }
 }
 
 #[tokio::test]

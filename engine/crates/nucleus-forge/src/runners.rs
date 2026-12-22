@@ -7,7 +7,9 @@ use std::{
     sync::Arc,
 };
 
-use nucleus_core::{Head, ShortageFailure, ShortageLink, WorkflowRunRef};
+use nucleus_core::{
+    Head, ShortageFailure, ShortageLink, ShortageProof, StarvedJob, WorkflowRunRef,
+};
 use reqwest::header::ACCEPT;
 use serde::{Deserialize, de::DeserializeOwned};
 
@@ -80,14 +82,6 @@ struct Parent {
     sha: Head,
 }
 
-/// A job that ended without ever having a runner.
-pub(super) struct Confirmed {
-    job: reqwest::Url,
-    head: Head,
-    attempt: u64,
-    completed_ms: u64,
-}
-
 /// The job graph of one workflow run.
 enum Graph {
     Read(Arc<Workflow>),
@@ -114,17 +108,32 @@ fn names<'a>(causes: &[&'a Cause]) -> Vec<&'a str> {
 /// What ties a failed check to the jobs confirmed to have had no runner.
 fn confirmed_link(
     graph: &Graph,
-    failed: &str,
+    failed: &FailedCheck,
     causes: &[&Cause],
     others: &[&str],
+    proof: Option<&ShortageProof>,
 ) -> Option<ShortageLink> {
     if causes.is_empty() {
         return None;
     }
+    // Every attempt of a run has the same job graph, so a link shown before
+    // still holds. In another attempt it may also need a job that really failed.
+    let proven = proof
+        .into_iter()
+        .flat_map(|proof| &proof.needs)
+        .find(|earlier| {
+            earlier.check == failed.name
+                && (earlier.run == failed.run
+                    || (earlier.run.run_id == failed.run.run_id && others.is_empty()))
+                && matches!(&earlier.link, ShortageLink::Needs(name) if names(causes).contains(&name.as_str()))
+        });
     match graph {
+        Graph::Unread(_) | Graph::Unusable(_) if proven.is_some() => {
+            proven.map(|earlier| earlier.link.clone())
+        }
         Graph::Unread(reason) => Some(ShortageLink::Unread((*reason).to_owned())),
         Graph::Unusable(reason) => Some(ShortageLink::Unproven((*reason).to_owned())),
-        Graph::Read(workflow) => match workflow.link(failed, &names(causes), others) {
+        Graph::Read(workflow) => match workflow.link(&failed.name, &names(causes), others) {
             Link::Needs(name) => Some(ShortageLink::Needs(name)),
             Link::Unmapped(reason) => Some(ShortageLink::Unproven(reason)),
             Link::Independent => None,
@@ -177,6 +186,7 @@ impl GitHub {
         let cancelled = self
             .cancelled_checks(account.as_deref_mut(), target, head, checks, &failed)
             .await;
+        let proof = target.shortage.as_ref().filter(|proof| proof.head == *head);
         let mut graphs = BTreeMap::new();
         for failure in failed.iter().filter(|failure| failure.gating) {
             let run = failure.run;
@@ -207,7 +217,7 @@ impl GitHub {
                 .filter(|other| !other.gating && other.run == run)
                 .map(|other| other.name.as_str())
                 .collect::<Vec<_>>();
-            let link = match confirmed_link(graph, &failure.name, &confirmed, &others) {
+            let link = match confirmed_link(graph, failure, &confirmed, &others, proof) {
                 Some(link) => link,
                 // It doesn't belong to a confirmed shortage. Reading the other
                 // cancellations again may still tie it to one.
@@ -268,6 +278,13 @@ impl GitHub {
             };
             if let Ok(Some(evidence)) = evidence {
                 checks.set_runner_evidence(check.index, evidence);
+            }
+            if let Some(cancelled_ms) = confirmed_ms {
+                checks.starved.push(StarvedJob {
+                    job_id: check.job_id,
+                    run: check.run,
+                    cancelled_ms,
+                });
             }
             if let Some(cancelled_ms) = confirmed_ms.or(check.completed_ms) {
                 cancelled.push(Cause {
@@ -455,7 +472,7 @@ impl GitHub {
     }
 
     /// Whether GitHub cancelled the job because no runner took it. A finished
-    /// job's record never changes, so a confirmed one is kept.
+    /// job's record never changes, so one confirmed earlier isn't read again.
     async fn runner_cancellation(
         &self,
         mut account: Option<&mut Account>,
@@ -464,22 +481,21 @@ impl GitHub {
         candidate: &RunnerCandidate,
     ) -> Result<Option<RunnerEvidence>, ForgeError> {
         let (run, job_id) = (candidate.run, candidate.job_id);
-        let job_url = self.repository_url(&target.branches, &format!("actions/jobs/{job_id}"))?;
-        let known = self.cancellations.lock().await;
-        if let Some(known) = known
+        let known = target
+            .shortage
             .iter()
-            .find(|known| known.job == job_url && known.head == *head)
-        {
-            return Ok(Some(if known.attempt == run.run_attempt {
-                RunnerEvidence::Unavailable(known.completed_ms)
+            .filter(|proof| proof.head == *head)
+            .flat_map(|proof| &proof.jobs)
+            .find(|job| job.job_id == job_id);
+        if let Some(known) = known {
+            return Ok(Some(if known.run == run {
+                RunnerEvidence::Unavailable(known.cancelled_ms)
             } else {
                 RunnerEvidence::Stale
             }));
         }
-        drop(known);
-        let job: Job = self
-            .read_in(account.as_deref_mut(), job_url.clone())
-            .await?;
+        let job_url = self.repository_url(&target.branches, &format!("actions/jobs/{job_id}"))?;
+        let job: Job = self.read_in(account.as_deref_mut(), job_url).await?;
         if job.id != job_id || job.run_id != run.run_id {
             return Ok(None);
         }
@@ -515,16 +531,6 @@ impl GitHub {
                     .to_ascii_lowercase()
                     .contains("was not acquired by runner")
             }) {
-                let mut known = self.cancellations.lock().await;
-                if known.len() == 64 {
-                    known.pop_front();
-                }
-                known.push_back(Confirmed {
-                    job: job_url,
-                    head: job.head_sha,
-                    attempt: job.run_attempt,
-                    completed_ms,
-                });
                 return Ok(Some(RunnerEvidence::Unavailable(completed_ms)));
             }
             if annotations.len() < 100 {

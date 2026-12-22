@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use nucleus_core::{
     CheckState, Forge, Head, PreStartCancelled, PullRequest, RunnerShortage, ShortageFailure,
-    ShortageLink, WorkflowRunRef,
+    ShortageLink, StarvedJob, WorkflowRunRef,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -80,6 +80,9 @@ pub(crate) struct Checks {
     // GitHub may return null. Omitting a selected field is incomplete evidence.
     #[serde(deserialize_with = "Deserialize::deserialize")]
     status_check_rollup: Option<Rollup>,
+    /// Jobs confirmed to have had no runner.
+    #[serde(skip)]
+    pub(super) starved: Vec<StarvedJob>,
 }
 
 #[derive(Deserialize)]
@@ -410,6 +413,7 @@ impl<'a> Shortages<'a> {
     fn state(
         self,
         checks_pending: bool,
+        jobs: &[StarvedJob],
         cancelled_runs: &BTreeMap<&str, BTreeSet<WorkflowRunRef>>,
     ) -> Option<CheckState> {
         let confirmed = !self.cancelled_ms.is_empty();
@@ -443,6 +447,7 @@ impl<'a> Shortages<'a> {
                 first_cancelled_ms,
                 last_cancelled_ms,
                 confirmed,
+                jobs: jobs.to_vec(),
                 checks_pending,
                 failures: self.failures,
                 unexplained,
@@ -762,7 +767,11 @@ impl Checks {
         let run_pending = contexts.nodes.iter().flatten().any(|check| {
             check.workflow_run().is_some() && check.result().1 == CheckResult::Pending
         });
-        if let Some(state) = shortages.state(run_pending || gating_pending, &pre_start_runs) {
+        if let Some(state) = shortages.state(
+            run_pending || gating_pending,
+            &self.starved,
+            &pre_start_runs,
+        ) {
             return state;
         }
         let cancelled_checks = results
