@@ -487,6 +487,43 @@ async fn an_unsettled_rerun_holds_the_head_after_its_check_becomes_optional() {
     }
 }
 
+/// The shortage leaves the gate before it ever sent a rerun of its own.
+#[tokio::test]
+async fn a_head_that_had_a_shortage_keeps_one_rerun_in_flight() {
+    for advances in [false, true] {
+        let (_home, service, facts, server) = shortage().await;
+        facts.lock().unwrap().beside = vec![unexplained(RUN + 1, 1), unexplained(RUN + 2, 1)];
+        assert_reruns(&service, &facts, 1, 0, &[RUN + 1]).await;
+        {
+            let mut facts = facts.lock().unwrap();
+            facts.optional = vec![MACOS];
+            if advances {
+                facts.other_attempt = 2;
+                facts.beside[0] = unexplained(RUN + 1, 2);
+            }
+        }
+        let expected = if advances {
+            [RUN + 1, RUN + 2, RUN + 2]
+        } else {
+            [RUN + 1; 3]
+        };
+        for (minute, sent) in [(2, 2), (3, 3)] {
+            assert_eq!(
+                step(&service, START + minute * MINUTE).await,
+                Action::Wait(WaitReason::ChecksPending)
+            );
+            assert_eq!(facts.lock().unwrap().other_reruns, expected[..sent]);
+        }
+        assert_eq!(
+            step(&service, START + 4 * MINUTE).await,
+            Action::Advance(Phase::Working)
+        );
+        let facts = facts.lock().unwrap();
+        assert_eq!((facts.reruns, facts.other_reruns.len()), (0, 3));
+        server.abort();
+    }
+}
+
 #[tokio::test]
 async fn two_unexplained_runs_are_rerun_one_at_a_time() {
     for reply in [StatusCode::BAD_GATEWAY, StatusCode::CREATED] {

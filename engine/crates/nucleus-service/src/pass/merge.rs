@@ -266,12 +266,9 @@ impl Service {
         let task = &row.task;
         let id = &task.identity().id;
         let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
-        if self
-            .shortage_record(row, head)
-            .await?
-            .is_some_and(|record| !record.sent().is_empty())
-        {
-            // The shortage left the gate, but its reruns may still be in flight.
+        if self.shortage_record(row, head).await?.is_some() {
+            // The shortage left the gate, but either kind of rerun may still be
+            // in flight, so this head keeps to one at a time.
             let observed = workflow_runs.clone();
             let cancelled = PreStartCancelled {
                 checks,
