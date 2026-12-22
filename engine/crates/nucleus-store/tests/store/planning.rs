@@ -65,7 +65,7 @@ fn plan_write_checks_completion_criteria_and_keeps_the_last_valid_order() {
             LaneDocument {
                 title: "Delivery".into(),
                 aim: "Ship".into(),
-                document: String::new(),
+                document: "Fixture lane.".into(),
             },
             STAMP,
         )
@@ -95,7 +95,7 @@ fn plan_write_checks_completion_criteria_and_keeps_the_last_valid_order() {
         changed.lanes[0].done_when = invalid;
         assert!(matches!(
             store.set_plan("project", changed, STAMP),
-            Err(StoreError::PlanningInput)
+            Err(StoreError::PlanningInput(_))
         ));
     }
     assert_eq!(store.plan("project").expect("read back"), saved);
@@ -110,7 +110,7 @@ fn save_finished_step(store: &mut Store, note: &str) -> i64 {
             LaneDocument {
                 title: "Delivery".into(),
                 aim: "Ship".into(),
-                document: String::new(),
+                document: "Fixture lane.".into(),
             },
             STAMP,
         )
@@ -165,7 +165,7 @@ fn add_removal_milestone(store: &mut Store, project: &str) {
             LaneDocument {
                 title: "Milestone member".into(),
                 aim: "Ship".into(),
-                document: String::new(),
+                document: "Fixture lane.".into(),
             },
             STAMP,
         )
@@ -257,7 +257,7 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
             LaneDocument {
                 title: "Other".into(),
                 aim: "Ship".into(),
-                document: String::new(),
+                document: "Fixture lane.".into(),
             },
             STAMP,
         )
@@ -482,7 +482,7 @@ fn finished_plan_step_uses_saved_version_order_for_legacy_history() {
             LaneDocument {
                 title: "Delivery".into(),
                 aim: "Ship".into(),
-                document: String::new(),
+                document: "Fixture lane.".into(),
             },
             STAMP,
         )
@@ -744,7 +744,7 @@ fn task_decision_keeps_one_answer_and_hides_obsolete_questions() {
         };
         assert!(matches!(
             answer_decision(&mut store, "project", &decision.id, custom, STAMP),
-            Err(StoreError::PlanningInput)
+            Err(StoreError::PlanningInput(_))
         ));
 
         let answer = DecisionAnswerInput {
@@ -1543,7 +1543,7 @@ fn milestone_lane(store: &mut Store, key: &str) {
             LaneDocument {
                 title: key.into(),
                 aim: "Ship".into(),
-                document: String::new(),
+                document: "Fixture lane.".into(),
             },
             STAMP,
         )
@@ -1852,7 +1852,7 @@ fn lane_put_that_clears_a_done_members_runway_starts_qa() {
             LaneDocument {
                 title: "delivery".into(),
                 aim: "Ship".into(),
-                document: String::new(),
+                document: "Fixture lane.".into(),
             },
             Some(&[]),
             STAMP,
@@ -2590,7 +2590,7 @@ fn put_lane_with_options_updates_plan_fields_per_field_without_plan_version() {
                 stamp: STAMP,
             },
         ),
-        Err(StoreError::PlanningInput)
+        Err(StoreError::PlanningInput(_))
     ));
 }
 
@@ -3283,4 +3283,199 @@ fn incremental_vacuum_converts_legacy_store_once_and_shrinks_file_after_compacti
         .pragma_query_value(None, "freelist_count", |r| r.get(0))
         .unwrap();
     assert_eq!(freelist, 0);
+}
+
+#[test]
+fn empty_and_whitespace_lane_and_item_markdown_are_refused() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let mut store = Store::open(&fixture_storage(scratch.path())).expect("store");
+    let expected = nucleus_store::planning::EMPTY_MARKDOWN_ERROR;
+    let lane_doc = |document: &str| LaneDocument {
+        title: "Delivery".into(),
+        aim: "Ship".into(),
+        document: document.into(),
+    };
+    let item_content = |title: &str, body: &str| ItemContent {
+        title: title.into(),
+        body: body.into(),
+        lanes: vec![],
+    };
+
+    for blank in ["", "   ", "\n\t\r\n"] {
+        assert!(matches!(
+            store.put_lane("project", "delivery", 0, lane_doc(blank), STAMP),
+            Err(StoreError::PlanningInput(message)) if message == expected
+        ));
+    }
+    assert!(store.lane("project", "delivery").unwrap().is_none());
+
+    let created = store
+        .put_lane(
+            "project",
+            "delivery",
+            0,
+            lane_doc("# Delivery\n\nInitial plan."),
+            STAMP,
+        )
+        .expect("non-empty lane");
+    for blank in ["", "  \n "] {
+        assert!(matches!(
+            store.put_lane(
+                "project",
+                "delivery",
+                created.version,
+                lane_doc(blank),
+                STAMP
+            ),
+            Err(StoreError::PlanningInput(message)) if message == expected
+        ));
+    }
+    assert_eq!(store.lane("project", "delivery").unwrap(), Some(created));
+
+    for blank in ["", "  \n "] {
+        assert!(matches!(
+            store.add_item_with_author_project(
+                "project",
+                "i-empty".into(),
+                ItemKind::Papercut,
+                item_content("Empty", blank),
+                None,
+                STAMP,
+            ),
+            Err(StoreError::PlanningInput(message)) if message == expected
+        ));
+    }
+    let item = store
+        .add_item_with_author_project(
+            "project",
+            "i-1".into(),
+            ItemKind::Papercut,
+            item_content("Original", "Non-empty body."),
+            None,
+            STAMP,
+        )
+        .expect("non-empty item");
+    let before = store.item_with_times("project", &item.id).unwrap().unwrap();
+    for blank in ["", "\t\n "] {
+        assert!(matches!(
+            store.edit_item(
+                "project",
+                &item.id,
+                item_content("Wiped", blank),
+                Some(before.version),
+                STAMP,
+            ),
+            Err(StoreError::PlanningInput(message)) if message == expected
+        ));
+    }
+    let after = store.item_with_times("project", &item.id).unwrap().unwrap();
+    assert_eq!(after.version, before.version);
+    assert_eq!(after.item.content, before.item.content);
+}
+
+#[test]
+fn lane_versions_read_history_and_report_pruned_versions_as_not_retained() {
+    let scratch = tempfile::tempdir().expect("scratch");
+    let storage = fixture_storage(scratch.path());
+    let mut store = Store::open(&storage).expect("store");
+    let docs = [
+        ("planner-1", 100u64, "# v1\nshort"),
+        ("planner-2", 200u64, "# v2\nmedium body"),
+        ("worker-1", 300u64, "# v3\nlongest body text"),
+    ];
+    let mut saved = Vec::new();
+    for (index, (actor, at_ms, text)) in docs.iter().enumerate() {
+        let lane = store
+            .put_lane(
+                "project",
+                "delivery",
+                index as u64,
+                LaneDocument {
+                    title: "Delivery".into(),
+                    aim: "Ship".into(),
+                    document: (*text).into(),
+                },
+                WriteAt {
+                    actor,
+                    at_ms: *at_ms,
+                },
+            )
+            .expect("write lane version");
+        saved.push(lane);
+    }
+
+    // Status change writes a history row without creating a new document version.
+    store
+        .set_lane_status(
+            "project",
+            "delivery",
+            LaneDisposition::Done {
+                note: "Wrapped".into(),
+            },
+            WriteAt {
+                actor: "closer",
+                at_ms: 400,
+            },
+        )
+        .expect("close lane");
+
+    for (version, expected) in saved.iter().enumerate() {
+        let version = (version + 1) as u64;
+        let loaded = store
+            .lane_version_checked("project", "delivery", version)
+            .expect("retained version");
+        assert_eq!(loaded.version, expected.version);
+        assert_eq!(loaded.document, expected.document);
+    }
+
+    let list = store
+        .lane_versions("project", "delivery")
+        .expect("version list");
+    assert_eq!(list.len(), 3);
+    assert_eq!(list[0].version, 3);
+    assert_eq!(list[0].actor, "worker-1");
+    assert_eq!(list[0].at_ms, 300);
+    assert_eq!(list[0].document_bytes, docs[2].2.len());
+    assert_eq!(list[1].version, 2);
+    assert_eq!(list[1].actor, "planner-2");
+    assert_eq!(list[1].at_ms, 200);
+    assert_eq!(list[1].document_bytes, docs[1].2.len());
+    assert_eq!(list[2].version, 1);
+    assert_eq!(list[2].actor, "planner-1");
+    assert_eq!(list[2].at_ms, 100);
+    assert_eq!(list[2].document_bytes, docs[0].2.len());
+
+    // Compact beyond the 20-version retention window so v1 is pruned.
+    for version in 3..=25 {
+        store
+            .put_lane(
+                "project",
+                "delivery",
+                version,
+                LaneDocument {
+                    title: "Delivery".into(),
+                    aim: "Ship".into(),
+                    document: format!("# v{}\nretained", version + 1),
+                },
+                WriteAt {
+                    actor: "planner",
+                    at_ms: 500 + version,
+                },
+            )
+            .expect("write version");
+    }
+    Store::compact_planning_history(storage.database(), i64::MAX, 60 * 86_400_000)
+        .expect("compact");
+    assert!(matches!(
+        store.lane_version_checked("project", "delivery", 1),
+        Err(StoreError::LaneVersionNotRetained { ref key, version: 1 }) if key == "delivery"
+    ));
+    assert!(matches!(
+        store.lane_version_checked("project", "missing", 1),
+        Err(StoreError::PlanningMissing)
+    ));
+    assert!(matches!(
+        store.lane_versions("project", "missing"),
+        Err(StoreError::PlanningMissing)
+    ));
 }

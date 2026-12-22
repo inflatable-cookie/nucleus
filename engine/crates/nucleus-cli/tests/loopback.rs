@@ -1178,7 +1178,7 @@ async fn runway_commands_use_the_real_planning_api() {
 
     ok(run(
         &["lane.put", "fixture", "delivery", "0", "Delivery", "Ship"],
-        Some(""),
+        Some("# Delivery\n"),
     )
     .await);
     let set_delivery = ["lane.runway.set", "fixture", "delivery"];
@@ -1252,7 +1252,11 @@ async fn milestone_cli_uses_the_real_planning_api() {
     };
 
     for lane in ["delivery", "docs", "extra", "qa"] {
-        ok(run(&["lane.put", "fixture", lane, "0", lane, "Ship"], Some("")).await);
+        ok(run(
+            &["lane.put", "fixture", lane, "0", lane, "Ship"],
+            Some("# Lane\n"),
+        )
+        .await);
     }
     let payload =
         r#"{"id":"ms-1","title":"CLI QA","targetKind":"milestone_qa","reportLaneKey":"qa"}"#;
@@ -1918,5 +1922,110 @@ async fn item_cli_versions_reach_the_real_optimistic_guard() {
         "{}",
         String::from_utf8_lossy(&drop.stderr)
     );
+    server.abort();
+}
+
+#[tokio::test]
+async fn lane_put_refuses_empty_stdin_and_lane_get_reads_versions_and_not_retained() {
+    let (_home, server, address, key) = planning_cli_server().await;
+    let run = |args: &[&str], input: Option<&str>| {
+        planning_cli(
+            address,
+            key,
+            args.iter().map(|arg| (*arg).to_owned()).collect(),
+            input.map(str::to_owned),
+        )
+    };
+    let ok = |out: std::process::Output| -> serde_json::Value {
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        serde_json::from_slice(&out.stdout).unwrap()
+    };
+
+    let empty = run(
+        &["lane.put", "fixture", "notes", "0", "Notes", "Track"],
+        Some(""),
+    )
+    .await;
+    assert!(!empty.status.success());
+    let stderr = String::from_utf8_lossy(&empty.stderr);
+    assert!(
+        stderr.contains("empty") && stderr.contains("nothing changed"),
+        "unexpected error: {stderr}"
+    );
+
+    let v1 = ok(run(
+        &["lane.put", "fixture", "notes", "0", "Notes", "Track"],
+        Some("# Notes v1\n"),
+    )
+    .await);
+    assert_eq!(v1["version"], 1);
+
+    let whitespace = run(
+        &["lane.put", "fixture", "notes", "1", "Notes", "Track"],
+        Some("   \n\t "),
+    )
+    .await;
+    assert!(!whitespace.status.success());
+    assert!(String::from_utf8_lossy(&whitespace.stderr).contains("nothing changed"));
+
+    let v2 = ok(run(
+        &["lane.put", "fixture", "notes", "1", "Notes", "Track"],
+        Some("# Notes v2\nlonger"),
+    )
+    .await);
+    let v3 = ok(run(
+        &["lane.put", "fixture", "notes", "2", "Notes", "Track"],
+        Some("# Notes v3\neven longer text"),
+    )
+    .await);
+    assert_eq!(v2["version"], 2);
+    assert_eq!(v3["version"], 3);
+
+    let current = ok(run(&["lane.get", "fixture", "notes"], None).await);
+    assert_eq!(current, v3);
+    for (version, expected) in [(1, &v1), (2, &v2), (3, &v3)] {
+        let fetched = ok(run(
+            &[
+                "lane.get",
+                "fixture",
+                "notes",
+                "--version",
+                &version.to_string(),
+            ],
+            None,
+        )
+        .await);
+        assert_eq!(&fetched, expected);
+    }
+
+    let versions = ok(run(&["lane.get", "fixture", "notes", "--versions"], None).await);
+    let rows = versions.as_array().unwrap();
+    assert_eq!(rows.len(), 3);
+    assert_eq!(rows[0]["version"], 3);
+    assert_eq!(
+        rows[0]["documentBytes"],
+        "# Notes v3\neven longer text".len()
+    );
+    assert!(rows[0]["atMs"].is_i64());
+    assert!(rows[0]["actor"].is_string());
+    assert_eq!(rows[2]["version"], 1);
+    assert_eq!(rows[2]["documentBytes"], "# Notes v1\n".len());
+
+    let not_retained = run(&["lane.get", "fixture", "notes", "--version", "99"], None).await;
+    assert!(!not_retained.status.success());
+    let stderr = String::from_utf8_lossy(&not_retained.stderr);
+    assert!(
+        stderr.contains("not retained"),
+        "expected not retained error, got: {stderr}"
+    );
+
+    let missing = run(&["lane.get", "fixture", "unknown", "--version", "1"], None).await;
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("not found"));
+
     server.abort();
 }

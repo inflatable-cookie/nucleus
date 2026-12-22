@@ -354,7 +354,7 @@ impl Service {
             .decision(project, id)?
             .ok_or(StoreError::PlanningMissing)?;
         if answer.note.is_some() {
-            return Err(StoreError::PlanningInput.into());
+            return Err(StoreError::PlanningInput("planning input is invalid").into());
         }
         answer.note = Some(delegation.reason.to_owned());
         prior.validate_answer(&answer, &DecisionAnswerOrigin::Instructed)?;

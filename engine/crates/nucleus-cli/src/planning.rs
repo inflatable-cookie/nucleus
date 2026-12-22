@@ -283,13 +283,23 @@ pub(super) enum PlanLaneAction {
         #[arg(required = true, num_args = 1..=2, hide = true)]
         args: Vec<String>,
     },
-    /// Read the run's report lane, a pinned baseline lane, or a lane its held brief names, with the run's ticket.
-    #[command(name = "lane.get")]
+    /// Read a lane document, an earlier retained version, or its version list.
+    /// Pass `--ticket` for run-ticket reads of a report lane, pinned baseline, or brief-named lane.
+    #[command(
+        name = "lane.get",
+        override_usage = "nucleus lane.get [OPTIONS] [PROJECT] <KEY>\n       nucleus lane.get [OPTIONS] <PROJECT> <KEY> --ticket <PATH>"
+    )]
     LaneGet {
-        project: String,
-        key: String,
+        #[arg(required = true, num_args = 1..=2, hide = true)]
+        args: Vec<String>,
+        /// Read this retained document version from planning history.
+        #[arg(long, conflicts_with = "versions", value_name = "N")]
+        version: Option<u64>,
+        /// List retained document versions (version, time, actor and byte length).
+        #[arg(long, conflicts_with = "version")]
+        versions: bool,
         #[arg(long)]
-        ticket: PathBuf,
+        ticket: Option<PathBuf>,
     },
     /// Create or edit a lane, its plan fields and optional runway. Read Markdown from stdin. Use version 0 to create.
     #[command(
@@ -649,22 +659,37 @@ impl Action {
         matches!(
             self,
             Self::PlanLane(
-                PlanLaneAction::LaneGet { .. }
-                    | PlanLaneAction::LanePut {
-                        ticket: Some(_),
-                        ..
-                    }
+                PlanLaneAction::LaneGet {
+                    ticket: Some(_),
+                    ..
+                } | PlanLaneAction::LanePut {
+                    ticket: Some(_),
+                    ..
+                }
             )
         )
     }
 
     pub(super) async fn run_ticket(self) -> Result<()> {
-        let (method, project, key, ticket, body) = match self {
+        let (method, project, key, query, ticket, body) = match self {
             Self::PlanLane(PlanLaneAction::LaneGet {
-                project,
-                key,
-                ticket,
-            }) => (Method::GET, project, key, ticket, None),
+                args,
+                version,
+                versions,
+                ticket: Some(ticket),
+            }) => {
+                let [project, key]: [String; 2] = args
+                    .try_into()
+                    .map_err(|_| "run-ticket lane.get requires PROJECT KEY")?;
+                (
+                    Method::GET,
+                    project,
+                    key,
+                    lane_query(version, versions),
+                    ticket,
+                    None,
+                )
+            }
             Self::PlanLane(PlanLaneAction::LanePut {
                 args,
                 ticket: Some(ticket),
@@ -678,13 +703,18 @@ impl Action {
                     Method::PUT,
                     project,
                     key,
+                    String::new(),
                     ticket,
                     Some(json!({"version": version, "document": stdin_text()?})),
                 )
             }
             _ => return Err("use an authenticated report ticket".into()),
         };
-        let suffix = format!("lanes/{}/{}", project_segment(&project)?, segment(&key)?);
+        let suffix = format!(
+            "lanes/{}/{}{query}",
+            project_segment(&project)?,
+            segment(&key)?
+        );
         let response = super::run_ticket_request(&ticket, method, &suffix, body)?
             .send()
             .await?;
@@ -956,7 +986,21 @@ impl PlanLaneAction {
                     Some(json!({ "version": version, "lanes": lanes })),
                 )
             }
-            Self::LaneGet { .. } => return Err("use an authenticated report ticket".into()),
+            Self::LaneGet {
+                args,
+                version,
+                versions,
+                ..
+            } => {
+                let (project, [key]) = project_and_args(args)?;
+                let query = lane_query(version, versions);
+                (
+                    Method::GET,
+                    project,
+                    format!("lanes/{}{query}", segment(&key)?),
+                    None,
+                )
+            }
             Self::LanePut {
                 args,
                 runway,
@@ -1339,6 +1383,16 @@ impl DecisionAction {
 pub(super) fn read_author_declaration(path: PathBuf) -> Result<AuthorDeclaration> {
     let bytes = read_with_limit(std::fs::File::open(path)?, u64::try_from(MAX_TEXT_BYTES)?)?;
     Ok(serde_json::from_slice(&bytes)?)
+}
+
+fn lane_query(version: Option<u64>, versions: bool) -> String {
+    if versions {
+        "?versions=true".into()
+    } else if let Some(version) = version {
+        format!("?version={version}")
+    } else {
+        String::new()
+    }
 }
 
 pub(super) fn project_and_args<const N: usize>(
@@ -2335,6 +2389,54 @@ mod tests {
             assert_eq!(title, "Fix it");
             assert_eq!(lanes, ["interface"]);
         }
+    }
+
+    #[test]
+    fn lane_get_supports_planner_and_ticket_version_and_versions_flags() {
+        let parsed =
+            Cli::try_parse_from(["nucleus", "lane.get", "project", "qa", "--version", "3"])
+                .expect("planner version lookup");
+        let Action::Planning(action) = parsed.action else {
+            panic!("expected planning action");
+        };
+        assert!(!action.uses_ticket());
+        let (method, path, body) = action.request().expect("request");
+        assert_eq!(method, Method::GET);
+        assert_eq!(path, "/v1/planning/project/lanes/qa?version=3");
+        assert!(body.is_none());
+
+        let parsed = Cli::try_parse_from(["nucleus", "lane.get", "qa", "--versions"])
+            .expect("current project versions");
+        let Action::Planning(action) = parsed.action else {
+            panic!("expected planning action");
+        };
+        let (_, path, _) = action.request().expect("request");
+        assert_eq!(path, "/v1/planning-current/lanes/qa?versions=true");
+
+        let ticket = Cli::try_parse_from([
+            "nucleus",
+            "lane.get",
+            "project",
+            "qa",
+            "--version",
+            "2",
+            "--ticket",
+            "/scratch/ticket",
+        ])
+        .expect("ticket version lookup");
+        assert!(matches!(ticket.action, Action::Planning(action) if action.uses_ticket()));
+        assert!(
+            Cli::try_parse_from([
+                "nucleus",
+                "lane.get",
+                "project",
+                "qa",
+                "--version",
+                "2",
+                "--versions",
+            ])
+            .is_err()
+        );
     }
 
     #[test]

@@ -105,7 +105,7 @@ async fn plan_stages(registry: &Registry, project: &str, lane: &str, leads: &[(&
             LaneDocument {
                 title: lane.into(),
                 aim: "Deliver the report stages".into(),
-                document: String::new(),
+                document: "Fixture lane.".into(),
             },
             stamp(PLANNER),
         )
@@ -1030,7 +1030,7 @@ async fn runway_uses_the_planner_delivery_and_includes_the_published_head() {
     let project = project(&registry).await;
     let lane = "runway";
     let path = format!("/v1/planning/{project}/lanes/{lane}");
-    let edit = json!({"version":0,"title":"Fixture runway","aim":"Ship the change","document":"",
+    let edit = json!({"version":0,"title":"Fixture runway","aim":"Ship the change","document":"Fixture lane.",
         "runway":[{"type":"phase","title":"Build","intent":"Ship a slice"}]});
     assert_eq!(
         crate::web::tests::planning::put_as(&registry.api, &path, &BOARD_KEY, &edit)

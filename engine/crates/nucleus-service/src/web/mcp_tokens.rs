@@ -119,7 +119,7 @@ async fn create(
         .store
         .create_mcp_token(&input.name, i64::try_from(now_ms()).unwrap_or(i64::MAX))
         .map_err(|error| match error {
-            nucleus_store::StoreError::PlanningInput => ApiError::from(
+            nucleus_store::StoreError::PlanningInput(_) => ApiError::from(
                 nucleus_store::StorageError::InvalidSettings("name must not be empty".into()),
             ),
             nucleus_store::StoreError::McpTokenNameConflict => {

@@ -16,8 +16,11 @@ Dispatch, scope changes and outward actions need their own authority.
   VERSION` replaces the ordered plan from a JSON array on stdin, one object per
   lane: `{"key","horizon","doneWhen","statusNote"}`, with `horizon` set to `now`,
   `next` or `later` and all four fields required. `lane.put [PROJECT] KEY
-  VERSION TITLE AIM` creates or edits a lane from Markdown on stdin (version 0
-  creates; last write wins per field), and `lane.status` records its disposition.
+  VERSION TITLE AIM` creates or edits a lane from non-empty Markdown on stdin
+  (version 0 creates; last write wins per field), and `lane.status` records its
+  disposition. `lane.get [PROJECT] KEY --versions` lists retained versions, and
+  `--version N` reads one back (recover by piping it to `lane.put` at the
+  current version).
 - A lane runway is its ordered **phases** (work) and **gates** (operator
   checkpoints such as `ui_check` or `decision`). Read it with `lane.runway.get`,
   and write it with `lane.runway.set [PROJECT] LANE`, which takes a JSON array of

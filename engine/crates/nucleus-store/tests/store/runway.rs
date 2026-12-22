@@ -24,7 +24,7 @@ fn put_lane(store: &mut Store, lane: &str) {
             LaneDocument {
                 title: lane.into(),
                 aim: "Ship delivery work".into(),
-                document: String::new(),
+                document: "Fixture lane.".into(),
             },
             STAMP,
         )
@@ -100,7 +100,7 @@ fn runway_edits_preserve_done_items_and_record_one_history_entry_per_edit() {
             &[revised(&advanced.items[0], phase("Changed"))],
             STAMP
         ),
-        Err(StoreError::PlanningInput)
+        Err(StoreError::PlanningInput(_))
     ));
 
     let edit = WriteAt {

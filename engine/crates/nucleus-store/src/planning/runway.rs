@@ -699,15 +699,21 @@ fn validate_edit(
     for (position, input) in upcoming.iter().enumerate() {
         let definition = &input.definition;
         if definition.title.trim().is_empty() {
-            return Err(StoreError::PlanningInput);
+            return Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            ));
         }
         if let Some(id) = &input.id {
             let old = items
                 .iter()
                 .find(|item| item.id == *id)
-                .ok_or(StoreError::PlanningInput)?;
+                .ok_or(StoreError::PlanningInput(
+                    crate::planning::INVALID_PLANNING_INPUT,
+                ))?;
             if !seen.insert(id) || old.status == RunwayItemStatus::Done {
-                return Err(StoreError::PlanningInput);
+                return Err(StoreError::PlanningInput(
+                    crate::planning::INVALID_PLANNING_INPUT,
+                ));
             }
             let stays_phase = matches!(
                 (&old.definition.kind, &definition.kind),

@@ -14,7 +14,8 @@ pub enum WaitObservation {
 }
 
 pub(super) fn timestamp(value: u64) -> Result<i64, StoreError> {
-    i64::try_from(value).map_err(|_| StoreError::PlanningInput)
+    i64::try_from(value)
+        .map_err(|_| StoreError::PlanningInput(crate::planning::INVALID_PLANNING_INPUT))
 }
 
 /// Evidence for one task: its state and a one-line reason, when available.

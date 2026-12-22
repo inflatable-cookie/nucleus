@@ -2247,6 +2247,9 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::TaskReferenceMissing
         | ServiceError::StageReportUndelivered
         | ServiceError::Store(nucleus_store::StoreError::PlanningMissing) => StatusCode::NOT_FOUND,
+        ServiceError::Store(nucleus_store::StoreError::LaneVersionNotRetained { .. }) => {
+            StatusCode::GONE
+        }
         ServiceError::Input
         | ServiceError::ReviewBase(nucleus_forge::ForgeError::Identity)
         | ServiceError::AuthorDeclaration(_)
@@ -2265,7 +2268,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::TaskReferenceAmbiguous
         | ServiceError::TaskReferenceNeedsRepository
         | ServiceError::Store(
-            nucleus_store::StoreError::PlanningInput
+            nucleus_store::StoreError::PlanningInput(_)
             | nucleus_store::StoreError::MilestoneInput(_)
             | nucleus_store::StoreError::DuplicateDecisionOptionLabel,
         )

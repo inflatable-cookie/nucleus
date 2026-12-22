@@ -96,7 +96,7 @@ async fn assert_planning_writes_refused(registry: &Registry, project: &str, read
         (
             Method::PUT,
             "lanes/kept".to_owned(),
-            json!({"version":1, "title":"Lane", "aim":"Changed", "document":""}),
+            json!({"version":1, "title":"Lane", "aim":"Changed", "document":"Fixture lane."}),
         ),
         (
             Method::POST,

@@ -48,7 +48,9 @@ impl Decision {
             || matches!(origin, DecisionAnswerOrigin::Relayed(quote)
                 if quote.trim().is_empty() || quote.encode_utf16().count() > 48_000)
         {
-            return Err(StoreError::PlanningInput);
+            return Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            ));
         }
         Ok(())
     }
@@ -90,7 +92,9 @@ impl DecisionInput {
                 valid_key(&option.id) && !option.label.trim().is_empty() && ids.insert(&option.id)
             })
         {
-            return Err(StoreError::PlanningInput);
+            return Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            ));
         }
         let mut labels = BTreeSet::new();
         if !self
@@ -409,7 +413,9 @@ fn insert_decision_tell(
     tell: &TellSubmission<'_>,
     tell_id: &str,
 ) -> Result<(), StoreError> {
-    tell.direct.ok_or(StoreError::PlanningInput)?;
+    tell.direct.ok_or(StoreError::PlanningInput(
+        crate::planning::INVALID_PLANNING_INPUT,
+    ))?;
     crate::tells::insert_tell_in_tx(tx, project, tell, tell_id)
 }
 
