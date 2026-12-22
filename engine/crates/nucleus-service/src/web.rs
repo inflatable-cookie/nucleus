@@ -2294,7 +2294,7 @@ fn service_error_status(error: &ServiceError) -> StatusCode {
         | ServiceError::DecisionOperator => StatusCode::FORBIDDEN,
         ServiceError::AcpUnauthorized => StatusCode::UNAUTHORIZED,
         ServiceError::Store(
-            nucleus_store::StoreError::TellRateLimit(_)
+            nucleus_store::StoreError::TellReplyLoop(_)
             | nucleus_store::StoreError::WorkerNoticeRateLimit,
         ) => StatusCode::TOO_MANY_REQUESTS,
         ServiceError::Settings(nucleus_store::StorageError::SettingsConflict)

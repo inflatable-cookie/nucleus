@@ -238,6 +238,7 @@ impl Service {
                 key: &key,
                 sender: "",
                 direct,
+                reply_to: None,
                 from_project: &project,
                 text: &notice,
                 recorded_at: event("batch_exceptions").at,

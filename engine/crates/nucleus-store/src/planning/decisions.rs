@@ -409,7 +409,6 @@ fn insert_decision_tell(
     tell: &TellSubmission<'_>,
     tell_id: &str,
 ) -> Result<(), StoreError> {
-    // Decision answer notices bypass the hourly recipient cap like claim notices so operator answers always commit.
     tell.direct.ok_or(StoreError::PlanningInput)?;
     crate::tells::insert_tell_in_tx(tx, project, tell, tell_id)
 }

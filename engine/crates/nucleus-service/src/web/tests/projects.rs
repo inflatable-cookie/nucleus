@@ -1509,6 +1509,7 @@ async fn record_delivered_reply_route(registry: &Registry, handle: &str, issued_
                 key: &id,
                 sender: "beta-planner",
                 direct: None,
+                reply_to: None,
                 from_project: &beta,
                 text: &text,
                 recorded_at: issued_at,

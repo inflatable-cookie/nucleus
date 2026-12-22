@@ -575,6 +575,7 @@ fn enqueue(
             key: id,
             sender: actor,
             direct: None,
+            reply_to: None,
             from_project: project,
             text: "Lane runway update",
             recorded_at: now,

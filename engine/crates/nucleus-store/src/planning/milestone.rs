@@ -915,6 +915,7 @@ pub(super) fn notice(
             key: &key,
             sender: "",
             direct: None,
+            reply_to: None,
             from_project: &row.project_id,
             text: &format!("Milestone {title} ({}) {message}", row.id),
             recorded_at: super::wait::timestamp(stamp.at_ms)?,
