@@ -266,7 +266,7 @@ impl Service {
         let task = &row.task;
         let id = &task.identity().id;
         let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
-        if self.shortage_record(row, head).await?.is_some() {
+        if self.confirmed_shortage(row, head).await?.is_some() {
             // The shortage left the gate, but either kind of rerun may still be
             // in flight, so this head keeps to one at a time.
             let observed = workflow_runs.clone();
@@ -382,7 +382,7 @@ impl Service {
         };
         let block = earlier.and_then(|record| record.block(&[run], self.merge_now()));
         let expired = self
-            .shortage_record(row, head)
+            .confirmed_shortage(row, head)
             .await?
             .is_some_and(|record| self.merge_now() >= record.expires_ms());
         let shortage_gates = matches!(waiting, Action::WaitForGitHubRunners { .. });

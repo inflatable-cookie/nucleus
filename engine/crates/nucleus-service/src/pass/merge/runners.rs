@@ -55,7 +55,9 @@ impl Service {
         Ok(runner_wait(&record, next, now))
     }
 
-    pub(super) async fn shortage_record(
+    /// The head's shortage, once GitHub has confirmed one. A record that only
+    /// waits for evidence changes nothing for other cancellations.
+    pub(super) async fn confirmed_shortage(
         &self,
         row: &TaskRow,
         head: &Head,
@@ -66,7 +68,8 @@ impl Service {
             head: head.clone(),
         };
         let state = self.state.lock().await;
-        Ok(state.store.runner_reruns(&task.identity().id, &binding)?)
+        let record = state.store.runner_reruns(&task.identity().id, &binding)?;
+        Ok(record.filter(|record| record.confirmed))
     }
 
     /// Whether a rerun recorded for this head still has no known outcome. Every
@@ -84,7 +87,7 @@ impl Service {
         let task = &row.task;
         let id = &task.identity().id;
         let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
-        let shortage = self.shortage_record(row, head).await?;
+        let shortage = self.confirmed_shortage(row, head).await?;
         let pre_start = self.state.lock().await.store.check_reruns(id, url, head)?;
         let mut sent = shortage
             .map(|record| record.sent().to_vec())

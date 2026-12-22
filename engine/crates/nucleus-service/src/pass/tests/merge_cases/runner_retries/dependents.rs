@@ -524,6 +524,45 @@ async fn a_head_that_had_a_shortage_keeps_one_rerun_in_flight() {
     }
 }
 
+/// GitHub never confirmed a shortage, so its budget doesn't apply either.
+#[tokio::test]
+async fn an_unconfirmed_shortage_leaves_ordinary_pre_start_reruns_alone() {
+    for start in [2 * MINUTE, DAY] {
+        let (_home, service, facts, server) = shortage().await;
+        {
+            let mut facts = facts.lock().unwrap();
+            facts.annotations = StatusCode::BAD_GATEWAY;
+            facts.beside = vec![failed(COVERAGE, RUN, START + 14_000)];
+        }
+        assert_eq!(
+            step(&service, START + MINUTE).await,
+            Action::Wait(WaitReason::ForgeUnknown)
+        );
+        assert_eq!(journal(&service).await["confirmed"], json!(false));
+        {
+            let mut facts = facts.lock().unwrap();
+            facts.optional = vec![MACOS];
+            facts.beside = vec![unexplained(RUN + 1, 1), unexplained(RUN + 2, 1)];
+        }
+        for round in 0..3 {
+            assert_eq!(
+                step(&service, START + start + round * MINUTE).await,
+                Action::Wait(WaitReason::ChecksPending)
+            );
+        }
+        // The usual three batches of both runs, then the worker.
+        assert_eq!(
+            facts.lock().unwrap().other_reruns,
+            [RUN + 1, RUN + 2].repeat(3)
+        );
+        assert_eq!(
+            step(&service, START + start + 3 * MINUTE).await,
+            Action::Advance(Phase::Working)
+        );
+        server.abort();
+    }
+}
+
 #[tokio::test]
 async fn two_unexplained_runs_are_rerun_one_at_a_time() {
     for reply in [StatusCode::BAD_GATEWAY, StatusCode::CREATED] {

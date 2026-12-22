@@ -903,7 +903,7 @@ Later decisions carry their own attribution.
     attempt. Neither an uncertain send nor a spent allowance settles it, and a
     refused or deferred retry says nothing about an earlier uncertain send. Every
     recorded send counts, even when its check stops gating the merge. This
-    holds for as long as the head has a recorded shortage, whether or not the
+    holds for as long as the head has a confirmed shortage on record, whether or not the
     shortage still gates the merge or ever sent a rerun. Only
     the same pre-start run may be sent again, within its three. Once those are
     spent, or if the shortage's own rerun never settles, it goes to the worker
