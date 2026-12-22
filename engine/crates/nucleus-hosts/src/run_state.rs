@@ -34,10 +34,20 @@ pub(super) fn stop_command(
             },
         );
     }
-    if fence.newer_than(thread.sequence()) {
+    let (request, decision) = match thread.pending_request_stop(&message) {
+        Ok(stop) => stop?,
+        Err(reason) => {
+            host_log!("{}: request stop withheld: {reason}", launch.instance);
+            return None;
+        }
+    };
+    if fence.has_newer_thread_delta(thread.sequence()) {
+        host_log!(
+            "{}: request stop withheld: a newer T3 shell update makes the thread snapshot stale",
+            launch.instance
+        );
         return None;
     }
-    let (request, decision) = thread.pending_request_stop(&message)?;
     Some(StopProgress::Write(ControlDispatch {
         binding: wire.binding.clone(),
         fence: Some(fence.clone()),

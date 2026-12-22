@@ -2946,7 +2946,11 @@ impl Service {
         // Those checks held no project lock. Take it now, and discard them if
         // the project or the planner route changed meanwhile.
         let projects = self.project_writes.read().await;
+        let stopping = matches!(target, DispatchTarget::Run { launch: false, .. });
         if self.project_for(identity).await? != route {
+            if stopping {
+                service_log!("{}: run stop withheld: project route changed", identity.id);
+            }
             return Ok(None);
         }
         if let DispatchTarget::Planner(authorization) = &target {
@@ -2954,6 +2958,12 @@ impl Service {
                 .await?;
         }
         self.require_unchanged(task).await?;
+        if stopping && result.is_none() {
+            service_log!(
+                "{}: run stop withheld: task checkout is absent",
+                identity.id
+            );
+        }
         Ok(result.map(|superseded| DispatchPermit {
             _projects: projects,
             superseded,

@@ -314,7 +314,7 @@ impl TaskHost for T3Pass<'_> {
                         .as_ref()
                         .is_some_and(|fence| !self.host.rpc.same_thread(&thread, fence))
                     {
-                        return Err(HostError::Uncertain);
+                        return Err(HostError::ControlThreadChanged);
                     }
                     Ok(true)
                 },

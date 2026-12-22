@@ -68,6 +68,8 @@ pub enum HostError {
     ReportObservation(&'static str),
     #[error("the retained role thread binding changed before the send")]
     RetainedBindingChanged,
+    #[error("the T3 thread fence changed before the command was sent")]
+    ControlThreadChanged,
     #[error("the host observation or mutation outcome is unknown")]
     Uncertain,
     #[error("the host write was withheld before sending")]

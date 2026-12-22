@@ -1959,6 +1959,54 @@ async fn a_revoked_run_stays_stopping_while_its_native_run_is_active() {
 }
 
 #[tokio::test]
+async fn a_pending_request_stop_waits_for_a_newer_thread_delta_and_fences_its_write() {
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let (mut task, observation, instance) = reserve(binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    revoke(&mut task, &observation, Command::Cancel);
+    let mut old = snapshot(&binding, &instance, "completed", false);
+    let mut row = shell_row(&old);
+    row["pendingRuntimeRequest"] = json!({"id":"question","kind":"user_input"});
+    old["projection"]["runtimeRequests"] =
+        json!([{"id":"question","kind":"user_input","status":"pending"}]);
+    let mut current = old.clone();
+    current["snapshotSequence"] = json!(18);
+    let (client, calls) = server(vec![
+        (
+            "orchestration.subscribeThread",
+            Response::Snapshot(old.clone()),
+        ),
+        ("orchestration.subscribeThread", Response::Snapshot(current)),
+    ])
+    .await;
+    hold_shell(&client, &old);
+    client.rpc.fixture_shell(&json!({
+        "kind":"thread.updated","sequence":18,"location":"active","thread":row
+    }));
+    let run = task.run().unwrap();
+    let pass = quiet_pass(&client);
+    assert_eq!(
+        pass.stop(run, &binding, 2, StopMode::Cancel).await.unwrap(),
+        StopProgress::Waiting
+    );
+    let StopProgress::Write(dispatch) =
+        pass.stop(run, &binding, 2, StopMode::Cancel).await.unwrap()
+    else {
+        panic!("the current projection should allow a request stop");
+    };
+    row["activeRunId"] = json!("another-run");
+    client.rpc.fixture_shell(&json!({
+        "kind":"thread.updated","sequence":19,"location":"active","thread":row
+    }));
+    assert_eq!(
+        client.write_stop(dispatch).await.unwrap(),
+        SendOutcome::NotSent(HostError::ControlThreadChanged)
+    );
+    assert_eq!(calls.await.unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn a_fresh_shell_row_must_confirm_that_the_whole_revoked_thread_is_quiet() {
     let checkout = checkout_fixture();
     let binding = binding(checkout.path());
