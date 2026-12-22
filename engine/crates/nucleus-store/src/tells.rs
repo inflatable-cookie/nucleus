@@ -516,8 +516,8 @@ fn repeated_tell(
     Ok(None)
 }
 
-/// Fold case and whitespace, discard ASCII digits, and replace UUIDs and
-/// long hex IDs (including a hyphen-prefixed suffix) with a common marker.
+/// Fold case and whitespace, keep digits (task, PR and version numbers
+/// matter), and replace UUIDs and long hex IDs (including a hyphen-prefixed suffix) with a common marker.
 fn repeat_text(text: &str) -> String {
     let is_separator = |ch: char| !ch.is_ascii_alphanumeric() && ch != '-';
     let mut normalized = String::with_capacity(text.len());
@@ -541,11 +541,7 @@ fn repeat_text(text: &str) -> String {
             normalized.push_str("<id>");
             normalized.push_str(&part[token.len()..]);
         } else {
-            normalized.extend(
-                part.chars()
-                    .filter(|ch| !ch.is_ascii_digit())
-                    .flat_map(char::to_lowercase),
-            );
+            normalized.extend(part.chars().flat_map(char::to_lowercase));
         }
     }
     normalized.split_whitespace().collect::<Vec<_>>().join(" ")
