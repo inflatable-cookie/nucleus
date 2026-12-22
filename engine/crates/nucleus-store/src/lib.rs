@@ -165,8 +165,10 @@ pub enum StoreError {
     PlanningConflict,
     #[error("Resolve the project's checkout cleanup obligations before removing it.")]
     ProjectCleanupPending,
-    #[error("project {0:?} has already received 20 tells in the last hour. Send later.")]
-    TellRateLimit(String),
+    #[error(
+        "This reply would continue a fast reply loop with {0}. Wait a few minutes or ask the operator."
+    )]
+    TellReplyLoop(String),
     #[error("this worker run has already queued three notices")]
     WorkerNoticeRateLimit,
     #[error(

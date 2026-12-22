@@ -198,6 +198,7 @@ impl Service {
                     key: &key,
                     sender: identity.origin_thread.as_deref().unwrap_or(""),
                     direct: None,
+                    reply_to: None,
                     from_project: &from,
                     text: &text,
                     recorded_at: now,
@@ -291,6 +292,10 @@ impl Service {
                     key: &key,
                     sender: actor,
                     direct: direct.as_deref(),
+                    reply_to: match &input.to {
+                        TellTarget::Reply { reply } => Some(reply),
+                        _ => None,
+                    },
                     from_project: &from,
                     text,
                     recorded_at: now,
@@ -406,6 +411,7 @@ impl Service {
                 key: &claim.occurrence,
                 sender: &claim.thread,
                 direct: Some(previous),
+                reply_to: None,
                 from_project: project,
                 text: "Another thread claimed this project. New project messages go to that planner.",
                 recorded_at: tell_clock(),
@@ -588,7 +594,7 @@ impl Service {
         }
         let dispatch = authorization.record(&mut attempt)?;
         self.storage.database().verify()?;
-        let saved = {
+        {
             let mut state = self.state.lock().await;
             let now = clock();
             if lane_notice.is_some()
@@ -598,27 +604,15 @@ impl Service {
             {
                 return Ok(());
             }
-            state
-                .store
-                .settle_tells(
-                    rows,
-                    TellDispatch::Send {
-                        notice: attempt.clone(),
-                        handle,
-                    },
-                    now,
-                )
-                .map_err(ServiceError::from)
-        };
-        if matches!(
-            saved,
-            Err(ServiceError::Store(
-                nucleus_store::StoreError::TellRateLimit(_)
-            ))
-        ) {
-            return Ok(());
+            state.store.settle_tells(
+                rows,
+                TellDispatch::Send {
+                    notice: attempt.clone(),
+                    handle,
+                },
+                now,
+            )?;
         }
-        saved?;
         let transition = match self.send_notice_preserving_snooze(None, dispatch).await? {
             NoticeOutcome::Accepted => {
                 self.record_assess_outcome(row, None).await?;

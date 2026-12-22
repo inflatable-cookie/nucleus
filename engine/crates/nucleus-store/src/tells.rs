@@ -30,6 +30,10 @@ CREATE INDEX IF NOT EXISTS tell_reply_recipient ON tell_reply_handles (recipient
 CREATE TABLE IF NOT EXISTS tell_direct_targets (
   delivery TEXT PRIMARY KEY, thread TEXT NOT NULL, gone INTEGER NOT NULL DEFAULT 0
 ) STRICT;
+CREATE TABLE IF NOT EXISTS tell_reply_links (
+  delivery TEXT PRIMARY KEY REFERENCES project_tell_deliveries(id),
+  reply_to TEXT NOT NULL REFERENCES tell_reply_handles(handle)
+) STRICT;
 CREATE TABLE IF NOT EXISTS project_tell_requests (
   key TEXT PRIMARY KEY,
   recorded_at INTEGER NOT NULL,
@@ -38,7 +42,8 @@ CREATE TABLE IF NOT EXISTS project_tell_requests (
 ) STRICT;";
 
 const WINDOW_MS: i64 = 3_600_000;
-const RECIPIENT_LIMIT: u32 = 20;
+const FAST_REPLY_MS: i64 = 120_000;
+const MAX_FAST_REPLIES: usize = 8;
 pub const WORKER_NOTICE_PREFIX: &str = "worker-notice-";
 const SELECT_DELIVERY: &str =
     "SELECT id, request_key, sender, from_project, to_project, text, recorded_at, state, retry_at,
@@ -92,6 +97,7 @@ pub struct TellSubmission<'a> {
     pub key: &'a str,
     pub sender: &'a str,
     pub direct: Option<&'a str>,
+    pub reply_to: Option<&'a str>,
     pub from_project: &'a str,
     pub text: &'a str,
     pub recorded_at: i64,
@@ -251,17 +257,16 @@ impl Store {
     }
 
     /// Record the entire recipient set atomically, reusing recent or unresolved
-    /// copies of the same text from the same project.
+    /// copies from the same sender to each recipient.
     ///
     /// # Errors
-    /// Returns an error if a recipient is over its rate limit or the batch cannot be stored.
+    /// Returns an error for a fast reply loop, the worker notice limit, or a storage failure.
     pub fn record_tell(
         &mut self,
         tell: &TellSubmission<'_>,
         recipients: &[(String, String)],
     ) -> Result<Vec<TellDelivery>, StoreError> {
-        let cutoff = tell.recorded_at.saturating_sub(WINDOW_MS);
-        let tx = self.connection.transaction()?;
+        let tx = self.write_transaction()?;
         if tell.key.starts_with(WORKER_NOTICE_PREFIX)
             && let Some((run, _)) = tell.key.rsplit_once(':')
         {
@@ -276,50 +281,14 @@ impl Store {
         }
         let mut output = Vec::with_capacity(recipients.len());
         for (project, id) in recipients {
-            let prior = tx
-                .query_row(
-                    &format!(
-                        "{SELECT_DELIVERY}
-                    WHERE to_project = ?1 AND from_project = ?2 AND text = ?3
-                    AND ((?6 IS NULL AND request_key NOT GLOB 'worker-notice-*'
-                         AND ?7 NOT GLOB 'worker-notice-*') OR request_key = ?7) AND sender = ?5
-                    AND thread IS ?6
-                    AND (recorded_at > ?4 OR retry_at IS NOT NULL)
-                    ORDER BY retry_at IS NOT NULL DESC, recorded_at DESC, id LIMIT 1"
-                    ),
-                    params![
-                        project,
-                        tell.from_project,
-                        tell.text,
-                        cutoff,
-                        tell.sender,
-                        tell.direct,
-                        tell.key
-                    ],
-                    delivery,
-                )
-                .optional()?;
-            if let Some(prior) = prior {
+            if let Some(prior) = repeated_tell(&tx, tell, project)? {
                 output.push(prior);
                 continue;
             }
-            // Direct replies have a thread recipient. Project broadcasts keep the project admission cap.
-            // Replacement notices are durable internal requests and obey the delivery cap below.
-            if !tell.key.starts_with("claim-") {
-                let count: u32 = if let Some(thread) = tell.direct {
-                    tx.query_row(
-                        "SELECT count(*) FROM tell_direct_targets t JOIN project_tell_deliveries d ON d.id=t.delivery
-                         WHERE t.thread=?1 AND d.recorded_at>?2", params![thread, cutoff], |row| row.get(0)
-                    )?
-                } else {
-                    tx.query_row(
-                        "SELECT count(*) FROM project_tell_deliveries WHERE to_project = ?1 AND recorded_at > ?2",
-                        params![project, cutoff], |row| row.get(0)
-                    )?
-                };
-                if count >= RECIPIENT_LIMIT {
-                    return Err(StoreError::TellRateLimit(project.clone()));
-                }
+            if let (Some(thread), Some(handle)) = (tell.direct, tell.reply_to)
+                && continues_fast_reply_loop(&tx, tell, thread, handle)?
+            {
+                return Err(StoreError::TellReplyLoop(thread.to_owned()));
             }
             let row = TellDelivery {
                 id: id.clone(),
@@ -354,8 +323,7 @@ impl Store {
         Ok(output)
     }
 
-    /// Queue one engine notice under a stable occurrence key. Delivery still
-    /// observes the recipient cap, so a full inbox never blocks the producer.
+    /// Queue one engine notice under a stable occurrence key.
     ///
     /// # Errors
     /// Returns a storage error if the notice cannot be read or committed.
@@ -455,29 +423,6 @@ impl Store {
                 {
                     return Err(StoreError::PlanningConflict);
                 }
-                let oldest: Option<i64> = tx.query_row(
-                    "SELECT max(first_at) FROM (
-                       SELECT min(issued_at) AS first_at FROM tell_reply_handles
-                       WHERE recipient = ?1 AND issued_at > ?2 AND delivery <> ?3
-                       GROUP BY delivery ORDER BY first_at DESC LIMIT 1 OFFSET ?4)",
-                    params![
-                        notice.thread,
-                        now.saturating_sub(WINDOW_MS),
-                        id,
-                        RECIPIENT_LIMIT - 1
-                    ],
-                    |row| row.get(0),
-                )?;
-                if let Some(oldest) = oldest {
-                    for id in ids {
-                        tx.execute(
-                            "UPDATE project_tell_deliveries SET retry_at = ?2 WHERE id = ?1",
-                            params![id, oldest.saturating_add(WINDOW_MS)],
-                        )?;
-                    }
-                    tx.commit()?;
-                    return Err(StoreError::TellRateLimit(notice.thread));
-                }
                 tx.execute(
                     "INSERT INTO tell_reply_handles (handle, delivery, recipient, issued_at) VALUES (?1, ?2, ?3, ?4)",
                     params![handle, id, notice.thread, now],
@@ -528,6 +473,141 @@ impl Store {
         tx.commit()?;
         Ok(())
     }
+}
+
+fn repeated_tell(
+    tx: &Transaction<'_>,
+    tell: &TellSubmission<'_>,
+    project: &str,
+) -> Result<Option<TellDelivery>, StoreError> {
+    let cutoff = tell.recorded_at.saturating_sub(WINDOW_MS);
+    let normalize = !tell.key.starts_with(WORKER_NOTICE_PREFIX) && !tell.key.starts_with("claim-");
+    let normalized = normalize.then(|| repeat_text(tell.text));
+    let mut query = tx.prepare_cached(&format!(
+        "{SELECT_DELIVERY}
+         WHERE to_project = ?1 AND from_project = ?2 AND sender = ?3 AND thread IS ?4
+         AND (recorded_at > ?5 OR (retry_at IS NOT NULL AND text = ?6))
+         AND (request_key = ?7 OR (
+             (?4 IS NULL AND ?7 NOT GLOB 'worker-notice-*' AND request_key NOT GLOB 'worker-notice-*')
+             OR (?8 AND recorded_at > ?5
+                 AND request_key NOT GLOB 'decision-*' AND request_key NOT GLOB 'claim-*')))
+         ORDER BY retry_at IS NOT NULL DESC, recorded_at DESC, id"
+    ))?;
+    let mut rows = query.query(params![
+        project,
+        tell.from_project,
+        tell.sender,
+        tell.direct,
+        cutoff,
+        tell.text,
+        tell.key,
+        tell.reply_to.is_some() && tell.direct.is_some()
+    ])?;
+    while let Some(row) = rows.next()? {
+        let text: String = row.get(5)?;
+        if text == tell.text
+            || normalized
+                .as_ref()
+                .is_some_and(|value| *value == repeat_text(&text))
+        {
+            return Ok(Some(delivery(row)?));
+        }
+    }
+    Ok(None)
+}
+
+/// Fold case and whitespace, discard ASCII digits, and replace UUIDs and
+/// long hex IDs (including a hyphen-prefixed suffix) with a common marker.
+fn repeat_text(text: &str) -> String {
+    let is_separator = |ch: char| !ch.is_ascii_alphanumeric() && ch != '-';
+    let mut normalized = String::with_capacity(text.len());
+    for part in text.split_inclusive(is_separator) {
+        let token = part.trim_end_matches(is_separator);
+        let id_start = [36, 32, 40, 64].into_iter().find_map(|len| {
+            let start = token.len().checked_sub(len)?;
+            if start != 0 && token.as_bytes()[start - 1] != b'-' {
+                return None;
+            }
+            let id = &token[start..];
+            (if len == 36 {
+                uuid::Uuid::parse_str(id).is_ok()
+            } else {
+                id.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+            .then_some(start)
+        });
+        if let Some(start) = id_start {
+            normalized.extend(token[..start].chars().flat_map(char::to_lowercase));
+            normalized.push_str("<id>");
+            normalized.push_str(&part[token.len()..]);
+        } else {
+            normalized.extend(
+                part.chars()
+                    .filter(|ch| !ch.is_ascii_digit())
+                    .flat_map(char::to_lowercase),
+            );
+        }
+    }
+    normalized.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn continues_fast_reply_loop(
+    tx: &Transaction<'_>,
+    tell: &TellSubmission<'_>,
+    thread: &str,
+    handle: &str,
+) -> Result<bool, StoreError> {
+    // Count only linked direct replies that reached the intended thread. The
+    // opening project message and older replies with no known parent end the walk.
+    let mut query = tx.prepare_cached(
+        "SELECT link.reply_to, h.issued_at, h.rowid, d.id
+         FROM tell_reply_handles h
+         JOIN project_tell_deliveries d ON d.id = h.delivery
+         JOIN tell_reply_links link ON link.delivery = d.id
+         JOIN tell_direct_targets t ON t.delivery = d.id AND t.thread = h.recipient AND t.gone = 0
+         WHERE h.handle = ?1 AND h.recipient = ?2 AND d.sender = ?3
+           AND h.issued_at BETWEEN ?4 AND ?5
+           AND NOT EXISTS (
+               SELECT 1 FROM tell_reply_handles later
+               JOIN project_tell_deliveries other ON other.id = later.delivery
+               WHERE later.recipient IN (?2, ?3)
+                 AND later.issued_at >= h.issued_at AND later.rowid > h.rowid
+                 AND (?6 IS NULL OR later.rowid < ?6)
+                 AND later.delivery <> h.delivery AND later.delivery IS NOT ?7
+                 AND other.state NOT IN (json_quote('Pending'), json_quote('Refused'), json_quote('Superseded'))
+           )",
+    )?;
+    let (mut recipient, mut sender) = (tell.sender, thread);
+    let mut handle = handle.to_owned();
+    let mut replied_at = tell.recorded_at;
+    let mut next_send = None::<i64>;
+    let mut child_id = None::<String>;
+    for _ in 0..MAX_FAST_REPLIES {
+        let Some((parent, issued_at, send, id)) = query
+            .query_row(
+                params![
+                    handle,
+                    recipient,
+                    sender,
+                    replied_at.saturating_sub(FAST_REPLY_MS),
+                    replied_at,
+                    next_send,
+                    child_id
+                ],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?
+        else {
+            return Ok(false);
+        };
+        // Handle insertion order breaks ties when several sends share a clock tick.
+        handle = parent;
+        replied_at = issued_at;
+        next_send = Some(send);
+        child_id = Some(id);
+        std::mem::swap(&mut recipient, &mut sender);
+    }
+    Ok(true)
 }
 
 fn requeue_pending_tells(
@@ -608,6 +688,14 @@ fn insert_delivery(
         tx.execute(
             "INSERT INTO tell_direct_targets (delivery, thread) VALUES (?1, ?2)",
             params![tell_id, thread],
+        )?;
+    }
+    if tell.direct.is_some()
+        && let Some(handle) = tell.reply_to
+    {
+        tx.execute(
+            "INSERT INTO tell_reply_links (delivery, reply_to) VALUES (?1, ?2)",
+            params![tell_id, handle],
         )?;
     }
     Ok(())

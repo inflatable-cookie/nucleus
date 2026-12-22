@@ -1796,16 +1796,20 @@ async fn check_tell_failure_rolls_back_answer_atomically(
     assert!(sends[5]["text"].as_str().unwrap().contains(&failed.id));
 }
 
-async fn check_capped_planner_still_records_and_queues_notice(
+async fn check_busy_planner_still_records_and_delivers_notice(
     fixture: &DecisionNoticeFixture,
     project: &str,
 ) {
     let next = Authority::Planner {
         actor: "next-planner".into(),
     };
-    let capped = fixture
+    let decision = fixture
         .service
-        .add_decision(project, decision_input("At cap delivery test?"), &next)
+        .add_decision(
+            project,
+            decision_input("Busy planner delivery test?"),
+            &next,
+        )
         .await
         .unwrap();
     let now = i64::try_from(
@@ -1815,60 +1819,68 @@ async fn check_capped_planner_still_records_and_queues_notice(
             .as_millis(),
     )
     .unwrap();
-    let mut hit_cap = false;
     {
+        use nucleus_core::QuestionDelivery;
+        use nucleus_store::{TellDispatch, TellRows, TellState, TellSubmission};
         let mut state = fixture.service.state.lock().await;
-        for index in 0..25 {
-            let key = format!("cap-seed-{index}");
-            let delivery_id = format!("tell-cap-{index}");
-            let text = format!("cap seed tell {index}");
-            match state.store.record_tell(
-                &nucleus_store::TellSubmission {
-                    key: &key,
-                    sender: "alpha-planner",
-                    direct: Some("next-planner"),
-                    from_project: project,
-                    text: &text,
-                    recorded_at: now,
-                    no_live_planners: &[],
-                },
-                &[(project.to_string(), delivery_id)],
-            ) {
-                Ok(_) => {}
-                Err(nucleus_store::StoreError::TellRateLimit(_)) => {
-                    hit_cap = true;
-                    break;
-                }
-                Err(other) => panic!("unexpected tell seed error: {other}"),
-            }
+        for topic in 'a'..='y' {
+            let key = format!("seed-{topic}");
+            let text = format!("Seed tell about topic {topic}");
+            state
+                .store
+                .record_tell(
+                    &TellSubmission {
+                        key: &key,
+                        sender: "alpha-planner",
+                        direct: Some("next-planner"),
+                        reply_to: None,
+                        from_project: project,
+                        text: &text,
+                        recorded_at: now,
+                        no_live_planners: &[],
+                    },
+                    &[(project.to_string(), key.clone())],
+                )
+                .unwrap();
+            state
+                .store
+                .settle_tells(
+                    TellRows::Receipt(&key),
+                    TellDispatch::Send {
+                        notice: QuestionDelivery {
+                            thread: "next-planner".into(),
+                            command: key.clone(),
+                            payload: String::new(),
+                            last_send_at_ms: None,
+                        },
+                        handle: format!("seed-handle-{topic}"),
+                    },
+                    now,
+                )
+                .unwrap();
+            state
+                .store
+                .settle_tells(
+                    TellRows::Receipt(&key),
+                    TellDispatch::Advance(TellState::Delivered {
+                        at_ms: now,
+                        thread: "next-planner".into(),
+                    }),
+                    now,
+                )
+                .unwrap();
         }
     }
-    assert!(hit_cap);
-    let delivered_state = serde_json::to_string(&nucleus_store::TellState::Delivered {
-        at_ms: now,
-        thread: "next-planner".into(),
-    })
-    .unwrap();
-    let db_path = fixture
-        .service
-        .storage
-        .database()
-        .path()
-        .join("engine.sqlite");
-    let conn = rusqlite::Connection::open(&db_path).unwrap();
-    conn.execute(
-        "UPDATE project_tell_deliveries SET state = ?1, retry_at = NULL WHERE request_key LIKE 'cap-seed-%'",
-        [delivered_state],
-    )
-    .unwrap();
-    fixture.answer_via_inbox(project, &capped.id, "ship").await;
+    fixture
+        .answer_via_inbox(project, &decision.id, "ship")
+        .await;
     let stored = fixture
         .service
         .state
         .lock()
         .await
         .store
-        .decision(project, &capped.id)
+        .decision(project, &decision.id)
         .unwrap()
         .unwrap();
     assert_eq!(stored.answer.unwrap().input.option_id, "ship");
@@ -1878,7 +1890,7 @@ async fn check_capped_planner_still_records_and_queues_notice(
     let sends = fixture.sends.lock().unwrap();
     assert_eq!(sends.len(), 7);
     assert_eq!(sends[6]["threadId"], "next-planner");
-    assert!(sends[6]["text"].as_str().unwrap().contains(&capped.id));
+    assert!(sends[6]["text"].as_str().unwrap().contains(&decision.id));
 }
 
 #[tokio::test]
@@ -1892,7 +1904,7 @@ async fn decision_answer_notifies_author_falls_back_dedupes_replays_and_wakes_ta
     check_task_linked_wake_and_notify(&fixture, &project).await;
     check_task_question_wake_and_notify(&fixture, &project).await;
     check_tell_failure_rolls_back_answer_atomically(&fixture, &project).await;
-    check_capped_planner_still_records_and_queues_notice(&fixture, &project).await;
+    check_busy_planner_still_records_and_delivers_notice(&fixture, &project).await;
     let decision = fixture
         .service
         .add_decision(

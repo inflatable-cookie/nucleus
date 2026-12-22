@@ -1136,6 +1136,7 @@ fn assess_item_writes_history_and_tell_atomically() {
         key: "assess-1",
         sender: "Nucleus",
         direct: None,
+        reply_to: None,
         from_project: "project",
         text: "Assess Lead i-1",
         recorded_at: 1000,

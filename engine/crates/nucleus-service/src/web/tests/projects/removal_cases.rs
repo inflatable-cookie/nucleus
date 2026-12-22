@@ -490,6 +490,69 @@ async fn nucleus_reply_with_a_short_handle_reaches_the_original_sender() {
 }
 
 #[tokio::test]
+async fn nucleus_reply_refuses_the_ninth_fast_reply_and_names_the_other_thread() {
+    let registry = registry().await;
+    registry.enroll("alpha-planner").await;
+    claim(&registry, "alpha-planner").await;
+    registry.enroll("beta-planner").await;
+    assert_eq!(
+        registry
+            .tell("beta-planner", json!("Exact T3 Alpha"), "Opening question")
+            .await
+            .status(),
+        StatusCode::OK
+    );
+    let mut actor = "alpha-planner";
+    let mut other = "beta-planner";
+    for topic in 'a'..='h' {
+        registry.advance_tell().await.unwrap();
+        let (recipient, _, handle) = received_notice(&registry);
+        assert_eq!(recipient, actor);
+        registry.notices.lock().unwrap().started = true;
+        registry.advance_tell().await.unwrap();
+        let response = registry
+            .tell(
+                actor,
+                json!({"reply": handle}),
+                &format!("Discuss topic {topic}"),
+            )
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        std::mem::swap(&mut actor, &mut other);
+    }
+    registry.advance_tell().await.unwrap();
+    let (_, _, handle) = received_notice(&registry);
+    registry.notices.lock().unwrap().started = true;
+    registry.advance_tell().await.unwrap();
+    let response = registry
+        .tell(
+            actor,
+            json!({"reply": handle}),
+            "Continue to the next topic",
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS);
+    let body = json_body(response).await;
+    assert_eq!(
+        body["error"],
+        format!(
+            "This reply would continue a fast reply loop with {other}. Wait a few minutes or ask the operator."
+        )
+    );
+    assert!(
+        registry
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .next_tell()
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn shared_reply_fixtures_reach_the_sender_and_refuse_foreign_and_expired_handles() {
     const REFUSAL: &str = "This reply route is unavailable. Nothing was sent.";
     let fixtures = shared_reply_fixtures();
@@ -507,10 +570,31 @@ async fn shared_reply_fixtures_reach_the_sender_and_refuse_foreign_and_expired_h
         record_delivered_reply_route(&registry, &handle, issued_at).await;
     }
 
+    let mut first_receipt = None;
     for name in ["shortReply", "legacyReply", "legacyJsonTell", "stdinReply"] {
         let body = fixture_body(&fixtures, name);
         let sent = post_tell(&registry, "alpha-planner", body.clone()).await;
         assert_eq!(sent.status(), StatusCode::OK, "{name}");
+        let receipt = json_body(sent).await["deliveries"][0]["messageId"].clone();
+        if name == "legacyReply" {
+            assert_eq!(first_receipt.as_ref(), Some(&receipt));
+            assert!(
+                registry
+                    .service
+                    .state
+                    .lock()
+                    .await
+                    .store
+                    .next_tell()
+                    .unwrap()
+                    .is_none()
+            );
+            continue;
+        }
+        if name == "shortReply" {
+            assert!(receipt.is_string());
+            first_receipt = Some(receipt);
+        }
         registry.advance_tell().await.unwrap();
         let (thread, text, _) = received_notice(&registry);
         assert_eq!(thread, "beta-planner", "{name}");
