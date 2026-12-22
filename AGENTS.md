@@ -67,7 +67,8 @@ all fragments into the changelog and removes the folded files.
 - Never leave uncommitted work in the registered checkout; it fences every
   agent's Nucleus CLI. Work in a separate worktree.
 - Managed runs keep all run scratch and evidence inside their assigned run
-  scratch root (allocated through Barge and reclaimed 7 days after task close)
+  scratch root (allocated through Barge and reclaimed 7 days after task close),
+  available to projects as `NUCLEUS_RUN_SCRATCH`,
   and never create folders elsewhere under the scratch namespace. Before tests,
   export the assigned test temp to `TMPDIR`, `TMP`, `TEMP` and
   `NUCLEUS_TEST_TMPDIR`, using one `export` statement per variable. Combining

@@ -203,10 +203,11 @@ fn write_scratch(text: &mut String, bindings: ScratchBindings<'_>) {
         "Run scratch: {}\nKeep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.",
         bindings.scratch.display()
     );
+    let run_scratch = shell_path(bindings.scratch);
     let test_temp = shell_path(bindings.test_temp);
     let _ = writeln!(
         text,
-        "Test temp: {}\nSet each variable in a separate shell statement before running tests:\nexport TMPDIR={test_temp}\nexport TMP={test_temp}\nexport TEMP={test_temp}\nexport NUCLEUS_TEST_TMPDIR={test_temp}",
+        "Test temp: {}\nSet each variable in a separate shell statement before running tests:\nexport NUCLEUS_RUN_SCRATCH={run_scratch}\nexport TMPDIR={test_temp}\nexport TMP={test_temp}\nexport TEMP={test_temp}\nexport NUCLEUS_TEST_TMPDIR={test_temp}",
         bindings.test_temp.display(),
     );
 }
@@ -974,7 +975,7 @@ mod tests {
             "Base: origin/trunk\n",
             "Run scratch: /scratch/task-test-run-1",
             "Keep all run scratch inside this directory; never create folders elsewhere under the scratch namespace.",
-            "Test temp: /fixture/test-temp\nSet each variable in a separate shell statement before running tests:\nexport TMPDIR='/fixture/test-temp'\nexport TMP='/fixture/test-temp'\nexport TEMP='/fixture/test-temp'\nexport NUCLEUS_TEST_TMPDIR='/fixture/test-temp'",
+            "Test temp: /fixture/test-temp\nSet each variable in a separate shell statement before running tests:\nexport NUCLEUS_RUN_SCRATCH='/scratch/task-test-run-1'\nexport TMPDIR='/fixture/test-temp'\nexport TMP='/fixture/test-temp'\nexport TEMP='/fixture/test-temp'\nexport NUCLEUS_TEST_TMPDIR='/fixture/test-temp'",
             "PR title: 042: Repair delivery worker",
             "Deliver the exact result.",
             "'/bin/nucleus engine' report --ticket '/scratch/a quote'\\''s ticket'",
@@ -1074,6 +1075,29 @@ mod tests {
         assert!(report_only.contains(FOREGROUND_RULE));
         assert!(!report_only.contains(PUSH_RULE));
         assert!(!report_only.contains(TURN_ALLOWANCE));
+    }
+
+    #[test]
+    fn scratch_export_is_quoted_for_roles_and_continuations() {
+        let row = fixture();
+        let continuation = Launch::Continue {
+            thread: "thread".into(),
+        };
+        for role in [Role::Worker, Role::Reviewer] {
+            for via in [&Launch::Create, &continuation] {
+                let mut prompt = assignment(&row, role);
+                prompt.via = via;
+                prompt.scratch = Path::new("/scratch/run's evidence");
+                let text = prompt.render().text;
+                assert_eq!(
+                    text.lines()
+                        .filter(|line| *line
+                            == "export NUCLEUS_RUN_SCRATCH='/scratch/run'\\''s evidence'")
+                        .count(),
+                    1
+                );
+            }
+        }
     }
 
     #[test]
