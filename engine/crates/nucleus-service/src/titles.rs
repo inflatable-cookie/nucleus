@@ -520,7 +520,13 @@ impl Service {
         timing: TitleTiming,
     ) -> bool {
         let id = &task.identity().id;
-        let path = self.task_checkout_path_in(state, &task.identity().repository, id);
+        let path = match self.task_checkout_path_in(state, &task.identity().repository, id) {
+            Ok(path) => path,
+            Err(error) => {
+                service_log!("{id}: reading task checkout path: {error}");
+                return false;
+            }
+        };
         let thread = nucleus_hosts::parent_thread_for_task(&path, id);
         let desired = self.stage_task_title(state, task, number, &thread, timing);
         match desired {
@@ -751,7 +757,7 @@ impl Service {
         let identity = task.identity();
         let route = self.resolve_project(state, identity)?;
         // The state lock is held here, so this touches no checkout.
-        let path = self.task_checkout_path_in(state, &identity.repository, &identity.id);
+        let path = self.task_checkout_path_in(state, &identity.repository, &identity.id)?;
         let binding = route.thread_binding(&path, &format!("ns-{}", identity.id))?;
         Ok(route
             .checkout

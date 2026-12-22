@@ -105,19 +105,25 @@ impl Store {
         Ok(changed == 1)
     }
 
-    /// Release a task's claimed checkout path after confirming the path is empty.
+    /// Whether another unfinished task currently holds `path` as its checkout.
     ///
     /// # Errors
-    /// Returns an error if the write transaction cannot be committed.
-    pub fn release_checkout_path(&mut self, id: &str, path: &Path) -> Result<bool, StoreError> {
+    /// Returns an error if the database cannot be read.
+    pub fn checkout_path_held_by_other_active_task(
+        &self,
+        id: &str,
+        path: &Path,
+    ) -> Result<bool, StoreError> {
         let path = path_text(path)?;
-        let tx = self.write_transaction()?;
-        let changed = tx.execute(
-            "UPDATE tasks SET checkout_path = NULL WHERE id = ?1 AND checkout_path = ?2",
-            params![id, path],
-        )?;
-        tx.commit()?;
-        Ok(changed == 1)
+        Ok(self
+            .connection
+            .prepare_cached(
+                "SELECT EXISTS (
+                    SELECT 1 FROM tasks
+                    WHERE id <> ?1 AND checkout_path = ?2 AND phase NOT IN ('done', 'cancelled')
+                 )",
+            )?
+            .query_row(params![id, path], |row| row.get(0))?)
     }
 
     /// All tasks (active or terminal) that have recorded `path` as their checkout.

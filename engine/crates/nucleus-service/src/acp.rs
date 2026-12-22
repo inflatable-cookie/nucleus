@@ -229,7 +229,13 @@ impl Service {
     /// Whether the held shell shows a role of this task at work.
     pub(super) fn shows_active_role(&self, state: &State, task: &Task) -> bool {
         let identity = task.identity();
-        let checkout = self.task_checkout_path_in(state, &identity.repository, &identity.id);
+        let checkout = match self.task_checkout_path_in(state, &identity.repository, &identity.id) {
+            Ok(checkout) => checkout,
+            Err(error) => {
+                service_log!("{}: reading task checkout path: {error}", identity.id);
+                return false;
+            }
+        };
         self.active_parent_role(task, &checkout)
     }
 
@@ -241,7 +247,7 @@ impl Service {
     ) -> Result<Option<String>, ServiceError> {
         let task = &row.task;
         let id = &task.identity().id;
-        let checkout = self.task_checkout_path_in(state, &task.identity().repository, id);
+        let checkout = self.task_checkout_path_in(state, &task.identity().repository, id)?;
         let first = state
             .store
             .current_parent_delivery(id)?
@@ -635,7 +641,7 @@ impl Service {
         let row = self.lookup(&state, task)?;
         scope.task(&state, row.task.identity())?;
         self.resolve_project(&state, row.task.identity())?;
-        let checkout = self.task_checkout_path_in(&state, &row.task.identity().repository, task);
+        let checkout = self.task_checkout_path_in(&state, &row.task.identity().repository, task)?;
         let (session_id, binding_path, scratch_dir) = self.acp_paths(task, &checkout)?;
         let binding = Binding {
             session_id: session_id.clone(),

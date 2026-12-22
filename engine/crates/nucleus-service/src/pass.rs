@@ -235,10 +235,16 @@ impl Service {
         if state.store.checkout_cleanup_resolution(id)?.is_some() {
             return Ok(None);
         }
-        Ok(Some((
-            state.store.checkout_cleanup(id)?,
-            self.task_checkout_path_in(&state, repository, id),
-        )))
+        let path = self.task_checkout_path_in(&state, repository, id)?;
+        // A terminal task whose reused folder name was later claimed by an
+        // active successor must treat its own checkout as already gone.
+        if state
+            .store
+            .checkout_path_held_by_other_active_task(id, &path)?
+        {
+            return Ok(None);
+        }
+        Ok(Some((state.store.checkout_cleanup(id)?, path)))
     }
 
     #[expect(
@@ -1435,11 +1441,12 @@ impl Service {
             && identity.entry == nucleus_core::Entry::Brief
             && !is_batch
             && !is_shard;
+        let work_root = self.storage.work().path();
         if eligible
+            && self.oxide_drive.check_cached(work_root).await.is_ok()
             && let Ok(census) = self.capture_reused_slot_census().await
             && !census.has_unverified_process()
         {
-            let work_root = self.storage.work().path();
             for slot in 1..=MAX_REUSED_SLOTS {
                 let Some(candidate) =
                     nucleus_work::reused_checkout_path(work_root, &identity.repository, slot)
@@ -3152,7 +3159,7 @@ impl Service {
         route: &ProjectRoute,
         checkout: &Checkout<'_>,
     ) -> Result<Binding, ServiceError> {
-        let expected = self.task_checkout_path_in(state, &identity.repository, &identity.id);
+        let expected = self.task_checkout_path_in(state, &identity.repository, &identity.id)?;
         if checkout.path() != expected {
             return Err(HostError::binding().into());
         }

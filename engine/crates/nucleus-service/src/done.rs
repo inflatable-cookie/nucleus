@@ -201,7 +201,7 @@ impl Service {
         route: &ProjectRoute,
     ) -> Result<(), ServiceError> {
         let identity = task.identity();
-        let path = self.task_checkout_path_in(state, &identity.repository, &identity.id);
+        let path = self.task_checkout_path_in(state, &identity.repository, &identity.id)?;
         let binding = route.thread_binding(&path, &format!("ns-{}", identity.id))?;
         self.host
             .require_idle_roles(&binding, task)

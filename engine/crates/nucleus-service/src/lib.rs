@@ -33,6 +33,7 @@ pub mod mcp;
 mod milestone;
 mod native_inbox;
 mod numbers;
+mod oxide_drive;
 mod parent_hold;
 mod pass;
 mod planner_action;
@@ -366,6 +367,7 @@ pub struct Service {
     /// project's workspace budget before its directory exists.
     allocations: schedule::Claims,
     checkout_io: Arc<checkout_io::CheckoutIo>,
+    oxide_drive: oxide_drive::OxideDriveGate,
     #[cfg(test)]
     reused_slot_census: std::sync::Mutex<Option<ReusedSlotCensusHook>>,
     merges: checkout_update::Merges,
@@ -740,6 +742,7 @@ impl Service {
             project_writes: Arc::default(),
             allocations: schedule::Claims::default(),
             checkout_io: Arc::default(),
+            oxide_drive: oxide_drive::OxideDriveGate::default(),
             #[cfg(test)]
             reused_slot_census: std::sync::Mutex::new(None),
             merges: checkout_update::Merges::default(),
@@ -2741,8 +2744,10 @@ impl Service {
             task.threads().get(role)
         });
         let mut threads: Vec<_> = thread.into_iter().map(str::to_owned).collect();
-        let checkout = self.task_checkout_path_in(state, &task.identity().repository, id);
-        threads.push(nucleus_hosts::parent_thread_for_task(&checkout, id));
+        match self.task_checkout_path_in(state, &task.identity().repository, id) {
+            Ok(checkout) => threads.push(nucleus_hosts::parent_thread_for_task(&checkout, id)),
+            Err(error) => service_log!("{id}: reading task checkout path: {error}"),
+        }
         if let Some(binding) = task.question_delivery() {
             threads.push(binding.thread.clone());
         }

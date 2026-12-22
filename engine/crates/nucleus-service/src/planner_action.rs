@@ -923,7 +923,15 @@ impl ProjectEdit {
         })
     }
 
-    fn apply(self, current: &mut Projects) -> Result<(), StorageError> {
+    fn enables_reuse_checkout_folders(&self) -> bool {
+        matches!(self, Self::Update { value, .. } if value.reuse_checkout_folders)
+    }
+
+    fn apply(
+        self,
+        current: &mut Projects,
+        oxide_drive: &Result<(), String>,
+    ) -> Result<(), StorageError> {
         match self {
             Self::Update { project, value } => {
                 if !current.projects.contains_key(&project)
@@ -933,7 +941,7 @@ impl ProjectEdit {
                         "projects[{project:?}].claimedPlannerThreads: Nucleus records planner claim history"
                     )));
                 }
-                edit_registered_project(current, project, value)
+                edit_registered_project(current, project, value, oxide_drive)
             }
             Self::Reassign { origin, to_project } => move_repository(current, &origin, &to_project),
             Self::ClearPlanner { project } => clear_claim(current, &project),
@@ -1067,13 +1075,20 @@ impl Service {
         } = request;
         let (actor, reason) = validate_delegation_input(scope, &reason)?;
         self.ensure_enrolled(actor).await?;
+        let oxide_drive = if change.enables_reuse_checkout_folders() {
+            self.oxide_drive
+                .check_fresh(self.storage.work().path())
+                .await
+        } else {
+            Ok(())
+        };
         let _writes = self.project_writes.write().await;
         let mut delegation = self.prove_delegation(self.state.lock().await, actor, reason)?;
         let current = self.settings.read::<Projects>()?;
         let (action, target, details) = change.intent(&current.value)?;
         let target = target.to_owned();
         let mut proposed = current.value.clone();
-        let edit = change.apply(&mut proposed);
+        let edit = change.apply(&mut proposed, &oxide_drive);
         if edit.is_ok() && proposed == current.value {
             return Ok(ProjectsChanged {
                 revision: current.revision,

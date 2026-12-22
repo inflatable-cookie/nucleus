@@ -121,15 +121,11 @@ impl Service {
         state: &State,
         repository: &str,
         task_id: &str,
-    ) -> PathBuf {
-        state
-            .store
-            .task_checkout_path(task_id)
-            .ok()
-            .flatten()
-            .unwrap_or_else(|| {
-                nucleus_work::checkout_path(self.storage.work().path(), repository, task_id)
-            })
+    ) -> Result<PathBuf, ServiceError> {
+        let recorded = state.store.task_checkout_path(task_id)?;
+        Ok(recorded.unwrap_or_else(|| {
+            nucleus_work::checkout_path(self.storage.work().path(), repository, task_id)
+        }))
     }
 
     /// Async version of [`Self::task_checkout_path_in`].
@@ -138,10 +134,8 @@ impl Service {
         repository: &str,
         task_id: &str,
     ) -> Result<PathBuf, ServiceError> {
-        let recorded = self.state.lock().await.store.task_checkout_path(task_id)?;
-        Ok(recorded.unwrap_or_else(|| {
-            nucleus_work::checkout_path(self.storage.work().path(), repository, task_id)
-        }))
+        let state = self.state.lock().await;
+        self.task_checkout_path_in(&state, repository, task_id)
     }
 
     /// Construct a [`Checkout`] using the task's recorded path when present.
@@ -153,7 +147,7 @@ impl Service {
         repository: &str,
         task_id: &str,
     ) -> Result<Checkout<'a>, ServiceError> {
-        let path = self.task_checkout_path_in(state, repository, task_id);
+        let path = self.task_checkout_path_in(state, repository, task_id)?;
         Ok(worktrees.registered_at(route_checkout, path, task_id)?)
     }
 

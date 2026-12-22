@@ -171,18 +171,33 @@ sibling checkouts and review-entry checkouts always keep their default names.
 
 At allocation, Nucleus claims the chosen path durably in `tasks.checkout_path`
 under the per-repository checkout allocation lock before creating the worktree;
-a crash between claim and creation keeps the claim with its task (preventing
-another task from sharing the path) or releases it once the path is empty.
-Tasks without a recorded path fall back to the deterministic `ns-<task id>`
-path. A candidate name is free only when no unfinished task records it, nothing
-exists at the path (folder, Git worktree registration after pruning stale
-metadata for that path, trash entry, retained, quarantined or dirty checkout,
-or pending cleanup obligation), and no live process has its working directory
-under it. When unsure, Nucleus skips to the next slot and falls back to
-`ns-<task id>` if no name can be proven free. Reused-name checkouts bind both
-the checkout path and the task ID into the ACP session ID and T3 parent thread
-ID so consecutive tasks at the same folder never share a session or thread;
-`ns-` and legacy checkouts keep their existing path-only IDs.
+a crash between claim and creation keeps the claim with its task, preventing
+another task from sharing the path. Tasks without a recorded path fall back to
+the deterministic `ns-<task id>` path. A candidate name is free only when no
+unfinished task records it, nothing exists at the path (folder, Git worktree
+registration after pruning stale metadata for that path, trash entry, retained,
+quarantined or dirty checkout, or pending cleanup obligation), and no live
+process has its working directory under it. When unsure, Nucleus skips to the
+next slot and falls back to `ns-<task id>` if no name can be proven free.
+Reused-name checkouts bind both the checkout path and the task ID into the ACP
+session ID and T3 parent thread ID so consecutive tasks at the same folder
+never share a session or thread; `ns-` and legacy checkouts keep their existing
+path-only IDs. If a finished task's archive pass is reopened after an active
+successor has claimed its reused folder name, the finished task archives its
+own T3 threads and treats its checkout as already gone without opening a
+cleanup obligation against the successor.
+
+Reused checkout folder names require the worktrees root to live on Oxide's
+registered permanent drive (where Oxide keeps `target/` inside the worktree
+rather than symlinking `target/debug` to a path-keyed output folder). Nucleus
+reads `oxide pool describe --json`, accepting only schema
+`oxide.pool.describe/1` with `removable.mode == "permanent"` and
+`removable.available == true`, and compares filesystem device identity
+(`st_dev`) between the worktrees root and `removable.mount_point` (never path
+prefixes). Any other schema, missing or failing `oxide`, unavailable drive,
+non-permanent mode, or different device refuses enabling the setting with a
+plain reason; allocation re-checks the drive (briefly cached) and falls back
+to `ns-<task id>` whenever the check fails.
 
 ### Registered checkout after a merge
 

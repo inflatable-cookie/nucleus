@@ -10,6 +10,12 @@ use serde_json::json;
 use super::*;
 
 async fn set_reuse_checkout_folders(fixture: &Registered, enabled: bool) {
+    if enabled {
+        fixture
+            .service
+            .oxide_drive
+            .set_fixture(Some(Arc::new(|_| Ok(()))));
+    }
     let mut state = fixture.service.state.lock().await;
     let projects = state.settings.projects.as_mut().expect("fixture projects");
     projects
@@ -523,5 +529,218 @@ async fn reverse_archive_lookup_reopens_recorded_reused_and_legacy_paths() {
     assert!(
         state.store.terminal_archive_pending(&legacy_row).unwrap(),
         "legacy task archive reopened via ns- fallback"
+    );
+}
+
+/// Acceptance 4: enabling the setting is refused, and allocation falls back to
+/// `ns-<task id>`, whenever the worktrees root is not on Oxide's permanent
+/// drive (different device, Oxide missing or unavailable); allowed when device
+/// identity matches.
+#[tokio::test]
+async fn oxide_permanent_drive_gate_controls_setting_and_allocation() {
+    let fixture = registered().await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+    let slot1 = slot_path(&fixture, 1);
+    let pool_json = serde_json::to_vec(&json!({
+        "schema": "oxide.pool.describe/1",
+        "removable": { "mount_point": "/fixture/permanent-drive", "mode": "permanent", "available": true }
+    }))
+    .unwrap();
+
+    // 4a. Allowed: matching st_dev on permanent available Oxide drive.
+    let allowed_json = pool_json.clone();
+    let allowed = crate::oxide_drive::parse_and_check_drive(
+        &allowed_json,
+        fixture.service.storage.work().path(),
+        |_| Ok(77),
+    );
+    assert_eq!(allowed, Ok(()));
+    fixture
+        .service
+        .oxide_drive
+        .set_fixture(Some(Arc::new(move |root| {
+            crate::oxide_drive::parse_and_check_drive(&allowed_json, root, |_| Ok(77))
+        })));
+    {
+        let mut projects = fixture
+            .service
+            .state
+            .lock()
+            .await
+            .settings
+            .projects
+            .clone()
+            .unwrap();
+        let mut edits = projects.projects["product"].clone();
+        edits.reuse_checkout_folders = true;
+        crate::web::edit_registered_project(&mut projects, "product".into(), edits, &allowed)
+            .unwrap();
+        fixture.service.state.lock().await.settings.projects = Some(projects);
+    }
+    allocate_and_retire(&fixture, "t-oxide-allowed", &slot1).await;
+
+    // 4b. Different volume (st_dev mismatch): setting refused & allocation falls back.
+    let diff_dev = |path: &Path| {
+        Ok(if path == Path::new("/fixture/permanent-drive") {
+            1
+        } else {
+            2
+        })
+    };
+    let diff_vol = crate::oxide_drive::parse_and_check_drive(
+        &pool_json,
+        fixture.service.storage.work().path(),
+        diff_dev,
+    );
+    assert!(diff_vol.is_err());
+    {
+        let mut projects = fixture
+            .service
+            .state
+            .lock()
+            .await
+            .settings
+            .projects
+            .clone()
+            .unwrap();
+        let mut new_project = projects.projects["product"].clone();
+        new_project.reuse_checkout_folders = true;
+        let err = crate::web::edit_registered_project(
+            &mut projects,
+            "new-project".into(),
+            new_project,
+            &diff_vol,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err,
+            nucleus_store::StorageError::InvalidSettings(_)
+        ));
+    }
+    fixture
+        .service
+        .oxide_drive
+        .set_fixture(Some(Arc::new(move |root| {
+            crate::oxide_drive::parse_and_check_drive(&pool_json, root, diff_dev)
+        })));
+    let t_diff = fixture.seed("t-oxide-diff-vol").await;
+    assert!(fixture.allocate(&t_diff).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-oxide-diff-vol")
+            .await
+            .unwrap(),
+        nucleus_work::checkout_path(
+            fixture.service.storage.work().path(),
+            REPOSITORY,
+            "t-oxide-diff-vol",
+        )
+    );
+}
+
+/// Acceptance 4 (part B): when Oxide is missing or unavailable, allocation
+/// falls back to `ns-<task id>` even when the project setting is enabled.
+#[tokio::test]
+async fn oxide_missing_or_unavailable_falls_back_to_default_checkout() {
+    let fixture = registered().await;
+    set_reuse_checkout_folders(&fixture, true).await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+
+    fixture
+        .service
+        .oxide_drive
+        .set_fixture(Some(Arc::new(|_| Err("Oxide is unavailable.".to_owned()))));
+    let t_missing = fixture.seed("t-oxide-missing").await;
+    assert!(fixture.allocate(&t_missing).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-oxide-missing")
+            .await
+            .unwrap(),
+        nucleus_work::checkout_path(
+            fixture.service.storage.work().path(),
+            REPOSITORY,
+            "t-oxide-missing",
+        )
+    );
+}
+
+/// Regression: when a finished task's archive is reopened after an active
+/// successor has claimed the same reused folder name, the finished task's
+/// terminal pass must not touch the successor's checkout or open a cleanup
+/// obligation against it.
+#[tokio::test]
+async fn reopened_terminal_archive_does_not_open_cleanup_against_active_successor() {
+    let fixture = registered().await;
+    set_reuse_checkout_folders(&fixture, true).await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+
+    let slot1 = slot_path(&fixture, 1);
+    allocate_and_retire(&fixture, "t-old-reopened", &slot1).await;
+    let old_row = fixture.service.task("t-old-reopened").await.unwrap();
+    {
+        let state = fixture.service.state.lock().await;
+        assert!(
+            state
+                .store
+                .set_archive_settled("t-old-reopened", old_row.version, true)
+                .unwrap()
+        );
+    }
+
+    // Active successor claims slot 1 and creates a live worktree there.
+    let successor = fixture.seed("t-active-successor").await;
+    assert!(fixture.allocate(&successor).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-active-successor")
+            .await
+            .unwrap(),
+        slot1
+    );
+    assert!(slot1.exists());
+
+    // Reopen t-old's archive via reopen_terminal_archives, then run archive_done.
+    let old_parent = parent_thread_for_task(&slot1, "t-old-reopened");
+    {
+        let mut state = fixture.service.state.lock().await;
+        fixture
+            .service
+            .reopen_terminal_archives(&mut state, vec![(old_parent, slot1.clone())]);
+        assert!(state.store.terminal_archive_pending(&old_row).unwrap());
+    }
+    fixture.service.host.fixture_held_shell(&json!({
+        "kind": "snapshot",
+        "snapshot": { "snapshotSequence": 1, "projects": [], "threads": [] }
+    }));
+    let action = fixture.service.archive_done(&old_row).await.unwrap();
+    assert_eq!(action, Action::Nothing);
+
+    // No cleanup obligation was opened for t-old, and t-active-successor's worktree is intact.
+    assert!(
+        fixture
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .checkout_cleanup("t-old-reopened")
+            .unwrap()
+            .is_none(),
+        "reopened terminal pass must not open a cleanup obligation against successor's checkout"
+    );
+    assert!(slot1.exists());
+    assert_eq!(
+        git(&slot1, &["symbolic-ref", "--short", "HEAD"]),
+        "ns-t-active-successor"
     );
 }
