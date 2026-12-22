@@ -135,25 +135,58 @@ impl Fixture {
         Self::attach(home, service, task).await
     }
 
+    async fn new_reused(task: &Task, slot: u32) -> Self {
+        let (home, service) = fixture(GitHub::new("fixture").unwrap());
+        Self::attach_with_slot(home, service, task, Some(slot)).await
+    }
+
     /// Attach the native row fixture to a task already stored in `service`.
+    async fn attach(home: tempfile::TempDir, service: Service, task: &Task) -> Self {
+        Self::attach_with_slot(home, service, task, None).await
+    }
+
     #[expect(
         clippy::too_many_lines,
         reason = "keep the native fixture protocol together"
     )]
-    async fn attach(home: tempfile::TempDir, mut service: Service, task: &Task) -> Self {
+    async fn attach_with_slot(
+        home: tempfile::TempDir,
+        mut service: Service,
+        task: &Task,
+        reused_slot: Option<u32>,
+    ) -> Self {
         let binding = {
             let work = service.worktrees();
-            let checkout = work
-                .checkout(
-                    &service.fixture().checkout,
-                    &task.identity().repository,
-                    &task.identity().id,
-                )
-                .unwrap();
+            let checkout = match reused_slot {
+                Some(slot) => {
+                    let path = nucleus_work::reused_checkout_path(
+                        service.storage.work().path(),
+                        &task.identity().repository,
+                        slot,
+                    )
+                    .unwrap();
+                    work.registered_at(&service.fixture().checkout, path, &task.identity().id)
+                        .unwrap()
+                }
+                None => work
+                    .checkout(
+                        &service.fixture().checkout,
+                        &task.identity().repository,
+                        &task.identity().id,
+                    )
+                    .unwrap(),
+            };
             checkout.allocate(&service.fixture().start).unwrap();
             service.binding(&checkout).unwrap()
         };
-        let thread = nucleus_hosts::parent_thread(Path::new(&binding.worktree_path));
+        let thread = if reused_slot.is_some() {
+            nucleus_hosts::parent_thread_for_task(
+                Path::new(&binding.worktree_path),
+                &task.identity().id,
+            )
+        } else {
+            nucleus_hosts::parent_thread(Path::new(&binding.worktree_path))
+        };
         let native = Arc::new(Mutex::new(NativeRow::default()));
         let seen = Arc::clone(&native);
         let destination = binding.clone();

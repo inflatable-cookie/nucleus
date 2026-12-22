@@ -458,3 +458,49 @@ async fn failed_archive_event_commit_records_uncertain_after_registry_publicatio
     assert_eq!(json_body(retry).await["changed"], false);
     assert_eq!(read(&registry, AUDIT).await, audit);
 }
+
+#[tokio::test]
+async fn planner_project_edit_refuses_reused_checkout_folders_when_oxide_drive_fails() {
+    let (registry, alpha, _) = setup().await;
+    let before = read(&registry, PROJECTS).await;
+    let revision = before["settings"]["revision"].as_str().unwrap();
+    let mut details = before["settings"]["value"]["projects"][&alpha].clone();
+    details["reuseCheckoutFolders"] = json!(true);
+    let body = request(
+        revision,
+        json!({"action":"update", "project":alpha, "value":details}),
+    );
+
+    registry
+        .service
+        .oxide_drive
+        .set_fixture(Some(std::sync::Arc::new(|_| {
+            Err("Worktrees root is not on Oxide's permanent drive.".to_owned())
+        })));
+    let refused = send(&registry, body.clone()).await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let refused_body = json_body(refused).await;
+    let message = refused_body["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("reuseCheckoutFolders")
+            && message.contains("not on Oxide's permanent drive"),
+        "expected plain Oxide refusal reason, got {refused_body}"
+    );
+    assert_eq!(
+        read(&registry, PROJECTS).await["settings"]["value"]["projects"][&alpha]
+            .get("reuseCheckoutFolders"),
+        None
+    );
+
+    // Allowed once Oxide's permanent drive matches.
+    registry
+        .service
+        .oxide_drive
+        .set_fixture(Some(std::sync::Arc::new(|_| Ok(()))));
+    let saved = applied(&registry, body).await;
+    assert_ne!(saved["revision"], revision);
+    assert_eq!(
+        read(&registry, PROJECTS).await["settings"]["value"]["projects"][&alpha]["reuseCheckoutFolders"],
+        json!(true)
+    );
+}

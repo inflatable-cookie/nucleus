@@ -240,6 +240,12 @@ impl<'a> Worktrees<'a> {
     /// [`Worktrees::checkout`] without reading the filesystem. The registered
     /// path must already be canonical, which an owned job checks before it acts.
     ///
+    /// Always derives the default `ns-<task id>` path rather than looking up a
+    /// durably recorded reused checkout path. Callers resolving an ordinary
+    /// task's checkout path should use `registered_at` (via `Service::task_checkout`)
+    /// instead; this helper is for repository/branch operations and batch or
+    /// report-only tasks that always use default names.
+    ///
     /// # Errors
     /// Returns an error if the task ID cannot be used.
     pub fn registered(

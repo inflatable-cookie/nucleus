@@ -859,3 +859,71 @@ async fn a_send_gives_up_on_task_state_that_is_never_freed() {
         Err(nucleus_hosts::HostError::Uncertain)
     ));
 }
+
+#[tokio::test]
+async fn reused_checkout_folder_snoozes_and_unsnoozes_task_row() {
+    let pending = pending_task();
+    let fixture = Fixture::new_reused(&pending, 1).await;
+    let service = &fixture.service;
+    let (mut worker, _, _) = reservation(ID, Entry::Brief, &service.fixture().start);
+    fixture.seed_prerequisite(&pending).await;
+    {
+        let mut state = service.state.lock().await;
+        assert!(
+            state
+                .store
+                .claim_checkout_path(ID, Path::new(&fixture.binding.worktree_path))
+                .unwrap()
+        );
+        service.desire_title(&mut state, &pending, None);
+    }
+
+    // Waiting task on a reused checkout folder name snoozes its per-task parent row.
+    fixture.sync().await;
+    assert_eq!(fixture.commands(), ["thread.snooze"]);
+    assert_eq!(
+        fixture.native.lock().unwrap().commands[0]["threadId"],
+        fixture.thread
+    );
+
+    // Starting the task's worker run unsnoozes the same per-task parent row.
+    let instance = worker.run().unwrap().launch().instance.clone();
+    worker.record_send(&instance, 1).unwrap();
+    let row = {
+        let mut state = service.state.lock().await;
+        let prior = service.lookup(&state, ID).unwrap();
+        state
+            .store
+            .save_brief_with_dependencies(
+                &prior,
+                &pending,
+                &event("dependency_released"),
+                &[],
+                None,
+            )
+            .unwrap();
+        let released = service.lookup(&state, ID).unwrap();
+        service
+            .commit(&mut state, &released, &worker, &event("run_reserved"), None)
+            .unwrap();
+        service.lookup(&state, ID).unwrap()
+    };
+    service
+        .observe_role_state(
+            &row,
+            &Observed::Known(Host::Current {
+                instance,
+                state: RunState::Running,
+            }),
+        )
+        .await
+        .unwrap();
+    fixture.child(&worker.run().unwrap().launch().thread, true);
+
+    fixture.sync().await;
+    assert_eq!(fixture.commands(), ["thread.snooze", "thread.unsnooze"]);
+    assert_eq!(
+        fixture.native.lock().unwrap().commands[1]["threadId"],
+        fixture.thread
+    );
+}
