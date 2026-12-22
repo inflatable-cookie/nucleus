@@ -23,10 +23,15 @@ pub(crate) enum ThreadRead<'a> {
     Observation,
     SentRun(&'a str),
     Exact,
+    Stop,
     Inbox,
 }
 
 impl ThreadRead<'_> {
+    pub(crate) const fn is_exact(self) -> bool {
+        matches!(self, Self::Exact | Self::Stop)
+    }
+
     pub(crate) fn reason(self, shell: Option<&ThreadSnapshots>, id: &str) -> &'static str {
         match self {
             Self::Observation => "observation",
@@ -38,7 +43,7 @@ impl ThreadRead<'_> {
                 "sentRunBackstop"
             }
             Self::SentRun(_) => "sentRunEvidence",
-            Self::Exact => "orderedEvidence",
+            Self::Exact | Self::Stop => "orderedEvidence",
             Self::Inbox => "inboxEvidence",
         }
     }
@@ -568,7 +573,7 @@ impl ThreadSnapshots {
         let fresh = held.fresh();
         let overlapping = fresh && requested_at < held.observed_at;
         let reusable = match policy {
-            ThreadRead::Exact => false,
+            ThreadRead::Exact | ThreadRead::Stop => false,
             ThreadRead::Inbox => held.same_marker || overlapping,
             ThreadRead::Observation => (held.same_marker && !held.active) || overlapping,
             ThreadRead::SentRun(message) => (fresh && held.usable_for_run(message)) || overlapping,

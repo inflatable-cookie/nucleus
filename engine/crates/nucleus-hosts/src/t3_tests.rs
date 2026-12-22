@@ -1828,6 +1828,238 @@ async fn an_unsent_revoked_reservation_clears_without_contacting_t3() {
 }
 
 #[tokio::test]
+async fn revoked_reviewer_settles_when_background_work_clears_without_a_shell_event() {
+    use nucleus_core::{Action, WaitReason};
+
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let (mut task, mut observation, instance) = reserve(binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    let mut ended = snapshot(&binding, &instance, "completed", false);
+    let updated_at = "2026-12-21T20:57:43Z";
+    let thread = &mut ended["projection"]["thread"];
+    thread["updatedAt"] = json!(updated_at);
+    thread["settledAt"] = json!(updated_at);
+    thread["activeProviderThreadId"] = json!("reviewer-provider");
+    let background = json!([{"kind":"command","taskId":"review-command","runId":NATIVE_RUN}]);
+    let mut busy = ended.clone();
+    busy["projection"]["providerThreads"] = json!([
+        {"id":"earlier-provider","status":"idle","pendingBackgroundTasks":[]},
+        {"id":"reviewer-provider","status":"idle","pendingBackgroundTasks":background}
+    ]);
+    busy["projection"]["turnItems"] = json!([
+        {"id":"review-command","type":"command_execution","status":"running","runId":NATIVE_RUN}
+    ]);
+    ended["snapshotSequence"] = json!(18);
+    ended["projection"]["providerThreads"] = json!([
+        {"id":"earlier-provider","status":"idle","pendingBackgroundTasks":[]},
+        {"id":"reviewer-provider","status":"idle","pendingBackgroundTasks":[]}
+    ]);
+    ended["projection"]["turnItems"] = json!([
+        {"id":"review-command","type":"command_execution","status":"completed","runId":NATIVE_RUN},
+        {"id":"notification","type":"notification","status":"completed",
+         "summary":"Background activity updated"}
+    ]);
+    let quiet = shell_row(&ended);
+    let mut held = shell_row(&busy);
+    held["pendingBackgroundTasks"] = background;
+    let read = "orchestration.subscribeThread";
+    let (client, calls) = server(vec![
+        (read, Response::Snapshot(busy)),
+        (read, Response::Snapshot(ended)),
+        (
+            "orchestration.getThreadFamily",
+            Response::Value(json!({
+                "snapshotSequence":18, "threads":[quiet]
+            })),
+        ),
+    ])
+    .await;
+    client.rpc.use_held_shell();
+    client
+        .rpc
+        .fixture_shell(&json!({"kind":"snapshot","snapshot":{
+            "snapshotSequence":16,"projects":[],"threads":[held]
+        }}));
+    assert!(matches!(
+        quiet_pass(&client)
+            .observe_run(task.run().unwrap(), 2)
+            .await
+            .unwrap()
+            .host,
+        Host::Current {
+            state: RunState::Running,
+            ..
+        }
+    ));
+    revoke(&mut task, &observation, Command::Move(Phase::Reviewing));
+    assert_eq!(
+        task.reconcile(&observation),
+        Action::Wait(WaitReason::Stopping)
+    );
+    let mode = StopMode::Reconcile { archive: false };
+    let progress = quiet_pass(&client)
+        .stop(task.run().unwrap(), &binding, LATE_REPLY_MS + 1, mode)
+        .await
+        .unwrap();
+    let StopProgress::Settled(host) = progress else {
+        panic!("the next recheck should settle the run, got {progress:?}");
+    };
+    observation.host = Observed::Known(host);
+    assert_eq!(
+        task.reconcile(&observation),
+        Action::Advance(Phase::Reviewing)
+    );
+    assert!(task.run().is_none());
+    let calls = calls.await.unwrap();
+    assert_eq!(calls.len(), 3);
+    let request: Value = serde_json::from_str(calls[2].payload.get()).unwrap();
+    assert_eq!(request, json!({"threadId":THREAD}));
+}
+
+#[tokio::test]
+async fn a_revoked_run_stays_stopping_while_its_native_run_is_active() {
+    use nucleus_core::{Action, WaitReason};
+
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let (mut task, observation, instance) = reserve(binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    revoke(&mut task, &observation, Command::Move(Phase::Reviewing));
+    let mut running = snapshot(&binding, &instance, "running", false);
+    running["projection"]["thread"]["activeRunId"] = json!(NATIVE_RUN);
+    let (client, calls) = server(vec![
+        ("orchestration.subscribeThread", Response::Snapshot(running)),
+        ("orchestration.dispatchCommand", Response::Success),
+    ])
+    .await;
+    hold_shell(&client, &snapshot(&binding, &instance, "completed", false));
+    assert_eq!(
+        stop(
+            &quiet_pass(&client),
+            task.run().unwrap(),
+            &binding,
+            2,
+            false
+        )
+        .await
+        .unwrap(),
+        StopProgress::Waiting
+    );
+    assert_eq!(
+        task.reconcile(&observation),
+        Action::Wait(WaitReason::Stopping)
+    );
+    let calls = calls.await.unwrap();
+    let command: Value = serde_json::from_str(calls[1].payload.get()).unwrap();
+    assert_eq!(command["type"], "run.interrupt");
+    assert_eq!(command["runId"], NATIVE_RUN);
+}
+
+#[tokio::test]
+async fn a_fresh_shell_row_must_confirm_that_the_whole_revoked_thread_is_quiet() {
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let (mut task, observation, instance) = reserve(binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    revoke(&mut task, &observation, Command::Move(Phase::Reviewing));
+    let ended = snapshot(&binding, &instance, "completed", false);
+    let mut held = ended.clone();
+    held["snapshotSequence"] = json!(15);
+    let quiet = shell_row(&ended);
+    let command = json!([{"kind":"command","taskId":"review-command","runId":NATIVE_RUN}]);
+    let cases = [
+        (15, "pendingBackgroundTasks", json!([])),
+        (16, "pendingBackgroundTasks", command),
+        (
+            16,
+            "pendingRuntimeRequest",
+            json!({"id":"input","kind":"user_input"}),
+        ),
+        (16, "activeRunId", json!("follow-up-run")),
+        (16, "handoffBlocked", json!(true)),
+    ];
+    let checks = cases.len();
+    let steps = cases
+        .into_iter()
+        .flat_map(|(sequence, field, value)| {
+            let mut row = quiet.clone();
+            row[field] = value;
+            [
+                (
+                    "orchestration.subscribeThread",
+                    Response::Snapshot(ended.clone()),
+                ),
+                (
+                    "orchestration.getThreadFamily",
+                    Response::Value(json!({
+                        "snapshotSequence":sequence, "threads":[row]
+                    })),
+                ),
+            ]
+        })
+        .collect();
+    let (client, calls) = server(steps).await;
+    client.rpc.use_held_shell();
+    hold_shell(&client, &held);
+    for _ in 0..checks {
+        assert_eq!(
+            quiet_pass(&client)
+                .stop(
+                    task.run().unwrap(),
+                    &binding,
+                    LATE_REPLY_MS + 1,
+                    StopMode::Reconcile { archive: false }
+                )
+                .await
+                .unwrap(),
+            StopProgress::Waiting
+        );
+    }
+    assert_eq!(calls.await.unwrap().len(), 2 * checks);
+}
+
+#[tokio::test]
+async fn cancellation_settles_a_deleted_thread_still_listed_in_the_held_shell() {
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let (mut task, mut observation, instance) = reserve(binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    revoke(&mut task, &observation, Command::Cancel);
+    let read = "orchestration.subscribeThread";
+    let (client, calls) = server(vec![(read, absent()), (read, absent())]).await;
+    client.rpc.use_held_shell();
+    hold_shell(&client, &snapshot(&binding, &instance, "completed", false));
+    let pass = quiet_pass(&client);
+    let run = task.run().unwrap();
+    assert_eq!(
+        pass.stop(run, &binding, LATE_REPLY_MS, StopMode::Cancel)
+            .await
+            .unwrap(),
+        StopProgress::Waiting
+    );
+    let StopProgress::Settled(host) = pass
+        .stop(run, &binding, LATE_REPLY_MS + 1, StopMode::Cancel)
+        .await
+        .unwrap()
+    else {
+        panic!("the exact absence should settle the cancelled run");
+    };
+    assert_eq!(
+        host,
+        Host::Current {
+            instance,
+            state: RunState::Gone
+        }
+    );
+    observation.host = Observed::Known(host);
+    let _ = task.reconcile(&observation);
+    assert_eq!(task.phase(), Phase::Cancelled);
+    assert!(task.run().is_none());
+    assert_eq!(calls.await.unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn cancellation_stops_a_late_preparing_turn_at_its_exact_native_id() {
     let checkout = checkout_fixture();
     let binding = binding(checkout.path());

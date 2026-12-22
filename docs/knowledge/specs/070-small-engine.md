@@ -400,7 +400,11 @@ Later decisions carry their own attribution.
     a sent role run leave room for other project work.
 
     Retained reads record a missing bounded projection when the shell still
-    lists the thread. Revoked-run custody can still require a local writer check.
+    lists the thread. When an exact stop read shows a revoked run ended and the
+    held live row cannot prove quiet, recheck the bound T3 family at or after
+    the observed revision. An exact thread-not-found reply can settle a revoked
+    run after the late-reply window even if the shell still lists it. Check
+    local writers before releasing that custody.
     Title, settle and snooze changes preserve matching custody evidence.
     Delivery checks current binding, requests, children and background work.
     Snooze ownership determines whether to restore the horizon under ruling 62.

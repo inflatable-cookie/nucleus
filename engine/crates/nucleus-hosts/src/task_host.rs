@@ -125,7 +125,7 @@ impl TaskHost for T3Pass<'_> {
         } else {
             ThreadRead::Observation
         };
-        let (thread, state) = self
+        let (thread, state, _) = self
             .host
             .delivery(run, &wire, policy, missing_receipt(run, &wire))
             .await?;
@@ -245,7 +245,7 @@ impl TaskHost for T3Pass<'_> {
         } else {
             ThreadRead::Exact
         };
-        let (thread, state) = self
+        let (thread, state, _) = self
             .host
             .delivery(run, &wire, policy, missing_receipt(run, &wire))
             .await?;
@@ -443,9 +443,9 @@ impl TaskHost for T3Pass<'_> {
             StopMode::Cancel => MissingReceipt::Fresh,
             StopMode::Reconcile { .. } => missing_receipt(run, &wire),
         };
-        let (thread, state) = self
+        let (thread, state, fence) = self
             .host
-            .delivery(run, &wire, ThreadRead::Exact, missing)
+            .delivery(run, &wire, ThreadRead::Stop, missing)
             .await?;
         let message = wire.message_id(&launch.instance);
         if let Some((command, target)) = thread
@@ -467,14 +467,20 @@ impl TaskHost for T3Pass<'_> {
             }
             return Ok(StopProgress::Write(dispatch));
         }
-        if thread.is_none() && self.closed_delegation(run, &wire).await? {
+        if thread.is_none()
+            && state == RunState::ReadyToSend
+            && self.closed_delegation(run, &wire).await?
+        {
             return Ok(StopProgress::Settled(current(run, RunState::ParentEnded)));
         }
         match state {
+            RunState::Gone if thread.is_none() && role_reply_wait(run, now_ms).is_some() => {
+                Ok(StopProgress::Waiting)
+            }
             RunState::ReadyToSend if mode == StopMode::Cancel => {
                 if role_reply_wait(run, now_ms).is_none()
                     && self
-                        .quiet(&wire.binding, &launch.thread, thread.as_ref())
+                        .quiet_stop(&wire, &launch.thread, thread.as_ref(), &fence)
                         .await?
                 {
                     Ok(StopProgress::Settled(current(run, RunState::Gone)))
@@ -488,14 +494,14 @@ impl TaskHost for T3Pass<'_> {
             }
             RunState::Ended | RunState::Gone
                 if self
-                    .quiet(&wire.binding, &launch.thread, thread.as_ref())
+                    .quiet_stop(&wire, &launch.thread, thread.as_ref(), &fence)
                     .await? =>
             {
                 if matches!(mode, StopMode::Reconcile { archive: true })
                     && state == RunState::Ended
                     && thread.is_some_and(|thread| !thread.archived())
                 {
-                    return Ok(archive_command(run, &wire));
+                    return Ok(archive_command(run, &wire, fence));
                 }
                 Ok(StopProgress::Settled(current(run, state)))
             }
@@ -519,7 +525,7 @@ impl T3Pass<'_> {
         }
         // Observe the exact child again after proving its parent can no longer launch it.
         // With no send intent, discarding the reservation cannot abandon child work.
-        let (child, state) = self
+        let (child, state, _) = self
             .host
             .delivery(run, wire, ThreadRead::Exact, missing_receipt(run, wire))
             .await?;
@@ -537,26 +543,32 @@ impl T3Pass<'_> {
         wire: &Wire,
     ) -> Result<StopProgress, HostError> {
         let settled = StopProgress::Settled(current(run, RunState::Rejected));
-        let Some(thread) = self
+        let id = &run.launch().thread;
+        let (thread, fence) = self
             .host
-            .thread(&wire.binding, &run.launch().thread)
-            .await?
-        else {
+            .observe_thread(&wire.binding, id, ThreadRead::Stop)
+            .await?;
+        let Some(thread) = thread else {
+            if let Some(row) = &fence.row {
+                if !retained_row_matches(wire, row) {
+                    return Err(HostError::binding());
+                }
+                if !self.quiet_stop(wire, id, None, &fence).await? {
+                    return Ok(StopProgress::Waiting);
+                }
+            }
             return Ok(settled);
         };
         if thread.deleted() {
             return Ok(settled);
         }
-        if !self
-            .quiet(&wire.binding, &run.launch().thread, Some(&thread))
-            .await?
-        {
+        if !self.quiet_stop(wire, id, Some(&thread), &fence).await? {
             return Ok(StopProgress::Waiting);
         }
         Ok(if thread.archived() {
             settled
         } else {
-            archive_command(run, wire)
+            archive_command(run, wire, fence)
         })
     }
 }

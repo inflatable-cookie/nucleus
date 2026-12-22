@@ -3,14 +3,14 @@
 use super::{
     ControlDispatch, Duration, Host, HostError, LATE_REPLY_MS, Method, MissingReceipt,
     PREPARING_STALL_MS, Projection, Role, Run, RunObservation, RunState, ShellCustody,
-    StopProgress, SystemTime, UNIX_EPOCH, Value, Wire, json,
+    StopProgress, SystemTime, ThreadFence, UNIX_EPOCH, Value, Wire, json,
 };
 
-pub(super) fn archive_command(run: &Run, wire: &Wire) -> StopProgress {
+pub(super) fn archive_command(run: &Run, wire: &Wire, fence: ThreadFence) -> StopProgress {
     let launch = run.launch();
     StopProgress::Write(ControlDispatch {
         binding: wire.binding.clone(),
-        fence: None,
+        fence: Some(fence),
         payload: json!({
             "type":"thread.archive", "commandId":format!("{}-archive", launch.instance), "threadId":launch.thread,
         }),

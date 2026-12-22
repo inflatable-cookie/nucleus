@@ -2,7 +2,7 @@
 
 use super::{
     Arc, Binding, HostError, Inventory, Ordering, PassEvidence, Path, PathBuf, Projection,
-    ProviderLimit, Role, RunRouting, ServerRuntime, T3Pass, Task, process,
+    ProviderLimit, Role, RunRouting, ServerRuntime, T3Pass, Task, ThreadFence, Wire, process,
 };
 
 impl T3Pass<'_> {
@@ -73,6 +73,29 @@ impl T3Pass<'_> {
         {
             return Ok(false);
         }
+        self.writers_quiet(binding, thread).await
+    }
+
+    pub(super) async fn quiet_stop(
+        &self,
+        wire: &Wire,
+        thread: &str,
+        projection: Option<&Projection>,
+        fence: &ThreadFence,
+    ) -> Result<bool, HostError> {
+        if let Some(view) = projection.filter(|projection| !projection.deleted())
+            && !self
+                .host
+                .stopped_projection_quiet(thread, view, wire, fence)
+                .await?
+        {
+            return Ok(false);
+        }
+        Ok(self.writers_quiet(&wire.binding, thread).await?
+            && self.host.rpc.same_thread(thread, fence))
+    }
+
+    async fn writers_quiet(&self, binding: &Binding, thread: &str) -> Result<bool, HostError> {
         let inventory = self.process_inventory().await?;
         let checkout = Path::new(&binding.worktree_path);
         let mut runtime = inventory.standing_pids(thread);

@@ -69,10 +69,10 @@ impl T3 {
         wire: &Wire,
         policy: ThreadRead<'_>,
         missing: MissingReceipt,
-    ) -> Result<(Option<Projection>, RunState), HostError> {
+    ) -> Result<(Option<Projection>, RunState, ThreadFence), HostError> {
         let launch = run.launch();
-        let thread = self
-            .read_thread(&wire.binding, &launch.thread, policy)
+        let (thread, fence) = self
+            .observe_thread(&wire.binding, &launch.thread, policy)
             .await?;
         if let (Some(thread), Some(parent)) = (&thread, &wire.parent)
             && !thread.belongs_to_parent(parent, false)
@@ -93,10 +93,20 @@ impl T3 {
             Some(thread) => thread.run(&wire.message_id(&launch.instance), missing, || {
                 self.terminal_role_quiet(wire, &launch.thread, thread.sequence())
             })?,
+            None if matches!(policy, ThreadRead::Stop) && fence.row.is_some() => {
+                if !fence
+                    .row
+                    .as_deref()
+                    .is_some_and(|row| retained_row_matches(wire, row))
+                {
+                    return Err(HostError::binding());
+                }
+                RunState::Gone
+            }
             None if wire.method == Method::Continue => RunState::Gone,
             None => RunState::ReadyToSend,
         };
-        Ok((thread, state))
+        Ok((thread, state, fence))
     }
 
     /// Check whether a terminal batch shard's sent role and its launch parent are gone.
@@ -174,6 +184,61 @@ impl T3 {
         } else {
             Ok(self.quiet_row_at(thread, revision, matches))
         }
+    }
+
+    pub(super) async fn stopped_projection_quiet(
+        &self,
+        thread: &str,
+        view: &Projection,
+        wire: &Wire,
+        fence: &ThreadFence,
+    ) -> Result<bool, HostError> {
+        let no_pending_turn =
+            |row: &Value| row["handoffBlocked"] != true && row["activityRunStatus"].is_null();
+        let matches = |row: &Value| wire.binding.matches_shell_row(row) && no_pending_turn(row);
+        if self.projection_quiet(thread, view, matches).await? {
+            return Ok(true);
+        }
+        if !self.rpc.uses_held_shell() || !self.rpc.same_thread(thread, fence) {
+            return Ok(false);
+        }
+        // A stopped turn's exact projection can advance without the held
+        // shell row reflecting the end of its background work.
+        let value = if view.archived() {
+            if fence.row.is_none() {
+                return Ok(false); // projection_quiet already read the archive.
+            }
+            self.archived_shell().await?
+        } else {
+            let reply = self
+                .rpc
+                .call(
+                    "orchestration.getThreadFamily",
+                    json!({"threadId":thread}),
+                    Read::One,
+                )
+                .await?;
+            let Reply::Value(value) = reply else {
+                return Err(HostError::Uncertain);
+            };
+            value
+        };
+        let sequence = value["snapshotSequence"]
+            .as_u64()
+            .ok_or(HostError::Protocol)?;
+        let rows = value["threads"].as_array().ok_or(HostError::Protocol)?;
+        Ok(sequence >= view.sequence()
+            && !fence.newer_than(sequence)
+            && rows
+                .iter()
+                .find(|row| row["id"] == thread)
+                .is_some_and(|row| {
+                    row["deletedAt"].is_null()
+                        && row["archivedAt"].is_string() == view.archived()
+                        && retained_row_matches(wire, row)
+                        && no_pending_turn(row)
+                        && row_activity(row) == RowChildren::Quiet
+                }))
     }
 
     // The live subscription omits archived rows. Fetch archive evidence only
