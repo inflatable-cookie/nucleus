@@ -854,3 +854,238 @@ async fn reopened_terminal_archive_does_not_open_cleanup_against_done_successor(
     );
     native.abort();
 }
+
+async fn apply_command(fixture: &Registered, id: &str, command: nucleus_core::Command, kind: &str) {
+    let row = fixture.service.task(id).await.expect("row");
+    let operator = nucleus_core::Authority::Operator {
+        actor: "operator".into(),
+    };
+    let observation = nucleus_core::Observation {
+        host: Observed::Unknown,
+        forge: Observed::Unknown,
+        workspace: Observed::Unknown,
+    };
+    let mut updated = row.task.clone();
+    updated
+        .command(command, &operator, &observation)
+        .expect("command");
+    fixture
+        .service
+        .save(&row, updated, &event(kind))
+        .await
+        .expect("save command");
+}
+
+async fn attach_archived_parent_host(
+    fixture: &mut Registered,
+    id: &str,
+    checkout: &Path,
+) -> (tokio::task::JoinHandle<()>, tokio::task::JoinHandle<()>) {
+    let (forge, forge_handle) =
+        crate::pass::tests::publish_checkout_forge(fixture.local.clone()).await;
+    fixture.service.forge = forge;
+    let row = fixture.service.task(id).await.expect("row");
+    let route = fixture
+        .service
+        .project_for(row.task.identity())
+        .await
+        .expect("route");
+    let parent = parent_thread_for_task(checkout, id);
+    let archived_rows = vec![json!({
+        "id": parent,
+        "projectId": route.host_project,
+        "branch": format!("ns-{id}"),
+        "worktreePath": checkout.to_str().unwrap(),
+        "archivedAt": "2026-11-27T12:00:00Z",
+        "deletedAt": null,
+        "status": "completed",
+        "activeRunId": null,
+        "pendingRuntimeRequest": null,
+        "pendingBackgroundTasks": []
+    })];
+    let (host, native) = crate::tests::native_fixture(move |request| {
+        crate::tests::archive_snapshot_reply(request, 1, &archived_rows)
+    })
+    .await;
+    host.fixture_held_shell(&json!({
+        "kind": "snapshot",
+        "snapshot": { "snapshotSequence": 1, "projects": [], "threads": [] }
+    }));
+    fixture.service.host = host;
+    (forge_handle, native)
+}
+
+/// Regression: when task A uses `-01` and is cancelled, task B uses `-01`,
+/// finishes and retires it, and A is reopened (`Move(Working)`), A's stale
+/// recorded path must be cleared on reopen so A re-runs the free-name proof,
+/// claims ownership of `-01`, and retires its folder when A finishes again.
+#[tokio::test]
+async fn reopened_task_after_successor_retired_reclaims_ownership_and_retires_folder() {
+    let mut fixture = registered().await;
+    set_reuse_checkout_folders(&fixture, true).await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+
+    let slot1 = slot_path(&fixture, 1);
+
+    // Task A claims slot 1, then is cancelled and its worktree retired.
+    let task_a = fixture.seed("t-reopen-a").await;
+    assert!(fixture.allocate(&task_a).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-reopen-a")
+            .await
+            .unwrap(),
+        slot1
+    );
+    apply_command(
+        &fixture,
+        "t-reopen-a",
+        nucleus_core::Command::Cancel,
+        "cancelled",
+    )
+    .await;
+    git(
+        &fixture.checkout,
+        &["worktree", "remove", "--force", slot1.to_str().unwrap()],
+    );
+    assert!(!slot1.exists());
+
+    // Task B claims slot 1, finishes, and retires it.
+    allocate_and_retire(&fixture, "t-reopen-b", &slot1).await;
+    assert!(!slot1.exists());
+
+    // Reopen task A via Move(Working): stale checkout_path must be cleared because B owns slot 1.
+    apply_command(
+        &fixture,
+        "t-reopen-a",
+        nucleus_core::Command::Move(Phase::Working),
+        "moved",
+    )
+    .await;
+    assert!(
+        fixture
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .task_checkout_path("t-reopen-a")
+            .unwrap()
+            .is_none(),
+        "reopening A after B owned slot 1 must clear A's stale recorded path"
+    );
+
+    // A allocates again: proves slot 1 free, claims slot 1, and becomes latest owner.
+    let task_a = fixture.service.task("t-reopen-a").await.unwrap();
+    assert!(fixture.allocate(&task_a).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-reopen-a")
+            .await
+            .unwrap(),
+        slot1
+    );
+    assert!(slot1.exists());
+
+    // Cancel A again and run its terminal archive pass: A must retire and delete slot 1.
+    apply_command(
+        &fixture,
+        "t-reopen-a",
+        nucleus_core::Command::Cancel,
+        "cancelled",
+    )
+    .await;
+    let task_a = fixture.service.task("t-reopen-a").await.unwrap();
+    let (forge_handle, native) =
+        attach_archived_parent_host(&mut fixture, "t-reopen-a", &slot1).await;
+
+    assert_eq!(
+        fixture.service.archive_done(&task_a).await.unwrap(),
+        Action::Nothing
+    );
+    assert!(
+        !slot1.exists(),
+        "reopened task A must retire and delete its folder after reclaiming ownership"
+    );
+    forge_handle.abort();
+    native.abort();
+}
+
+/// Regression: if task B finished on `-01` and its folder is still on disk when
+/// cancelled task A is reopened, A must not be handed B's occupied `-01` path
+/// and must instead allocate `-02`.
+#[tokio::test]
+async fn reopened_task_while_done_successor_folder_exists_allocates_fresh_slot() {
+    let fixture = registered().await;
+    set_reuse_checkout_folders(&fixture, true).await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+
+    let slot1 = slot_path(&fixture, 1);
+    let slot2 = slot_path(&fixture, 2);
+
+    // Task A claims slot 1, is cancelled, and its worktree is retired.
+    let task_a = fixture.seed("t-reopen-occ-a").await;
+    assert!(fixture.allocate(&task_a).await.unwrap().is_some());
+    apply_command(
+        &fixture,
+        "t-reopen-occ-a",
+        nucleus_core::Command::Cancel,
+        "cancelled",
+    )
+    .await;
+    git(
+        &fixture.checkout,
+        &["worktree", "remove", "--force", slot1.to_str().unwrap()],
+    );
+
+    // Task B claims slot 1 and finishes, leaving its worktree on disk (not yet retired).
+    let task_b = fixture.seed("t-reopen-occ-b").await;
+    assert!(fixture.allocate(&task_b).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-reopen-occ-b")
+            .await
+            .unwrap(),
+        slot1
+    );
+    mark_done(&fixture, "t-reopen-occ-b").await;
+    assert!(slot1.exists());
+
+    // Reopen task A while B's folder still exists at slot 1.
+    apply_command(
+        &fixture,
+        "t-reopen-occ-a",
+        nucleus_core::Command::Move(Phase::Working),
+        "moved",
+    )
+    .await;
+
+    // A must skip occupied slot 1 and allocate slot 2; B's worktree at slot 1 stays untouched.
+    let task_a = fixture.service.task("t-reopen-occ-a").await.unwrap();
+    assert!(fixture.allocate(&task_a).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-reopen-occ-a")
+            .await
+            .unwrap(),
+        slot2
+    );
+    assert!(slot1.exists());
+    assert!(slot2.exists());
+    assert_eq!(
+        git(&slot1, &["symbolic-ref", "--short", "HEAD"]),
+        "ns-t-reopen-occ-b"
+    );
+    assert_eq!(
+        git(&slot2, &["symbolic-ref", "--short", "HEAD"]),
+        "ns-t-reopen-occ-a"
+    );
+}

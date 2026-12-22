@@ -899,14 +899,21 @@ fn persist(tx: &Transaction<'_>, task: &Task, update: bool) -> Result<(), StoreE
     let identity = task.identity();
     if update && !task.phase().is_terminal() {
         // Reopening a terminal task whose reused folder was later claimed by
-        // another active task releases the stale path so it allocates a fresh one.
+        // another task (active or already finished) releases the stale path so
+        // it goes through the normal free-name proof and owner claim.
         tx.execute(
             "UPDATE tasks SET checkout_path = NULL
              WHERE id = ?1 AND phase IN ('done', 'cancelled') AND checkout_path IS NOT NULL
-               AND EXISTS (
-                   SELECT 1 FROM tasks other
-                   WHERE other.id <> ?1 AND other.checkout_path = tasks.checkout_path
-                     AND other.phase NOT IN ('done', 'cancelled')
+               AND (
+                   EXISTS (
+                       SELECT 1 FROM checkout_path_owners owner
+                       WHERE owner.path = tasks.checkout_path AND owner.task_id <> ?1
+                   )
+                   OR EXISTS (
+                       SELECT 1 FROM tasks other
+                       WHERE other.id <> ?1 AND other.checkout_path = tasks.checkout_path
+                         AND other.phase NOT IN ('done', 'cancelled')
+                   )
                )",
             [&identity.id],
         )?;

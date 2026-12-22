@@ -187,7 +187,10 @@ successor (whether still active or already finished) has claimed its reused
 folder name, the finished task archives its own T3 threads and treats its
 checkout as already gone without opening a cleanup obligation against the
 successor, while the latest owner retains normal terminal retirement of its
-folder.
+folder. If a terminal task is reopened after another task (active or finished)
+claimed its reused folder, Nucleus clears the reopened task's recorded path so
+it re-runs the free-name proof and records itself as owner on its next
+allocation.
 
 Reused checkout folder names require the worktrees root to live on Oxide's
 registered permanent drive (where Oxide keeps `target/` inside the worktree
