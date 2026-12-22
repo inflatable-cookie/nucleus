@@ -78,6 +78,11 @@ pub(crate) struct ThreadFence {
 }
 
 impl ThreadFence {
+    pub(crate) fn newer_than(&self, sequence: u64) -> bool {
+        self.row_revision
+            .is_some_and(|(revision, _)| revision > sequence)
+    }
+
     pub(crate) fn at_or_after(&self, sequence: u64) -> bool {
         self.row_revision
             .is_some_and(|(revision, _)| revision >= sequence)
@@ -645,15 +650,16 @@ impl Rpc {
         policy: ThreadRead<'_>,
     ) -> Result<ThreadObservation, HostError> {
         let requested_at = time::Instant::now();
-        let _admission = self
-            .admission
-            .enter(matches!(policy, ThreadRead::Exact))
-            .await?;
+        let _admission = self.admission.enter(policy.is_exact()).await?;
         let (before, reason) = {
             let mut snapshots = self.snapshots.lock().expect("thread snapshots");
             let fence = self.fence_at(id, snapshots.as_ref());
             if let Some(shell) = snapshots.as_mut() {
-                if let Some(row) = fence.row.as_deref().filter(|row| closed_row(row)) {
+                if let Some(row) = fence
+                    .row
+                    .as_deref()
+                    .filter(|row| held_closed_row(row, policy))
+                {
                     let reply = ThreadReply::Closed {
                         row: row.clone(),
                         sequence: shell.row_revision(id).map(|(revision, _)| revision),
@@ -711,7 +717,9 @@ impl Rpc {
                 ThreadReply::Snapshot(value)
             }
             Reply::Failure(cause) if crate::projection::missing_thread(&cause, id) => {
-                if !same_marker || row.is_some() {
+                // A revoked run can reconcile positive absence even if the
+                // held row is stale. Other readers still require agreement.
+                if !same_marker || (row.is_some() && !matches!(policy, ThreadRead::Stop)) {
                     return Err(
                         if matches!(policy, ThreadRead::Observation | ThreadRead::SentRun(_))
                             && row.is_some()
@@ -742,7 +750,7 @@ impl Rpc {
         row: Option<&Value>,
         policy: ThreadRead<'_>,
     ) -> Result<(), HostError> {
-        if row.is_some_and(closed_row)
+        if row.is_some_and(|row| held_closed_row(row, policy))
             || (row.is_none() && self.uses_held_shell() && matches!(policy, ThreadRead::Inbox))
         {
             return Err(HostError::Uncertain);
@@ -1094,6 +1102,13 @@ impl Rpc {
 
 pub(crate) fn closed_row(row: &Value) -> bool {
     !row["archivedAt"].is_null() || !row["deletedAt"].is_null()
+}
+
+fn held_closed_row(row: &Value, policy: ThreadRead<'_>) -> bool {
+    closed_row(row)
+        && (!matches!(policy, ThreadRead::Stop)
+            || !row["deletedAt"].is_null()
+            || crate::row_activity(row) == crate::RowChildren::Quiet)
 }
 
 fn parse_native_time(value: &str) -> Option<::time::OffsetDateTime> {
