@@ -1,0 +1,527 @@
+//! Tests for opt-in reused checkout folder names (nucleus#2161).
+
+use std::{path::PathBuf, sync::Arc};
+
+use nucleus_core::acp::{Binding as AcpBinding, session_id, task_session_id};
+use nucleus_hosts::{T3, TrashCensus, parent_thread, parent_thread_for_task};
+use nucleus_store::CheckoutCleanup;
+use serde_json::json;
+
+use super::*;
+
+async fn set_reuse_checkout_folders(fixture: &Registered, enabled: bool) {
+    let mut state = fixture.service.state.lock().await;
+    let projects = state.settings.projects.as_mut().expect("fixture projects");
+    projects
+        .projects
+        .get_mut("product")
+        .expect("product project")
+        .reuse_checkout_folders = enabled;
+}
+
+async fn mark_done(fixture: &Registered, id: &str) {
+    let row = fixture.service.task(id).await.expect("row");
+    let mut done = serde_json::to_value(&row.task).expect("stored task");
+    done["phase"] = json!("done");
+    let done: Task = serde_json::from_value(done).expect("done task");
+    fixture
+        .service
+        .save(&row, done, &event("phase_reconciled"))
+        .await
+        .expect("mark done");
+}
+
+fn slot_path(fixture: &Registered, slot: u32) -> PathBuf {
+    nucleus_work::reused_checkout_path(fixture.service.storage.work().path(), REPOSITORY, slot)
+        .expect("reused checkout slot path")
+}
+
+async fn allocate_and_retire(fixture: &Registered, id: &str, expected: &Path) {
+    let row = fixture.seed(id).await;
+    assert!(fixture.allocate(&row).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, id)
+            .await
+            .unwrap(),
+        expected
+    );
+    git(
+        &fixture.checkout,
+        &["worktree", "remove", "--force", expected.to_str().unwrap()],
+    );
+    mark_done(fixture, id).await;
+}
+
+/// Acceptance 1: two tasks given the same reused name one after another get
+/// different ACP session IDs and T3 parent thread IDs; the second task never
+/// observes or binds the first task's session or thread.
+#[tokio::test]
+async fn consecutive_tasks_on_reused_name_get_distinct_sessions_and_threads() {
+    let fixture = registered().await;
+    set_reuse_checkout_folders(&fixture, true).await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+
+    let first = fixture.seed("t-first-reused").await;
+    assert!(fixture.allocate(&first).await.unwrap().is_some());
+    let first_path = fixture
+        .service
+        .task_checkout_path(REPOSITORY, "t-first-reused")
+        .await
+        .unwrap();
+    let expected_slot1 = slot_path(&fixture, 1);
+    assert_eq!(first_path, expected_slot1);
+
+    fixture
+        .service
+        .ensure_parent_reader("t-first-reused", &first_path)
+        .await
+        .unwrap();
+    let first_session = task_session_id(&first_path, "t-first-reused");
+    let first_parent = parent_thread_for_task(&first_path, "t-first-reused");
+    assert_ne!(first_session, session_id(&first_path));
+    assert_ne!(first_parent, parent_thread(&first_path));
+
+    // Retire first task and remove its worktree completely.
+    git(
+        &fixture.checkout,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            first_path.to_str().unwrap(),
+        ],
+    );
+    assert!(!first_path.exists());
+    mark_done(&fixture, "t-first-reused").await;
+
+    // Second task claims the exact same reused folder name.
+    let second = fixture.seed("t-second-reused").await;
+    assert!(fixture.allocate(&second).await.unwrap().is_some());
+    let second_path = fixture
+        .service
+        .task_checkout_path(REPOSITORY, "t-second-reused")
+        .await
+        .unwrap();
+    assert_eq!(second_path, expected_slot1);
+
+    fixture
+        .service
+        .ensure_parent_reader("t-second-reused", &second_path)
+        .await
+        .unwrap();
+    let second_session = task_session_id(&second_path, "t-second-reused");
+    let second_parent = parent_thread_for_task(&second_path, "t-second-reused");
+    assert_ne!(first_session, second_session);
+    assert_ne!(first_parent, second_parent);
+
+    // Binding and parent launch for task 2 target task 2's thread, never task 1's.
+    let route = fixture
+        .service
+        .project_for(second.task.identity())
+        .await
+        .unwrap();
+    let worktrees = fixture.service.worktrees();
+    let second_checkout = fixture
+        .service
+        .task_checkout(&worktrees, &route.checkout, REPOSITORY, "t-second-reused")
+        .await
+        .unwrap();
+    let second_binding = fixture
+        .service
+        .checkout_binding(second.task.identity(), &route, &second_checkout)
+        .await
+        .unwrap();
+    assert_eq!(second_binding.parent_thread(), second_parent);
+    assert_ne!(second_binding.parent_thread(), first_parent);
+
+    let launch = T3::prepare_parent_launch(
+        &second_binding,
+        "nucleus-rust",
+        "Second task",
+        "Work prompt",
+        None,
+    );
+    assert_eq!(launch.thread_id(), Some(second_parent.as_str()));
+    assert_ne!(launch.thread_id(), Some(first_parent.as_str()));
+
+    // The checkout-keyed ACP binding file now belongs exclusively to task 2.
+    let bindings_dir = fixture
+        .service
+        .storage
+        .database()
+        .path()
+        .join("acp-bindings");
+    let path_binding_file = bindings_dir.join(format!("{}.json", session_id(&second_path)));
+    let current_binding: AcpBinding =
+        serde_json::from_slice(&std::fs::read(&path_binding_file).unwrap()).unwrap();
+    assert_eq!(current_binding.task_id, "t-second-reused");
+    assert_eq!(current_binding.session_id, second_session);
+    assert_ne!(current_binding.session_id, first_session);
+}
+
+/// Acceptance 2 (part A): a name is skipped while an old folder, trash entry,
+/// quarantined checkout, or unfinished cleanup obligation exists for it.
+#[tokio::test]
+async fn reused_name_skips_folder_trash_quarantine_and_cleanup_obligation() {
+    let fixture = registered().await;
+    set_reuse_checkout_folders(&fixture, true).await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+
+    let slot1 = slot_path(&fixture, 1);
+    let slot2 = slot_path(&fixture, 2);
+    let bucket = slot1.parent().unwrap().to_path_buf();
+    let bucket_name = bucket.file_name().unwrap().to_str().unwrap().to_owned();
+    std::fs::create_dir_all(&bucket).unwrap();
+
+    // Retained/dirty folder on disk at slot 1 -> skips to slot 2.
+    std::fs::create_dir_all(&slot1).unwrap();
+    allocate_and_retire(&fixture, "t-skip-folder", &slot2).await;
+    std::fs::remove_dir_all(&slot1).unwrap();
+
+    // Trash entry for a prior task that recorded slot 1 -> skips to slot 2.
+    let prior = fixture.seed("t-prior-trash").await;
+    assert!(
+        fixture
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .claim_checkout_path(&prior.task.identity().id, &slot1)
+            .unwrap()
+    );
+    mark_done(&fixture, "t-prior-trash").await;
+    let trash_dir = fixture
+        .service
+        .storage
+        .work()
+        .path()
+        .join(".trash")
+        .join(format!("{bucket_name}-t-prior-trash-1000-1"));
+    std::fs::create_dir_all(&trash_dir).unwrap();
+    allocate_and_retire(&fixture, "t-skip-trash", &slot2).await;
+    std::fs::remove_dir_all(&trash_dir).unwrap();
+
+    // Quarantined checkout for a prior task that recorded slot 1 -> skips to slot 2.
+    let quarantine_dir = fixture
+        .service
+        .storage
+        .scratch()
+        .path()
+        .join("quarantine")
+        .join("t-prior-trash-1000");
+    std::fs::create_dir_all(&quarantine_dir).unwrap();
+    allocate_and_retire(&fixture, "t-skip-quarantine", &slot2).await;
+    std::fs::remove_dir_all(&quarantine_dir).unwrap();
+
+    // Unfinished checkout cleanup obligation for slot 1 -> skips to slot 2.
+    let t_cleanup_owner = fixture.seed("t-cleanup-owner").await;
+    assert!(
+        fixture
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .open_checkout_cleanup(
+                &t_cleanup_owner.task.identity().id,
+                CheckoutCleanup {
+                    checkout: slot1.to_str().unwrap().into(),
+                    reason: "Retained changes".into(),
+                },
+                None,
+                1000,
+            )
+            .unwrap()
+    );
+    mark_done(&fixture, "t-cleanup-owner").await;
+    allocate_and_retire(&fixture, "t-skip-cleanup", &slot2).await;
+}
+
+/// Acceptance 2 (part B): a live cwd process skips to the next slot, stale
+/// unlocked git worktree metadata is pruned first, and an unprovable census
+/// falls back to `ns-<task id>`.
+#[tokio::test]
+async fn reused_name_skips_live_cwd_prunes_stale_git_metadata_and_falls_back() {
+    let fixture = registered().await;
+    set_reuse_checkout_folders(&fixture, true).await;
+
+    let slot1 = slot_path(&fixture, 1);
+    let slot2 = slot_path(&fixture, 2);
+    std::fs::create_dir_all(slot1.parent().unwrap()).unwrap();
+
+    // Live process with cwd under slot 1 -> skips to slot 2.
+    let cwd_under_slot1 = slot1.join("sub");
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(move || {
+            Ok(TrashCensus::fixture_cwd(&cwd_under_slot1))
+        })));
+    allocate_and_retire(&fixture, "t-skip-cwd", &slot2).await;
+
+    // Stale unlocked git worktree registration for slot 1 is pruned first -> reuses slot 1.
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+    git(
+        &fixture.checkout,
+        &[
+            "worktree",
+            "add",
+            "-b",
+            "ns-stale-owner",
+            slot1.to_str().unwrap(),
+            fixture.local.as_str(),
+        ],
+    );
+    std::fs::remove_dir_all(&slot1).unwrap();
+    allocate_and_retire(&fixture, "t-prunes-stale", &slot1).await;
+
+    // Unprovable census (unreadable process cwd) -> falls back to ns-<task id>.
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| {
+            Ok(TrashCensus::fixture_unreadable_child())
+        })));
+    let t_fallback = fixture.seed("t-unprovable-fallback").await;
+    assert!(fixture.allocate(&t_fallback).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-unprovable-fallback")
+            .await
+            .unwrap(),
+        nucleus_work::checkout_path(
+            fixture.service.storage.work().path(),
+            REPOSITORY,
+            "t-unprovable-fallback",
+        )
+    );
+}
+
+/// Acceptance 3: a crash after the durable claim and before worktree creation
+/// never leaves two tasks on one path after restart.
+#[tokio::test]
+async fn crash_after_claim_before_worktree_creation_prevents_shared_path_on_restart() {
+    let fixture = registered().await;
+    set_reuse_checkout_folders(&fixture, true).await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+
+    let slot1 = slot_path(&fixture, 1);
+    let slot2 = slot_path(&fixture, 2);
+
+    // Task 1 durably claims slot 1, then crashes before creating the worktree.
+    let task1 = fixture.seed("t-crash-1").await;
+    assert!(
+        fixture
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .claim_checkout_path("t-crash-1", &slot1)
+            .unwrap()
+    );
+    assert!(!slot1.exists(), "simulated crash before worktree creation");
+
+    // Simulate restart by reopening the SQLite store against the same database.
+    {
+        let reopened = nucleus_store::Store::open(&fixture.service.storage).unwrap();
+        fixture.service.state.lock().await.store = reopened;
+    }
+
+    // After restart, task 2 allocates first: it must NOT steal slot 1 even though
+    // slot 1 does not exist on disk yet.
+    let task2 = fixture.seed("t-crash-2").await;
+    assert!(fixture.allocate(&task2).await.unwrap().is_some());
+    let task2_path = fixture
+        .service
+        .task_checkout_path(REPOSITORY, "t-crash-2")
+        .await
+        .unwrap();
+    assert_eq!(task2_path, slot2);
+    assert!(slot2.exists());
+
+    // Now task 1 resumes and allocates: it keeps its claimed slot 1.
+    assert!(fixture.allocate(&task1).await.unwrap().is_some());
+    let task1_path = fixture
+        .service
+        .task_checkout_path(REPOSITORY, "t-crash-1")
+        .await
+        .unwrap();
+    assert_eq!(task1_path, slot1);
+    assert!(slot1.exists());
+    assert_ne!(task1_path, task2_path);
+}
+
+/// Acceptance 4 (part A): with the setting off, or for existing unrecorded tasks,
+/// paths and IDs are identical to today; turning the setting off returns new
+/// tasks to `ns-<task id>` while existing tasks keep their recorded path.
+#[tokio::test]
+async fn setting_off_and_legacy_tasks_preserve_paths_and_ids() {
+    let fixture = registered().await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+
+    let t_off = fixture.seed("t-setting-off").await;
+    assert!(fixture.allocate(&t_off).await.unwrap().is_some());
+    let off_path = fixture
+        .service
+        .task_checkout_path(REPOSITORY, "t-setting-off")
+        .await
+        .unwrap();
+    let expected_off = nucleus_work::checkout_path(
+        fixture.service.storage.work().path(),
+        REPOSITORY,
+        "t-setting-off",
+    );
+    assert_eq!(off_path, expected_off);
+    assert_eq!(
+        task_session_id(&off_path, "t-setting-off"),
+        session_id(&off_path)
+    );
+    assert_eq!(
+        parent_thread_for_task(&off_path, "t-setting-off"),
+        parent_thread(&off_path)
+    );
+
+    // Existing legacy task with NULL checkout_path falls back to checkout_path().
+    let _legacy = fixture.seed("t-legacy-unrecorded").await;
+    assert_eq!(
+        fixture
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .task_checkout_path("t-legacy-unrecorded")
+            .unwrap(),
+        None
+    );
+    let legacy_path = fixture
+        .service
+        .task_checkout_path(REPOSITORY, "t-legacy-unrecorded")
+        .await
+        .unwrap();
+    assert_eq!(
+        legacy_path,
+        nucleus_work::checkout_path(
+            fixture.service.storage.work().path(),
+            REPOSITORY,
+            "t-legacy-unrecorded",
+        )
+    );
+    assert_eq!(
+        task_session_id(&legacy_path, "t-legacy-unrecorded"),
+        session_id(&legacy_path)
+    );
+    assert_eq!(
+        parent_thread_for_task(&legacy_path, "t-legacy-unrecorded"),
+        parent_thread(&legacy_path)
+    );
+
+    // Enable -> slot 1; disable -> existing keeps slot 1, new task gets ns-<id>.
+    set_reuse_checkout_folders(&fixture, true).await;
+    let t_reused = fixture.seed("t-reused-kept").await;
+    assert!(fixture.allocate(&t_reused).await.unwrap().is_some());
+    let slot1 = slot_path(&fixture, 1);
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-reused-kept")
+            .await
+            .unwrap(),
+        slot1
+    );
+
+    set_reuse_checkout_folders(&fixture, false).await;
+    let t_after_off = fixture.seed("t-after-off").await;
+    assert!(fixture.allocate(&t_after_off).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-after-off")
+            .await
+            .unwrap(),
+        nucleus_work::checkout_path(
+            fixture.service.storage.work().path(),
+            REPOSITORY,
+            "t-after-off",
+        )
+    );
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-reused-kept")
+            .await
+            .unwrap(),
+        slot1,
+        "existing task keeps its recorded reused path after setting is turned off"
+    );
+}
+
+/// Acceptance 4 (part B): terminal archive reverse lookup works for both
+/// recorded reused paths and legacy unrecorded `ns-` paths.
+#[tokio::test]
+async fn reverse_archive_lookup_reopens_recorded_reused_and_legacy_paths() {
+    let fixture = registered().await;
+    set_reuse_checkout_folders(&fixture, true).await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+
+    let t_reused = fixture.seed("t-archive-reused").await;
+    assert!(fixture.allocate(&t_reused).await.unwrap().is_some());
+    let slot1 = slot_path(&fixture, 1);
+    let _t_legacy = fixture.seed("t-archive-legacy").await;
+    let legacy_path = nucleus_work::checkout_path(
+        fixture.service.storage.work().path(),
+        REPOSITORY,
+        "t-archive-legacy",
+    );
+
+    mark_done(&fixture, "t-archive-reused").await;
+    mark_done(&fixture, "t-archive-legacy").await;
+    let reused_row = fixture.service.task("t-archive-reused").await.unwrap();
+    let legacy_row = fixture.service.task("t-archive-legacy").await.unwrap();
+
+    let mut state = fixture.service.state.lock().await;
+    assert!(
+        state
+            .store
+            .set_archive_settled("t-archive-reused", reused_row.version, true)
+            .unwrap()
+    );
+    assert!(
+        state
+            .store
+            .set_archive_settled("t-archive-legacy", legacy_row.version, true)
+            .unwrap()
+    );
+    let reused_parent = parent_thread_for_task(&slot1, "t-archive-reused");
+    let legacy_parent = parent_thread(&legacy_path);
+    fixture.service.reopen_terminal_archives(
+        &mut state,
+        vec![
+            (reused_parent, slot1.clone()),
+            (legacy_parent, legacy_path.clone()),
+        ],
+    );
+    assert!(
+        state.store.terminal_archive_pending(&reused_row).unwrap(),
+        "reused-name task archive reopened via recorded checkout_path lookup"
+    );
+    assert!(
+        state.store.terminal_archive_pending(&legacy_row).unwrap(),
+        "legacy task archive reopened via ns- fallback"
+    );
+}

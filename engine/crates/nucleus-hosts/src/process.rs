@@ -110,8 +110,8 @@ impl Inventory {
         inventory
     }
 
-    #[cfg(test)]
-    fn process_fixture(pid: u32, path: &Path) -> Self {
+    #[cfg(any(test, feature = "loopback-fixture"))]
+    pub(crate) fn process_fixture(pid: u32, path: &Path) -> Self {
         let mut inventory = Self::quiet_fixture();
         inventory.processes.insert(
             pid,

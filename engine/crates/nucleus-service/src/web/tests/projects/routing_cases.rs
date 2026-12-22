@@ -829,6 +829,7 @@ async fn project_tell_retries_an_empty_snapshot_and_reuses_real_receipts() {
                         require_up_to_date_base: false,
                         pre_merge_check: None,
                         test_temp: nucleus_store::TestTempPlacement::Ram,
+                        reuse_checkout_folders: false,
                     },
                 );
                 Ok(())

@@ -25,6 +25,7 @@ pub(super) struct ProjectRoute {
     pub(super) require_up_to_date_base: bool,
     pub(super) pre_merge_check: Option<String>,
     pub(super) test_temp: TestTempPlacement,
+    pub(super) reuse_checkout_folders: bool,
 }
 
 impl ProjectRoute {
@@ -109,7 +110,63 @@ impl Service {
             require_up_to_date_base: project.require_up_to_date_base,
             pre_merge_check: project.pre_merge_check.clone(),
             test_temp: project.test_temp,
+            reuse_checkout_folders: project.reuse_checkout_folders,
         })
+    }
+
+    /// Resolve a task's checkout path from its durable record, falling back to
+    /// the deterministic `ns-<task>` path for tasks without a record.
+    pub(super) fn task_checkout_path_in(
+        &self,
+        state: &State,
+        repository: &str,
+        task_id: &str,
+    ) -> PathBuf {
+        state
+            .store
+            .task_checkout_path(task_id)
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| {
+                nucleus_work::checkout_path(self.storage.work().path(), repository, task_id)
+            })
+    }
+
+    /// Async version of [`Self::task_checkout_path_in`].
+    pub(super) async fn task_checkout_path(
+        &self,
+        repository: &str,
+        task_id: &str,
+    ) -> Result<PathBuf, ServiceError> {
+        let recorded = self.state.lock().await.store.task_checkout_path(task_id)?;
+        Ok(recorded.unwrap_or_else(|| {
+            nucleus_work::checkout_path(self.storage.work().path(), repository, task_id)
+        }))
+    }
+
+    /// Construct a [`Checkout`] using the task's recorded path when present.
+    pub(super) fn task_checkout_in<'a>(
+        &self,
+        worktrees: &'a nucleus_work::Worktrees<'a>,
+        state: &State,
+        route_checkout: &Path,
+        repository: &str,
+        task_id: &str,
+    ) -> Result<Checkout<'a>, ServiceError> {
+        let path = self.task_checkout_path_in(state, repository, task_id);
+        Ok(worktrees.registered_at(route_checkout, path, task_id)?)
+    }
+
+    /// Async version of [`Self::task_checkout_in`].
+    pub(super) async fn task_checkout<'a>(
+        &self,
+        worktrees: &'a nucleus_work::Worktrees<'a>,
+        route_checkout: &Path,
+        repository: &str,
+        task_id: &str,
+    ) -> Result<Checkout<'a>, ServiceError> {
+        let path = self.task_checkout_path(repository, task_id).await?;
+        Ok(worktrees.registered_at(route_checkout, path, task_id)?)
     }
 
     pub(super) async fn project_for(

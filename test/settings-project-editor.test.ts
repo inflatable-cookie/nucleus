@@ -568,6 +568,50 @@ void test("a project keeps test temp on RAM or the scratch drive and says which 
   }
 });
 
+void test("a project toggles reused checkout folder names on and off", async () => {
+  const baseRow = row("alder", "Alder", [repo("acme/alder-v2")]);
+  const app = harness(settingsOf([baseRow]));
+  const ui = await app.mount(false);
+  try {
+    ui.press("Alder");
+    assert.equal(ui.get("Reuse checkout folders").props.accessibilityState?.checked, false);
+    assert.ok(ui.query("Reuse checkout folders help"), "the explanation lives in (?)");
+    assert.equal(app.calls.length, 0);
+
+    ui.press("Reuse checkout folders");
+    await settle(() => app.calls.length === 1, "reuse checkout folders enabled");
+    assert.deepEqual(app.calls[0], [
+      "project.upsert",
+      {
+        key: "alder",
+        name: "Alder",
+        repositories: [repo("acme/alder-v2")],
+        reuseCheckoutFolders: true,
+      },
+    ]);
+    app.set({
+      data: settingsOf([
+        { ...baseRow, project: { ...baseRow.project, reuseCheckoutFolders: true } },
+      ]),
+    });
+    assert.equal(ui.get("Reuse checkout folders").props.accessibilityState?.checked, true);
+
+    ui.press("Reuse checkout folders");
+    await settle(() => app.calls.length === 2, "reuse checkout folders disabled");
+    assert.deepEqual(app.calls[1], [
+      "project.upsert",
+      {
+        key: "alder",
+        name: "Alder",
+        repositories: [repo("acme/alder-v2")],
+        reuseCheckoutFolders: false,
+      },
+    ]);
+  } finally {
+    done(ui);
+  }
+});
+
 void test("Settings → Projects drives the Rust adapter for premerge edits, planner clear and repository moves without merge-check", async () => {
   const { createRustAdapter } = await import("../client/web/rust-adapter");
   const { createRustApi } = await import("../client/web/rust-api");

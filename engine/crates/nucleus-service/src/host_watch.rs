@@ -181,6 +181,42 @@ impl Service {
     ) {
         let root = self.storage.work().path();
         for (thread, checkout) in threads {
+            let recorded = match state.store.settled_archive_tasks_for_checkout(&checkout) {
+                Ok(rows) => rows,
+                Err(error) => {
+                    state.archive_shell_retry = true;
+                    service_log!("terminal archive shell recovery: {error}");
+                    continue;
+                }
+            };
+            if !recorded.is_empty() {
+                for (id, _repository, version) in recorded {
+                    let result = (|| -> Result<bool, StoreError> {
+                        let parent =
+                            nucleus_hosts::parent_thread_for_task(&checkout, &id) == thread;
+                        let Some((_, current_version)) =
+                            state.store.settled_archive_binding(&id, &thread, parent)?
+                        else {
+                            return Ok(false);
+                        };
+                        Ok(current_version == version
+                            && state.store.set_archive_settled(&id, version, false)?)
+                    })();
+                    match result {
+                        Ok(true) => {
+                            state.schedule.wake(&id, Instant::now(), Priority::Closeout);
+                            self.wake.notify_one();
+                        }
+                        Ok(false) => {}
+                        Err(error) => {
+                            state.archive_shell_retry = true;
+                            service_log!("terminal archive shell recovery: {error}");
+                        }
+                    }
+                }
+                continue;
+            }
+            // Fallback for legacy tasks that have no recorded checkout_path.
             let Some(name) = checkout.file_name().and_then(|name| name.to_str()) else {
                 continue;
             };
@@ -199,7 +235,7 @@ impl Service {
                 continue;
             };
             let result = (|| -> Result<bool, StoreError> {
-                let parent = nucleus_hosts::parent_thread(&checkout) == thread;
+                let parent = nucleus_hosts::parent_thread_for_task(&checkout, id) == thread;
                 let Some((repository, version)) =
                     state.store.settled_archive_binding(id, &thread, parent)?
                 else {

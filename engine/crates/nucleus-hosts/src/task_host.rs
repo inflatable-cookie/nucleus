@@ -6,8 +6,8 @@ use super::{
     ProfileCatalog, Read, ReplayAuthorization, Reply, RetainedThread, Run, RunDispatch,
     RunObservation, RunRequest, RunState, SendOutcome, SnoozeUpdate, StopMode, StopProgress,
     T3Pass, TaskHost, ThreadRead, Wire, archive_command, assignment_rejected, clock_ms, current,
-    delegated_child, is_preparing_stalled, missing_receipt, parent_thread, queued_continuation,
-    rejected, retained_row_matches, role_reply_wait, run_state::stop_command, worker_continuation,
+    delegated_child, is_preparing_stalled, missing_receipt, queued_continuation, rejected,
+    retained_row_matches, role_reply_wait, run_state::stop_command, worker_continuation,
 };
 
 impl TaskHost for T3Pass<'_> {
@@ -47,7 +47,7 @@ impl TaskHost for T3Pass<'_> {
             .or_else(|| {
                 request
                     .reuse_parent
-                    .then(|| parent_thread(Path::new(&request.binding.worktree_path)))
+                    .then(|| request.binding.parent_thread())
             });
         let (dispatch, thread) = match request.via {
             Launch::Create if let Some(parent) = request.parent => (

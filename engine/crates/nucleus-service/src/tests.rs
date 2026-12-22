@@ -153,6 +153,7 @@ fn registry_config_template() -> &'static RegistryConfigTemplate {
                             require_up_to_date_base: false,
                             pre_merge_check: None,
                             test_temp: nucleus_store::TestTempPlacement::Ram,
+                            reuse_checkout_folders: false,
                         },
                     )]);
                     Ok(())

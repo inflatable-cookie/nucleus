@@ -7,7 +7,6 @@ use serde_json::{Value, json};
 use crate::{
     Binding, HostError, RegisteredProject, RepositoryProject, T3,
     inbox::{INBOX_THREAD, InboxTarget, PROJECT},
-    parent_thread,
     rpc::{Read, Reply, closed_row},
     task_row::{RowVisibility, visibility},
     thread_snapshots::ThreadSnapshots,
@@ -176,7 +175,7 @@ impl T3 {
         root: &str,
     ) -> Option<TitleTarget> {
         self.presentation_target(
-            &parent_thread(Path::new(&binding.worktree_path)),
+            &binding.parent_thread(),
             &binding.project_id,
             provider,
             root,

@@ -158,6 +158,32 @@ retains the checkout. After preserving or cleaning the changes, the planner
 uses `nucleus move <task> reviewing` to start a fresh review. A wrong clean
 head remains a separate workspace-head mismatch.
 
+#### Reused checkout folder names
+
+A project may opt in to `reuseCheckoutFolders` (off by default, configurable in
+Settings → Projects and the project settings route) so new ordinary brief task
+checkouts use the lowest free stable folder name (`<repository>-01`, `-02`, …)
+in the repository's existing bucket instead of `ns-<task id>`. This is not a
+warm pool: every task still creates a fresh worktree on branch `ns-<task id>`
+and retires it by full deletion. Turning the setting off returns new tasks to
+`ns-<task id>` while existing tasks keep their recorded path. Batch shards,
+sibling checkouts and review-entry checkouts always keep their default names.
+
+At allocation, Nucleus claims the chosen path durably in `tasks.checkout_path`
+under the per-repository checkout allocation lock before creating the worktree;
+a crash between claim and creation keeps the claim with its task (preventing
+another task from sharing the path) or releases it once the path is empty.
+Tasks without a recorded path fall back to the deterministic `ns-<task id>`
+path. A candidate name is free only when no unfinished task records it, nothing
+exists at the path (folder, Git worktree registration after pruning stale
+metadata for that path, trash entry, retained, quarantined or dirty checkout,
+or pending cleanup obligation), and no live process has its working directory
+under it. When unsure, Nucleus skips to the next slot and falls back to
+`ns-<task id>` if no name can be proven free. Reused-name checkouts bind both
+the checkout path and the task ID into the ACP session ID and T3 parent thread
+ID so consecutive tasks at the same folder never share a session or thread;
+`ns-` and legacy checkouts keep their existing path-only IDs.
+
 ### Registered checkout after a merge
 
 When a task's merge is observed, whether Nucleus merged it or accepted an

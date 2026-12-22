@@ -87,7 +87,9 @@ use nucleus_store::{
     CheckoutCleanup, CheckoutObject, DispatchMode, EngineStorage, Event, EventDraft, LockedProfile,
     MERGE_RETRY_AUTHORIZED, MergeAttempts, SettingsFile, StorageError, Store, StoreError, TaskRow,
 };
-use nucleus_work::{Checkout, WorkError, Worktrees, checkout_path};
+#[cfg(test)]
+use nucleus_work::checkout_path;
+use nucleus_work::{Checkout, WorkError, Worktrees};
 use schedule::{DueTask, PASS_BATCH, Priority, Schedule};
 use slots::{occupied_slot, slot_limits};
 use tokio::{
@@ -334,6 +336,10 @@ fn release_commit(command: &std::path::Path) -> Option<String> {
         .map(str::to_owned)
 }
 
+#[cfg(test)]
+type ReusedSlotCensusHook =
+    Arc<dyn Fn() -> Result<nucleus_hosts::TrashCensus, nucleus_hosts::HostError> + Send + Sync>;
+
 pub struct Service {
     storage: EngineStorage,
     #[cfg(not(test))]
@@ -360,6 +366,8 @@ pub struct Service {
     /// project's workspace budget before its directory exists.
     allocations: schedule::Claims,
     checkout_io: Arc<checkout_io::CheckoutIo>,
+    #[cfg(test)]
+    reused_slot_census: std::sync::Mutex<Option<ReusedSlotCensusHook>>,
     merges: checkout_update::Merges,
     watch_lock: Mutex<()>,
     changes: broadcast::Sender<TaskChange>,
@@ -732,6 +740,8 @@ impl Service {
             project_writes: Arc::default(),
             allocations: schedule::Claims::default(),
             checkout_io: Arc::default(),
+            #[cfg(test)]
+            reused_slot_census: std::sync::Mutex::new(None),
             merges: checkout_update::Merges::default(),
             watch_lock: Mutex::new(()),
             changes: broadcast::Sender::new(64),
@@ -1119,12 +1129,10 @@ impl Service {
         let (action, evidence) = self.archive_done_in_pass(row, host).await?;
         if action == Action::Nothing {
             let identity = task.identity();
-            let checkout = checkout_path(
-                self.storage.work().path(),
-                &identity.repository,
-                &identity.id,
-            );
-            let parent = nucleus_hosts::parent_thread(&checkout);
+            let checkout = self
+                .task_checkout_path(&identity.repository, &identity.id)
+                .await?;
+            let parent = nucleus_hosts::parent_thread_for_task(&checkout, &identity.id);
             let threads = [
                 Some(parent.as_str()),
                 task.threads().get(Role::Worker),
@@ -2733,8 +2741,8 @@ impl Service {
             task.threads().get(role)
         });
         let mut threads: Vec<_> = thread.into_iter().map(str::to_owned).collect();
-        let checkout = checkout_path(self.storage.work().path(), &task.identity().repository, id);
-        threads.push(nucleus_hosts::parent_thread(&checkout));
+        let checkout = self.task_checkout_path_in(state, &task.identity().repository, id);
+        threads.push(nucleus_hosts::parent_thread_for_task(&checkout, id));
         if let Some(binding) = task.question_delivery() {
             threads.push(binding.thread.clone());
         }

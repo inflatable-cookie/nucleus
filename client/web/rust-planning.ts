@@ -59,7 +59,7 @@ function repositories(project: RustProject, members?: readonly string[]) {
 
 export function boardProject(key: string, project: RustProject): api.Project {
   const repos = repositories(project);
-  return {
+  const result: api.Project = {
     key,
     name: project.name,
     version: 1,
@@ -69,6 +69,10 @@ export function boardProject(key: string, project: RustProject): api.Project {
     ...(project.preMergeCheck ? { preMergeCheck: project.preMergeCheck } : {}),
     ...(project.testTemp ? { testTemp: project.testTemp } : {}),
   };
+  if (project.reuseCheckoutFolders) {
+    result.reuseCheckoutFolders = true;
+  }
+  return result;
 }
 
 function boardLane(

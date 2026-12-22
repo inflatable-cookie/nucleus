@@ -348,17 +348,22 @@ impl Store {
         &self,
         except: &str,
         repositories: &[String],
-    ) -> Result<Vec<(String, String)>, StoreError> {
+    ) -> Result<Vec<(String, String, Option<std::path::PathBuf>)>, StoreError> {
         let repositories = serde_json::to_string(repositories)?;
         let mut query = self.connection.prepare_cached(
-            "SELECT id, repository FROM tasks
+            "SELECT id, repository, checkout_path FROM tasks
              WHERE id <> ?1 AND phase NOT IN ('done', 'cancelled')
              AND id NOT IN (SELECT task_id FROM batch_configs)
              AND EXISTS (SELECT 1 FROM json_each(?2) AS route
                  WHERE tasks.repository = route.value COLLATE NOCASE)",
         )?;
         let rows = query.query_map(params![except, repositories], |row| {
-            Ok((row.get(0)?, row.get(1)?))
+            let recorded: Option<String> = row.get(2)?;
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                recorded.map(std::path::PathBuf::from),
+            ))
         })?;
         Ok(rows.collect::<Result<_, _>>()?)
     }

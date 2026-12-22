@@ -510,6 +510,7 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
         requireUpToDateBase?: boolean;
         preMergeCheck?: string | null;
         testTemp?: "ram" | "scratch";
+        reuseCheckoutFolders?: boolean;
       }) => {
         const id = keys.id(input.key);
         const saved = await editProjects((value) => {
@@ -534,6 +535,9 @@ export function createRustAdapter(rust: RustApi = createRustApi()) {
               : {}),
             ...(input.testTemp !== undefined ? { testTemp: input.testTemp } : {}),
           };
+          if (input.reuseCheckoutFolders !== undefined) {
+            updated.reuseCheckoutFolders = input.reuseCheckoutFolders;
+          }
           if (input.preMergeCheck !== undefined) {
             if (input.preMergeCheck === null) {
               delete updated.preMergeCheck;

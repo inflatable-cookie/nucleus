@@ -58,7 +58,7 @@ impl Store {
         &self,
         settings: &SettingsFile,
         project: &str,
-        live: impl Fn(&Task) -> bool,
+        live: impl Fn(&Task, Option<&std::path::Path>) -> bool,
     ) -> Result<ProjectRemoval, StoreError> {
         let tx = self.connection.unchecked_transaction()?;
         preview(&tx, &settings.read()?, project, &live)
@@ -74,7 +74,7 @@ impl Store {
         settings: &SettingsFile,
         project: &str,
         confirmation: ProjectRemovalConfirmation,
-        live: impl Fn(&Task) -> bool,
+        live: impl Fn(&Task, Option<&std::path::Path>) -> bool,
     ) -> Result<(SettingsSnapshot<Projects>, RemovedProject), StoreError> {
         let ProjectRemovalConfirmation {
             digest,
@@ -217,7 +217,7 @@ fn preview(
     connection: &Connection,
     snapshot: &SettingsSnapshot<Projects>,
     id: &str,
-    live: &impl Fn(&Task) -> bool,
+    live: &impl Fn(&Task, Option<&std::path::Path>) -> bool,
 ) -> Result<ProjectRemoval, StoreError> {
     let project = snapshot
         .value
@@ -231,7 +231,7 @@ fn preview(
         .collect();
     let origins = serde_json::to_string(&origins)?;
     let mut query = connection.prepare_cached(&format!(
-        "SELECT {TASK_COLUMNS}, version, {BATCH_LIFECYCLE} FROM tasks
+        "SELECT {TASK_COLUMNS}, version, checkout_path, {BATCH_LIFECYCLE} FROM tasks
          WHERE {PROJECT_TASK} AND (phase NOT IN ('done','cancelled') OR run IS NOT NULL
                OR json_extract(threads, '$.worker') IS NOT NULL
                OR json_extract(threads, '$.reviewer') IS NOT NULL)
@@ -241,7 +241,9 @@ fn preview(
     let mut tasks = Vec::new();
     while let Some(row) = rows.next()? {
         let task = decode_task(row)?;
-        if !task.phase().is_terminal() || live(&task) {
+        let recorded: Option<String> = row.get("checkout_path")?;
+        let recorded_path = recorded.as_deref().map(std::path::Path::new);
+        if !task.phase().is_terminal() || live(&task, recorded_path) {
             tasks.push(RemovalTask {
                 task_id: task.identity().id.clone(),
                 version: row.get("version")?,

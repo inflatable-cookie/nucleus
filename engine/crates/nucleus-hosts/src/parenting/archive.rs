@@ -1,8 +1,7 @@
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 use serde_json::{Value, json};
 
-use super::observation::parent_thread;
 use crate::{
     Binding, HostError, RowChildren, T3,
     rpc::{Read, Reply, closed_row},
@@ -50,7 +49,7 @@ impl T3 {
         worker: Option<&'a str>,
         rotated: impl IntoIterator<Item = &'a str>,
     ) -> Result<DoneArchive, HostError> {
-        let parent = parent_thread(Path::new(&binding.worktree_path));
+        let parent = binding.parent_thread();
         self.rpc.with_shell(|shell| {
             let Some(shell) = shell else {
                 return Ok(DoneArchive::Wait("Waiting for T3 to synchronize.".into()));

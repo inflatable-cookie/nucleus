@@ -82,7 +82,7 @@ fn removal_rechecks_cleanup_after_a_competing_writer_commits() {
     )
     .unwrap();
     let preview = store
-        .project_removal_preview(&settings, project, |_| false)
+        .project_removal_preview(&settings, project, |_, _| false)
         .unwrap();
     assert!(preview.checkout_cleanups.is_empty());
     let confirmation = ProjectRemovalConfirmation {
@@ -93,13 +93,13 @@ fn removal_rechecks_cleanup_after_a_competing_writer_commits() {
     };
     store.connection.busy_timeout(Duration::ZERO).unwrap();
     assert!(matches!(
-        store.remove_project(&settings, project, confirmation.clone(), |_| false),
+        store.remove_project(&settings, project, confirmation.clone(), |_, _| false),
         Err(StoreError::Sqlite(rusqlite::Error::SqliteFailure(error, _)))
             if error.code == ErrorCode::DatabaseBusy
     ));
     tx.commit().unwrap();
     assert!(matches!(
-        store.remove_project(&settings, project, confirmation, |_| false),
+        store.remove_project(&settings, project, confirmation, |_, _| false),
         Err(StoreError::ProjectCleanupPending)
     ));
     assert!(store.checkout_cleanup_pending(obligation).unwrap());

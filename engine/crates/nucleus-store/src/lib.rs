@@ -13,6 +13,7 @@ mod board_state;
 pub use board_state::{BoardTimes, CardHead};
 mod check_rerun;
 mod checkout_cleanup;
+mod checkout_path;
 pub use checkout_cleanup::{
     CheckoutCleanup, CheckoutObject, CleanupDisposition, CleanupRecord, CleanupResolution,
 };
@@ -896,6 +897,20 @@ fn admit(
 
 fn persist(tx: &Transaction<'_>, task: &Task, update: bool) -> Result<(), StoreError> {
     let identity = task.identity();
+    if update && !task.phase().is_terminal() {
+        // Reopening a terminal task whose reused folder was later claimed by
+        // another active task releases the stale path so it allocates a fresh one.
+        tx.execute(
+            "UPDATE tasks SET checkout_path = NULL
+             WHERE id = ?1 AND phase IN ('done', 'cancelled') AND checkout_path IS NOT NULL
+               AND EXISTS (
+                   SELECT 1 FROM tasks other
+                   WHERE other.id <> ?1 AND other.checkout_path = tasks.checkout_path
+                     AND other.phase NOT IN ('done', 'cancelled')
+               )",
+            [&identity.id],
+        )?;
+    }
     let snapshot = serde_json::to_value(task)?;
     let mut sql = format!(
         "INSERT INTO tasks ({TASK_COLUMNS}) VALUES (\n        :id, :reference, :repository, :base, :entry, :brief, :phase, :threads,\n        :run, :pr, :verdict, :attempts, :question, :hold, :origin_thread, :report_task, :work_continuation, :queue_priority, :merge_hold)"

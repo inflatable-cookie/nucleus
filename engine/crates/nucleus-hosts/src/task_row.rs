@@ -1,14 +1,12 @@
 //! Native visibility facts and guarded T3 presentation commands.
 
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{
     Binding, HostError, ParentSendError, SendOutcome, T3, TitleTarget, clock_ms, command_failure,
-    command_rejected, defect_named, parent_thread,
+    command_rejected, defect_named,
     rpc::{Read, Reply, closed_row},
 };
 
@@ -367,7 +365,7 @@ impl T3 {
         target: &TitleTarget,
         children: (&[&str], u64),
     ) -> Result<SendOutcome, ParentSendError> {
-        let thread = parent_thread(Path::new(&binding.worktree_path));
+        let thread = binding.parent_thread();
         let kind = match change {
             RowChange::SnoozeUntil(_) => "thread.snooze",
             RowChange::Unsnooze => "thread.unsnooze",

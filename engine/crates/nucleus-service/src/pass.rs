@@ -226,6 +226,21 @@ impl Service {
             .map(|(action, _)| action)
     }
 
+    async fn pending_cleanup_and_path(
+        &self,
+        repository: &str,
+        id: &str,
+    ) -> Result<Option<(Option<nucleus_store::CleanupRecord>, PathBuf)>, ServiceError> {
+        let state = self.state.lock().await;
+        if state.store.checkout_cleanup_resolution(id)?.is_some() {
+            return Ok(None);
+        }
+        Ok(Some((
+            state.store.checkout_cleanup(id)?,
+            self.task_checkout_path_in(&state, repository, id),
+        )))
+    }
+
     #[expect(
         clippy::redundant_closure_for_method_calls,
         reason = "the method path is not general over the checkout lifetime"
@@ -283,15 +298,14 @@ impl Service {
             .await?;
             return Ok((Action::Nothing, None));
         }
-        let pending = {
-            let state = self.state.lock().await;
-            if state.store.checkout_cleanup_resolution(id)?.is_some() {
-                return Ok((Action::Nothing, None));
-            }
-            state.store.checkout_cleanup(id)?
+        let Some((pending, checkout_path)) = self
+            .pending_cleanup_and_path(&identity.repository, id)
+            .await?
+        else {
+            return Ok((Action::Nothing, None));
         };
         let worktrees = self.worktrees();
-        let checkout = worktrees.registered(&route.checkout, &task.identity().repository, id)?;
+        let checkout = worktrees.registered_at(&route.checkout, checkout_path, id)?;
         let observed = self.retained_checkout_entry(&checkout).await?;
         let checkout = match &pending {
             Some(pending) => {
@@ -390,7 +404,7 @@ impl Service {
     ) -> Result<Option<RetirementEvidence>, ServiceError> {
         let task = &row.task;
         let identity = task.identity();
-        let binding = self.checkout_binding(identity, route, checkout)?;
+        let binding = self.checkout_binding(identity, route, checkout).await?;
         let binding = Box::pin(self.accept_unprepared_child(task, binding)).await?;
         let workspace = self
             .observe_checkout_for_terminal_retirement(checkout)
@@ -575,11 +589,9 @@ impl Service {
         legacy_parent: Option<&Binding>,
     ) -> Result<DoneArchive, ServiceError> {
         let identity = task.identity();
-        let path = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &identity.repository,
-            &identity.id,
-        );
+        let path = self
+            .task_checkout_path(&identity.repository, &identity.id)
+            .await?;
         let branch = format!("ns-{}", identity.id);
         let binding = route.thread_binding(&path, &branch)?;
         let binding = Box::pin(self.accept_unprepared_child(task, binding)).await?;
@@ -662,7 +674,14 @@ impl Service {
             return Ok(Action::Nothing);
         }
         let worktrees = self.worktrees();
-        let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
+        let checkout = self
+            .task_checkout(
+                &worktrees,
+                &route.checkout,
+                &identity.repository,
+                &identity.id,
+            )
+            .await?;
         if task.phase() == Phase::Cancelled && task.run().is_some() {
             let observation = Observation {
                 host: Observed::Unknown,
@@ -1123,7 +1142,14 @@ impl Service {
         let identity = task.identity();
         let route = self.ensure_project_route(identity).await?;
         let worktrees = self.worktrees();
-        let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
+        let checkout = self
+            .task_checkout(
+                &worktrees,
+                &route.checkout,
+                &identity.repository,
+                &identity.id,
+            )
+            .await?;
         self.read_forge(task, &checkout)
             .await
             .map(|(forge, ..)| forge)
@@ -1267,7 +1293,7 @@ impl Service {
         {
             return Ok(ControlFlow::Break(WaitReason::WorkspaceCapacity));
         }
-        self.checkout_binding(identity, &route, checkout)?;
+        self.checkout_binding(identity, &route, checkout).await?;
         let base_head = self.verify_route(identity, &route).await?;
         if self.initialization_due(task).await
             && self
@@ -1290,37 +1316,45 @@ impl Service {
             )
             .await?;
         }
+        let start = if review.is_some() {
+            None
+        } else if let Some(pin) = task
+            .report_task()
+            .and_then(|report| report.planning_base.clone())
+        {
+            Some(pin)
+        } else if identity.entry == nucleus_core::Entry::Brief {
+            match self.published_start(identity, checkout).await? {
+                Some(start) => Some(start),
+                None => return Ok(ControlFlow::Break(self.retry_checkout_start(task).await)),
+            }
+        } else {
+            Some(base_head)
+        };
+        let Some(permit) = self.checkout_io.allocation(identity.repository.clone()) else {
+            return Ok(ControlFlow::Break(self.retry_checkout_start(task).await));
+        };
+        let claimed_path = self
+            .claim_checkout_for_allocation(task, &route, checkout.path(), review.is_some())
+            .await?;
+        let worktrees = self.worktrees();
+        let active_checkout =
+            worktrees.registered_at(&route.checkout, claimed_path, &identity.id)?;
+        self.checkout_binding(identity, &route, &active_checkout)
+            .await?;
         let step = "allocating the task checkout";
-        // The claim moves into the job: it lasts as long as the Git call does.
+        // The claim and permit move into the job: they last as long as the Git call does.
         let workspace = if let Some((head, pull)) = review {
             let head = head.clone();
-            let Some(permit) = self.checkout_io.allocation(identity.repository.clone()) else {
-                return Ok(ControlFlow::Break(self.retry_checkout_start(task).await));
-            };
-            self.checkout_job(checkout, step, Limit::Change, move |checkout| {
+            self.checkout_job(&active_checkout, step, Limit::Change, move |checkout| {
                 let _claim = claim;
                 let _permit = permit;
                 checkout.allocate_review(&head, pull)
             })
             .await?
         } else {
-            let start = if let Some(pin) = task
-                .report_task()
-                .and_then(|report| report.planning_base.clone())
-            {
-                pin
-            } else if identity.entry == nucleus_core::Entry::Brief {
-                match self.published_start(identity, checkout).await? {
-                    Some(start) => start,
-                    None => return Ok(ControlFlow::Break(self.retry_checkout_start(task).await)),
-                }
-            } else {
-                base_head
-            };
-            let Some(permit) = self.checkout_io.allocation(identity.repository.clone()) else {
-                return Ok(ControlFlow::Break(self.retry_checkout_start(task).await));
-            };
-            self.checkout_job(checkout, step, Limit::Change, move |checkout| {
+            let start = start.expect("non-review allocation computed start head");
+            self.checkout_job(&active_checkout, step, Limit::Change, move |checkout| {
                 let _claim = claim;
                 let _permit = permit;
                 checkout.allocate(&start)
@@ -1347,6 +1381,115 @@ impl Service {
             Priority::Effect.for_phase(task.phase()),
         );
         WaitReason::Starting
+    }
+
+    async fn capture_reused_slot_census(
+        &self,
+    ) -> Result<nucleus_hosts::TrashCensus, nucleus_hosts::HostError> {
+        #[cfg(test)]
+        if let Some(hook) = self
+            .reused_slot_census
+            .lock()
+            .expect("reused slot census hook lock poisoned")
+            .clone()
+        {
+            return hook();
+        }
+        nucleus_hosts::TrashCensus::capture(self.storage.scratch().path()).await
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_fixture_reused_slot_census(&self, hook: Option<crate::ReusedSlotCensusHook>) {
+        *self
+            .reused_slot_census
+            .lock()
+            .expect("reused slot census hook lock poisoned") = hook;
+    }
+
+    /// Select and durably claim a checkout path while holding the repository
+    /// checkout allocation permit. Existing claims stay with their task across
+    /// retries and crashes; unprovable reused names fall back to `ns-<task id>`.
+    async fn claim_checkout_for_allocation(
+        &self,
+        task: &Task,
+        route: &ProjectRoute,
+        default_checkout: &Path,
+        is_review: bool,
+    ) -> Result<PathBuf, ServiceError> {
+        const MAX_REUSED_SLOTS: u32 = 256;
+
+        let identity = task.identity();
+        let (recorded, is_batch, is_shard) = {
+            let state = self.state.lock().await;
+            (
+                state.store.task_checkout_path(&identity.id)?,
+                state.store.is_batch(&identity.id)?,
+                state.store.batch_execution(&identity.id)?.is_some(),
+            )
+        };
+        if let Some(recorded) = recorded {
+            return Ok(recorded);
+        }
+        let eligible = !is_review
+            && route.reuse_checkout_folders
+            && identity.entry == nucleus_core::Entry::Brief
+            && !is_batch
+            && !is_shard;
+        if eligible
+            && let Ok(census) = self.capture_reused_slot_census().await
+            && !census.has_unverified_process()
+        {
+            let work_root = self.storage.work().path();
+            for slot in 1..=MAX_REUSED_SLOTS {
+                let Some(candidate) =
+                    nucleus_work::reused_checkout_path(work_root, &identity.repository, slot)
+                else {
+                    break;
+                };
+                let prior_tasks = {
+                    let state = self.state.lock().await;
+                    if !state.store.checkout_path_free(&candidate)? {
+                        continue;
+                    }
+                    state.store.tasks_with_checkout_path(&candidate)?
+                };
+                if !census.can_claim_checkout(&candidate).await {
+                    continue;
+                }
+                let worktrees = self.worktrees();
+                let candidate_checkout =
+                    worktrees.registered_at(&route.checkout, candidate.clone(), &identity.id)?;
+                let free = self
+                    .checkout_job(
+                        &candidate_checkout,
+                        "checking reused checkout slot",
+                        Limit::Change,
+                        move |checkout| checkout.prove_reused_slot_free(&prior_tasks),
+                    )
+                    .await
+                    .unwrap_or(false);
+                if !free {
+                    continue;
+                }
+                let claimed = self
+                    .state
+                    .lock()
+                    .await
+                    .store
+                    .claim_checkout_path(&identity.id, &candidate)?;
+                if claimed {
+                    return Ok(candidate);
+                }
+            }
+        }
+        let fallback = default_checkout.to_path_buf();
+        let _ = self
+            .state
+            .lock()
+            .await
+            .store
+            .claim_checkout_path(&identity.id, &fallback)?;
+        Ok(fallback)
     }
 
     /// A brief task starts from the fetched published base, which must hold
@@ -1437,12 +1580,14 @@ impl Service {
         let count = move |_| {
             work.verify()?;
             let mut in_flight = 0_u32;
-            for (task, repository) in candidates {
+            for (task, repository, recorded) in candidates {
                 if allocating.contains(&task) {
                     in_flight += 1;
                     continue;
                 }
-                let path = nucleus_work::checkout_path(work.path(), &repository, &task);
+                let path = recorded.unwrap_or_else(|| {
+                    nucleus_work::checkout_path(work.path(), &repository, &task)
+                });
                 match std::fs::symlink_metadata(path) {
                     Ok(_) => in_flight += 1,
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -1675,6 +1820,16 @@ impl Service {
                 ControlFlow::Break(wait) => return Ok(Action::Wait(wait)),
             }
         }
+        let worktrees = self.worktrees();
+        let checkout = self
+            .task_checkout(
+                &worktrees,
+                &route.checkout,
+                &identity.repository,
+                &identity.id,
+            )
+            .await?;
+        let checkout = &checkout;
         let instance = task.next_launch_instance()?;
         let binding = route.binding(checkout)?;
         let target = match self
@@ -1966,7 +2121,9 @@ impl Service {
         } else {
             report_reminder(task, prior, &self.report_command, &ticket_path, bindings)
         };
-        let binding = self.checkout_binding(task.identity(), &route, checkout)?;
+        let binding = self
+            .checkout_binding(task.identity(), &route, checkout)
+            .await?;
         let mut inputs =
             T3::prepare_report_reminder(prior, &binding, &instance, now_ms(), &assignment.text)?;
         inputs.scratch = Some(scratch);
@@ -2075,11 +2232,9 @@ impl Service {
         if self.state.lock().await.store.is_batch(&identity.id)? {
             return Ok(());
         }
-        let path = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &identity.repository,
-            &identity.id,
-        );
+        let path = self
+            .task_checkout_path(&identity.repository, &identity.id)
+            .await?;
         if !self.host.projects_synchronized() {
             return Ok(());
         }
@@ -2100,8 +2255,15 @@ impl Service {
         let _fence = self.effect(row).await?;
         let route = self.ensure_project_route(identity).await?;
         let worktrees = self.worktrees();
-        let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
-        let binding = self.checkout_binding(identity, &route, &checkout)?;
+        let checkout = self
+            .task_checkout(
+                &worktrees,
+                &route.checkout,
+                &identity.repository,
+                &identity.id,
+            )
+            .await?;
+        let binding = self.checkout_binding(identity, &route, &checkout).await?;
         self.reconcile_parent_hold(row, &checkout, &binding, false)
             .await?;
         Ok(())
@@ -2825,7 +2987,7 @@ impl Service {
         Ok(())
     }
 
-    fn check_dispatch_target_binding(
+    async fn check_dispatch_target_binding(
         &self,
         task: &Task,
         route: &ProjectRoute,
@@ -2844,13 +3006,14 @@ impl Service {
                 {
                     nucleus_hosts::launch_binding(run)?
                 } else {
-                    self.checkout_binding(identity, route, checkout)?
+                    self.checkout_binding(identity, route, checkout).await?
                 };
                 (*frozen, expected)
             }
-            DispatchTarget::Presentation { frozen, checkout } => {
-                (*frozen, self.checkout_binding(identity, route, checkout)?)
-            }
+            DispatchTarget::Presentation { frozen, checkout } => (
+                *frozen,
+                self.checkout_binding(identity, route, checkout).await?,
+            ),
             DispatchTarget::Planner(_) => return Ok(()),
         };
         if *frozen != expected {
@@ -2870,7 +3033,8 @@ impl Service {
     ) -> Result<Option<DispatchPermit<'_>>, ServiceError> {
         let identity = task.identity();
         let route = self.ensure_project_route(identity).await?;
-        self.check_dispatch_target_binding(task, &route, &target)?;
+        self.check_dispatch_target_binding(task, &route, &target)
+            .await?;
         if route.slots.is_none()
             && match &target {
                 DispatchTarget::Planner(_) => true,
@@ -2981,17 +3145,29 @@ impl Service {
         Ok(())
     }
 
-    pub(super) fn checkout_binding(
+    pub(super) fn checkout_binding_in(
+        &self,
+        state: &crate::State,
+        identity: &nucleus_core::Identity,
+        route: &ProjectRoute,
+        checkout: &Checkout<'_>,
+    ) -> Result<Binding, ServiceError> {
+        let expected = self.task_checkout_path_in(state, &identity.repository, &identity.id);
+        if checkout.path() != expected {
+            return Err(HostError::binding().into());
+        }
+        route.binding(checkout)
+    }
+
+    pub(super) async fn checkout_binding(
         &self,
         identity: &nucleus_core::Identity,
         route: &ProjectRoute,
         checkout: &Checkout<'_>,
     ) -> Result<Binding, ServiceError> {
-        let expected = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &identity.repository,
-            &identity.id,
-        );
+        let expected = self
+            .task_checkout_path(&identity.repository, &identity.id)
+            .await?;
         if checkout.path() != expected {
             return Err(HostError::binding().into());
         }

@@ -20,7 +20,7 @@ use nucleus_store::StorageError;
 
 pub use custody::{
     Checkout, Custody, Mutation, RetirementPermit, RetirementStep, WaveObservation, Worktrees,
-    checkout_path,
+    checkout_path, reused_checkout_path,
 };
 pub use effigy::{Effigy, EffigyOutcome};
 pub use git::{CommitGraph, GitOperation, Landing};

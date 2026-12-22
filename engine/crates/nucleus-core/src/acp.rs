@@ -126,3 +126,44 @@ pub fn session_id(checkout: &Path) -> String {
         hex::encode(Sha256::digest(checkout.as_os_str().as_encoded_bytes()))
     )
 }
+
+/// Whether `checkout` uses the legacy `ns-<task>` (or batch shard `ns-<parent>/s<N>`)
+/// folder name rather than a reused-name checkout folder.
+#[must_use]
+pub fn is_default_task_checkout(checkout: &Path, task_id: &str) -> bool {
+    let Some(name) = checkout.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    if name.strip_prefix("ns-") == Some(task_id) {
+        return true;
+    }
+    if let Some((parent, shard)) = task_id.rsplit_once("-s")
+        && !parent.is_empty()
+        && shard.parse::<u8>().is_ok_and(|index| index < 32)
+        && name.strip_prefix('s') == Some(shard)
+        && checkout
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            .and_then(|name| name.strip_prefix("ns-"))
+            == Some(parent)
+    {
+        return true;
+    }
+    false
+}
+
+/// Task-scoped ACP session ID. Legacy `ns-` and batch-shard checkouts keep
+/// [`session_id`]; reused-name checkouts bind both the path and task ID.
+#[must_use]
+pub fn task_session_id(checkout: &Path, task_id: &str) -> String {
+    if is_default_task_checkout(checkout, task_id) {
+        return session_id(checkout);
+    }
+    let digest = Sha256::new()
+        .chain_update(checkout.as_os_str().as_encoded_bytes())
+        .chain_update([0])
+        .chain_update(task_id.as_bytes())
+        .finalize();
+    format!("nucleus-{}", hex::encode(digest))
+}

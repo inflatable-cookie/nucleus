@@ -1,10 +1,8 @@
-use std::path::Path;
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-use super::observation::{ParentRun, ParentTurn, parent_row_matches, parent_thread};
+use super::observation::{ParentRun, ParentTurn, parent_row_matches};
 use crate::{
     Binding, HostError, Projection, RowChildren, T3,
     launch::Method,
@@ -224,7 +222,7 @@ impl T3 {
         prompt: &str,
         previous: Option<(&str, bool)>,
     ) -> ParentWrite {
-        let thread = parent_thread(Path::new(&binding.worktree_path));
+        let thread = binding.parent_thread();
         let launch = format!("{thread}-launch");
         let command = match previous {
             Some((prior, false)) => prior.into(),
@@ -257,7 +255,7 @@ impl T3 {
         turn: ParentTurn,
         attempt: u32,
     ) -> ParentWrite {
-        let thread = parent_thread(Path::new(&binding.worktree_path));
+        let thread = binding.parent_thread();
         let state = format!(
             "{}\0{prompt}\0{attempt}",
             turn.latest_run.as_deref().unwrap_or_default()
@@ -287,7 +285,7 @@ impl T3 {
         replace: bool,
     ) -> Result<ParentDeliveryEvidence, HostError> {
         use ParentDeliveryEvidence::{Absent, Delivered, Replace};
-        let thread = parent_thread(Path::new(&binding.worktree_path));
+        let thread = binding.parent_thread();
         if !frozen.matches_checkout(binding, provider) || frozen.payload["threadId"] != thread {
             return Err(HostError::ParentBinding(
                 "the recorded message names another thread, checkout, branch or provider",
@@ -373,7 +371,7 @@ impl T3 {
         binding: &Binding,
         provider: &str,
     ) -> Result<Option<ParentWrite>, HostError> {
-        let thread = parent_thread(Path::new(&binding.worktree_path));
+        let thread = binding.parent_thread();
         let revision = self
             .rpc
             .with_shell(|shell| shell.and_then(ThreadSnapshots::revision));

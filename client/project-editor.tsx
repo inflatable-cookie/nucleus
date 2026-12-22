@@ -180,6 +180,9 @@ function OpenedProject({
   );
   const [preMergeCheck, setPreMergeCheck] = useState(project.preMergeCheck ?? "");
   const [testTemp, setTestTemp] = useState<ProjectTestTemp>(project.testTemp ?? "ram");
+  const [reuseCheckoutFolders, setReuseCheckoutFolders] = useState(
+    Boolean(project.reuseCheckoutFolders),
+  );
   const [planner, setPlanner] = useState<string | null>(project.planner?.agentId ?? null);
   const [adding, setAdding] = useState<{
     repo: ProjectRepository;
@@ -194,25 +197,36 @@ function OpenedProject({
     requireUpToDateBase,
     preMergeCheck,
     testTemp,
+    reuseCheckoutFolders,
   });
   const version = useRef(project.version);
   const storedName = useRef(project.name);
   const storedUpToDate = useRef(Boolean(project.requireUpToDateBase));
   const storedPreMergeCheck = useRef<string | null>(project.preMergeCheck ?? null);
   const storedTestTemp = useRef<ProjectTestTemp>(project.testTemp ?? "ram");
+  const storedReuseCheckoutFolders = useRef(Boolean(project.reuseCheckoutFolders));
   useLayoutEffect(() => {
-    draft.current = { name, members, requireUpToDateBase, preMergeCheck, testTemp };
+    draft.current = {
+      name,
+      members,
+      requireUpToDateBase,
+      preMergeCheck,
+      testTemp,
+      reuseCheckoutFolders,
+    };
     version.current = Math.max(version.current, project.version);
     storedName.current = project.name;
     storedUpToDate.current = Boolean(project.requireUpToDateBase);
     storedPreMergeCheck.current = project.preMergeCheck ?? null;
     storedTestTemp.current = project.testTemp ?? "ram";
-  }, [name, members, requireUpToDateBase, preMergeCheck, testTemp, project]);
+    storedReuseCheckoutFolders.current = Boolean(project.reuseCheckoutFolders);
+  }, [name, members, requireUpToDateBase, preMergeCheck, testTemp, reuseCheckoutFolders, project]);
   const took = (result: Project) => {
     version.current = Math.max(version.current, result.version);
     storedUpToDate.current = Boolean(result.requireUpToDateBase);
     storedPreMergeCheck.current = result.preMergeCheck ?? null;
     storedTestTemp.current = result.testTemp ?? "ram";
+    storedReuseCheckoutFolders.current = Boolean(result.reuseCheckoutFolders);
     return result;
   };
   // The server's values come back only when nothing is waiting, so a re-read after one save never replaces a newer draft.
@@ -224,6 +238,7 @@ function OpenedProject({
     setRequireUpToDateBase(Boolean(project.requireUpToDateBase));
     setPreMergeCheck(project.preMergeCheck ?? "");
     setTestTemp(project.testTemp ?? "ram");
+    setReuseCheckoutFolders(Boolean(project.reuseCheckoutFolders));
     setPlanner(project.planner?.agentId ?? null);
   }, [
     saves.landed,
@@ -232,6 +247,7 @@ function OpenedProject({
     project.requireUpToDateBase,
     project.preMergeCheck,
     project.testTemp,
+    project.reuseCheckoutFolders,
     project.planner?.agentId,
   ]);
 
@@ -243,13 +259,14 @@ function OpenedProject({
       requireUpToDateBase: nextUpToDate,
       preMergeCheck: nextCheck,
       testTemp: nextTestTemp,
+      reuseCheckoutFolders: nextReuseCheckoutFolders,
     } = draft.current;
     const trimmed = nextName.trim();
     const trimmedCheck = nextCheck.trim();
     const validCheck = preMergeCheckProblem(nextCheck)
       ? storedPreMergeCheck.current
       : trimmedCheck || null;
-    return {
+    const input: ProjectUpsertInput = {
       key: project.key,
       name: projectNameProblem(trimmed) ? storedName.current : trimmed,
       repositories: list,
@@ -263,6 +280,10 @@ function OpenedProject({
         ? { testTemp: nextTestTemp }
         : {}),
     };
+    if (nextReuseCheckoutFolders || storedReuseCheckoutFolders.current) {
+      input.reuseCheckoutFolders = nextReuseCheckoutFolders;
+    }
+    return input;
   };
   const saveProject = (delay = 0) =>
     saves.queue("project", { run: () => actions.saveProject(projectInput()).then(took) }, delay);
@@ -298,6 +319,12 @@ function OpenedProject({
     const next: ProjectTestTemp = value === "scratch" ? "scratch" : "ram";
     setTestTemp(next);
     draft.current = { ...draft.current, testTemp: next };
+    saveProject();
+  };
+  const toggleReuseCheckoutFolders = () => {
+    const next = !reuseCheckoutFolders;
+    setReuseCheckoutFolders(next);
+    draft.current = { ...draft.current, reuseCheckoutFolders: next };
     saveProject();
   };
   // Add repository from another project: the repository (or its whole project) moves here in one server step.
@@ -440,6 +467,22 @@ function OpenedProject({
               { value: "scratch", label: "Scratch drive" },
             ]}
             onChange={changeTestTemp}
+          />
+        </View>
+        <View style={{ gap: space.xxs, alignItems: "flex-start" }}>
+          <FieldCaption
+            c={c}
+            text="Reuse checkout folders"
+            help="Give new ordinary task worktrees the lowest free stable folder name (<repository>-01, -02, …) instead of ns-<task id>, so external Cargo path dependencies hit the build cache. Every task still gets a fresh worktree and its own session."
+          />
+          <Button
+            matchField
+            c={c}
+            checked={reuseCheckoutFolders}
+            text={reuseCheckoutFolders ? "On" : "Off"}
+            label="Reuse checkout folders"
+            disabled={disabled}
+            onPress={toggleReuseCheckoutFolders}
           />
         </View>
       </Pair>

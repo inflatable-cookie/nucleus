@@ -7,7 +7,9 @@ use serde_json::{
     value::{RawValue, to_raw_value},
 };
 
-use crate::{HostError, ParentRun, T3, parent_thread, thread_snapshots::ShellCustody};
+use crate::{
+    HostError, ParentRun, T3, parent_thread, parent_thread_for_task, thread_snapshots::ShellCustody,
+};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +45,16 @@ pub struct UnpreparedChild {
 }
 
 impl Binding {
+    /// The task's deterministic parent thread ID for this checkout and branch.
+    #[must_use]
+    pub fn parent_thread(&self) -> String {
+        let checkout = Path::new(&self.worktree_path);
+        match self.branch.strip_prefix("ns-") {
+            Some(task_id) => parent_thread_for_task(checkout, task_id),
+            None => parent_thread(checkout),
+        }
+    }
+
     /// Whether a thread row or projected thread is the accepted unprepared child.
     pub(crate) fn accepts_unprepared(&self, row: &Value) -> bool {
         self.unprepared.as_ref().is_some_and(|child| {
@@ -361,9 +373,11 @@ impl Wire {
             serde_json::from_str(wire.payload.get()).map_err(|_| HostError::Configuration)?;
         if wire.parent_binding.as_ref().is_some_and(|parent| {
             wire.parent.is_none() || parent.project_id != wire.binding.project_id
-        }) || wire.parent.as_ref().is_some_and(|parent| {
-            *parent != parent_thread(Path::new(&wire.parent_binding().worktree_path))
-        }) {
+        }) || wire
+            .parent
+            .as_ref()
+            .is_some_and(|parent| *parent != wire.parent_binding().parent_thread())
+        {
             return Err(HostError::binding());
         }
         let message = wire.message_id(&launch.instance);

@@ -103,6 +103,7 @@ export const project = z
     requireUpToDateBase: z.boolean().optional(),
     preMergeCheck: z.string().optional(),
     testTemp: z.enum(["ram", "scratch"]).optional(),
+    reuseCheckoutFolders: z.boolean().optional(),
   })
   .loose();
 const projects = z.object({ projects: z.record(z.string(), project) }).loose();

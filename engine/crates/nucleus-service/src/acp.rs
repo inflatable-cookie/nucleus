@@ -220,19 +220,16 @@ pub(super) fn wants_parent_hold(
 
 impl Service {
     pub(super) fn active_parent_role(&self, task: &Task, checkout: &Path) -> bool {
+        let id = &task.identity().id;
         crate::task_rows::visibility_roles(task)
             .into_iter()
-            .any(|thread| self.host.parent_role_active(thread, checkout))
+            .any(|thread| self.host.parent_role_active(thread, checkout, id))
     }
 
     /// Whether the held shell shows a role of this task at work.
-    pub(super) fn shows_active_role(&self, task: &Task) -> bool {
+    pub(super) fn shows_active_role(&self, state: &State, task: &Task) -> bool {
         let identity = task.identity();
-        let checkout = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &identity.repository,
-            &identity.id,
-        );
+        let checkout = self.task_checkout_path_in(state, &identity.repository, &identity.id);
         self.active_parent_role(task, &checkout)
     }
 
@@ -244,11 +241,7 @@ impl Service {
     ) -> Result<Option<String>, ServiceError> {
         let task = &row.task;
         let id = &task.identity().id;
-        let checkout = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &task.identity().repository,
-            id,
-        );
+        let checkout = self.task_checkout_path_in(state, &task.identity().repository, id);
         let first = state
             .store
             .current_parent_delivery(id)?
@@ -642,12 +635,8 @@ impl Service {
         let row = self.lookup(&state, task)?;
         scope.task(&state, row.task.identity())?;
         self.resolve_project(&state, row.task.identity())?;
-        let checkout = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &row.task.identity().repository,
-            task,
-        );
-        let (session_id, binding_path, scratch_dir) = self.acp_paths(&checkout)?;
+        let checkout = self.task_checkout_path_in(&state, &row.task.identity().repository, task);
+        let (session_id, binding_path, scratch_dir) = self.acp_paths(task, &checkout)?;
         let binding = Binding {
             session_id: session_id.clone(),
             task_id: task.into(),
@@ -657,6 +646,7 @@ impl Service {
             scratch_dir: Some(scratch_dir),
         };
         write_reader(&state, &binding_path, &binding, controller, scope.actor())?;
+        self.publish_checkout_binding(&checkout, task, &binding)?;
         self.publish(task, row.version);
         Ok(MintedSession {
             session_id,
@@ -671,7 +661,7 @@ impl Service {
     ) -> Result<(), ServiceError> {
         let state = self.state.lock().await;
         let _ = self.lookup(&state, task)?;
-        let (session_id, binding_path, scratch_dir) = self.acp_paths(checkout)?;
+        let (session_id, binding_path, scratch_dir) = self.acp_paths(task, checkout)?;
         if let Some(verifier) = state.store.acp_session(task)?
             && let Some(mut binding) = existing_binding::<Binding>(&binding_path)?
         {
@@ -689,26 +679,45 @@ impl Service {
                 let (file, directory) = prepare_binding(&binding_path, &binding)?;
                 publish_binding(file, &binding_path, directory)?;
             }
+            self.publish_checkout_binding(checkout, task, &binding)?;
             return Ok(());
         }
-        write_reader(
-            &state,
-            &binding_path,
-            &Binding {
-                session_id,
-                task_id: task.into(),
-                endpoint: self.callback,
-                credential: random_key()?,
-                command_credential: None,
-                scratch_dir: Some(scratch_dir),
-            },
-            [0; 32],
-            None,
-        )
+        let binding = Binding {
+            session_id,
+            task_id: task.into(),
+            endpoint: self.callback,
+            credential: random_key()?,
+            command_credential: None,
+            scratch_dir: Some(scratch_dir),
+        };
+        write_reader(&state, &binding_path, &binding, [0; 32], None)?;
+        self.publish_checkout_binding(checkout, task, &binding)
     }
 
-    fn acp_paths(&self, checkout: &Path) -> Result<(String, PathBuf, PathBuf), ServiceError> {
-        let session_id = session_id(checkout);
+    /// For reused-name checkouts, also publish the current task's binding under
+    /// the checkout-path key so `nucleus-acp` launched with only `cwd` discovers
+    /// this task's unique per-task `session_id`.
+    fn publish_checkout_binding(
+        &self,
+        checkout: &Path,
+        task: &str,
+        binding: &Binding,
+    ) -> Result<(), ServiceError> {
+        if nucleus_core::acp::is_default_task_checkout(checkout, task) {
+            return Ok(());
+        }
+        let path_key = session_id(checkout);
+        let path_binding = self.acp_binding_path(&path_key)?;
+        let (file, directory) = prepare_binding(&path_binding, binding)?;
+        publish_binding(file, &path_binding, directory)
+    }
+
+    fn acp_paths(
+        &self,
+        task: &str,
+        checkout: &Path,
+    ) -> Result<(String, PathBuf, PathBuf), ServiceError> {
+        let session_id = nucleus_core::acp::task_session_id(checkout, task);
         let root = self.storage.database();
         let relative_scratch = Path::new(SESSION_SCRATCH).join(&session_id);
         let scratch = root.path().join(&relative_scratch);

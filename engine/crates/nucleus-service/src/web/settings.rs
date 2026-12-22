@@ -628,8 +628,8 @@ pub(super) async fn preview_project_removal(
     let state = service.state.lock().await;
     let preview = state
         .store
-        .project_removal_preview(&service.settings, &project, |task| {
-            service.removal_task_live(task)
+        .project_removal_preview(&service.settings, &project, |task, checkout| {
+            service.removal_task_live(task, checkout)
         })
         .map_err(removal_error)?;
     Ok(Json(preview))
@@ -745,6 +745,7 @@ pub(crate) fn edit_registered_project(
         project.require_up_to_date_base = edits.require_up_to_date_base;
         project.pre_merge_check = edits.pre_merge_check;
         project.test_temp = edits.test_temp;
+        project.reuse_checkout_folders = edits.reuse_checkout_folders;
         for (index, (repo, edit)) in project
             .repositories
             .iter()
@@ -1183,11 +1184,12 @@ impl Service {
         project: &str,
         confirmation: ProjectRemovalConfirmation,
     ) -> Result<RemovedProject, Box<ProjectRemovalFailure>> {
-        let result = state
-            .store
-            .remove_project(&self.settings, project, confirmation, |task| {
-                self.removal_task_live(task)
-            });
+        let result =
+            state
+                .store
+                .remove_project(&self.settings, project, confirmation, |task, checkout| {
+                    self.removal_task_live(task, checkout)
+                });
         match result {
             Ok((saved, removed)) => {
                 self.refresh_project_settings(state, saved.value);
@@ -1227,18 +1229,28 @@ impl Service {
         }
     }
 
-    pub(crate) fn removal_task_live(&self, task: &Task) -> bool {
+    pub(crate) fn removal_task_live(
+        &self,
+        task: &Task,
+        recorded_checkout: Option<&std::path::Path>,
+    ) -> bool {
         let identity = task.identity();
-        let checkout = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &identity.repository,
-            &identity.id,
-        );
+        let fallback;
+        let checkout = if let Some(path) = recorded_checkout {
+            path
+        } else {
+            fallback = nucleus_work::checkout_path(
+                self.storage.work().path(),
+                &identity.repository,
+                &identity.id,
+            );
+            &fallback
+        };
         [Role::Worker, Role::Reviewer]
             .into_iter()
             .filter_map(|role| task.threads().get(role))
             .chain(task.run().map(|run| run.launch().thread.as_str()))
-            .any(|thread| self.host.bound_child_active(thread, &checkout))
+            .any(|thread| self.host.bound_child_active(thread, checkout))
     }
 
     pub(crate) fn project_settings_changed(&self, state: &mut crate::State) {

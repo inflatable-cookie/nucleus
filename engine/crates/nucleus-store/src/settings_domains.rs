@@ -395,6 +395,9 @@ pub struct ProjectSettings {
     /// RAM is the default, so a row written before the setting stays unchanged.
     #[serde(default, skip_serializing_if = "TestTempPlacement::is_ram")]
     pub test_temp: TestTempPlacement,
+    /// Opt-in reused checkout folder names (`<repo>-01`, `-02`, ...) for new ordinary tasks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reuse_checkout_folders: bool,
 }
 
 impl ProjectSettings {

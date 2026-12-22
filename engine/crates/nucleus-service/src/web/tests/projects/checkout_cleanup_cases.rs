@@ -552,6 +552,7 @@ async fn register_unclaimed_beta_project(registry: &Registry, project: &str) {
                     require_up_to_date_base: false,
                     pre_merge_check: None,
                     test_temp: nucleus_store::TestTempPlacement::default(),
+                    reuse_checkout_folders: false,
                 },
             );
             Ok(())

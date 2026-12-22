@@ -14,6 +14,7 @@ use nucleus_core::{
     Identity, Phase, PullRequest,
     acp::{
         InboxAnswer, InboxReceipt, InboxSnapshot, SessionBinding, lifecycle::Lifecycle, session_id,
+        task_session_id,
     },
 };
 use reqwest::{
@@ -51,20 +52,27 @@ pub(crate) enum Failure {
 
 pub(crate) fn binding(cwd: &Path) -> Result<SessionBinding, Failure> {
     let explicit = env::var_os("NUCLEUS_ACP_SESSION").map(PathBuf::from);
-    let (path, inferred) = if let Some(path) = explicit {
-        (path, None)
-    } else {
-        let directory = env::var_os("NUCLEUS_ACP_BINDINGS").ok_or(Failure::Missing)?;
-        if !cwd.is_absolute() {
-            return Err(Failure::Binding);
-        }
-        let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_owned());
-        let id = session_id(&cwd);
-        (
-            PathBuf::from(directory).join(format!("{id}.json")),
-            Some(id),
-        )
-    };
+    if let Some(path) = explicit {
+        return read_binding_file(&path, None);
+    }
+    let directory = env::var_os("NUCLEUS_ACP_BINDINGS").ok_or(Failure::Missing)?;
+    binding_in_dir(cwd, Path::new(&directory))
+}
+
+fn binding_in_dir(cwd: &Path, directory: &Path) -> Result<SessionBinding, Failure> {
+    if !cwd.is_absolute() {
+        return Err(Failure::Binding);
+    }
+    let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_owned());
+    let id = session_id(&cwd);
+    let path = directory.join(format!("{id}.json"));
+    read_binding_file(&path, Some((&id, &cwd)))
+}
+
+fn read_binding_file(
+    path: &Path,
+    inferred: Option<(&str, &Path)>,
+) -> Result<SessionBinding, Failure> {
     let file = File::from(
         open(
             path,
@@ -89,7 +97,15 @@ pub(crate) fn binding(cwd: &Path) -> Result<SessionBinding, Failure> {
     }
     let binding: SessionBinding =
         serde_json::from_reader(file.take(4096)).map_err(|_| Failure::Binding)?;
-    if inferred.is_some_and(|id| id != binding.id())
+    let valid_inferred = match (inferred, &binding) {
+        (None, _) => true,
+        (Some((path_id, _)), SessionBinding::Inbox(inbox)) => inbox.session_id == path_id,
+        (Some((path_id, canonical_cwd)), SessionBinding::Task(task)) => {
+            task.session_id == path_id
+                || task.session_id == task_session_id(canonical_cwd, &task.task_id)
+        }
+    };
+    if !valid_inferred
         || binding.id().is_empty()
         || !binding.endpoint().ip().is_loopback()
         || binding.endpoint().port() == 0
@@ -555,5 +571,49 @@ mod tests {
         assert_eq!(stream.buffer, b"event: partial");
         server.abort();
         assert!(server.await.unwrap_err().is_cancelled());
+    }
+
+    #[test]
+    fn reused_checkout_binding_requires_matching_task_session_id() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let bindings = dir.path().join("bindings");
+        let checkout = dir.path().join("demo-01");
+        std::fs::create_dir(&bindings).unwrap();
+        std::fs::create_dir(&checkout).unwrap();
+        let canonical = checkout.canonicalize().unwrap();
+        let path_file = bindings.join(format!("{}.json", session_id(&canonical)));
+
+        let task2_id = task_session_id(&canonical, "t-second");
+        let task1_id = task_session_id(&canonical, "t-first");
+        assert_ne!(task1_id, task2_id);
+        assert_ne!(task2_id, session_id(&canonical));
+
+        let valid = nucleus_core::acp::Binding {
+            session_id: task2_id.clone(),
+            task_id: "t-second".into(),
+            endpoint: "127.0.0.1:4123".parse().unwrap(),
+            credential: [7; 32],
+            command_credential: None,
+            scratch_dir: None,
+        };
+        std::fs::write(&path_file, serde_json::to_vec(&valid).unwrap()).unwrap();
+        std::fs::set_permissions(&path_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+
+        let loaded = binding_in_dir(&canonical, &bindings).unwrap();
+        assert_eq!(loaded.id(), task2_id);
+
+        // A binding claiming task 1's session_id for task 2 is rejected.
+        let mismatched = nucleus_core::acp::Binding {
+            session_id: task1_id,
+            ..valid
+        };
+        std::fs::write(&path_file, serde_json::to_vec(&mismatched).unwrap()).unwrap();
+        std::fs::set_permissions(&path_file, std::fs::Permissions::from_mode(0o600)).unwrap();
+        assert!(matches!(
+            binding_in_dir(&canonical, &bindings),
+            Err(Failure::Binding)
+        ));
     }
 }

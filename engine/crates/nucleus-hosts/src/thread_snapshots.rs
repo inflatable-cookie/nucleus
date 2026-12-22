@@ -257,8 +257,10 @@ impl T3 {
         let candidate = |(id, row): (&String, &Arc<Value>)| {
             let path = Path::new(row["worktreePath"].as_str()?);
             let name = path.file_name()?.to_str()?;
-            let direct =
-                path.parent().and_then(Path::parent) == Some(root) && row["branch"] == name;
+            let direct = path.parent().and_then(Path::parent) == Some(root)
+                && row["branch"]
+                    .as_str()
+                    .is_some_and(|branch| branch.starts_with("ns-"));
             let shard = path
                 .parent()
                 .filter(|parent| parent.parent().and_then(Path::parent) == Some(root))

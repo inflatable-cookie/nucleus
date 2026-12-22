@@ -982,8 +982,8 @@ impl Service {
         self.storage.database().verify()?;
         Ok(state
             .store
-            .project_removal_preview(&self.settings, project, |task| {
-                self.removal_task_live(task)
+            .project_removal_preview(&self.settings, project, |task, checkout| {
+                self.removal_task_live(task, checkout)
             })?)
     }
 

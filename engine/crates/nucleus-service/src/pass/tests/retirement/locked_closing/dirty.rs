@@ -288,9 +288,11 @@ async fn check_dirty_removal(settlement: Settlement) {
         .lock()
         .await
         .store
-        .project_removal_preview(&fixture.service.settings, REGISTERED_PROJECT, |task| {
-            fixture.service.removal_task_live(task)
-        })
+        .project_removal_preview(
+            &fixture.service.settings,
+            REGISTERED_PROJECT,
+            |task, checkout| fixture.service.removal_task_live(task, checkout),
+        )
         .unwrap();
     assert_eq!(current.checkout_cleanups.len(), 1);
     let fixture = Box::pin(settle(fixture, settlement, opening.id, inode)).await;

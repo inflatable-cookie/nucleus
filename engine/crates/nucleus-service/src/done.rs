@@ -95,9 +95,10 @@ impl Service {
                 .store
                 .is_batch(&row.task.identity().id)
                 .is_ok_and(|batch| !batch)
-            && self
-                .done_gate(state, row, authority)
-                .is_ok_and(|gate| self.require_idle_done_roles(&row.task, &gate.route).is_ok())
+            && self.done_gate(state, row, authority).is_ok_and(|gate| {
+                self.require_idle_done_roles(state, &row.task, &gate.route)
+                    .is_ok()
+            })
     }
 
     fn done_gate(
@@ -141,7 +142,7 @@ impl Service {
         if self.done_gate(state, row, authority)? != *gate {
             return Err(StoreError::StaleTask.into());
         }
-        self.require_idle_done_roles(&row.task, &gate.route)
+        self.require_idle_done_roles(state, &row.task, &gate.route)
     }
 
     async fn verify_done_owner(
@@ -195,15 +196,12 @@ impl Service {
 
     fn require_idle_done_roles(
         &self,
+        state: &State,
         task: &Task,
         route: &ProjectRoute,
     ) -> Result<(), ServiceError> {
         let identity = task.identity();
-        let path = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &identity.repository,
-            &identity.id,
-        );
+        let path = self.task_checkout_path_in(state, &identity.repository, &identity.id);
         let binding = route.thread_binding(&path, &format!("ns-{}", identity.id))?;
         self.host
             .require_idle_roles(&binding, task)
