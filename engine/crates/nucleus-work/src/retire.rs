@@ -648,23 +648,19 @@ impl Checkout<'_> {
                 self.sync_cleanup_trash(&entry)?;
             }
             drop(staging);
+            let still_owned = || {
+                Ok(path_stamp(&self.path)?.is_some_and(|(dev, ino, ..)| {
+                    (dev, ino) == (checkout_info.dev(), checkout_info.ino())
+                }) && self.path.canonicalize()? == self.path
+                    && recheck()?
+                    && unlocked_registration(expected)?
+                    && entry_is_ours()?
+                    && owns_stamp(&marker_path, &proof))
+            };
             self.retirement_step(
                 admission,
-                || {
-                    Ok(path_stamp(&self.path)? == Some(stamp(checkout_info))
-                        && self.path.canonicalize()? == self.path
-                        && recheck()?
-                        && unlocked_registration(expected)?
-                        && entry_is_ours()?
-                        && owns_stamp(&marker_path, &proof))
-                },
-                || {
-                    move_directory(&self.path, target)?;
-                    if self.cleanup.is_some() {
-                        self.sync_cleanup_trash(&entry)?;
-                    }
-                    Ok(Retirement::Removed)
-                },
+                || Ok(path_stamp(&self.path)? == Some(stamp(checkout_info)) && still_owned()?),
+                || self.move_into_trash(target, &entry, published, still_owned),
             )
         })();
         if !matches!(result, Ok(Retirement::Removed)) {
@@ -679,7 +675,7 @@ impl Checkout<'_> {
         }
         let registration = if let Some(proof) = published {
             self.verify_pending(&entry)?;
-            let checked = self.pending_matches(&pending, proof);
+            let checked = self.matches_publication(&pending, proof);
             let approval = matches!(checked, Ok(true)).then_some(proof);
             let outcome = self.settle_pending(&entry, approval, admission)?;
             checked?;
@@ -694,6 +690,27 @@ impl Checkout<'_> {
             Retirement::Absent => Ok(Retirement::Removed),
             outcome => Ok(outcome),
         }
+    }
+
+    fn move_into_trash(
+        &self,
+        target: &Path,
+        entry: &Path,
+        published: Option<PublishedCheckout<'_>>,
+        verify: impl Fn() -> Result<bool, WorkError>,
+    ) -> Result<Retirement, WorkError> {
+        // Check the publication at the original path before deleting its volumes.
+        let verify_contents = || match published {
+            Some(proof) => self.matches_publication(&self.path, proof),
+            None => Ok(false),
+        };
+        if !self.move_to_disposal(target, verify, verify_contents, WorkError::from)? {
+            return Ok(Retirement::Retained);
+        }
+        if self.cleanup.is_some() {
+            self.sync_cleanup_trash(entry)?;
+        }
+        Ok(Retirement::Removed)
     }
 
     fn trash_prefix(&self) -> String {
@@ -784,7 +801,7 @@ impl Checkout<'_> {
         self.retirement_step(admission, verify, || {
             let pending = entry.with_extension("pending");
             if let Some(proof) = approval {
-                if !self.pending_matches(&pending, proof)? || !verify()? {
+                if !self.matches_publication(&pending, proof)? || !verify()? {
                     return Ok(Retirement::Retained);
                 }
                 move_directory(&pending, &entry.join(TRASH_CHECKOUT))?;
@@ -799,16 +816,16 @@ impl Checkout<'_> {
         })
     }
 
-    fn pending_matches(
+    fn matches_publication(
         &self,
-        pending: &Path,
+        checkout: &Path,
         proof: PublishedCheckout<'_>,
     ) -> Result<bool, WorkError> {
         let admin = Some(proof.admin);
         let clean = if proof.deletions_only {
-            self.deletion_only_contents(pending, admin)?
+            self.deletion_only_contents(checkout, admin)?
         } else {
-            self.clean_contents(pending, admin, "--untracked-files=all")?
+            self.clean_contents(checkout, admin, "--untracked-files=all")?
         };
         Ok(clean && self.admin_head(proof.admin)? == *proof.head)
     }

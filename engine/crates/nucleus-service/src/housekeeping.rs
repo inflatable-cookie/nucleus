@@ -15,6 +15,59 @@ use tokio::time::Instant;
 use crate::{Service, ServiceError, now_ms, schedule, scratch, volume};
 
 impl Service {
+    #[cfg(not(test))]
+    pub(super) fn with_effigy_retirement<'a>(
+        &self,
+        worktrees: nucleus_work::Worktrees<'a>,
+    ) -> nucleus_work::Worktrees<'a> {
+        let runtime = tokio::runtime::Handle::current();
+        let state = self.state.clone();
+        worktrees.with_effigy(Arc::clone(&self.effigy), move |task, result| {
+            let mut event = crate::event("effigy_worktree_retire");
+            event.detail = serde_json::json!({
+                "outcome": result.outcome,
+                "detail": result.detail,
+            })
+            .to_string();
+            if result.failed {
+                service_log!("{task}: Effigy worktree retirement: {}", event.detail);
+            }
+            let state = state.clone();
+            let task = task.to_owned();
+            runtime.spawn(async move {
+                if let Err(error) = state.lock().await.store.record_task_effect(&task, &event) {
+                    service_log!("{task}: recording Effigy worktree retirement: {error}");
+                }
+            });
+        })
+    }
+
+    #[cfg(not(test))]
+    pub(super) async fn watch_effigy(&self) {
+        let mut ticks = tokio::time::interval(Duration::from_mins(1));
+        ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            ticks.tick().await;
+            let effigy = Arc::clone(&self.effigy);
+            let background = self.volume.background.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let _operation = background.start("Effigy dead-stack sweep");
+                effigy.sweep_due(std::time::SystemTime::now())
+            })
+            .await;
+            match result {
+                Ok(Ok(Some(result))) => service_log!(
+                    "Effigy dead-stack sweep: {} {}",
+                    result.outcome,
+                    result.detail.as_deref().unwrap_or_default()
+                ),
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => service_log!("Effigy dead-stack sweep scheduling: {error}"),
+                Err(error) => service_log!("Effigy dead-stack sweep worker: {error}"),
+            }
+        }
+    }
+
     pub(super) async fn watch_housekeeping(&self) {
         let mut backup_due = Instant::now();
         let mut ticks = tokio::time::interval(Duration::from_mins(1));

@@ -1750,6 +1750,7 @@ dependencies = [
  "nucleus-core",
  "nucleus-store",
  "rustix",
+ "serde_json",
  "sha2",
  "tempfile",
  "thiserror",

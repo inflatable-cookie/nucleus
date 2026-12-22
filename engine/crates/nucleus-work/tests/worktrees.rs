@@ -2335,3 +2335,6 @@ fn git_removal_timeout_kills_process_group_and_reports_elapsed_budget() {
     );
     assert!(!custody.mutating());
 }
+
+#[path = "worktrees/effigy.rs"]
+mod effigy;

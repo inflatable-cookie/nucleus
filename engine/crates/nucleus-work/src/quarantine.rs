@@ -11,7 +11,7 @@ use rustix::fs::{AtFlags, Mode, OFlags, fstat, open, openat, statat, unlinkat};
 
 use crate::{
     WorkError,
-    custody::{Checkout, missing, move_directory, path_stamp},
+    custody::{Checkout, missing, path_stamp},
     git::{initializing, read_small_regular_file, registration_stamp},
     trash::{read_directory_stamp, remove_trash_tree},
 };
@@ -222,12 +222,23 @@ impl Checkout<'_> {
             nucleus_core::durability::sync_all(&marker)?;
         }
         let moved = self.admit().and_then(|_step| {
-            move_directory(&self.path, &destination).map_err(WorkError::QuarantineMove)
+            self.move_to_disposal(
+                &destination,
+                || {
+                    Ok(path_stamp(&self.path)?.is_some_and(|(dev, ino, ..)| {
+                        (dev, ino) == (metadata.dev(), metadata.ino())
+                    }) && path_stamp(&lock)? == lock_stamp
+                        && registration_stamp(&admin)? == registration
+                        && missing(&destination)?)
+                },
+                || Ok(true),
+                WorkError::QuarantineMove,
+            )
         });
-        if let Err(error) = moved {
+        if !matches!(moved, Ok(true)) {
             // Nothing moved, so only this attempt's unused marker is removed.
             let _ = fs::remove_file(&pending);
-            return Err(error);
+            return moved.and(Err(WorkError::WrongCheckout));
         }
         // Past the move, a refused step leaves the marker for the owner to check.
         {
