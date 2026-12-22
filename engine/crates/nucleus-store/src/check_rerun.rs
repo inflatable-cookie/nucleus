@@ -1,6 +1,6 @@
 //! Durable record of automatic reruns for pre-start cancelled required checks.
 
-use nucleus_core::{Head, WorkflowRunRef};
+use nucleus_core::{Head, ShortageFailure, ShortageLink, WorkflowRunRef};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
@@ -201,9 +201,40 @@ pub struct RunnerReruns {
     last_attempt_ms: u64,
     /// Keep all claimed GitHub attempts in case a later observation replays one.
     claimed_runs: Vec<WorkflowRunRef>,
+    /// Failed checks last seen beside the shortage, and what ties them to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<ShortageFailure>,
+    /// The one rerun this head may spend on a failure without proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unproven_rerun: Option<WorkflowRunRef>,
+    /// Unproven failures seen after that rerun. They go to the worker.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worker_checks: Vec<String>,
+}
+
+fn is_unproven(failure: &ShortageFailure) -> bool {
+    matches!(failure.link, ShortageLink::Unproven(_))
 }
 
 impl RunnerReruns {
+    fn observe_failures(&mut self, failures: &[ShortageFailure]) {
+        self.failures = failures.to_vec();
+        self.worker_checks = self
+            .unproven_rerun
+            .map(|spent| {
+                // The attempt that was rerun can be read again before GitHub moves on.
+                let replayed = |run: WorkflowRunRef| {
+                    run.run_id == spent.run_id && run.run_attempt <= spent.run_attempt
+                };
+                failures
+                    .iter()
+                    .filter(|failure| is_unproven(failure) && !replayed(failure.run))
+                    .map(|failure| failure.check.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+    }
+
     #[must_use]
     pub const fn expires_ms(&self) -> u64 {
         self.first_cancelled_ms.saturating_add(RUNNER_BUDGET_MS)
@@ -259,9 +290,13 @@ impl Store {
             attempts: 0,
             last_attempt_ms: 0,
             claimed_runs: Vec::new(),
+            failures: Vec::new(),
+            unproven_rerun: None,
+            worker_checks: Vec::new(),
         });
         record.first_cancelled_ms = record.first_cancelled_ms.min(shortage.first_cancelled_ms);
         record.last_cancelled_ms = record.last_cancelled_ms.max(shortage.last_cancelled_ms);
+        record.observe_failures(&shortage.failures);
         if earlier.as_ref() != Some(&record) {
             append(&tx, task, &runner_audit(&record, now_ms)?)?;
         }
@@ -287,12 +322,20 @@ impl Store {
         if now_ms >= record.expires_ms()
             || now_ms < record.next_retry_ms()
             || !record.can_target(run)
+            || !record.worker_checks.is_empty()
         {
             return Ok(None);
         }
         record.attempts += 1;
         record.last_attempt_ms = now_ms;
         record.claimed_runs.push(run);
+        if record
+            .failures
+            .iter()
+            .any(|failure| failure.run == run && is_unproven(failure))
+        {
+            record.unproven_rerun = Some(run);
+        }
         append(&tx, task, &runner_audit(&record, now_ms)?)?;
         tx.commit()?;
         Ok(Some(record))
@@ -311,7 +354,10 @@ impl Store {
         let tx = self.write_transaction()?;
         if read_runner_reruns(&tx, task, &claimed.binding)?.as_ref() == Some(claimed) {
             let mut record = claimed.clone();
-            record.claimed_runs.pop();
+            let refused = record.claimed_runs.pop();
+            if record.unproven_rerun == refused {
+                record.unproven_rerun = None;
+            }
             append(&tx, task, &runner_audit(&record, now_ms)?)?;
         }
         tx.commit()?;

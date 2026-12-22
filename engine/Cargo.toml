@@ -44,6 +44,7 @@ time = { version = "0.3.47", features = ["formatting", "macros", "parsing"] }
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
 tower = { version = "0.5", features = ["util"] }
+yaml_serde = "0.10.7"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

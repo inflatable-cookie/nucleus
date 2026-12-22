@@ -131,6 +131,27 @@ pub struct RunnerShortage {
     pub first_cancelled_ms: u64,
     pub last_cancelled_ms: u64,
     pub checks_pending: bool,
+    /// Failed gating checks that started after a cancellation in the same attempt.
+    pub failures: Vec<ShortageFailure>,
+}
+
+/// A failed check that is, or may be, a consequence of a runner shortage.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShortageFailure {
+    pub check: String,
+    pub run: WorkflowRunRef,
+    pub link: ShortageLink,
+}
+
+/// What ties a failed check to the runner shortage.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShortageLink {
+    /// The workflow's `needs:` leads to this cancelled check.
+    Needs(String),
+    /// The job graph couldn't settle it, for this reason.
+    Unproven(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -242,6 +263,7 @@ pub enum Action {
         attempts: u32,
         next_retry_ms: Option<u64>,
         exhausted: bool,
+        failures: Vec<ShortageFailure>,
     },
     Advance(Phase),
     Revoke,

@@ -1652,6 +1652,7 @@ dependencies = [
  "thiserror",
  "time",
  "tokio",
+ "yaml_serde",
 ]
 
 [[package]]

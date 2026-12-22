@@ -8,6 +8,7 @@
 mod review;
 mod runners;
 mod wire;
+mod workflow;
 
 pub use review::{
     AuthenticatedGitHubUser, ReviewBinding, ReviewError, ReviewWrite, VerifiedReview,
@@ -44,7 +45,7 @@ const CHECKS_QUERY: &str = "
             pageInfo{hasNextPage endCursor}
             nodes{
               __typename
-              ... on CheckRun{name detailsUrl conclusion isRequired(pullRequestNumber:$number) steps(first:1){totalCount} checkSuite{workflowRun{databaseId runAttempt}}}
+              ... on CheckRun{name detailsUrl startedAt conclusion isRequired(pullRequestNumber:$number) steps(first:1){totalCount} checkSuite{workflowRun{databaseId runAttempt}}}
               ... on StatusContext{context state isRequired(pullRequestNumber:$number)}
             }
           }

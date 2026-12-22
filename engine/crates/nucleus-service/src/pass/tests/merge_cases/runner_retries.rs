@@ -1,10 +1,13 @@
 use std::sync::Mutex;
 
 use axum::extract::{Path, State};
+use nucleus_core::{ShortageFailure, ShortageLink, WorkflowRunRef};
 use serde_json::Value;
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use super::*;
+
+mod dependents;
 
 const ID: &str = "runner-shortage";
 const RUN: u64 = 47_837_171_931;
@@ -12,6 +15,8 @@ const FIRST_JOB: u64 = 60_000_000_000;
 const START: u64 = 1_800_000_000_000;
 const MINUTE: u64 = 60_000;
 const DAY: u64 = 24 * 60 * MINUTE;
+/// The cancelled job in `pre_start_graph`.
+const MACOS: &str = "macOS (arm64)";
 
 struct GitHubFacts {
     head: Head,
@@ -26,6 +31,10 @@ struct GitHubFacts {
     check_conclusion: &'static str,
     reruns: usize,
     merged: bool,
+    /// Checks reported beside the cancelled job.
+    beside: Vec<Value>,
+    optional: Vec<&'static str>,
+    workflow: (StatusCode, String),
 }
 
 type Facts = Arc<Mutex<GitHubFacts>>;
@@ -46,6 +55,15 @@ impl GitHubFacts {
                 check["conclusion"] = json!("FAILURE");
                 check["steps"]["totalCount"] = json!(4);
             }
+            if self.check_conclusion == "RAN" {
+                check["conclusion"] = json!("SUCCESS");
+                check["steps"]["totalCount"] = json!(4);
+            }
+            check["isRequired"] = json!(!self.optional.contains(&MACOS));
+            graph["data"]["repository"]["pullRequest"]["statusCheckRollup"]["contexts"]["nodes"]
+                .as_array_mut()
+                .unwrap()
+                .extend(self.beside.iter().cloned());
             graph
         };
         graph["data"]["repository"]["pullRequest"]["baseRefOid"] = json!(self.base);
@@ -124,6 +142,9 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
         check_conclusion: "CANCELLED",
         reruns: 0,
         merged: false,
+        beside: Vec::new(),
+        optional: Vec::new(),
+        workflow: (StatusCode::NOT_FOUND, String::new()),
     }));
     let (forge, server) = serve_forge(
         Router::new()
@@ -154,6 +175,27 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
                         "status": facts.run_status
                     }]}))
                 }),
+            )
+            .route(
+                &format!("/repos/{REPOSITORY}/actions/runs/{RUN}"),
+                get(|State(facts): State<Facts>| async move {
+                    let facts = facts.lock().unwrap();
+                    Json(json!({
+                        "id": RUN, "run_attempt": facts.attempt, "head_sha": facts.head,
+                        "path": ".github/workflows/ci.yml", "event": "pull_request",
+                        "status": facts.run_status, "referenced_workflows": []
+                    }))
+                }),
+            )
+            .route(
+                &format!("/repos/{REPOSITORY}/contents/.github/workflows/ci.yml"),
+                get(
+                    |State(facts): State<Facts>, uri: axum::http::Uri| async move {
+                        let facts = facts.lock().unwrap();
+                        assert_eq!(uri.query(), Some(format!("ref={}", facts.head).as_str()));
+                        facts.workflow.clone()
+                    },
+                ),
             )
             .route(
                 &format!("/repos/{REPOSITORY}/actions/runs/{RUN}/rerun-failed-jobs"),
@@ -220,11 +262,21 @@ async fn assert_waiting(
     next: Option<u64>,
     exhausted: bool,
 ) {
+    assert_waiting_with(service, at, (attempts, next, exhausted), &[]).await;
+}
+
+async fn assert_waiting_with(
+    service: &Service,
+    at: u64,
+    (attempts, next_retry_ms, exhausted): (u32, Option<u64>, bool),
+    failures: &[ShortageFailure],
+) {
     let before = service.task(ID).await.unwrap();
     let expected = Action::WaitForGitHubRunners {
         attempts,
-        next_retry_ms: next,
+        next_retry_ms,
         exhausted,
+        failures: failures.to_vec(),
     };
     assert_eq!(step(service, at).await, expected);
     let after = service.task(ID).await.unwrap();

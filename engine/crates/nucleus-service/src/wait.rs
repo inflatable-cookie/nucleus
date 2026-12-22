@@ -1,6 +1,6 @@
 //! Wait reasons derived from a step result, and the per-task wait bookkeeping.
 
-use nucleus_core::{Action, Phase, Task, WaitReason};
+use nucleus_core::{Action, Phase, ShortageLink, Task, WaitReason};
 use nucleus_forge::ForgeError;
 use nucleus_hosts::HostError;
 use nucleus_store::{StorageError, StoreError, TaskRow};
@@ -169,6 +169,7 @@ fn runner_wait(action: &Action) -> (Option<WaitReason>, Option<WaitDetail>) {
         attempts,
         next_retry_ms,
         exhausted,
+        failures,
     } = action
     else {
         return (None, None);
@@ -184,11 +185,24 @@ fn runner_wait(action: &Action) -> (Option<WaitReason>, Option<WaitDetail>) {
     } else {
         format!("{attempts} reruns recorded")
     };
-    let detail = match (exhausted, retry) {
+    let mut detail = match (exhausted, retry) {
         (true, _) => format!("{count}. The 24-hour retry window ended."),
         (_, Some(at)) => format!("{count}. Next retry no earlier than {at}."),
         _ => format!("{count}. Waiting for GitHub to report a completed attempt."),
     };
+    for failure in failures {
+        let check = &failure.check;
+        let reason = match &failure.link {
+            ShortageLink::Needs(cause) => {
+                format!("{check:?} failed because it needs {cause:?}, which never got a runner.")
+            }
+            ShortageLink::Unproven(reason) => format!(
+                "{check:?} failed after the shortage and may depend on it, but {reason}. It gets one rerun before the worker is asked."
+            ),
+        };
+        detail.push(' ');
+        detail.push_str(&reason);
+    }
     (
         Some(WaitReason::GitHubRunners),
         Some(WaitDetail::GitHubRunners(detail)),

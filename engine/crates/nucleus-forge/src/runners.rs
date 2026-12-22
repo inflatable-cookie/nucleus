@@ -1,13 +1,17 @@
-//! GitHub Actions evidence for jobs that were cancelled before acquiring a runner.
+//! GitHub Actions evidence for jobs that were cancelled before acquiring a
+//! runner, and for the checks that failed only because of them.
 
-use nucleus_core::{Head, WorkflowRunRef};
-use serde::Deserialize;
-use time::{OffsetDateTime, format_description::well_known::Rfc3339};
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+
+use nucleus_core::{Head, ShortageFailure, ShortageLink, WorkflowRunRef};
+use reqwest::header::ACCEPT;
+use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{
-    Account, ForgeError, GitHub, MAX_CHECK_PAGES, PullState, PullTarget, RerunWrite,
+    Account, ForgeError, GitHub, MAX_CHECK_PAGES, NOT_A_WRITE, PullState, PullTarget, RerunWrite,
     classify_rerun, raw_success,
-    wire::{Checks, RunnerEvidence},
+    wire::{Checks, RunnerCandidate, RunnerEvidence, timestamp_ms},
+    workflow::{Link, Workflow},
 };
 
 #[derive(Deserialize)]
@@ -47,6 +51,32 @@ struct Run {
     status: String,
 }
 
+#[derive(Deserialize)]
+struct RunSource {
+    id: u64,
+    run_attempt: u64,
+    head_sha: Head,
+    path: String,
+    event: String,
+}
+
+/// The job graph of one workflow run attempt.
+enum Graph {
+    Read(Workflow),
+    Unreadable(&'static str),
+    /// Read it again on the next pass.
+    Unsettled,
+}
+
+/// A failed read that says nothing about the evidence, so it can be repeated.
+fn transient(error: &ForgeError) -> bool {
+    match error {
+        ForgeError::Http(_) | ForgeError::Deferred { .. } => true,
+        ForgeError::Status(status) => status.is_server_error(),
+        _ => false,
+    }
+}
+
 impl GitHub {
     pub(super) async fn observe_runner_shortages(
         &self,
@@ -55,44 +85,184 @@ impl GitHub {
         head: &Head,
         checks: &mut Checks,
     ) {
-        let candidates = checks
-            .runner_candidates(&target.branches.repository)
-            .collect::<Vec<_>>();
-        for (index, run, job_id) in candidates {
-            let mut owned;
-            let account = if let Some(account) = account.as_deref_mut() {
-                account
-            } else {
-                let Ok(turn) = self.turn(false).await else {
-                    return;
-                };
-                owned = turn;
-                &mut owned
-            };
-            if let Ok(Some(evidence)) = self
-                .runner_cancellation(account, target, head, run, job_id)
-                .await
-            {
-                checks.set_runner_evidence(index, evidence);
+        let failed = checks.failed_checks();
+        let mut unsettled = BTreeSet::new();
+        let mut shortages: Vec<(RunnerCandidate, u64)> = Vec::new();
+        for candidate in checks.runner_candidates(&target.branches.repository, &failed) {
+            let evidence = self
+                .runner_cancellation(account.as_deref_mut(), target, head, &candidate)
+                .await;
+            match evidence {
+                Ok(Some(evidence)) => {
+                    let (index, run) = (candidate.index, candidate.run);
+                    if let RunnerEvidence::Unavailable(at) = evidence {
+                        shortages.push((candidate, at));
+                    } else {
+                        unsettled.insert(run);
+                    }
+                    checks.set_runner_evidence(index, evidence);
+                }
+                Err(error) if transient(&error) => {
+                    unsettled.insert(candidate.run);
+                }
+                Ok(None) | Err(_) => {}
             }
+        }
+        let mut graphs = BTreeMap::new();
+        for failure in failed.iter().filter(|failure| failure.gating) {
+            let run = failure.run;
+            if unsettled.contains(&run) {
+                checks.set_runner_evidence(failure.index, RunnerEvidence::Unsettled);
+                continue;
+            }
+            // The cancelled job is confirmed in the current attempt. Every job of
+            // an earlier attempt started before it, so a later start also places
+            // the failure in the current attempt.
+            let causes = shortages
+                .iter()
+                .filter(|(cause, at)| {
+                    cause.run == run && failure.started_ms.is_some_and(|started| started >= *at)
+                })
+                .collect::<Vec<_>>();
+            let (Some(first_cancelled_ms), Some(last_cancelled_ms)) = (
+                causes.iter().map(|(_, at)| *at).min(),
+                causes.iter().map(|(_, at)| *at).max(),
+            ) else {
+                continue;
+            };
+            let graph = match graphs.entry(run) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(
+                    self.workflow_graph(account.as_deref_mut(), target, head, run)
+                        .await,
+                ),
+            };
+            let link = match graph {
+                Graph::Unsettled => {
+                    checks.set_runner_evidence(failure.index, RunnerEvidence::Unsettled);
+                    continue;
+                }
+                Graph::Unreadable(reason) => ShortageLink::Unproven((*reason).to_owned()),
+                Graph::Read(workflow) => {
+                    let cancelled = causes
+                        .iter()
+                        .map(|(cause, _)| cause.name.as_str())
+                        .collect::<Vec<_>>();
+                    let others = failed
+                        .iter()
+                        .filter(|other| !other.gating && other.run == run)
+                        .map(|other| other.name.as_str())
+                        .collect::<Vec<_>>();
+                    match workflow.link(&failure.name, &cancelled, &others) {
+                        Link::Needs(check) => ShortageLink::Needs(check),
+                        Link::Unmapped(reason) => ShortageLink::Unproven(reason),
+                        Link::Independent => continue,
+                    }
+                }
+            };
+            checks.set_runner_evidence(
+                failure.index,
+                RunnerEvidence::Failed {
+                    first_cancelled_ms,
+                    last_cancelled_ms,
+                    failure: ShortageFailure {
+                        check: failure.name.clone(),
+                        run,
+                        link,
+                    },
+                },
+            );
+        }
+    }
+
+    /// Read the `needs:` graph from the run's own workflow file at the PR head.
+    async fn workflow_graph(
+        &self,
+        mut account: Option<&mut Account>,
+        target: &PullTarget,
+        head: &Head,
+        run: WorkflowRunRef,
+    ) -> Graph {
+        let read = async {
+            let url =
+                self.repository_url(&target.branches, &format!("actions/runs/{}", run.run_id))?;
+            let source: RunSource = self.read_in(account.as_deref_mut(), url).await?;
+            if source.id != run.run_id
+                || source.run_attempt != run.run_attempt
+                || source.head_sha != *head
+            {
+                return Ok(Graph::Unsettled);
+            }
+            // These runs use the base branch's file, not the one at the head.
+            if source.event == "pull_request_target" {
+                return Ok(Graph::Unreadable(
+                    "the workflow didn't run from the pull request's head",
+                ));
+            }
+            let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/._- ".contains(&byte);
+            if !source.path.starts_with(".github/workflows/") || !source.path.bytes().all(plain) {
+                return Ok(Graph::Unreadable(
+                    "the run doesn't name a workflow file in this repository",
+                ));
+            }
+            let url = self.repository_url(
+                &target.branches,
+                &format!("contents/{}?ref={head}", source.path),
+            )?;
+            let request = self
+                .client
+                .get(url)
+                .header(ACCEPT, "application/vnd.github.raw+json");
+            let (_, file) = match account {
+                Some(account) => {
+                    self.exchange(account, request, NOT_A_WRITE, raw_success)
+                        .await?
+                }
+                None => self.request(request, NOT_A_WRITE, raw_success).await?,
+            };
+            Ok(std::str::from_utf8(&file)
+                .ok()
+                .and_then(Workflow::parse)
+                .map_or(
+                    Graph::Unreadable("the workflow file's job graph couldn't be parsed"),
+                    Graph::Read,
+                ))
+        };
+        read.await.unwrap_or_else(|error: ForgeError| {
+            if transient(&error) {
+                Graph::Unsettled
+            } else {
+                Graph::Unreadable("the workflow file couldn't be read")
+            }
+        })
+    }
+
+    async fn read_in<T: DeserializeOwned>(
+        &self,
+        account: Option<&mut Account>,
+        url: reqwest::Url,
+    ) -> Result<T, ForgeError> {
+        match account {
+            Some(account) => self.get_in(account, url).await,
+            None => self.get(url).await,
         }
     }
 
     async fn runner_cancellation(
         &self,
-        account: &mut Account,
+        mut account: Option<&mut Account>,
         target: &PullTarget,
         head: &Head,
-        run: WorkflowRunRef,
-        job_id: u64,
+        candidate: &RunnerCandidate,
     ) -> Result<Option<RunnerEvidence>, ForgeError> {
+        let (run, job_id) = (candidate.run, candidate.job_id);
         let job_url = self.repository_url(&target.branches, &format!("actions/jobs/{job_id}"))?;
-        let job: Job = self.get_in(account, job_url).await?;
+        let job: Job = self.read_in(account.as_deref_mut(), job_url).await?;
         if job.id != job_id || job.run_id != run.run_id {
             return Ok(None);
         }
         if job.head_sha != *head || job.run_attempt != run.run_attempt {
-            return Ok(Some(RunnerEvidence::Stale));
+            return Ok(Some(RunnerEvidence::Unsettled));
         }
         if job.status != "completed"
             || job.conclusion.as_deref() != Some("cancelled")
@@ -105,12 +275,7 @@ impl GitHub {
         let Some(check_id) = check_run_id(&job.check_run_url, target) else {
             return Ok(None);
         };
-        let Some(completed_ms) = job
-            .completed_at
-            .as_deref()
-            .and_then(|value| OffsetDateTime::parse(value, &Rfc3339).ok())
-            .and_then(|at| u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok())
-        else {
+        let Some(completed_ms) = job.completed_at.as_deref().and_then(timestamp_ms) else {
             return Ok(None);
         };
         for page in 1..=MAX_CHECK_PAGES {
@@ -118,7 +283,7 @@ impl GitHub {
                 &target.branches,
                 &format!("check-runs/{check_id}/annotations?per_page=100&page={page}"),
             )?;
-            let annotations: Vec<Annotation> = self.get_in(account, url).await?;
+            let annotations: Vec<Annotation> = self.read_in(account.as_deref_mut(), url).await?;
             if annotations.iter().any(|annotation| {
                 annotation
                     .message

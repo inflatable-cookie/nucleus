@@ -1,3 +1,5 @@
+use std::ops::ControlFlow;
+
 use nucleus_core::{Action, Head, RunnerShortage, WaitReason, WorkflowRunRef};
 use nucleus_forge::{ForgeError, PullTarget, RerunWrite};
 use nucleus_store::{CheckRerunBinding, DispatchMode, RunnerReruns, TaskRow, TellSubmission};
@@ -9,6 +11,7 @@ fn runner_wait(record: &RunnerReruns, next_retry_ms: Option<u64>, now: u64) -> A
         attempts: record.attempts,
         next_retry_ms: next_retry_ms.filter(|next| *next < record.expires_ms()),
         exhausted: now >= record.expires_ms(),
+        failures: record.failures.clone(),
     }
 }
 
@@ -44,6 +47,7 @@ impl Service {
         Ok(runner_wait(&record, next, now))
     }
 
+    /// Rerun or keep waiting. Breaks with the failed checks the worker must see.
     pub(super) async fn retry_runner_shortage(
         &self,
         row: &TaskRow,
@@ -51,7 +55,7 @@ impl Service {
         head: &Head,
         shortage: &RunnerShortage,
         runs: &[WorkflowRunRef],
-    ) -> Result<Action, ServiceError> {
+    ) -> Result<ControlFlow<Vec<String>, Action>, ServiceError> {
         let task = &row.task;
         let id = &task.identity().id;
         let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
@@ -66,18 +70,24 @@ impl Service {
             .await
             .store
             .observe_runner_reruns(id, &binding, shortage, now)?;
+        if !record.worker_checks.is_empty() {
+            return Ok(ControlFlow::Break(record.worker_checks));
+        }
+        let wait = |record: &RunnerReruns, next, now| {
+            Ok(ControlFlow::Continue(runner_wait(record, next, now)))
+        };
         if now >= record.expires_ms() {
             self.notice_runner_exhaustion(row, head).await?;
-            return Ok(runner_wait(&record, None, now));
+            return wait(&record, None, now);
         }
         let run = runs.iter().copied().find(|run| record.can_target(*run));
         let next = run.map(|_| record.next_retry_ms());
         let Some(run) = run.filter(|_| !shortage.checks_pending && record.next_retry_ms() <= now)
         else {
-            return Ok(runner_wait(&record, next.filter(|next| *next > now), now));
+            return wait(&record, next.filter(|next| *next > now), now);
         };
         if self.dispatch_mode().await == DispatchMode::Stopped {
-            return Ok(runner_wait(&record, None, now));
+            return wait(&record, None, now);
         }
         let _operation = self
             .volume
@@ -121,7 +131,7 @@ impl Service {
             record_forge_failure(self, &ForgeError::Deferred { until });
         }
         let next = Some(record.next_retry_ms()).filter(|next| *next > now);
-        Ok(runner_wait(&record, next, now))
+        wait(&record, next, now)
     }
 
     async fn notice_runner_exhaustion(

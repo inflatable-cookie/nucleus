@@ -192,9 +192,16 @@ impl Service {
             runner_shortage,
         } = cancelled;
         if let Some(shortage) = runner_shortage {
-            return self
+            return match self
                 .retry_runner_shortage(row, target, head, &shortage, &workflow_runs)
-                .await;
+                .await?
+            {
+                ControlFlow::Continue(action) => Ok(action),
+                ControlFlow::Break(failed) => {
+                    self.fall_back_from_pre_start_cancellation(row, observation, failed)
+                        .await
+                }
+            };
         }
         let task = &row.task;
         let id = &task.identity().id;
