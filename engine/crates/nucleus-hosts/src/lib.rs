@@ -74,7 +74,7 @@ use nucleus_core::{Host, Launch, LaunchInputs, RetainedThread, Role, Run, RunSta
 pub use parenting::{
     ArchiveWrite, DoneArchive, FrozenParentWrite, ParentDeliveryEvidence, ParentRun,
     ParentSendError, ParentShell, ParentTurn, ParentWrite, PruneOutcome, QuietCheckout,
-    RoleLeftover, RoleStop, parent_thread,
+    RoleLeftover, RoleStop, parent_thread, parent_thread_for_task,
 };
 /// A link within the same T3 environment as the task thread.
 #[must_use]

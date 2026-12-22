@@ -50,6 +50,8 @@ export const projectSchema = z
     preMergeCheck: z.string().trim().min(1).max(1000).nullable().optional(),
     /** Absent means RAM, the placement every project had before the setting existed. */
     testTemp: projectTestTempSchema.optional(),
+    /** Opt-in reused checkout folder names (`<repo>-01`, `-02`, ...) for new ordinary tasks. */
+    reuseCheckoutFolders: z.boolean().optional(),
   })
   .strict()
   .refine(
@@ -111,6 +113,7 @@ export const projectUpsertInputSchema = z
     requireUpToDateBase: z.boolean().optional(),
     preMergeCheck: z.string().trim().min(1).max(1000).nullable().optional(),
     testTemp: projectTestTempSchema.optional(),
+    reuseCheckoutFolders: z.boolean().optional(),
   })
   .strict()
   .refine(

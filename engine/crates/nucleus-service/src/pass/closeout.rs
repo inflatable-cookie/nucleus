@@ -512,7 +512,11 @@ impl Service {
         let binding = route.binding(checkout)?;
         let (retirement, locked) = if let Some(head) = retirement {
             let current = self.project_for(task.identity()).await?;
-            if self.checkout_binding(task.identity(), &current, checkout)? != binding {
+            if self
+                .checkout_binding(task.identity(), &current, checkout)
+                .await?
+                != binding
+            {
                 return Err(HostError::binding().into());
             }
             let stopped = self
@@ -577,7 +581,8 @@ impl Service {
             if task.pull_request() != Some(pr) {
                 return Ok(Action::Wait(WaitReason::ForgeUnknown));
             }
-            self.checkout_binding(task.identity(), route, checkout)?;
+            self.checkout_binding(task.identity(), route, checkout)
+                .await?;
             let object = match self
                 .dirty_closeout_object(checkout, target, forge, &pr.head)
                 .await?

@@ -17,7 +17,9 @@ use sha2::{Digest, Sha256};
 use crate::{
     Effigy, EffigyOutcome, WorkError,
     git::{CommitGraph, initializing},
+    quarantine::QUARANTINE,
     retire::CleanupTarget,
+    trash::{TRASH, trash_name},
 };
 
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
@@ -156,6 +158,27 @@ pub fn checkout_path(root: &Path, repository: &str, task: &str) -> PathBuf {
     bucket.join(format!("ns-{task}"))
 }
 
+/// Derive the candidate reused checkout path `<bucket>/<repository name>-<slot:02>`
+/// for a 1-based slot index. Returns `None` if `slot == 0` or the repository name
+/// cannot form a safe folder name.
+#[must_use]
+pub fn reused_checkout_path(root: &Path, repository: &str, slot: u32) -> Option<PathBuf> {
+    if slot == 0 {
+        return None;
+    }
+    let name = repository.rsplit('/').next()?;
+    if name.is_empty()
+        || name.starts_with('.')
+        || !name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.'))
+    {
+        return None;
+    }
+    let bucket = root.join(hex::encode(Sha256::digest(repository.as_bytes())));
+    Some(bucket.join(format!("{name}-{slot:02}")))
+}
+
 /// Local custody evidence for an interrupted batch wave.
 pub struct WaveObservation {
     pub head: Head,
@@ -217,12 +240,36 @@ impl<'a> Worktrees<'a> {
     /// [`Worktrees::checkout`] without reading the filesystem. The registered
     /// path must already be canonical, which an owned job checks before it acts.
     ///
+    /// Always derives the default `ns-<task id>` path rather than looking up a
+    /// durably recorded reused checkout path. Callers resolving an ordinary
+    /// task's checkout path should use `registered_at` (via `Service::task_checkout`)
+    /// instead; this helper is for repository/branch operations and batch or
+    /// report-only tasks that always use default names.
+    ///
     /// # Errors
     /// Returns an error if the task ID cannot be used.
     pub fn registered(
         &self,
         repository: &Path,
         repository_id: &str,
+        task_id: &str,
+    ) -> Result<Checkout<'_>, WorkError> {
+        self.registered_at(
+            repository,
+            checkout_path(self.root.path(), repository_id, task_id),
+            task_id,
+        )
+    }
+
+    /// Bind a task to a specific checkout path beneath the work root (for example,
+    /// a recorded reused-name checkout).
+    ///
+    /// # Errors
+    /// Returns an error if the task ID is invalid or `path` is outside the work root.
+    pub fn registered_at(
+        &self,
+        repository: &Path,
+        path: PathBuf,
         task_id: &str,
     ) -> Result<Checkout<'_>, WorkError> {
         if task_id.is_empty()
@@ -232,11 +279,14 @@ impl<'a> Worktrees<'a> {
         {
             return Err(WorkError::InvalidTaskId);
         }
+        if !path.starts_with(self.root.path()) || path == self.root.path() {
+            return Err(WorkError::WrongCheckout);
+        }
         let branch = format!("ns-{task_id}");
         Ok(Checkout {
             worktrees: self,
             repository: repository.into(),
-            path: checkout_path(self.root.path(), repository_id, task_id),
+            path,
             branch,
             cleanup: None,
         })
@@ -481,6 +531,142 @@ impl Checkout<'_> {
             clean,
             commits,
         })
+    }
+
+    /// Prove a candidate reused checkout path is free on disk and in Git.
+    /// Prunes stale unlocked Git worktree metadata for this path only.
+    /// Returns `Ok(false)` when anything occupies the path (folder, worktree
+    /// registration, trash entry, quarantined checkout) or cannot be proven free.
+    ///
+    /// # Errors
+    /// Returns an error only if the storage volume itself cannot be verified.
+    pub fn prove_reused_slot_free(&self, prior_tasks: &[String]) -> Result<bool, WorkError> {
+        self.worktrees.root.verify()?;
+        if !missing(&self.path).unwrap_or(false) {
+            return Ok(false);
+        }
+        if !self.trash_free_for_slot(prior_tasks) {
+            return Ok(false);
+        }
+        if !self.quarantine_free_for_slot(prior_tasks) {
+            return Ok(false);
+        }
+        let Ok(repository) = self.retirement_repository() else {
+            return Ok(false);
+        };
+        let common = repository.common_dir();
+        match self.find_worktree_admin(common) {
+            Ok(Some((admin, _))) => {
+                if !missing(&admin.join("locked")).unwrap_or(false)
+                    || initializing(&admin).unwrap_or(true)
+                {
+                    return Ok(false);
+                }
+                let Ok(_step) = self.admit() else {
+                    return Ok(false);
+                };
+                let command = self.registration_removal(common);
+                if self.run_registration_removal(command).is_err() {
+                    return Ok(false);
+                }
+                if !matches!(self.find_worktree_admin(common), Ok(None)) {
+                    return Ok(false);
+                }
+            }
+            Ok(None) => {}
+            Err(_) => return Ok(false),
+        }
+        if !matches!(self.listed_in_worktrees(&repository), Ok(false)) {
+            return Ok(false);
+        }
+        Ok(missing(&self.path).unwrap_or(false))
+    }
+
+    fn trash_free_for_slot(&self, prior_tasks: &[String]) -> bool {
+        let trash_root = self.worktrees.root.path().join(TRASH);
+        match missing(&trash_root) {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(_) => return false,
+        }
+        let Some(bucket) = self
+            .path
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+        else {
+            return false;
+        };
+        let Some(folder) = self.path.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        let Ok(entries) = fs::read_dir(&trash_root) else {
+            return false;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return false;
+            };
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                return false;
+            };
+            let base = name.strip_suffix(".pending").unwrap_or(name);
+            let prefix = trash_name(base).map_or(base, |(prefix, _)| prefix);
+            let Some(rest) = prefix
+                .strip_prefix(bucket)
+                .and_then(|rest| rest.strip_prefix('-'))
+            else {
+                continue;
+            };
+            let owner = rest.split_once('~').map_or(rest, |(owner, _)| owner);
+            if owner == folder || prior_tasks.iter().any(|task| task == owner) {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn quarantine_free_for_slot(&self, prior_tasks: &[String]) -> bool {
+        let quarantine_root = self.worktrees.scratch.path().join(QUARANTINE);
+        match missing(&quarantine_root) {
+            Ok(true) => return true,
+            Ok(false) => {}
+            Err(_) => return false,
+        }
+        let Some(folder) = self.path.file_name().and_then(|name| name.to_str()) else {
+            return false;
+        };
+        let Ok(entries) = fs::read_dir(&quarantine_root) else {
+            return false;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return false;
+            };
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else {
+                return false;
+            };
+            if let Some(pending) = name
+                .strip_prefix('.')
+                .and_then(|rest| rest.strip_suffix(".pending"))
+            {
+                let task_or_folder = pending.strip_prefix("ns-").unwrap_or(pending);
+                if task_or_folder == folder || prior_tasks.iter().any(|task| task == task_or_folder)
+                {
+                    return false;
+                }
+                continue;
+            }
+            if let Some((owner, at)) = name.rsplit_once('-')
+                && at.parse::<u64>().is_ok()
+                && (owner == folder || prior_tasks.iter().any(|task| task == owner))
+            {
+                return false;
+            }
+        }
+        true
     }
 
     /// Allocate the task branch at a known commit. An existing owned checkout

@@ -522,8 +522,14 @@ impl Service {
         let identity = task.identity();
         let route = self.resolve_project(state, identity)?;
         let worktrees = self.worktrees();
-        let checkout = worktrees.registered(&route.checkout, &identity.repository, &identity.id)?;
-        let binding = self.checkout_binding(identity, &route, &checkout)?;
+        let checkout = self.task_checkout_in(
+            &worktrees,
+            state,
+            &route.checkout,
+            &identity.repository,
+            &identity.id,
+        )?;
+        let binding = self.checkout_binding_in(state, identity, &route, &checkout)?;
         let thread = task
             .threads()
             .get(Role::Worker)
@@ -1046,7 +1052,7 @@ impl Service {
         };
         let identity = task.identity();
         let route = self.project_for(identity).await?;
-        self.checkout_binding(identity, &route, checkout)?;
+        self.checkout_binding(identity, &route, checkout).await?;
         self.verify_route(identity, &route).await?;
         let bounds: Vec<_> = report
             .planning_base

@@ -868,7 +868,10 @@ impl Checkout<'_> {
         Ok(permit.map_or(Retirement::Deferred, |_| outcome))
     }
 
-    fn listed_in_worktrees(&self, repository: &WorktreeIdentity) -> Result<bool, WorkError> {
+    pub(super) fn listed_in_worktrees(
+        &self,
+        repository: &WorktreeIdentity,
+    ) -> Result<bool, WorkError> {
         let listed = match self.git(&self.repository, &["worktree", "list", "--porcelain", "-z"]) {
             Ok(output) => output
                 .split('\0')

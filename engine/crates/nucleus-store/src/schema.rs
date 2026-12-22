@@ -6,13 +6,13 @@ use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 
 use crate::{
     EngineStorage, StorageDirectory, StorageError, Store, StoreError, allowance, board_state,
-    checkout_cleanup, dependencies, idle, inbox, mcp_tokens, numbers, parent_delivery,
-    planner_actions, planning, project_events, task_rows, tells, titles, usage,
+    checkout_cleanup, checkout_path, dependencies, idle, inbox, mcp_tokens, numbers,
+    parent_delivery, planner_actions, planning, project_events, task_rows, tells, titles, usage,
 };
 
 pub(crate) const APPLICATION_ID: i32 = i32::from_be_bytes(*b"N070");
 /// The newest database schema this build reads. It upgrades older ones on open.
-pub const SCHEMA_VERSION: i32 = 36;
+pub const SCHEMA_VERSION: i32 = 37;
 /// The oldest schema this engine upgrades (Spec 070 ruling 59).
 pub(crate) const OLDEST_UPGRADABLE_SCHEMA: i32 = 14;
 const TASK_SCHEMA: &str = include_str!("tasks.sql");
@@ -239,7 +239,15 @@ impl Store {
         if (OLDEST_UPGRADABLE_SCHEMA..36).contains(&version) {
             upgrade_milestones_v36(tx)?;
         }
-        if version < 36 {
+        if !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('tasks') WHERE name='checkout_path')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )? {
+            tx.execute("ALTER TABLE tasks ADD COLUMN checkout_path TEXT", [])?;
+        }
+        tx.execute_batch(checkout_path::SCHEMA)?;
+        if version < SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         Ok(())

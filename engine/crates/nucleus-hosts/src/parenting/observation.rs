@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use nucleus_core::acp::session_id;
+use nucleus_core::acp::{session_id, task_session_id};
 use serde_json::Value;
 
 use crate::{
@@ -96,6 +96,13 @@ pub fn parent_thread(checkout: &Path) -> String {
     format!("thread:{}", session_id(checkout))
 }
 
+/// The deterministic native identity of a task's visible thread, incorporating
+/// the task ID when the checkout uses a reused folder name.
+#[must_use]
+pub fn parent_thread_for_task(checkout: &Path, task_id: &str) -> String {
+    format!("thread:{}", task_session_id(checkout, task_id))
+}
+
 impl T3 {
     /// Read the task parent's turn from the held shell.
     ///
@@ -106,7 +113,7 @@ impl T3 {
         binding: &Binding,
         provider: &str,
     ) -> Result<ParentShell, HostError> {
-        let thread = parent_thread(Path::new(&binding.worktree_path));
+        let thread = binding.parent_thread();
         self.rpc.with_shell(|shell| {
             let Some(row) = shell.ok_or(HostError::Uncertain)?.marker(&thread) else {
                 return Ok(ParentShell::Missing);
@@ -144,7 +151,7 @@ impl T3 {
         binding: &Binding,
         provider: &str,
     ) -> Result<Option<ParentRun>, HostError> {
-        let thread = parent_thread(Path::new(&binding.worktree_path));
+        let thread = binding.parent_thread();
         let Some(projection) = self
             .read_thread(binding, &thread, ThreadRead::Observation)
             .await?

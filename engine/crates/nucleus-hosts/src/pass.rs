@@ -179,12 +179,40 @@ impl TrashCensus {
                 .is_ok_and(|writer| writer.is_none())
     }
 
+    /// A candidate checkout path can be claimed only when its nearest existing
+    /// ancestor verifies as an owned canonical directory, no listed process has
+    /// its cwd under the path, and every listed process has a readable cwd.
+    pub async fn can_claim_checkout(&self, path: &Path) -> bool {
+        process::verify_custody_roots(&[Some(path)]).await.is_ok()
+            && self
+                .0
+                .writer(&[Some(path)], &std::collections::HashSet::new())
+                .is_ok_and(|writer| writer.is_none())
+    }
+
+    /// Whether the captured census contains any process with an unreadable cwd
+    /// (or no processes at all), meaning no candidate checkout can be proven free.
+    #[must_use]
+    pub fn has_unverified_process(&self) -> bool {
+        self.0
+            .writer(&[], &std::collections::HashSet::new())
+            .is_err()
+    }
+
     /// One listed process at a readable working directory outside every root.
     #[cfg(any(test, feature = "loopback-fixture"))]
     #[doc(hidden)]
     #[must_use]
     pub fn fixture_quiet() -> Self {
         Self(Inventory::quiet_fixture())
+    }
+
+    /// One listed process whose working directory is `path`.
+    #[cfg(any(test, feature = "loopback-fixture"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn fixture_cwd(path: &Path) -> Self {
+        Self(Inventory::process_fixture(2, path))
     }
 
     /// One listed process whose working directory cannot be read.

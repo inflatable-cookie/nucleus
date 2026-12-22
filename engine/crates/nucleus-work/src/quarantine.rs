@@ -16,7 +16,7 @@ use crate::{
     trash::{read_directory_stamp, remove_trash_tree},
 };
 
-const QUARANTINE: &str = "quarantine";
+pub(super) const QUARANTINE: &str = "quarantine";
 const QUARANTINE_MARKER: &str = ".nucleus-quarantine";
 const QUARANTINE_RETENTION_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 const QUARANTINE_REF: &str = "--format=%(refname)%00%(objectname)%00%(symref)%00%(worktreepath)";

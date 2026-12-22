@@ -530,8 +530,20 @@ pub(super) async fn put(
             }
             Domain::Projects => {
                 let value = decode::<Projects>(value)?;
+                let drive_check = if value
+                    .projects
+                    .values()
+                    .any(|project| project.reuse_checkout_folders)
+                {
+                    service
+                        .oxide_drive
+                        .check_fresh(service.storage.work().path())
+                        .await
+                } else {
+                    Ok(())
+                };
                 save_projects(&service, &actor, revision, move |current| {
-                    edit_project_details(current, value)
+                    edit_project_details(current, value, &drive_check)
                 })
                 .await
             }
@@ -628,8 +640,8 @@ pub(super) async fn preview_project_removal(
     let state = service.state.lock().await;
     let preview = state
         .store
-        .project_removal_preview(&service.settings, &project, |task| {
-            service.removal_task_live(task)
+        .project_removal_preview(&service.settings, &project, |task, checkout| {
+            service.removal_task_live(task, checkout)
         })
         .map_err(removal_error)?;
     Ok(Json(preview))
@@ -694,7 +706,11 @@ fn removal_error(error: StoreError) -> ApiError {
     }
 }
 
-fn edit_project_details(current: &mut Projects, value: Projects) -> Result<(), StorageError> {
+fn edit_project_details(
+    current: &mut Projects,
+    value: Projects,
+    oxide_drive: &Result<(), String>,
+) -> Result<(), StorageError> {
     if let Some(missing) = current
         .projects
         .keys()
@@ -706,7 +722,7 @@ fn edit_project_details(current: &mut Projects, value: Projects) -> Result<(), S
         ));
     }
     for (id, edits) in value.projects {
-        edit_registered_project(current, id, edits)?;
+        edit_registered_project(current, id, edits, oxide_drive)?;
     }
     Ok(())
 }
@@ -719,8 +735,17 @@ pub(crate) fn edit_registered_project(
     current: &mut Projects,
     id: String,
     mut edits: ProjectSettings,
+    oxide_drive: &Result<(), String>,
 ) -> Result<(), StorageError> {
     let known = current.projects.get(&id);
+    let turning_on_reused_folders = edits.reuse_checkout_folders
+        && !known.is_some_and(|project| project.reuse_checkout_folders);
+    if turning_on_reused_folders && let Err(reason) = oxide_drive {
+        return Err(route_error(
+            &format!("projects[{id:?}].reuseCheckoutFolders"),
+            reason,
+        ));
+    }
     let existing = known.map_or(0, |project| project.repositories.len());
     if edits.repositories.len() < existing {
         return Err(route_error(
@@ -745,6 +770,7 @@ pub(crate) fn edit_registered_project(
         project.require_up_to_date_base = edits.require_up_to_date_base;
         project.pre_merge_check = edits.pre_merge_check;
         project.test_temp = edits.test_temp;
+        project.reuse_checkout_folders = edits.reuse_checkout_folders;
         for (index, (repo, edit)) in project
             .repositories
             .iter()
@@ -1183,11 +1209,12 @@ impl Service {
         project: &str,
         confirmation: ProjectRemovalConfirmation,
     ) -> Result<RemovedProject, Box<ProjectRemovalFailure>> {
-        let result = state
-            .store
-            .remove_project(&self.settings, project, confirmation, |task| {
-                self.removal_task_live(task)
-            });
+        let result =
+            state
+                .store
+                .remove_project(&self.settings, project, confirmation, |task, checkout| {
+                    self.removal_task_live(task, checkout)
+                });
         match result {
             Ok((saved, removed)) => {
                 self.refresh_project_settings(state, saved.value);
@@ -1227,18 +1254,28 @@ impl Service {
         }
     }
 
-    pub(crate) fn removal_task_live(&self, task: &Task) -> bool {
+    pub(crate) fn removal_task_live(
+        &self,
+        task: &Task,
+        recorded_checkout: Option<&std::path::Path>,
+    ) -> bool {
         let identity = task.identity();
-        let checkout = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &identity.repository,
-            &identity.id,
-        );
+        let fallback;
+        let checkout = if let Some(path) = recorded_checkout {
+            path
+        } else {
+            fallback = nucleus_work::checkout_path(
+                self.storage.work().path(),
+                &identity.repository,
+                &identity.id,
+            );
+            &fallback
+        };
         [Role::Worker, Role::Reviewer]
             .into_iter()
             .filter_map(|role| task.threads().get(role))
             .chain(task.run().map(|run| run.launch().thread.as_str()))
-            .any(|thread| self.host.bound_child_active(thread, &checkout))
+            .any(|thread| self.host.bound_child_active(thread, checkout))
     }
 
     pub(crate) fn project_settings_changed(&self, state: &mut crate::State) {
@@ -1366,7 +1403,7 @@ mod project_detail_tests {
             "requireUpToDateBase": true,
             "preMergeCheck": "effigy check:pre-merge"
         }));
-        edit_project_details(&mut current, edit).unwrap();
+        edit_project_details(&mut current, edit, &Ok(())).unwrap();
         let saved = &current.projects["example"];
         assert!(saved.require_up_to_date_base);
         assert_eq!(
@@ -1375,7 +1412,7 @@ mod project_detail_tests {
         );
 
         // Clearing both in a later edit turns them off again.
-        edit_project_details(&mut current, projects(&json!({}))).unwrap();
+        edit_project_details(&mut current, projects(&json!({})), &Ok(())).unwrap();
         let saved = &current.projects["example"];
         assert!(!saved.require_up_to_date_base);
         assert_eq!(saved.pre_merge_check, None);
@@ -1388,16 +1425,57 @@ mod project_detail_tests {
             current.projects["example"].test_temp,
             nucleus_store::TestTempPlacement::Ram
         );
-        edit_project_details(&mut current, projects(&json!({"testTemp": "scratch"}))).unwrap();
+        edit_project_details(
+            &mut current,
+            projects(&json!({"testTemp": "scratch"})),
+            &Ok(()),
+        )
+        .unwrap();
         assert_eq!(
             current.projects["example"].test_temp,
             nucleus_store::TestTempPlacement::Scratch
         );
 
-        edit_project_details(&mut current, projects(&json!({}))).unwrap();
+        edit_project_details(&mut current, projects(&json!({})), &Ok(())).unwrap();
         assert_eq!(
             current.projects["example"].test_temp,
             nucleus_store::TestTempPlacement::Ram
         );
+    }
+
+    #[test]
+    fn enabling_reused_checkout_folders_requires_oxide_permanent_drive() {
+        let mut current = projects(&json!({}));
+        let err = edit_project_details(
+            &mut current,
+            projects(&json!({"reuseCheckoutFolders": true})),
+            &Err("The worktrees root is not on Oxide's permanent drive.".into()),
+        )
+        .unwrap_err();
+        assert!(
+            matches!(err, StorageError::InvalidSettings(ref message)
+                if message.contains("reuseCheckoutFolders")
+                    && message.contains("not on Oxide's permanent drive")),
+            "{err:?}"
+        );
+        assert!(!current.projects["example"].reuse_checkout_folders);
+
+        // Allowed when Oxide's permanent drive matches.
+        edit_project_details(
+            &mut current,
+            projects(&json!({"reuseCheckoutFolders": true})),
+            &Ok(()),
+        )
+        .unwrap();
+        assert!(current.projects["example"].reuse_checkout_folders);
+
+        // Turning it off is always allowed even if Oxide is unavailable.
+        edit_project_details(
+            &mut current,
+            projects(&json!({"reuseCheckoutFolders": false})),
+            &Err("Oxide is unavailable.".into()),
+        )
+        .unwrap();
+        assert!(!current.projects["example"].reuse_checkout_folders);
     }
 }

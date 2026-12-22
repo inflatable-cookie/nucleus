@@ -308,7 +308,7 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
         "Old"
     );
     let digest = store
-        .project_removal_preview(&settings, "project", |_| false)
+        .project_removal_preview(&settings, "project", |_, _| false)
         .unwrap()
         .digest;
     if matches!(path, RemovalPath::Retry | RemovalPath::Recovery) {
@@ -345,7 +345,7 @@ fn assert_removal_evicts_finished_steps(path: RemovalPath) {
                     removed_at_ms: 20,
                     confirmed_by: None,
                 },
-                |_| false,
+                |_, _| false,
             )
             .unwrap();
     }
@@ -2279,7 +2279,7 @@ fn schema_35_migrates_all_milestone_statuses_and_links_their_qa_tasks() {
         })
         .collect();
     let mut store = Store::open(&storage).unwrap();
-    assert_eq!(stored_version(&db), 36);
+    assert_eq!(stored_version(&db), nucleus_store::SCHEMA_VERSION);
     for ((id, _, status, qa_task_id, outcome), revision) in cases.into_iter().zip(before) {
         let milestone = store.milestone("project", id).unwrap().unwrap();
         assert_eq!(milestone.status, status);
@@ -2452,7 +2452,7 @@ fn run_papercut_records_source_replays_idempotently_and_cleans_up_on_removal() {
     assert_eq!(store.items("project").unwrap().len(), 2);
 
     let digest = store
-        .project_removal_preview(&settings, "project", |_| false)
+        .project_removal_preview(&settings, "project", |_, _| false)
         .unwrap()
         .digest;
     store
@@ -2465,7 +2465,7 @@ fn run_papercut_records_source_replays_idempotently_and_cleans_up_on_removal() {
                 removed_at_ms: 120,
                 confirmed_by: None,
             },
-            |_| false,
+            |_, _| false,
         )
         .unwrap();
     assert!(store.items("project").unwrap().is_empty());

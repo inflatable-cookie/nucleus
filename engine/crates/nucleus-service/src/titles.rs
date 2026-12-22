@@ -527,12 +527,14 @@ impl Service {
         timing: TitleTiming,
     ) -> bool {
         let id = &task.identity().id;
-        let path = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &task.identity().repository,
-            id,
-        );
-        let thread = nucleus_hosts::parent_thread(&path);
+        let path = match self.task_checkout_path_in(state, &task.identity().repository, id) {
+            Ok(path) => path,
+            Err(error) => {
+                service_log!("{id}: reading task checkout path: {error}");
+                return false;
+            }
+        };
+        let thread = nucleus_hosts::parent_thread_for_task(&path, id);
         let desired = self.stage_task_title(state, task, number, &thread, timing);
         match desired {
             Ok(true) => {
@@ -762,11 +764,7 @@ impl Service {
         let identity = task.identity();
         let route = self.resolve_project(state, identity)?;
         // The state lock is held here, so this touches no checkout.
-        let path = nucleus_work::checkout_path(
-            self.storage.work().path(),
-            &identity.repository,
-            &identity.id,
-        );
+        let path = self.task_checkout_path_in(state, &identity.repository, &identity.id)?;
         let binding = route.thread_binding(&path, &format!("ns-{}", identity.id))?;
         Ok(route
             .checkout
@@ -895,7 +893,9 @@ impl Service {
         let identity = row.task.identity();
         let route = self.project_for(identity).await?;
         let worktrees = self.worktrees();
-        let checkout = worktrees.registered(&route.checkout, &identity.repository, task_id)?;
+        let checkout = self
+            .task_checkout(&worktrees, &route.checkout, &identity.repository, task_id)
+            .await?;
         let binding = route.binding(&checkout)?;
         let Some(target) = route
             .checkout

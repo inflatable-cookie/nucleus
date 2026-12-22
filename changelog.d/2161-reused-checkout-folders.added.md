@@ -1,0 +1,1 @@
+Add opt-in per-project `reuseCheckoutFolders` setting so new ordinary task worktrees reuse the lowest free stable `<repository>-01`, `-02`, … folder name with durable path claims and per-task ACP session and T3 parent thread IDs.

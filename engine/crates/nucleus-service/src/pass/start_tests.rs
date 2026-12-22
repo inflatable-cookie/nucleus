@@ -19,6 +19,7 @@ use crate::tests::{
 };
 
 mod merges;
+mod reused_checkout;
 
 struct Registered {
     _home: tempfile::TempDir,
@@ -172,6 +173,7 @@ async fn registered() -> Registered {
                 require_up_to_date_base: false,
                 pre_merge_check: None,
                 test_temp: nucleus_store::TestTempPlacement::Ram,
+                reuse_checkout_folders: false,
             },
         )]),
         ..Projects::default()
@@ -262,8 +264,15 @@ impl Registered {
 
     async fn allocate(&self, row: &TaskRow) -> Result<Option<Workspace>, ServiceError> {
         let worktrees = self.service.worktrees();
-        let checkout = worktrees
-            .checkout(&self.checkout, REPOSITORY, &row.task.identity().id)
+        let checkout = self
+            .service
+            .task_checkout(
+                &worktrees,
+                &self.checkout,
+                REPOSITORY,
+                &row.task.identity().id,
+            )
+            .await
             .expect("checkout");
         Ok(
             match self

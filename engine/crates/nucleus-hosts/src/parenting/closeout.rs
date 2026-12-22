@@ -3,7 +3,7 @@ use std::{path::Path, sync::Arc};
 use nucleus_core::{Role, Task};
 use serde_json::{Value, json};
 
-use super::observation::{has_provider_turn, parent_thread};
+use super::observation::has_provider_turn;
 use crate::{
     Binding, ControlDispatch, HostError, RowChildren, SendOutcome, T3,
     rpc::{CallError, Read, Reply, Rpc, ThreadFence, closed_row},
@@ -297,7 +297,7 @@ impl T3 {
         task: &Task,
         stopped: Vec<RoleStop>,
     ) -> Result<QuietCheckout, HostError> {
-        let parent = parent_thread(Path::new(&binding.worktree_path));
+        let parent = binding.parent_thread();
         let threads: Vec<_> = [Role::Reviewer, Role::Worker]
             .into_iter()
             .filter_map(|role| task.threads().get(role))
@@ -385,7 +385,7 @@ impl T3 {
 
     /// Whether a bound role in this task's checkout has a live turn or background work.
     #[must_use]
-    pub fn parent_role_active(&self, thread: &str, checkout: &Path) -> bool {
+    pub fn parent_role_active(&self, thread: &str, checkout: &Path, task_id: &str) -> bool {
         self.rpc.with_shell(|shell| {
             let Some(shell) = shell else { return false };
             let Some(child) = shell.marker(thread) else {
@@ -393,9 +393,12 @@ impl T3 {
             };
             !closed_row(&child)
                 && child["worktreePath"].as_str().map(Path::new) == Some(checkout)
-                && shell.marker(&parent_thread(checkout)).is_none_or(|parent| {
-                    child["projectId"] == parent["projectId"] && child["branch"] == parent["branch"]
-                })
+                && shell
+                    .marker(&crate::parent_thread_for_task(checkout, task_id))
+                    .is_none_or(|parent| {
+                        child["projectId"] == parent["projectId"]
+                            && child["branch"] == parent["branch"]
+                    })
                 && (has_provider_turn(&child) || ShellCustody(&child).background() == Some(true))
         })
     }
