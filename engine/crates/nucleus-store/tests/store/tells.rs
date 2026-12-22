@@ -215,12 +215,31 @@ fn a_third_thread_or_operator_notice_breaks_a_fast_exchange() {
 }
 
 #[test]
+fn messages_differing_only_in_a_number_are_both_delivered() {
+    let home = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&fixture_storage(home.path())).unwrap();
+    for (key, text, at) in [
+        ("task-a", "#2161 has merged", 100),
+        ("task-b", "#2162 has merged", 200),
+        ("pr-a", "PR 1468 needs review", 300),
+        ("pr-b", "PR 1469 needs review", 400),
+        ("version-a", "v0.9.10 installed", 500),
+        ("version-b", "v0.9.11 installed", 600),
+    ] {
+        assert_eq!(
+            submit(&mut store, key, "alpha", text, at, None).unwrap().id,
+            key
+        );
+    }
+}
+
+#[test]
 fn near_duplicate_text_returns_the_original_receipt_within_the_hour() {
     let home = tempfile::tempdir().unwrap();
     let mut store = Store::open(&fixture_storage(home.path())).unwrap();
     let original = "Review task t-111aaa222bbb333ccc444ddd555eee66, build 14.";
-    let similar = "REVIEW  Task t-999bbb222fff333aaa444ddd555abc66,\n\tbuild 21.";
-    let different = "Review the migration for build 21.";
+    let similar = "REVIEW  Task t-999bbb222fff333aaa444ddd555abc66,\n\tbuild 14.";
+    let different = "Review the migration for build 14.";
     assert_eq!(
         submit(&mut store, "original", "alpha", original, 100, None)
             .unwrap()
