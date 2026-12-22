@@ -349,7 +349,8 @@ configured scratch volume (`scratch_preferred` for project `nucleus`, labelled
 with the run key and given a 7-day backstop TTL, then pinned). It records the
 allocated path and Barge root ID with the run, journals the lease before
 pinning, and reuses the recorded root on resume without allocating again. All
-run scratch and evidence stay inside the assigned run root; roles never create
+run scratch and evidence stay inside the assigned run root, exported to roles as
+`NUCLEUS_RUN_SCRATCH` for project tooling; roles never create
 folders elsewhere under the scratch namespace. The run root stays pinned
 through closeout. In the minute housekeeping sweep, once a task has been Done
 or Cancelled for 7 days with no open cleanup obligation and no active process
