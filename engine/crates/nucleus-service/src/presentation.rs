@@ -299,7 +299,23 @@ pub(super) fn decorate(
             url: pr.url.clone(),
         });
     }
-    if let Some(verdict) = task
+    let mut audit = audit.clone();
+    let mut detail = serde_json::from_str::<Map<String, Value>>(&audit.detail).unwrap_or_default();
+    if audit.kind == "approval_carried_over"
+        && let (Some(approved_head), Some(new_head)) = (
+            detail
+                .get("approvedHead")
+                .and_then(|head| serde_json::from_value(head.clone()).ok()),
+            detail
+                .get("newHead")
+                .and_then(|head| serde_json::from_value(head.clone()).ok()),
+        )
+    {
+        records.push(Milestone::ApprovalCarriedOver {
+            approved_head,
+            new_head,
+        });
+    } else if let Some(verdict) = task
         .verdict()
         .filter(|verdict| prior.verdict() != Some(verdict))
     {
@@ -320,8 +336,6 @@ pub(super) fn decorate(
         records.push(Milestone::Question { question });
     }
 
-    let mut audit = audit.clone();
-    let mut detail = serde_json::from_str::<Map<String, Value>>(&audit.detail).unwrap_or_default();
     if let Some(commit) = landing(prior, task, &audit) {
         records.push(Milestone::Merged { commit });
     }

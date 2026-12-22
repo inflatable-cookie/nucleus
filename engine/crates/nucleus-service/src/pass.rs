@@ -52,6 +52,7 @@ use crate::{
     volume::{Limit, Step},
 };
 
+mod approval_refresh;
 mod batch;
 #[cfg(test)]
 mod batch_tests;
@@ -63,6 +64,11 @@ use closeout::{RetireMode, terminal_retirement};
 pub(super) use closeout::{
     RetirementEvidence, checkout_retained, checkout_retirement_wait, retirement_deferred,
 };
+
+pub(super) enum ReconcileEvidence<'a> {
+    ReviewBase(&'a Head),
+    MergeHeadMismatch,
+}
 
 type BatchArtifact = (&'static str, Vec<u8>);
 
@@ -974,6 +980,15 @@ impl Service {
                 (action, publish_review) = planned_action(&observation);
             }
         }
+        if action == Action::Advance(Phase::Reviewing)
+            && shard.is_none()
+            && let Some(base) = base_tip.as_ref()
+            && let Some(action) = self
+                .try_carry_approval(&review_gate, &checkout, &observation, base)
+                .await?
+        {
+            return Ok(action);
+        }
         match action {
             Action::Advance(Phase::Working) if task.phase() == Phase::Queued => {
                 if forge_requested && let Some(error) = forge_error {
@@ -1049,8 +1064,14 @@ impl Service {
                 if let Some(target) = target.as_ref()
                     && publish_review =>
             {
-                self.apply_reviewer_transition(&review_gate, target, &observation, action)
-                    .await
+                self.apply_reviewer_transition(
+                    &review_gate,
+                    target,
+                    &observation,
+                    action,
+                    base_tip.as_ref().filter(|_| shard.is_none()),
+                )
+                .await
             }
             Action::Merge { head } if let Some(target) = target.as_ref() => {
                 self.merge(row, target, observation, ControlFlow::Continue(&head))
@@ -1069,7 +1090,7 @@ impl Service {
             Action::Wait(WaitReason::ForgeUnknown) if let Some(error) = forge_error => Err(error),
             Action::Wait(_) if forge_requested && let Some(error) = forge_error => Err(error),
             action => {
-                self.apply_with_limit(row, &observation, action, limit.as_ref(), |_| Ok(()))
+                self.apply_with_limit(row, &observation, action, limit.as_ref(), None, |_| Ok(()))
                     .await
             }
         }
@@ -1187,6 +1208,9 @@ impl Service {
         let (forge, base) = if merge_gate || task.awaits_check_rerun() {
             let (forge, base) =
                 capture_forge(self, self.forge.observe_merge_with_base(&target).await)?;
+            (forge, Some(base))
+        } else if task.run().and_then(Run::report).is_some() {
+            let (forge, base) = capture_forge(self, self.forge.observe_with_base(&target).await)?;
             (forge, Some(base))
         } else {
             (
@@ -1639,7 +1663,7 @@ impl Service {
         observation: &Observation,
         action: Action,
     ) -> Result<Action, ServiceError> {
-        self.apply_with_limit(row, observation, action, None, |_| Ok(()))
+        self.apply_with_limit(row, observation, action, None, None, |_| Ok(()))
             .await
     }
 
@@ -1649,6 +1673,7 @@ impl Service {
         observation: &Observation,
         action: Action,
         limit: Option<&serde_json::Value>,
+        evidence: Option<ReconcileEvidence<'_>>,
         check: impl FnOnce(&crate::State) -> Result<(), ServiceError>,
     ) -> Result<Action, ServiceError> {
         let reconciliation = row.task.plan_reconciliation(observation);
@@ -1703,44 +1728,17 @@ impl Service {
         } else {
             None
         };
-        let mut updated = reconciliation.into_updated_task(pre_merge_check.as_deref());
+        let mut updated = match evidence {
+            Some(ReconcileEvidence::ReviewBase(base)) => {
+                reconciliation.into_updated_task_with_review_base(base)
+            }
+            _ => reconciliation.into_updated_task(pre_merge_check.as_deref()),
+        };
+        if matches!(evidence, Some(ReconcileEvidence::MergeHeadMismatch)) {
+            updated.discard_refresh_approval();
+        }
         self.rotate_outdated_wave_reviewer(&mut updated).await?;
-        let mut audit = event(kind);
-        if kind == "provider_limit" {
-            audit.detail =
-                serde_json::json!({"cause": updated.threads().last_provider_limit, "providerLimit": limit}).to_string();
-        }
-        if kind == "merge_returned_to_work" {
-            audit.detail = serde_json::json!({
-                "instruction": updated.work_instruction(),
-                "priorVerdict": row.task.verdict(),
-            })
-            .to_string();
-        }
-        if kind == "base_failure_recorded"
-            && let Some(wait) = updated.waiting_on_base_fix()
-        {
-            audit.detail = serde_json::json!({
-                "baseHead": wait.base_head,
-                "fixUrl": wait.fix_url,
-                "summary": wait.summary,
-            })
-            .to_string();
-        }
-        if matches!(kind, "delegated_parent_ended" | "assignment_input_rejected")
-            && let Some(run) = row.task.run()
-        {
-            audit.detail = serde_json::json!({
-                "instance": run.launch().instance,
-                "thread": run.launch().thread,
-                "outcome": if kind == "delegated_parent_ended" {
-                    "parent ended before the delegated child started"
-                } else {
-                    "assignment failed the host input-size check before execution"
-                },
-            })
-            .to_string();
-        }
+        let mut audit = reconciliation_event(kind, &row.task, &updated, limit);
         self.note_report_ready(row, &mut updated, &mut audit)
             .await?;
         if row.task.phase() != updated.phase() && updated.phase() == Phase::Closing {
@@ -3180,6 +3178,51 @@ impl Service {
         }
         route.binding(checkout)
     }
+}
+
+fn reconciliation_event(
+    kind: &str,
+    prior: &Task,
+    updated: &Task,
+    limit: Option<&serde_json::Value>,
+) -> EventDraft {
+    let mut audit = event(kind);
+    if kind == "provider_limit" {
+        audit.detail =
+                serde_json::json!({"cause": updated.threads().last_provider_limit, "providerLimit": limit}).to_string();
+    }
+    if kind == "merge_returned_to_work" {
+        audit.detail = serde_json::json!({
+            "instruction": updated.work_instruction(),
+            "priorVerdict": prior.verdict(),
+        })
+        .to_string();
+    }
+    if kind == "base_failure_recorded"
+        && let Some(wait) = updated.waiting_on_base_fix()
+    {
+        audit.detail = serde_json::json!({
+            "baseHead": wait.base_head,
+            "fixUrl": wait.fix_url,
+            "summary": wait.summary,
+        })
+        .to_string();
+    }
+    if matches!(kind, "delegated_parent_ended" | "assignment_input_rejected")
+        && let Some(run) = prior.run()
+    {
+        audit.detail = serde_json::json!({
+            "instance": run.launch().instance,
+            "thread": run.launch().thread,
+            "outcome": if kind == "delegated_parent_ended" {
+                "parent ended before the delegated child started"
+            } else {
+                "assignment failed the host input-size check before execution"
+            },
+        })
+        .to_string();
+    }
+    audit
 }
 
 fn dirty_review_wait(run: &Run, host: &Observed<Host>) -> Option<WaitReason> {

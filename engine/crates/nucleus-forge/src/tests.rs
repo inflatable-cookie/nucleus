@@ -1378,6 +1378,10 @@ async fn fallback_merge_gate_merges_passing_skipped_or_absent_checks_and_holds_i
 }
 
 #[tokio::test]
+#[expect(
+    clippy::too_many_lines,
+    reason = "keep the check classification cases together"
+)]
 async fn classifies_only_positive_rebase_or_required_failure_evidence() {
     let ci = |conclusion: Option<&str>, required| json!({"__typename":"CheckRun","name":"Build / release","conclusion":conclusion,"isRequired":required});
     let lint =
@@ -1396,6 +1400,14 @@ async fn classifies_only_positive_rebase_or_required_failure_evidence() {
             "MERGEABLE",
             "BEHIND",
             "PENDING",
+            json!([]),
+            false,
+            CheckState::BaseMovedWithUnreadyChecks,
+        ),
+        (
+            "MERGEABLE",
+            "BEHIND",
+            "SUCCESS",
             json!([]),
             false,
             CheckState::BaseMoved,
@@ -2726,7 +2738,7 @@ async fn readback_rules_hold_when_graphql_checks_fail_after_a_write() {
                 url: PR_URL.into(),
                 head: sha('a'),
             },
-            checks: CheckState::BaseMoved,
+            checks: CheckState::BaseMovedWithUnreadyChecks,
         }
     );
     assert_eq!(calls.join().unwrap().len(), 7);

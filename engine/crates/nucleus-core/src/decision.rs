@@ -140,6 +140,8 @@ pub enum CheckState {
     Blocked,
     Conflict,
     BaseMoved,
+    /// The base needs refreshing, with other gating evidence still unready.
+    BaseMovedWithUnreadyChecks,
     FailedRequired(Vec<String>),
     /// Required GitHub Actions checks ended `cancelled` with zero steps run
     /// and can be rerun by workflow run.
@@ -853,11 +855,15 @@ pub(crate) struct MergeRecovery {
 
 enum MergeObstruction {
     Conflict,
-    BaseMoved,
+    BaseMoved { can_carry: bool },
     FailedRequired(Vec<String>),
 }
 
 impl MergeRecovery {
+    pub(crate) const fn can_carry_approval(&self) -> bool {
+        matches!(self.cause, MergeObstruction::BaseMoved { can_carry: true })
+    }
+
     pub(crate) fn work_continuation(
         self,
         base: &str,
@@ -868,7 +874,7 @@ impl MergeRecovery {
             MergeObstruction::Conflict => format!(
                 "GitHub confirms a merge conflict at {head}. Fetch origin/{base}, update the task branch with it (rebase, or merge origin/{base} when the brief says not to rebase), resolve the conflicts, run the relevant checks, and push the same PR branch (with --force-with-lease after a rebase)."
             ),
-            MergeObstruction::BaseMoved => match pre_merge_check {
+            MergeObstruction::BaseMoved { .. } => match pre_merge_check {
                 Some(command) => format!(
                     "The base moved at reviewed head {head}. Fetch origin/{base}, update the task branch with it (rebase, or merge origin/{base} when the brief says not to rebase), run the project's pre-merge check (`{command}`) and report its result, and push the same PR branch (with --force-with-lease after a rebase)."
                 ),
@@ -890,6 +896,7 @@ impl MergeRecovery {
             "Report the published head for fresh review."
         };
         WorkContinuation {
+            refresh_approval: None,
             held_context: None,
             instruction: format!("{instruction} {suffix}"),
             require_new_head_from: Some(head),
@@ -913,7 +920,10 @@ impl Observation {
         }
         let cause = match checks {
             CheckState::Conflict => MergeObstruction::Conflict,
-            CheckState::BaseMoved => MergeObstruction::BaseMoved,
+            CheckState::BaseMoved => MergeObstruction::BaseMoved { can_carry: true },
+            CheckState::BaseMovedWithUnreadyChecks => {
+                MergeObstruction::BaseMoved { can_carry: false }
+            }
             CheckState::FailedRequired(names) => MergeObstruction::FailedRequired(names.clone()),
             CheckState::PreStartCancelled(cancelled) => {
                 MergeObstruction::FailedRequired(cancelled.checks.clone())
@@ -1003,6 +1013,7 @@ impl Observation {
                             checks: CheckState::Blocked
                                 | CheckState::Conflict
                                 | CheckState::BaseMoved
+                                | CheckState::BaseMovedWithUnreadyChecks
                                 | CheckState::FailedRequired(_)
                                 | CheckState::Unknown,
                             ..

@@ -398,6 +398,7 @@ const historyRecord = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("pull_request"), url: z.httpUrl() }),
   z.object({ kind: z.literal("verdict"), verdict }),
   z.object({ kind: z.literal("question"), question }),
+  z.object({ kind: z.literal("approval_carried_over"), approvedHead: head, newHead: head }),
   z.object({ kind: z.literal("merged"), commit: head }),
   z.object({
     kind: z.literal("finished"),
