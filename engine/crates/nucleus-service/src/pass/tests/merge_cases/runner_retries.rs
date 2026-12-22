@@ -12,6 +12,8 @@ mod dependents;
 const ID: &str = "runner-shortage";
 const RUN: u64 = 47_837_171_931;
 const FIRST_JOB: u64 = 60_000_000_000;
+/// A cancelled job whose annotations GitHub fails to return.
+const UNREAD_JOB: u64 = 70_000_000_000;
 const START: u64 = 1_800_000_000_000;
 const MINUTE: u64 = 60_000;
 const DAY: u64 = 24 * 60 * MINUTE;
@@ -37,15 +39,48 @@ struct GitHubFacts {
     workflow: (StatusCode, String),
     run_read: StatusCode,
     event: &'static str,
-    /// How the base's latest change to the workflow compares with the head.
-    head_from_base_change: &'static str,
+    /// The workflow file's version at the fork point, then at each newer base
+    /// commit. The head has `v1`.
+    base_files: Vec<&'static str>,
+    base_event: Option<&'static str>,
     /// Reruns of any run but the shortage's.
     other_reruns: usize,
+    other_status: &'static str,
 }
 
 type Facts = Arc<Mutex<GitHubFacts>>;
 
+/// The base's commits, oldest first. The first is in the head.
+fn base_commit(index: usize) -> String {
+    format!("{index:040x}")
+}
+
 impl GitHubFacts {
+    /// Answer the query for the workflow file at each commit.
+    fn files(&self, query: &str) -> Value {
+        let events = self.base_event.map(|event| json!({"__typename": event}));
+        let mut repository = json!({"pullRequest": {"timelineItems": {
+            "nodes": events.into_iter().collect::<Vec<_>>()
+        }}});
+        for field in query
+            .split_whitespace()
+            .filter(|field| field.contains(":object("))
+        {
+            let (alias, rest) = field.split_once(':').unwrap();
+            let expression = rest.split('"').nth(1).unwrap();
+            let (sha, path) = expression.split_once(':').unwrap();
+            assert_eq!(path, ".github/workflows/ci.yml");
+            let version = if sha == self.head.to_string() {
+                "v1"
+            } else {
+                let index = usize::from_str_radix(sha, 16).unwrap();
+                self.base_files[index]
+            };
+            repository[alias] = json!({"oid": version});
+        }
+        json!({"data": {"repository": repository}})
+    }
+
     fn graph(&self) -> Value {
         let mut graph = if self.check_conclusion == "SUCCESS" {
             forge_checks(&self.head)
@@ -57,6 +92,7 @@ impl GitHubFacts {
                 "https://github.com/{REPOSITORY}/actions/runs/{RUN}/job/{}",
                 FIRST_JOB + self.attempt
             ));
+            check["completedAt"] = json!(rfc3339(self.cancelled_ms));
             if self.check_conclusion == "FAILURE" {
                 check["conclusion"] = json!("FAILURE");
                 check["steps"]["totalCount"] = json!(4);
@@ -90,14 +126,17 @@ impl GitHubFacts {
     }
 }
 
+fn rfc3339(ms: u64) -> String {
+    OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
+        .unwrap()
+        .format(&Rfc3339)
+        .unwrap()
+}
+
 async fn github_job(State(facts): State<Facts>, Path(job): Path<u64>) -> Json<Value> {
     let facts = facts.lock().unwrap();
-    assert_eq!(job, FIRST_JOB + facts.attempt);
-    let completed =
-        OffsetDateTime::from_unix_timestamp_nanos(i128::from(facts.cancelled_ms) * 1_000_000)
-            .unwrap()
-            .format(&Rfc3339)
-            .unwrap();
+    assert!(job == UNREAD_JOB || job == FIRST_JOB + facts.attempt);
+    let completed = rfc3339(facts.cancelled_ms);
     Json(json!({
         "id": job,
         "run_id": RUN,
@@ -115,9 +154,13 @@ async fn github_job(State(facts): State<Facts>, Path(job): Path<u64>) -> Json<Va
 
 async fn github_annotations(State(facts): State<Facts>, Path(job): Path<u64>) -> impl IntoResponse {
     let facts = facts.lock().unwrap();
-    assert_eq!(job, FIRST_JOB + facts.attempt);
+    assert!(job == UNREAD_JOB || job == FIRST_JOB + facts.attempt);
     (
-        facts.annotations,
+        if job == UNREAD_JOB {
+            StatusCode::BAD_GATEWAY
+        } else {
+            facts.annotations
+        },
         Json(if facts.has_annotation {
             json!([{
                 "path": ".github",
@@ -150,23 +193,24 @@ fn workflow_routes() -> Router<Facts> {
             }),
         )
         .route(
-            &format!("/repos/{REPOSITORY}/commits"),
-            get(|uri: axum::http::Uri| async move {
-                let query = uri.query().unwrap();
-                assert!(
-                    query.contains("path=.github%2Fworkflows%2Fci.yml"),
-                    "{query}"
-                );
-                Json(json!([{"sha": "d".repeat(40)}]))
-            }),
-        )
-        .route(
             &format!("/repos/{REPOSITORY}/compare/{{range}}"),
             get(
                 |State(facts): State<Facts>, Path(range): Path<String>| async move {
                     let facts = facts.lock().unwrap();
-                    assert_eq!(range, format!("{}...{}", "d".repeat(40), facts.head));
-                    Json(json!({"status": facts.head_from_base_change}))
+                    assert_eq!(range, format!("{}...main", facts.head));
+                    let commits = facts
+                        .base_files
+                        .iter()
+                        .enumerate()
+                        .skip(1)
+                        .map(|(index, _)| {
+                            json!({
+                                "sha": base_commit(index),
+                                "parents": [{"sha": base_commit(index - 1)}]
+                            })
+                        });
+                    let commits = commits.collect::<Vec<_>>();
+                    Json(json!({"total_commits": commits.len(), "commits": commits}))
                 },
             ),
         )
@@ -201,8 +245,10 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
         workflow: (StatusCode::NOT_FOUND, String::new()),
         run_read: StatusCode::OK,
         event: "pull_request",
-        head_from_base_change: "ahead",
+        base_files: vec!["v1"],
+        base_event: None,
         other_reruns: 0,
+        other_status: "completed",
     }));
     let (forge, server) = serve_forge(
         Router::new()
@@ -213,7 +259,15 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
             .route(
                 "/graphql",
                 post(
-                    |State(facts): State<Facts>| async move { Json(facts.lock().unwrap().graph()) },
+                    |State(facts): State<Facts>, Json(body): Json<Value>| async move {
+                        let facts = facts.lock().unwrap();
+                        let query = body["query"].as_str().unwrap();
+                        Json(if query.contains(":object(") {
+                            facts.files(query)
+                        } else {
+                            facts.graph()
+                        })
+                    },
                 ),
             )
             .route(
@@ -228,9 +282,12 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
                 &format!("/repos/{REPOSITORY}/actions/runs"),
                 get(|State(facts): State<Facts>| async move {
                     let facts = facts.lock().unwrap();
-                    Json(json!({"total_count": 1, "workflow_runs": [{
+                    Json(json!({"total_count": 2, "workflow_runs": [{
                         "id": RUN, "run_attempt": facts.attempt, "head_sha": facts.head,
                         "status": facts.run_status
+                    }, {
+                        "id": RUN + 1, "run_attempt": 1, "head_sha": facts.head,
+                        "status": facts.other_status
                     }]}))
                 }),
             )

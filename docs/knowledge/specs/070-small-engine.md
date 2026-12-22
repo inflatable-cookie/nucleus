@@ -881,16 +881,20 @@ Later decisions carry their own attribution.
     `needs:` in the run's workflow file at that head lead from its job to the
     cancelled one, directly or through other jobs. Each check must match
     exactly one job. GitHub runs pull request workflows from a merge with the
-    base, so the head must also hold the base's latest change to that file.
-    If any of this can't be shown, the head gets one rerun while the failure
-    is unproven. The next unproven failure goes to the worker. A read that
-    fails temporarily is repeated for five minutes before it counts as
-    unproven, and the 24-hour budget keeps running. Every other failure goes
+    base, so no base commit the head lacks may change that file, and the
+    base must not have been replaced. If any of this can't be shown, the head
+    gets one rerun while the failure is unproven. The next unproven failure
+    goes to the worker. A read that fails temporarily is repeated for five
+    minutes before it counts as unproven, and the 24-hour budget keeps
+    running. That covers only failures the missing evidence could explain,
+    by start time and `needs:`. Every other failure goes
     to the worker at once, including a dependent that also needs another job
     that failed.
 
     A gating cancellation without runner evidence in another run keeps its
-    own three reruns beside the shortage. Once those are spent, it goes to
+    own three reruns beside the shortage. The two never overlap: neither is
+    sent while a workflow on the head is active or the other's rerun is
+    unconfirmed. Once the three are spent, it goes to
     the worker when the shortage ends or its budget runs out. The task's
     `runner_rerun` history and its wait show which rule applied.
 

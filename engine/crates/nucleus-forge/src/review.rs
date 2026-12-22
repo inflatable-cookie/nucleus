@@ -125,6 +125,7 @@ impl GitHub {
             account,
             accounts: self.accounts.clone(),
             ancestors: tokio::sync::Mutex::default(),
+            workflows: tokio::sync::Mutex::default(),
             write_pacing: self.write_pacing,
         })
     }

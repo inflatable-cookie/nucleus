@@ -52,7 +52,30 @@ impl Service {
         Ok(runner_wait(&record, next, now))
     }
 
-    /// Rerun or keep waiting. Breaks with the failed checks the worker must see.
+    /// Whether a rerun was sent for the attempt these runs still show. Its
+    /// outcome is unknown until GitHub reports the next one.
+    pub(super) async fn shortage_rerun_unsettled(
+        &self,
+        row: &TaskRow,
+        head: &Head,
+        runs: &[WorkflowRunRef],
+    ) -> Result<bool, ServiceError> {
+        let task = &row.task;
+        let binding = CheckRerunBinding {
+            pull_url: task.pull_request().ok_or(ServiceError::Input)?.url.clone(),
+            head: head.clone(),
+        };
+        let record = self
+            .state
+            .lock()
+            .await
+            .store
+            .runner_reruns(&task.identity().id, &binding)?;
+        Ok(record.is_some_and(|record| runs.iter().any(|run| !record.can_target(*run))))
+    }
+
+    /// Rerun or keep waiting. `other_unsettled` keeps a due rerun back while
+    /// another one on this head has no known outcome. Breaks with the failed checks the worker must see.
     pub(super) async fn retry_runner_shortage(
         &self,
         row: &TaskRow,
@@ -60,6 +83,7 @@ impl Service {
         head: &Head,
         shortage: &RunnerShortage,
         runs: &[WorkflowRunRef],
+        other_unsettled: bool,
     ) -> Result<ControlFlow<Vec<String>, Action>, ServiceError> {
         let task = &row.task;
         let id = &task.identity().id;
@@ -87,8 +111,9 @@ impl Service {
         }
         let run = runs.iter().copied().find(|run| record.can_target(*run));
         let next = run.map(|_| record.next_retry_ms());
-        let Some(run) = run.filter(|_| !shortage.checks_pending && record.next_retry_ms() <= now)
-        else {
+        let Some(run) = run.filter(|_| {
+            !other_unsettled && !shortage.checks_pending && record.next_retry_ms() <= now
+        }) else {
             return wait(&record, next.filter(|next| *next > now), now);
         };
         if self.dispatch_mode().await == DispatchMode::Stopped {
@@ -102,7 +127,7 @@ impl Service {
         let slot = &mut claim;
         let write = self
             .forge
-            .rerun_runner_shortage(target, head, run, || async {
+            .rerun_runner_shortage(target, head, run.run_id, &[run], || async {
                 *slot = async {
                     let mut state = self.state.lock().await;
                     if state.dispatch_mode() == DispatchMode::Stopped {

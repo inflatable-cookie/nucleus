@@ -200,6 +200,7 @@ impl Job {
 }
 
 fn pieces(name: &str, matrix: Option<&Value>) -> Vec<Piece> {
+    let combinations = matrix.and_then(combinations);
     let mut pieces = Vec::new();
     let mut rest = name;
     while let Some((text, after)) = rest.split_once("${{") {
@@ -212,7 +213,7 @@ fn pieces(name: &str, matrix: Option<&Value>) -> Vec<Piece> {
             expression
                 .trim()
                 .strip_prefix("matrix.")
-                .and_then(|key| matrix_values(matrix?, key))
+                .and_then(|key| matrix_values(combinations.as_deref()?, key))
                 .map_or(Piece::Any, Piece::Choice),
         );
         rest = tail;
@@ -221,54 +222,149 @@ fn pieces(name: &str, matrix: Option<&Value>) -> Vec<Piece> {
     pieces
 }
 
-/// Every value `matrix.key` can take, or `None` when the file doesn't list them
-/// all as plain values.
-fn matrix_values(matrix: &Value, key: &str) -> Option<Vec<String>> {
-    let scalar = |value: &Value| match value {
-        Value::String(text) if !text.contains("${{") => Some(text.clone()),
+type Combination<'a> = BTreeMap<&'a str, &'a Value>;
+
+/// GitHub's limit on the jobs one matrix can make.
+const MAX_COMBINATIONS: usize = 256;
+
+/// Expand a matrix as GitHub does, or `None` when the file alone can't tell.
+fn combinations(matrix: &Value) -> Option<Vec<Combination<'_>>> {
+    let entries = |name: &str| -> Option<Vec<Combination<'_>>> {
+        let Some(entries) = matrix.get(name) else {
+            return Some(Vec::new());
+        };
+        entries.as_sequence()?.iter().map(properties).collect()
+    };
+    if computed(matrix) {
+        return None;
+    }
+    let mut axes = properties(matrix)?;
+    axes.remove("include");
+    axes.remove("exclude");
+    let (include, exclude) = (entries("include")?, entries("exclude")?);
+    // GitHub ignores case in property names. Two spellings of one name are
+    // left unresolved.
+    let names = axes
+        .keys()
+        .chain(include.iter().flat_map(BTreeMap::keys))
+        .copied()
+        .collect::<BTreeSet<_>>();
+    let folded = names
+        .iter()
+        .map(|name| name.to_ascii_lowercase())
+        .collect::<BTreeSet<_>>();
+    if folded.len() != names.len() {
+        return None;
+    }
+
+    let mut made: Vec<Combination<'_>> = Vec::new();
+    if !axes.is_empty() {
+        made.push(Combination::new());
+    }
+    for (name, values) in &axes {
+        let values = values.as_sequence()?;
+        if values.is_empty() || made.len() * values.len() > MAX_COMBINATIONS {
+            return None;
+        }
+        made = made
+            .iter()
+            .flat_map(|combination| {
+                values.iter().map(|value| {
+                    let mut combination = combination.clone();
+                    combination.insert(*name, value);
+                    combination
+                })
+            })
+            .collect();
+    }
+    for entry in exclude {
+        let mut kept = Vec::new();
+        for combination in made {
+            let mut excluded = true;
+            for (name, value) in &entry {
+                excluded &= same(combination.get(name)?, value)?;
+            }
+            if !excluded {
+                kept.push(combination);
+            }
+        }
+        made = kept;
+    }
+    // An include entry extends every combination whose original values it keeps.
+    // Only an entry that extends none makes a combination of its own.
+    let mut added = Vec::new();
+    for entry in include {
+        let mut extends = false;
+        for combination in &mut made {
+            let mut fits = true;
+            for name in axes.keys() {
+                if let Some(value) = entry.get(name) {
+                    fits &= same(combination.get(name)?, value)?;
+                }
+            }
+            if fits {
+                extends = true;
+                combination.extend(entry.iter().filter(|(name, _)| !axes.contains_key(*name)));
+            }
+        }
+        if !extends {
+            added.push(entry);
+        }
+    }
+    made.append(&mut added);
+    Some(made)
+}
+
+fn properties(value: &Value) -> Option<Combination<'_>> {
+    value
+        .as_mapping()?
+        .iter()
+        .map(|(name, value)| Some((name.as_str()?, value)))
+        .collect()
+}
+
+/// Whether any part of the value is an expression GitHub evaluates later.
+fn computed(value: &Value) -> bool {
+    match value {
+        Value::String(text) => text.contains("${{"),
+        Value::Sequence(values) => values.iter().any(computed),
+        Value::Mapping(entries) => entries.values().any(computed),
+        _ => false,
+    }
+}
+
+/// Compare two matrix values. `None` where GitHub's looser rules might differ.
+fn same(left: &Value, right: &Value) -> Option<bool> {
+    if left == right {
+        return Some(true);
+    }
+    let (left, right) = (plain(left)?, plain(right)?);
+    (!left.eq_ignore_ascii_case(&right)).then_some(false)
+}
+
+/// How GitHub prints a simple value.
+fn plain(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
         Value::Bool(value) => Some(value.to_string()),
         Value::Number(number) => number.as_i64().map(|number| number.to_string()),
         _ => None,
-    };
-    // GitHub ignores case in property names, so another spelling is no match here.
-    let respelled = |value: &Value| {
-        value.as_mapping().is_none_or(|entries| {
-            entries.keys().any(|name| {
-                name.as_str()
-                    .is_none_or(|name| name != key && name.eq_ignore_ascii_case(key))
-            })
+    }
+}
+
+/// Every value `matrix.name` takes, or `None` when that can't be told.
+fn matrix_values(combinations: &[Combination<'_>], name: &str) -> Option<Vec<String>> {
+    if !combinations.iter().any(|made| made.contains_key(name)) {
+        return None;
+    }
+    combinations
+        .iter()
+        // GitHub prints a missing value as an empty string.
+        .map(|made| {
+            made.get(name)
+                .map_or(Some(String::new()), |value| plain(value))
         })
-    };
-    if respelled(matrix) {
-        return None;
-    }
-    let mut values = Vec::new();
-    if let Some(axis) = matrix.get(key) {
-        for value in axis.as_sequence()? {
-            values.push(scalar(value)?);
-        }
-    }
-    let mut can_be_missing = false;
-    if let Some(entries) = matrix.get("include") {
-        for entry in entries.as_sequence()? {
-            if respelled(entry) {
-                return None;
-            }
-            match entry.get(key) {
-                Some(value) => values.push(scalar(value)?),
-                // This entry can add a combination without the key, and GitHub
-                // renders a missing value as an empty string.
-                None => can_be_missing = true,
-            }
-        }
-    }
-    if values.is_empty() {
-        return None;
-    }
-    if can_be_missing {
-        values.push(String::new());
-    }
-    Some(values)
+        .collect()
 }
 
 fn matches(pieces: &[Piece], name: &str) -> bool {
@@ -406,21 +502,43 @@ jobs:
                 "T 3",
                 Some("a"),
             ),
-            // An include entry without the key makes a combination named `T []`.
+            // These includes make a combination without `v`, named `T []`.
             (
-                "{a: {name: 'T [${{ matrix.v }}]', strategy: {matrix: {v: [1], include: [{w: 2}]}}}, b: {name: 'T []'}}",
+                "{a: {name: 'T [${{ matrix.v }}]', strategy: {matrix: {v: [1], o: [x], include: [{o: y}]}}}, b: {name: 'T []'}}",
                 "T []",
                 None,
             ),
             (
-                "{a: {name: 'T ${{ matrix.v }}', strategy: {matrix: {v: [1], include: [{w: 2}]}}}, b: {name: T}}",
+                "{a: {name: 'T ${{ matrix.v }}', strategy: {matrix: {include: [{v: 1}, {w: 2}]}}}, b: {name: T}}",
                 "T",
                 None,
             ),
             (
-                "{a: {name: '${{ matrix.v }}', strategy: {matrix: {v: [1], include: [{w: 2}]}}}, b: {name: a}}",
+                "{a: {name: '${{ matrix.v }}', strategy: {matrix: {include: [{v: 1}, {w: 2}]}}}, b: {name: a}}",
                 "a",
                 None,
+            ),
+            // These only extend `v: 1`, so every combination has it.
+            (
+                "{a: {name: 'T [${{ matrix.v }}]', strategy: {matrix: {v: [1], include: [{w: 2}]}}}, b: {name: 'T []'}}",
+                "T []",
+                Some("b"),
+            ),
+            (
+                "{a: {name: 'T [${{ matrix.v }}]', strategy: {matrix: {v: [1], o: [x], include: [{o: x, w: 2}]}}}, b: {name: 'T []'}}",
+                "T []",
+                Some("b"),
+            ),
+            // An include can add a value to some combinations and not others.
+            (
+                "{a: {name: 'T [${{ matrix.w }}]', strategy: {matrix: {v: [1, 2], include: [{v: 1, w: 3}]}}}, b: {name: 'T []'}}",
+                "T []",
+                None,
+            ),
+            (
+                "{a: {name: 'T ${{ matrix.v }}', strategy: {matrix: {v: [1, 2], exclude: [{v: 2}]}}}, b: {name: T 2}}",
+                "T 2",
+                Some("b"),
             ),
             (
                 "{a: {name: 'T ${{ matrix.V }}', strategy: {matrix: {v: [mac]}}}, b: {name: T mac}}",

@@ -1,7 +1,11 @@
 //! GitHub Actions evidence for jobs that were cancelled before acquiring a
 //! runner, and for the checks that failed only because of them.
 
-use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
+use std::{
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
+    fmt::Write as _,
+    sync::Arc,
+};
 
 use nucleus_core::{Head, ShortageFailure, ShortageLink, WorkflowRunRef};
 use reqwest::header::ACCEPT;
@@ -10,7 +14,7 @@ use serde::{Deserialize, de::DeserializeOwned};
 use crate::{
     Account, ForgeError, GitHub, MAX_CHECK_PAGES, NOT_A_WRITE, PullState, PullTarget, RerunWrite,
     classify_rerun, raw_success,
-    wire::{Checks, RunnerCandidate, RunnerEvidence, timestamp_ms},
+    wire::{Checks, FailedCheck, RunnerCandidate, RunnerEvidence, timestamp_ms},
     workflow::{Link, Workflow},
 };
 
@@ -54,23 +58,48 @@ struct Run {
 #[derive(Deserialize)]
 struct RunSource {
     id: u64,
-    run_attempt: u64,
     head_sha: Head,
     path: String,
     event: String,
 }
 
 #[derive(Deserialize)]
-struct Commit {
+struct BaseChanges {
+    total_commits: usize,
+    commits: Vec<BaseCommit>,
+}
+
+#[derive(Deserialize)]
+struct BaseCommit {
+    sha: Head,
+    parents: Vec<Parent>,
+}
+
+#[derive(Deserialize)]
+struct Parent {
     sha: Head,
 }
 
-/// The job graph of one workflow run attempt.
+/// The job graph of one workflow run.
 enum Graph {
-    Read(Workflow),
+    Read(Arc<Workflow>),
     Unusable(&'static str),
     /// Worth reading again.
     Unread(&'static str),
+}
+
+/// A cancelled check a later failure could depend on.
+struct Cause {
+    check: RunnerCandidate,
+    cancelled_ms: u64,
+    /// GitHub confirmed that the job never had a runner.
+    confirmed: bool,
+}
+
+/// Safe to place in a URL path and a query as it stands.
+fn is_plain(text: &str) -> bool {
+    text.bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"/._- ".contains(&byte))
 }
 
 /// A failed read that says nothing about the evidence, so it can be repeated.
@@ -91,47 +120,33 @@ impl GitHub {
         checks: &mut Checks,
     ) {
         let failed = checks.failed_checks();
-        let mut unsettled = BTreeSet::new();
-        let mut shortages: Vec<(RunnerCandidate, u64)> = Vec::new();
-        for candidate in checks.runner_candidates(&target.branches.repository, &failed) {
-            let evidence = self
-                .runner_cancellation(account.as_deref_mut(), target, head, &candidate)
-                .await;
-            match evidence {
-                Ok(Some(evidence)) => {
-                    let (index, run) = (candidate.index, candidate.run);
-                    if let RunnerEvidence::Unavailable(at) = evidence {
-                        shortages.push((candidate, at));
-                    } else {
-                        unsettled.insert(run);
-                    }
-                    checks.set_runner_evidence(index, evidence);
-                }
-                Err(error) if transient(&error) => {
-                    unsettled.insert(candidate.run);
-                }
-                Ok(None) | Err(_) => {}
-            }
-        }
+        let cancelled = self
+            .cancelled_checks(account.as_deref_mut(), target, head, checks, &failed)
+            .await;
         let mut graphs = BTreeMap::new();
         for failure in failed.iter().filter(|failure| failure.gating) {
             let run = failure.run;
-            // The cancelled job is confirmed in the current attempt. Every job of
-            // an earlier attempt started before it, so a later start also places
-            // the failure in the current attempt.
-            let causes = shortages
+            // A confirmed job is in the current attempt. Every job of an earlier
+            // attempt started before it, so a later start also places the
+            // failure in the current attempt. An earlier start rules it out.
+            let causes = cancelled
                 .iter()
-                .filter(|(cause, at)| {
-                    cause.run == run && failure.started_ms.is_some_and(|started| started >= *at)
+                .filter(|cause| {
+                    cause.check.run == run
+                        && failure
+                            .started_ms
+                            .is_some_and(|started| started >= cause.cancelled_ms)
                 })
                 .collect::<Vec<_>>();
-            let (Some(first_cancelled_ms), Some(last_cancelled_ms)) = (
-                causes.iter().map(|(_, at)| *at).min(),
-                causes.iter().map(|(_, at)| *at).max(),
-            ) else {
-                if unsettled.contains(&run) {
-                    checks.set_runner_evidence(failure.index, RunnerEvidence::Unsettled);
-                }
+            let confirmed = causes.iter().any(|cause| cause.confirmed);
+            let times = causes
+                .iter()
+                .filter(|cause| cause.confirmed == confirmed)
+                .map(|cause| cause.cancelled_ms)
+                .collect::<BTreeSet<_>>();
+            let (Some(first_cancelled_ms), Some(last_cancelled_ms)) =
+                (times.first().copied(), times.last().copied())
+            else {
                 continue;
             };
             let graph = match graphs.entry(run) {
@@ -141,27 +156,40 @@ impl GitHub {
                         .await,
                 ),
             };
+            // Without a confirmed cancellation there is no shortage to rerun
+            // for yet, so any doubt means reading the evidence again.
+            let unproven = |reason: String| {
+                if confirmed {
+                    ShortageLink::Unproven(reason)
+                } else {
+                    ShortageLink::Unread(reason)
+                }
+            };
             let link = match graph {
                 Graph::Unread(reason) => ShortageLink::Unread((*reason).to_owned()),
-                Graph::Unusable(reason) => ShortageLink::Unproven((*reason).to_owned()),
+                Graph::Unusable(reason) => unproven((*reason).to_owned()),
                 Graph::Read(workflow) => {
-                    let cancelled = causes
+                    let names = causes
                         .iter()
-                        .map(|(cause, _)| cause.name.as_str())
+                        .map(|cause| cause.check.name.as_str())
                         .collect::<Vec<_>>();
                     let others = failed
                         .iter()
                         .filter(|other| !other.gating && other.run == run)
                         .map(|other| other.name.as_str())
                         .collect::<Vec<_>>();
-                    match workflow.link(&failure.name, &cancelled, &others) {
-                        Link::Needs(check) => ShortageLink::Needs(check),
-                        Link::Unmapped(reason) => ShortageLink::Unproven(reason),
-                        // It may still need a job whose evidence isn't in yet.
-                        Link::Independent if unsettled.contains(&run) => {
-                            checks.set_runner_evidence(failure.index, RunnerEvidence::Unsettled);
-                            continue;
+                    match workflow.link(&failure.name, &names, &others) {
+                        Link::Needs(name)
+                            if causes
+                                .iter()
+                                .any(|cause| cause.confirmed && cause.check.name == name) =>
+                        {
+                            ShortageLink::Needs(name)
                         }
+                        Link::Needs(name) => ShortageLink::Unread(format!(
+                            "GitHub's evidence for {name:?} couldn't be read"
+                        )),
+                        Link::Unmapped(reason) => unproven(reason),
                         Link::Independent => continue,
                     }
                 }
@@ -181,8 +209,46 @@ impl GitHub {
         }
     }
 
+    /// Confirm cancelled checks. One whose evidence can't be read this time is
+    /// kept, since a later failure may still depend on it.
+    async fn cancelled_checks(
+        &self,
+        mut account: Option<&mut Account>,
+        target: &PullTarget,
+        head: &Head,
+        checks: &mut Checks,
+        failed: &[FailedCheck],
+    ) -> Vec<Cause> {
+        let mut cancelled: Vec<Cause> = Vec::new();
+        for check in checks.runner_candidates(&target.branches.repository, failed) {
+            let evidence = self
+                .runner_cancellation(account.as_deref_mut(), target, head, &check)
+                .await;
+            let confirmed_ms = match &evidence {
+                Ok(Some(RunnerEvidence::Unavailable(at))) => Some(*at),
+                Ok(Some(_)) => None,
+                Err(error) if transient(error) => None,
+                Ok(None) | Err(_) => continue,
+            };
+            if let Ok(Some(evidence)) = evidence {
+                checks.set_runner_evidence(check.index, evidence);
+            }
+            if let Some(cancelled_ms) = confirmed_ms.or(check.completed_ms) {
+                cancelled.push(Cause {
+                    check,
+                    cancelled_ms,
+                    confirmed: confirmed_ms.is_some(),
+                });
+            }
+        }
+        // Prefer an explanation that rests on confirmed evidence.
+        cancelled.sort_by_key(|cause| !cause.confirmed);
+        cancelled
+    }
+
     /// Read the `needs:` graph from the run's workflow file at the PR head, once
-    /// that file is known to be the one GitHub ran.
+    /// that file is known to be the one GitHub ran. Every attempt of a run uses
+    /// the same file, so a proven graph is kept.
     async fn workflow_graph(
         &self,
         mut account: Option<&mut Account>,
@@ -191,25 +257,29 @@ impl GitHub {
         run: WorkflowRunRef,
     ) -> Graph {
         let read = async {
-            let url =
+            let run_url =
                 self.repository_url(&target.branches, &format!("actions/runs/{}", run.run_id))?;
-            let source: RunSource = self.read_in(account.as_deref_mut(), url).await?;
-            if source.id != run.run_id
-                || source.run_attempt != run.run_attempt
-                || source.head_sha != *head
-            {
-                return Ok(Graph::Unread("GitHub reported another attempt of the run"));
+            let proven = self.workflows.lock().await;
+            if let Some((_, workflow)) = proven.iter().find(|(url, _)| *url == run_url) {
+                return Ok(Graph::Read(Arc::clone(workflow)));
             }
-            let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/._- ".contains(&byte);
-            if !source.path.starts_with(".github/workflows/") || !source.path.bytes().all(plain) {
+            drop(proven);
+            let source: RunSource = self
+                .read_in(account.as_deref_mut(), run_url.clone())
+                .await?;
+            if source.id != run.run_id
+                || source.head_sha != *head
+                || !source.path.starts_with(".github/workflows/")
+                || !is_plain(&source.path)
+            {
                 return Ok(Graph::Unusable(
-                    "the run doesn't name a workflow file in this repository",
+                    "the run doesn't name a workflow file at this head",
                 ));
             }
             let ran_from_head = match source.event.as_str() {
                 "push" | "workflow_dispatch" => true,
                 "pull_request" | "pull_request_review" | "pull_request_review_comment" => {
-                    self.base_file_is_in_head(account.as_deref_mut(), target, head, &source.path)
+                    self.merges_keep_file(account.as_deref_mut(), target, head, &source.path)
                         .await?
                 }
                 _ => false,
@@ -234,13 +304,18 @@ impl GitHub {
                 }
                 None => self.request(request, NOT_A_WRITE, raw_success).await?,
             };
-            Ok(std::str::from_utf8(&file)
-                .ok()
-                .and_then(Workflow::parse)
-                .map_or(
-                    Graph::Unusable("the workflow file's job graph couldn't be parsed"),
-                    Graph::Read,
-                ))
+            let Some(workflow) = std::str::from_utf8(&file).ok().and_then(Workflow::parse) else {
+                return Ok(Graph::Unusable(
+                    "the workflow file's job graph couldn't be parsed",
+                ));
+            };
+            let workflow = Arc::new(workflow);
+            let mut proven = self.workflows.lock().await;
+            if proven.len() == 64 {
+                proven.pop_front();
+            }
+            proven.push_back((run_url, Arc::clone(&workflow)));
+            Ok(Graph::Read(workflow))
         };
         read.await.unwrap_or_else(|error: ForgeError| {
             let reason = "the workflow file couldn't be read";
@@ -252,31 +327,86 @@ impl GitHub {
         })
     }
 
-    /// Whether the head already holds the base's latest change to `path`.
+    /// Whether every merge GitHub could have made of this head into its base
+    /// holds the head's version of `path`.
     ///
-    /// GitHub runs these events from a merge of the head into the base, and
-    /// reports only the head. With no newer base change, no merge made since the
-    /// PR opened can have altered the head's version of the file.
-    async fn base_file_is_in_head(
+    /// Pull request events run from such a merge, but GitHub reports only the
+    /// head. The base's tip at that time is either in the head, which makes the
+    /// merge identical to the head, or among the commits the head lacks. So the
+    /// file is read at each of those, because a path's own history can leave out
+    /// a change that a later merge undid.
+    async fn merges_keep_file(
         &self,
         mut account: Option<&mut Account>,
         target: &PullTarget,
         head: &Head,
         path: &str,
     ) -> Result<bool, ForgeError> {
-        let mut url = self.repository_url(&target.branches, "commits")?;
-        url.query_pairs_mut()
-            .append_pair("sha", &target.branches.base)
-            .append_pair("path", path)
-            .append_pair("per_page", "1");
-        let latest: Vec<Commit> = self.read_in(account.as_deref_mut(), url).await?;
-        match latest.first() {
-            Some(commit) => {
-                self.compare(account, &target.branches, &commit.sha, head)
-                    .await
-            }
-            None => Ok(true),
+        let base = &target.branches.base;
+        if !is_plain(base) {
+            return Ok(false);
         }
+        let url = self.repository_url(
+            &target.branches,
+            &format!("compare/{head}...{base}?per_page=100"),
+        )?;
+        let changes: BaseChanges = self.read_in(account.as_deref_mut(), url).await?;
+        if changes.commits.len() != changes.total_commits {
+            return Ok(false);
+        }
+        let ahead = changes
+            .commits
+            .iter()
+            .map(|commit| commit.sha.to_string())
+            .collect::<BTreeSet<_>>();
+        // Commits in the head that these build on, which include any merge base.
+        let shared = changes
+            .commits
+            .iter()
+            .flat_map(|commit| &commit.parents)
+            .map(|parent| parent.sha.to_string())
+            .filter(|sha| !ahead.contains(sha))
+            .collect::<BTreeSet<_>>();
+        let mut files = String::new();
+        for (index, sha) in std::iter::once(head.to_string())
+            .chain(ahead)
+            .chain(shared)
+            .enumerate()
+        {
+            let _ = write!(
+                files,
+                " f{index}:object(expression:\"{sha}:{path}\"){{oid}}"
+            );
+        }
+        // A base that was replaced can have had commits its history no longer shows.
+        let query = format!(
+            "query($owner:String!,$repo:String!,$number:Int!){{repository(owner:$owner,name:$repo){{
+              pullRequest(number:$number){{timelineItems(last:1,itemTypes:[BASE_REF_CHANGED_EVENT,BASE_REF_FORCE_PUSHED_EVENT,AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]){{nodes{{__typename}}}}}}{files}
+            }}}}"
+        );
+        let Some(facts) = self
+            .query_pull(account, target, &query, false, None)
+            .await?
+            .repository()
+        else {
+            return Ok(false);
+        };
+        let base_kept = facts
+            .pointer("/pullRequest/timelineItems/nodes")
+            .and_then(serde_json::Value::as_array)
+            .is_some_and(Vec::is_empty);
+        let file = |index: usize| facts[format!("f{index}")]["oid"].as_str();
+        let ahead = changes.commits.len();
+        let count = files.matches(":object(").count();
+        let all = |mut range: std::ops::Range<usize>, wanted: Option<&str>| {
+            wanted.is_some() && range.all(|index| file(index) == wanted)
+        };
+        // Either the base always had the head's version, or it never changed its own.
+        Ok(
+            base_kept
+                && file(0).is_some()
+                && (all(1..ahead + 1, file(0)) || all(1..count, file(1))),
+        )
     }
 
     async fn read_in<T: DeserializeOwned>(
@@ -304,7 +434,7 @@ impl GitHub {
             return Ok(None);
         }
         if job.head_sha != *head || job.run_attempt != run.run_attempt {
-            return Ok(Some(RunnerEvidence::Unsettled));
+            return Ok(Some(RunnerEvidence::Stale));
         }
         if job.status != "completed"
             || job.conclusion.as_deref() != Some("cancelled")
@@ -344,13 +474,14 @@ impl GitHub {
         Ok(None)
     }
 
-    /// Rerun failed jobs only while all Actions runs on the PR head are complete
-    /// and the target run still refers to the observed GitHub attempt.
+    /// Rerun `run`'s failed jobs only while all Actions runs on the PR head are
+    /// complete and every run in `observed` is still at that GitHub attempt.
     pub async fn rerun_runner_shortage<Admission: Future<Output = bool>>(
         &self,
         target: &PullTarget,
         head: &Head,
-        run: WorkflowRunRef,
+        run: u64,
+        observed: &[WorkflowRunRef],
         admit: impl FnOnce() -> Admission,
     ) -> RerunWrite {
         let reply = async {
@@ -360,14 +491,14 @@ impl GitHub {
                 || pull.draft != Some(false)
                 || pull.head.sha != *head
                 || !self
-                    .runner_rerun_is_current(&mut account, target, head, run)
+                    .runner_rerun_is_current(&mut account, target, head, observed)
                     .await?
             {
                 return Err(ForgeError::Withheld);
             }
             let url = self.repository_url(
                 &target.branches,
-                &format!("actions/runs/{}/rerun-failed-jobs", run.run_id),
+                &format!("actions/runs/{run}/rerun-failed-jobs"),
             )?;
             let request = self.client.post(url).json(&serde_json::json!({}));
             self.exchange(&mut account, request, Some(admit()), raw_success)
@@ -382,9 +513,9 @@ impl GitHub {
         account: &mut Account,
         target: &PullTarget,
         head: &Head,
-        target_run: WorkflowRunRef,
+        observed: &[WorkflowRunRef],
     ) -> Result<bool, ForgeError> {
-        let mut matched = false;
+        let mut matched = BTreeSet::new();
         for page in 1..=MAX_CHECK_PAGES {
             let url = self.repository_url(
                 &target.branches,
@@ -395,15 +526,15 @@ impl GitHub {
                 if run.head_sha != *head || run.status != "completed" {
                     return Ok(false);
                 }
-                if run.id == target_run.run_id {
-                    if run.attempt != target_run.run_attempt {
+                if let Some(wanted) = observed.iter().find(|wanted| wanted.run_id == run.id) {
+                    if run.attempt != wanted.run_attempt {
                         return Ok(false);
                     }
-                    matched = true;
+                    matched.insert(run.id);
                 }
             }
             if (page - 1) * 100 + runs.workflow_runs.len() >= runs.total_count {
-                return Ok(matched);
+                return Ok(matched.len() == observed.len());
             }
             if runs.workflow_runs.len() != 100 {
                 break;

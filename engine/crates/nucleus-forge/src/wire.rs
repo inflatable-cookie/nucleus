@@ -177,8 +177,10 @@ enum NamedCheck {
         details_url: Option<String>,
         #[serde(default)]
         started_at: Option<String>,
+        #[serde(default)]
+        completed_at: Option<String>,
         #[serde(skip)]
-        runner_evidence: Option<RunnerEvidence>,
+        runner_evidence: Option<Box<RunnerEvidence>>,
         #[serde(deserialize_with = "Deserialize::deserialize")]
         conclusion: Option<String>,
         #[serde(rename = "isRequired")]
@@ -239,6 +241,13 @@ impl NamedCheck {
         timestamp_ms(started_at.as_deref()?)
     }
 
+    fn completed_ms(&self) -> Option<u64> {
+        let Self::CheckRun { completed_at, .. } = self else {
+            return None;
+        };
+        timestamp_ms(completed_at.as_deref()?)
+    }
+
     fn runner_candidate(&self, repository: &crate::Repository) -> Option<(WorkflowRunRef, u64)> {
         let Self::CheckRun { details_url, .. } = self else {
             return None;
@@ -265,15 +274,15 @@ impl NamedCheck {
             runner_evidence, ..
         } = self
         {
-            *runner_evidence = Some(evidence);
+            *runner_evidence = Some(Box::new(evidence));
         }
     }
 
-    const fn runner_evidence(&self) -> Option<&RunnerEvidence> {
+    fn runner_evidence(&self) -> Option<&RunnerEvidence> {
         match self {
             Self::CheckRun {
                 runner_evidence, ..
-            } => runner_evidence.as_ref(),
+            } => runner_evidence.as_deref(),
             Self::StatusContext { .. } => None,
         }
     }
@@ -288,7 +297,7 @@ impl NamedCheck {
                 ..
             } => (
                 name,
-                if matches!(runner_evidence, Some(RunnerEvidence::Unsettled)) {
+                if matches!(runner_evidence.as_deref(), Some(RunnerEvidence::Stale)) {
                     Unknown
                 } else if self.pre_start_workflow_run().is_some() {
                     PreStartCancelled
@@ -318,8 +327,8 @@ impl NamedCheck {
 }
 
 pub(super) enum RunnerEvidence {
-    /// The facts belong to another attempt or couldn't be read this time.
-    Unsettled,
+    /// The facts belong to another attempt.
+    Stale,
     /// When GitHub cancelled the job.
     Unavailable(u64),
     /// This check failed after those cancellations, for a reason tied to them.
@@ -336,6 +345,7 @@ pub(super) struct RunnerCandidate {
     pub(super) name: String,
     pub(super) run: WorkflowRunRef,
     pub(super) job_id: u64,
+    pub(super) completed_ms: Option<u64>,
 }
 
 /// A failed check and when it started.
@@ -467,6 +477,14 @@ impl GraphReply {
             .and_then(Value::as_u64)
             .map(|count| count > 0)
             .ok_or(ForgeError::Incomplete)
+    }
+
+    /// The repository a query without errors returned.
+    pub(crate) fn repository(mut self) -> Option<Value> {
+        if self.has_errors() {
+            return None;
+        }
+        self.0.pointer_mut("/data/repository").map(Value::take)
     }
 
     fn has_errors(&self) -> bool {
@@ -615,6 +633,7 @@ impl Checks {
                     name: check.result().0.to_owned(),
                     run,
                     job_id,
+                    completed_ms: check.completed_ms(),
                 })
             })
             .collect()

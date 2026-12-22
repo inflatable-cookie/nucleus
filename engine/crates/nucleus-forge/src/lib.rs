@@ -45,7 +45,7 @@ const CHECKS_QUERY: &str = "
             pageInfo{hasNextPage endCursor}
             nodes{
               __typename
-              ... on CheckRun{name detailsUrl startedAt conclusion isRequired(pullRequestNumber:$number) steps(first:1){totalCount} checkSuite{workflowRun{databaseId runAttempt}}}
+              ... on CheckRun{name detailsUrl startedAt completedAt conclusion isRequired(pullRequestNumber:$number) steps(first:1){totalCount} checkSuite{workflowRun{databaseId runAttempt}}}
               ... on StatusContext{context state isRequired(pullRequestNumber:$number)}
             }
           }
@@ -342,6 +342,8 @@ pub struct GitHub {
     account: SharedAccount,
     accounts: Arc<OnceCell<Mutex<BTreeMap<NonZeroU64, SharedAccount>>>>,
     ancestors: Mutex<VecDeque<Url>>,
+    /// Job graphs already proven for a workflow run. Reruns keep the same one.
+    workflows: Mutex<VecDeque<(Url, Arc<workflow::Workflow>)>>,
     client: Client,
     origin: String,
     write_pacing: Duration,
@@ -415,6 +417,7 @@ impl GitHub {
             accounts: Arc::default(),
             origin,
             ancestors: Mutex::default(),
+            workflows: Mutex::default(),
             write_pacing: WRITE_PACING,
         })
     }
