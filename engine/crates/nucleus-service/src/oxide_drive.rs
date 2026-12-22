@@ -110,10 +110,15 @@ async fn probe_oxide_permanent_drive(work_root: &Path) -> Result<(), String> {
             "Oxide is unavailable (`oxide pool describe --json` returned an error); reused checkout folders require Oxide's permanent drive.".to_owned(),
         );
     }
-    parse_and_check_drive(&output.stdout, work_root, device_of)
+    parse_and_check_drive(
+        &output.stdout,
+        work_root,
+        work_root_device,
+        mount_point_device,
+    )
 }
 
-fn device_of(path: &Path) -> io::Result<u64> {
+fn work_root_device(path: &Path) -> io::Result<u64> {
     let mut current = Some(path);
     while let Some(candidate) = current {
         match fs::metadata(candidate) {
@@ -130,10 +135,15 @@ fn device_of(path: &Path) -> io::Result<u64> {
     ))
 }
 
+fn mount_point_device(path: &Path) -> io::Result<u64> {
+    fs::metadata(path).map(|meta| meta.dev())
+}
+
 pub(crate) fn parse_and_check_drive(
     json_bytes: &[u8],
     work_root: &Path,
-    dev_of: impl Fn(&Path) -> io::Result<u64>,
+    work_dev_of: impl Fn(&Path) -> io::Result<u64>,
+    mount_dev_of: impl Fn(&Path) -> io::Result<u64>,
 ) -> Result<(), String> {
     let described: PoolDescribe = serde_json::from_slice(json_bytes).map_err(|_| {
         "Oxide returned unreadable JSON from `oxide pool describe --json`; reused checkout folders require Oxide's permanent drive.".to_owned()
@@ -167,10 +177,10 @@ pub(crate) fn parse_and_check_drive(
             "Oxide did not report a permanent drive mount point; reused checkout folders require Oxide's permanent drive.".to_owned(),
         );
     };
-    let work_dev = dev_of(work_root).map_err(|_| {
+    let work_dev = work_dev_of(work_root).map_err(|_| {
         "Could not verify the filesystem device of the worktrees root; reused checkout folders require Oxide's permanent drive.".to_owned()
     })?;
-    let mount_dev = dev_of(&mount_point).map_err(|_| {
+    let mount_dev = mount_dev_of(&mount_point).map_err(|_| {
         "Could not verify the filesystem device of Oxide's permanent drive; reused checkout folders require an available permanent drive.".to_owned()
     })?;
     if work_dev != mount_dev {
@@ -201,6 +211,7 @@ mod tests {
             &payload,
             Path::new("/fixture/permanent-drive/worktrees"),
             |_| Ok(42),
+            |_| Ok(42),
         );
         assert_eq!(result, Ok(()));
     }
@@ -219,13 +230,8 @@ mod tests {
         let result = parse_and_check_drive(
             &payload,
             Path::new("/fixture/permanent-drive/worktrees"),
-            |path| {
-                if path == Path::new("/fixture/permanent-drive") {
-                    Ok(10)
-                } else {
-                    Ok(20)
-                }
-            },
+            |_| Ok(20),
+            |_| Ok(10),
         );
         assert!(result.is_err());
         assert!(
@@ -233,6 +239,27 @@ mod tests {
                 .unwrap_err()
                 .contains("not on Oxide's permanent drive")
         );
+    }
+
+    #[test]
+    fn refuses_missing_mount_point_without_walking_to_parent() {
+        let dir = tempfile::tempdir().unwrap();
+        let missing_mount = dir.path().join("unmounted-drive");
+        let work_root = dir.path().join("worktrees");
+        std::fs::create_dir(&work_root).unwrap();
+        let payload = serde_json::to_vec(&json!({
+            "schema": "oxide.pool.describe/1",
+            "removable": {
+                "mount_point": missing_mount,
+                "mode": "permanent",
+                "available": true
+            }
+        }))
+        .unwrap();
+        let result =
+            parse_and_check_drive(&payload, &work_root, work_root_device, mount_point_device);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().contains("Oxide's permanent drive"));
     }
 
     #[test]
@@ -248,7 +275,8 @@ mod tests {
                 parse_and_check_drive(
                     &bytes,
                     Path::new("/fixture/permanent-drive/worktrees"),
-                    |_| Ok(42)
+                    |_| Ok(42),
+                    |_| Ok(42),
                 )
                 .is_err(),
                 "expected refusal for {payload}"

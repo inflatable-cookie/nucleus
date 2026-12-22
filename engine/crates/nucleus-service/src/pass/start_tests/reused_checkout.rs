@@ -555,13 +555,14 @@ async fn oxide_permanent_drive_gate_controls_setting_and_allocation() {
         &allowed_json,
         fixture.service.storage.work().path(),
         |_| Ok(77),
+        |_| Ok(77),
     );
     assert_eq!(allowed, Ok(()));
     fixture
         .service
         .oxide_drive
         .set_fixture(Some(Arc::new(move |root| {
-            crate::oxide_drive::parse_and_check_drive(&allowed_json, root, |_| Ok(77))
+            crate::oxide_drive::parse_and_check_drive(&allowed_json, root, |_| Ok(77), |_| Ok(77))
         })));
     {
         let mut projects = fixture
@@ -582,17 +583,11 @@ async fn oxide_permanent_drive_gate_controls_setting_and_allocation() {
     allocate_and_retire(&fixture, "t-oxide-allowed", &slot1).await;
 
     // 4b. Different volume (st_dev mismatch): setting refused & allocation falls back.
-    let diff_dev = |path: &Path| {
-        Ok(if path == Path::new("/fixture/permanent-drive") {
-            1
-        } else {
-            2
-        })
-    };
     let diff_vol = crate::oxide_drive::parse_and_check_drive(
         &pool_json,
         fixture.service.storage.work().path(),
-        diff_dev,
+        |_| Ok(2),
+        |_| Ok(1),
     );
     assert!(diff_vol.is_err());
     {
@@ -623,7 +618,7 @@ async fn oxide_permanent_drive_gate_controls_setting_and_allocation() {
         .service
         .oxide_drive
         .set_fixture(Some(Arc::new(move |root| {
-            crate::oxide_drive::parse_and_check_drive(&pool_json, root, diff_dev)
+            crate::oxide_drive::parse_and_check_drive(&pool_json, root, |_| Ok(2), |_| Ok(1))
         })));
     let t_diff = fixture.seed("t-oxide-diff-vol").await;
     assert!(fixture.allocate(&t_diff).await.unwrap().is_some());
@@ -743,4 +738,119 @@ async fn reopened_terminal_archive_does_not_open_cleanup_against_active_successo
         git(&slot1, &["symbolic-ref", "--short", "HEAD"]),
         "ns-t-active-successor"
     );
+}
+
+/// Regression: even after the successor task finishes (done) with its worktree
+/// still awaiting retirement, a reopened archive pass for the earlier task
+/// must not open a cleanup obligation against the successor's folder, and the
+/// successor's own terminal pass must still retire its folder cleanly.
+#[tokio::test]
+async fn reopened_terminal_archive_does_not_open_cleanup_against_done_successor() {
+    let mut fixture = registered().await;
+    set_reuse_checkout_folders(&fixture, true).await;
+    fixture
+        .service
+        .set_fixture_reused_slot_census(Some(Arc::new(|| Ok(TrashCensus::fixture_quiet()))));
+
+    let slot1 = slot_path(&fixture, 1);
+    allocate_and_retire(&fixture, "t-old-done-succ", &slot1).await;
+    let old_row = fixture.service.task("t-old-done-succ").await.unwrap();
+    {
+        let state = fixture.service.state.lock().await;
+        assert!(
+            state
+                .store
+                .set_archive_settled("t-old-done-succ", old_row.version, true)
+                .unwrap()
+        );
+    }
+
+    // Successor claims slot 1, creates its worktree, and reaches Done BEFORE retiring it.
+    let successor = fixture.seed("t-done-successor").await;
+    assert!(fixture.allocate(&successor).await.unwrap().is_some());
+    assert_eq!(
+        fixture
+            .service
+            .task_checkout_path(REPOSITORY, "t-done-successor")
+            .await
+            .unwrap(),
+        slot1
+    );
+    let mut done_successor = serde_json::to_value(&successor.task).unwrap();
+    done_successor["phase"] = json!("done");
+    let done_successor: Task = serde_json::from_value(done_successor).unwrap();
+    fixture
+        .service
+        .save(&successor, done_successor, &event("done_without_pr"))
+        .await
+        .unwrap();
+    let successor_row = fixture.service.task("t-done-successor").await.unwrap();
+    assert!(slot1.exists());
+
+    // Reopen t-old's archive and run archive_done while t-done-successor still holds slot 1.
+    let old_parent = parent_thread_for_task(&slot1, "t-old-done-succ");
+    {
+        let mut state = fixture.service.state.lock().await;
+        fixture
+            .service
+            .reopen_terminal_archives(&mut state, vec![(old_parent, slot1.clone())]);
+        assert!(state.store.terminal_archive_pending(&old_row).unwrap());
+    }
+    let (forge, _forge) = crate::pass::tests::publish_checkout_forge(fixture.local.clone()).await;
+    fixture.service.forge = forge;
+    let route = fixture
+        .service
+        .project_for(successor_row.task.identity())
+        .await
+        .unwrap();
+    let successor_parent = parent_thread_for_task(&slot1, "t-done-successor");
+    let archived_rows = vec![json!({
+        "id": successor_parent,
+        "projectId": route.host_project,
+        "branch": "ns-t-done-successor",
+        "worktreePath": slot1.to_str().unwrap(),
+        "archivedAt": "2026-11-27T12:00:00Z",
+        "deletedAt": null,
+        "status": "completed",
+        "activeRunId": null,
+        "pendingRuntimeRequest": null,
+        "pendingBackgroundTasks": []
+    })];
+    let (host, native) = crate::tests::native_fixture(move |request| {
+        crate::tests::archive_snapshot_reply(request, 1, &archived_rows)
+    })
+    .await;
+    host.fixture_held_shell(&json!({
+        "kind": "snapshot",
+        "snapshot": { "snapshotSequence": 1, "projects": [], "threads": [] }
+    }));
+    fixture.service.host = host;
+    assert_eq!(
+        fixture.service.archive_done(&old_row).await.unwrap(),
+        Action::Nothing
+    );
+    assert!(
+        fixture
+            .service
+            .state
+            .lock()
+            .await
+            .store
+            .checkout_cleanup("t-old-done-succ")
+            .unwrap()
+            .is_none(),
+        "reopened old task must not open cleanup obligation against done successor"
+    );
+    assert!(slot1.exists());
+
+    // The done successor still owns slot 1 and its own terminal pass retires it.
+    assert_eq!(
+        fixture.service.archive_done(&successor_row).await.unwrap(),
+        Action::Nothing
+    );
+    assert!(
+        !slot1.exists(),
+        "done successor's own terminal pass must still retire its folder"
+    );
+    native.abort();
 }

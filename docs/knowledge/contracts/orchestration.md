@@ -182,10 +182,12 @@ next slot and falls back to `ns-<task id>` if no name can be proven free.
 Reused-name checkouts bind both the checkout path and the task ID into the ACP
 session ID and T3 parent thread ID so consecutive tasks at the same folder
 never share a session or thread; `ns-` and legacy checkouts keep their existing
-path-only IDs. If a finished task's archive pass is reopened after an active
-successor has claimed its reused folder name, the finished task archives its
-own T3 threads and treats its checkout as already gone without opening a
-cleanup obligation against the successor.
+path-only IDs. If a finished task's archive pass is reopened after a
+successor (whether still active or already finished) has claimed its reused
+folder name, the finished task archives its own T3 threads and treats its
+checkout as already gone without opening a cleanup obligation against the
+successor, while the latest owner retains normal terminal retirement of its
+folder.
 
 Reused checkout folder names require the worktrees root to live on Oxide's
 registered permanent drive (where Oxide keeps `target/` inside the worktree

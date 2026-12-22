@@ -2006,3 +2006,73 @@ async fn reject_ticket_503_host(repo_root: &Path) -> (T3, tokio::task::JoinHandl
     }));
     (host, server)
 }
+
+#[tokio::test]
+async fn put_settings_projects_refuses_reused_checkout_folders_when_oxide_drive_fails() {
+    let registry = registry_with_options(BETA_REPO, true).await;
+    registry
+        .service
+        .oxide_drive
+        .set_fixture(Some(std::sync::Arc::new(|_| {
+            Err("The worktrees root is not on Oxide's permanent drive.".to_owned())
+        })));
+
+    let snapshot = registry
+        .service
+        .settings
+        .read::<nucleus_store::Projects>()
+        .unwrap();
+    let alpha_id = snapshot.value.projects.keys().next().unwrap().clone();
+    let mut projects = snapshot.value.projects.clone();
+    projects.get_mut(&alpha_id).unwrap().reuse_checkout_folders = true;
+
+    let refused = planning::put_as(
+        &registry.api,
+        PROJECTS,
+        &BOARD_KEY,
+        &json!({"revision": snapshot.revision, "value": {"projects": projects}}),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
+    let body = json_body(refused).await;
+    let message = body["error"].as_str().unwrap_or_default();
+    assert!(
+        message.contains("reuseCheckoutFolders")
+            && message.contains("not on Oxide's permanent drive"),
+        "expected plain Oxide refusal reason, got {body}"
+    );
+    assert!(
+        !registry
+            .service
+            .settings
+            .read::<nucleus_store::Projects>()
+            .unwrap()
+            .value
+            .projects[&alpha_id]
+            .reuse_checkout_folders
+    );
+
+    // Allowed once Oxide's permanent drive matches.
+    registry
+        .service
+        .oxide_drive
+        .set_fixture(Some(std::sync::Arc::new(|_| Ok(()))));
+    let accepted = planning::put_as(
+        &registry.api,
+        PROJECTS,
+        &BOARD_KEY,
+        &json!({"revision": snapshot.revision, "value": {"projects": projects}}),
+    )
+    .await;
+    assert_eq!(accepted.status(), StatusCode::OK);
+    assert!(
+        registry
+            .service
+            .settings
+            .read::<nucleus_store::Projects>()
+            .unwrap()
+            .value
+            .projects[&alpha_id]
+            .reuse_checkout_folders
+    );
+}

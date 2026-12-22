@@ -236,12 +236,9 @@ impl Service {
             return Ok(None);
         }
         let path = self.task_checkout_path_in(&state, repository, id)?;
-        // A terminal task whose reused folder name was later claimed by an
-        // active successor must treat its own checkout as already gone.
-        if state
-            .store
-            .checkout_path_held_by_other_active_task(id, &path)?
-        {
+        // A terminal task whose reused folder name was later claimed by a
+        // successor (active or already finished) treats its checkout as gone.
+        if state.store.checkout_path_owned_by_other_task(id, &path)? {
             return Ok(None);
         }
         Ok(Some((state.store.checkout_cleanup(id)?, path)))

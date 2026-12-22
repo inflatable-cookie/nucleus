@@ -246,7 +246,7 @@ impl Store {
         )? {
             tx.execute("ALTER TABLE tasks ADD COLUMN checkout_path TEXT", [])?;
         }
-        tx.execute_batch(checkout_path::INDEXES)?;
+        tx.execute_batch(checkout_path::SCHEMA)?;
         if version < SCHEMA_VERSION {
             tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }

@@ -6,7 +6,11 @@ use rusqlite::{OptionalExtension, params};
 
 use crate::{Store, StoreError};
 
-pub(super) const INDEXES: &str = "
+pub(super) const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS checkout_path_owners (
+        path TEXT PRIMARY KEY,
+        task_id TEXT NOT NULL REFERENCES tasks(id)
+    ) STRICT;
     CREATE INDEX IF NOT EXISTS task_checkout_path_idx
         ON tasks(checkout_path) WHERE checkout_path IS NOT NULL;
     CREATE UNIQUE INDEX IF NOT EXISTS active_task_checkout_path
@@ -101,15 +105,23 @@ impl Store {
              WHERE id = ?1 AND checkout_path IS NULL AND phase NOT IN ('done', 'cancelled')",
             params![id, path],
         )?;
+        if changed == 1 {
+            tx.execute(
+                "INSERT INTO checkout_path_owners (path, task_id) VALUES (?1, ?2)
+                 ON CONFLICT(path) DO UPDATE SET task_id = excluded.task_id",
+                params![path, id],
+            )?;
+        }
         tx.commit()?;
         Ok(changed == 1)
     }
 
-    /// Whether another unfinished task currently holds `path` as its checkout.
+    /// Whether another task claimed `path` more recently than `id` (regardless
+    /// of whether that successor is still active or already finished).
     ///
     /// # Errors
     /// Returns an error if the database cannot be read.
-    pub fn checkout_path_held_by_other_active_task(
+    pub fn checkout_path_owned_by_other_task(
         &self,
         id: &str,
         path: &Path,
@@ -119,11 +131,11 @@ impl Store {
             .connection
             .prepare_cached(
                 "SELECT EXISTS (
-                    SELECT 1 FROM tasks
-                    WHERE id <> ?1 AND checkout_path = ?2 AND phase NOT IN ('done', 'cancelled')
+                    SELECT 1 FROM checkout_path_owners
+                    WHERE path = ?1 AND task_id <> ?2
                  )",
             )?
-            .query_row(params![id, path], |row| row.get(0))?)
+            .query_row(params![path, id], |row| row.get(0))?)
     }
 
     /// All tasks (active or terminal) that have recorded `path` as their checkout.
