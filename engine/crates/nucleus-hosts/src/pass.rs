@@ -84,10 +84,11 @@ impl T3Pass<'_> {
         fence: &ThreadFence,
     ) -> Result<bool, HostError> {
         if let Some(view) = projection.filter(|projection| !projection.deleted())
-            && !self
-                .host
-                .stopped_projection_quiet(thread, view, wire, fence)
-                .await?
+            && (view.has_pending_request()
+                || !self
+                    .host
+                    .stopped_projection_quiet(thread, view, wire, fence)
+                    .await?)
         {
             return Ok(false);
         }

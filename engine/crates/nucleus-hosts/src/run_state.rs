@@ -2,9 +2,52 @@
 
 use super::{
     ControlDispatch, Duration, Host, HostError, LATE_REPLY_MS, Method, MissingReceipt,
-    PREPARING_STALL_MS, Projection, Role, Run, RunObservation, RunState, ShellCustody,
+    PREPARING_STALL_MS, Projection, Role, Run, RunObservation, RunState, ShellCustody, StopMode,
     StopProgress, SystemTime, ThreadFence, UNIX_EPOCH, Value, Wire, json,
 };
+
+pub(super) fn stop_command(
+    run: &Run,
+    wire: &Wire,
+    thread: &Projection,
+    fence: &ThreadFence,
+    mode: StopMode,
+    now_ms: u64,
+) -> Option<StopProgress> {
+    let launch = run.launch();
+    let message = wire.message_id(&launch.instance);
+    if let Some((command, target)) = thread.stop_command(&message) {
+        let dispatch = ControlDispatch {
+            binding: wire.binding.clone(),
+            fence: None,
+            payload: json!({
+                "type": command, "commandId": format!("{}-{command}", launch.instance),
+                "threadId": launch.thread, "runId": target,
+            }),
+        };
+        return Some(
+            if mode != StopMode::Cancel && is_preparing_stalled(run, Some(thread), &message, now_ms)
+            {
+                StopProgress::PreparingStalled(dispatch)
+            } else {
+                StopProgress::Write(dispatch)
+            },
+        );
+    }
+    if fence.newer_than(thread.sequence()) {
+        return None;
+    }
+    let (request, decision) = thread.pending_request_stop(&message)?;
+    Some(StopProgress::Write(ControlDispatch {
+        binding: wire.binding.clone(),
+        fence: Some(fence.clone()),
+        payload: json!({
+            "type": "runtime-request.respond",
+            "commandId": format!("{}-stop-request-{request}", launch.instance),
+            "threadId": launch.thread, "requestId": request, "decision": decision,
+        }),
+    }))
+}
 
 pub(super) fn archive_command(run: &Run, wire: &Wire, fence: ThreadFence) -> StopProgress {
     let launch = run.launch();

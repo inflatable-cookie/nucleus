@@ -402,7 +402,12 @@ Later decisions carry their own attribution.
     Retained reads record a missing bounded projection when the shell still
     lists the thread. When an exact stop read shows a revoked run ended and the
     held live row cannot prove quiet, recheck the bound T3 family at or after
-    the observed revision. An exact thread-not-found reply can settle a revoked
+    the observed revision. Active turns are interrupted first. When the bound
+    turn has ended and the thread has no active turn, cancel a pending T3
+    question or decline a pending approval without sending an answer. Record
+    the exact request stop before dispatch. A definite pre-wire refusal allows
+    another attempt. An uncertain send waits for readback without resending.
+    An exact thread-not-found reply can settle a revoked
     run after the late-reply window even if the shell still lists it. Check
     local writers before releasing that custody.
     Title, settle and snooze changes preserve matching custody evidence.
