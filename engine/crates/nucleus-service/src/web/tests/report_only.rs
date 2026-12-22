@@ -2239,6 +2239,71 @@ async fn seed_prev_qa_versions(fixture: &ReportFixture) {
     }
 }
 
+async fn assert_ticket_lane_version_reads(fixture: &ReportFixture, turn: &ReportTurn) {
+    let baseline_versions = json_body(
+        get_as(
+            &fixture.api,
+            &format!("{}?versions=true", turn.lane("prev-qa")),
+            turn.key(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(baseline_versions.as_array().unwrap().len(), 1);
+    assert_eq!(baseline_versions[0]["version"], 2);
+
+    let unpinned_version = get_as(
+        &fixture.api,
+        &format!("{}?version=1", turn.lane("prev-qa")),
+        turn.key(),
+    )
+    .await;
+    assert_eq!(unpinned_version.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        json_body(unpinned_version).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("pinned to version 2")
+    );
+
+    let delivery_v1 = json_body(
+        get_as(
+            &fixture.api,
+            &format!("{}?version=1", turn.lane("qa")),
+            turn.key(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(delivery_v1["version"], 1);
+    let delivery_versions = json_body(
+        get_as(
+            &fixture.api,
+            &format!("{}?versions=true", turn.lane("qa")),
+            turn.key(),
+        )
+        .await,
+    )
+    .await;
+    assert_eq!(delivery_versions.as_array().unwrap().len(), 2);
+    assert_eq!(delivery_versions[0]["version"], 2);
+    assert_eq!(delivery_versions[1]["version"], 1);
+
+    let delivery_missing_version = get_as(
+        &fixture.api,
+        &format!("{}?version=99", turn.lane("qa")),
+        turn.key(),
+    )
+    .await;
+    assert_eq!(delivery_missing_version.status(), StatusCode::GONE);
+    assert!(
+        json_body(delivery_missing_version).await["error"]
+            .as_str()
+            .unwrap()
+            .contains("not retained")
+    );
+}
+
 #[tokio::test]
 async fn report_only_ticket_reads_pinned_baseline_while_keeping_writes_on_report_lane() {
     let fixture = ReportFixture::new().await;
@@ -2297,6 +2362,8 @@ async fn report_only_ticket_reads_pinned_baseline_while_keeping_writes_on_report
     assert_eq!(baseline_json["document"], "part-a: 8\npart-b: 9");
     assert_eq!(baseline_json["artifact"]["key"], "prev-qa");
     assert_eq!(baseline_json["artifact"]["version"], 2);
+
+    assert_ticket_lane_version_reads(&fixture, &turn).await;
 
     let write_baseline = put_as(
         &fixture.api,

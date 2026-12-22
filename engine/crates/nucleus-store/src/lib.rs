@@ -142,8 +142,10 @@ pub enum StoreError {
     McpTokenNameConflict,
     #[error("could not generate an MCP token")]
     McpTokenEntropy,
-    #[error("planning input is invalid")]
-    PlanningInput,
+    #[error("{0}")]
+    PlanningInput(&'static str),
+    #[error("lane {key} version {version} is not retained")]
+    LaneVersionNotRetained { key: String, version: u64 },
     #[error("decision option labels must be distinct")]
     DuplicateDecisionOptionLabel,
     #[error("{0}")]

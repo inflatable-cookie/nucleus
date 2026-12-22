@@ -2609,6 +2609,11 @@ fn check_amendment(
         if expected.is_some_and(|version| version != task.brief().version) {
             return Err(ServiceError::BriefConflict);
         }
+        if text.trim().is_empty() {
+            return Err(ServiceError::Store(StoreError::PlanningInput(
+                nucleus_store::planning::EMPTY_MARKDOWN_ERROR,
+            )));
+        }
         check_brief_size(text.len())?;
     }
     Ok(())

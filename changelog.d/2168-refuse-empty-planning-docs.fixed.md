@@ -1,0 +1,1 @@
+Refuse empty or whitespace-only Markdown on `lane.put`, `item.add`, `item.edit`, `papercut`, and `amend` without modifying the stored record. Add read-only `lane.get --version N` and `lane.get --versions` for planners and run tickets, distinguishing pruned versions as not retained.

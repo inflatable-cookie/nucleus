@@ -333,7 +333,7 @@ mod tests {
                     LaneDocument {
                         title: "QA".into(),
                         aim: "Qualify".into(),
-                        document: String::new(),
+                        document: "Fixture lane.".into(),
                     },
                     stamp,
                 )
@@ -348,7 +348,7 @@ mod tests {
                 LaneDocument {
                     title: lane_key.into(),
                     aim: "Ship".into(),
-                    document: String::new(),
+                    document: "Fixture lane.".into(),
                 },
                 stamp,
             )

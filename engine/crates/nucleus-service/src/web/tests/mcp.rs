@@ -489,7 +489,7 @@ async fn mcp_runway_commands_share_admission_and_gate_rules() {
     let project = "fixture-product";
     let lane = json!({"project":project, "lane":"delivery"});
     let put = call_tool(&api, &token, "lane_put", json!({
-        "project":project, "key":"delivery", "version":0, "title":"Delivery", "aim":"Ship", "document":"",
+        "project":project, "key":"delivery", "version":0, "title":"Delivery", "aim":"Ship", "document":"Fixture lane.",
         "runway":[{"type":"phase","title":"Build","intent":"Ship a slice"}]
     })).await;
     assert_eq!(put["isError"], false, "{put}");
@@ -1811,7 +1811,7 @@ async fn http_and_mcp_milestone_parity_and_token_standing() {
                 "version": 0,
                 "title": key,
                 "aim": "Ship",
-                "document": "",
+                "document": "Fixture lane.",
             }),
         )
         .await;
@@ -1975,7 +1975,7 @@ async fn mcp_milestone_attention_tracks_current_readiness() {
                 "version": 0,
                 "title": "Delivery",
                 "aim": "Ship",
-                "document": "",
+                "document": "Fixture lane.",
             }),
         )
         .await["isError"],
@@ -2008,7 +2008,7 @@ async fn mcp_milestone_attention_tracks_current_readiness() {
                 "version": 0,
                 "title": "QA",
                 "aim": "Verify",
-                "document": "",
+                "document": "Fixture lane.",
             }),
         )
         .await["isError"],

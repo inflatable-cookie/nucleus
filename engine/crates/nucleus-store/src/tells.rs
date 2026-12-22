@@ -411,7 +411,9 @@ impl Store {
         let tx = self.connection.transaction()?;
         let next_state = match transition {
             TellDispatch::Send { notice, handle } => {
-                let id = ids.first().ok_or(StoreError::PlanningInput)?;
+                let id = ids.first().ok_or(StoreError::PlanningInput(
+                    crate::planning::INVALID_PLANNING_INPUT,
+                ))?;
                 if id.starts_with(crate::planning::RUNWAY_WAKEUP_PREFIX)
                     && !tx.query_row(
                         "SELECT EXISTS(

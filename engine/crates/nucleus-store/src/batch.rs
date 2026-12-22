@@ -24,10 +24,12 @@ pub(super) fn insert(
         || batch
             .manifest
             .partition(batch.policy.shards)
-            .map_err(|_| StoreError::PlanningInput)?
+            .map_err(|_| StoreError::PlanningInput(crate::planning::INVALID_PLANNING_INPUT))?
             != batch.assignment
     {
-        return Err(StoreError::PlanningInput);
+        return Err(StoreError::PlanningInput(
+            crate::planning::INVALID_PLANNING_INPUT,
+        ));
     }
     let shard_count = batch.assignment.iter().max().copied().unwrap_or(0) + 1;
     let digest = Sha256::digest(serde_json::to_vec(&batch.manifest)?);
@@ -39,17 +41,19 @@ pub(super) fn insert(
         "INSERT INTO batch_configs VALUES (?1,?2,?3,?4,?5,?6,?7,?8)",
         params![
             task,
-            i64::try_from(shard_count).map_err(|_| StoreError::PlanningInput)?,
+            i64::try_from(shard_count)
+                .map_err(|_| StoreError::PlanningInput(crate::planning::INVALID_PLANNING_INPUT))?,
             batch.policy.wave_size,
             batch.policy.rotate_every_waves,
             review,
             serde_json::to_string(&batch.policy.exception_sweep)?,
             digest.as_slice(),
-            i64::try_from(batch.manifest.items.len()).map_err(|_| StoreError::PlanningInput)?
+            i64::try_from(batch.manifest.items.len())
+                .map_err(|_| StoreError::PlanningInput(crate::planning::INVALID_PLANNING_INPUT))?
         ],
     )?;
     for index in 0..shard_count {
-        tx.execute("INSERT INTO batch_shards (task_id, shard_index, phase, branch, threads) VALUES (?1,?2,'queued',?3,'{}')", params![task, i64::try_from(index).map_err(|_| StoreError::PlanningInput)?, format!("ns-{task}-s{index}")])?;
+        tx.execute("INSERT INTO batch_shards (task_id, shard_index, phase, branch, threads) VALUES (?1,?2,'queued',?3,'{}')", params![task, i64::try_from(index).map_err(|_| StoreError::PlanningInput(crate::planning::INVALID_PLANNING_INPUT))?, format!("ns-{task}-s{index}")])?;
     }
     for (ordinal, (item, shard)) in batch
         .manifest
@@ -58,7 +62,7 @@ pub(super) fn insert(
         .zip(&batch.assignment)
         .enumerate()
     {
-        tx.execute("INSERT INTO batch_items (task_id,shard_index,ordinal,item_id,shard_key,payload,state,updated_at_ms) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7)", params![task, i64::try_from(*shard).map_err(|_| StoreError::PlanningInput)?, i64::try_from(ordinal).map_err(|_| StoreError::PlanningInput)?, item.id, item.shard_key, serde_json::to_string(&item.payload)?, at])?;
+        tx.execute("INSERT INTO batch_items (task_id,shard_index,ordinal,item_id,shard_key,payload,state,updated_at_ms) VALUES (?1,?2,?3,?4,?5,?6,'pending',?7)", params![task, i64::try_from(*shard).map_err(|_| StoreError::PlanningInput(crate::planning::INVALID_PLANNING_INPUT))?, i64::try_from(ordinal).map_err(|_| StoreError::PlanningInput(crate::planning::INVALID_PLANNING_INPUT))?, item.id, item.shard_key, serde_json::to_string(&item.payload)?, at])?;
     }
     Ok(())
 }
@@ -252,7 +256,11 @@ impl Store {
                 "approved" => counts.approved = count,
                 "failed" => counts.failed = count,
                 "skipped" => counts.skipped = count,
-                _ => return Err(StoreError::PlanningInput),
+                _ => {
+                    return Err(StoreError::PlanningInput(
+                        crate::planning::INVALID_PLANNING_INPUT,
+                    ));
+                }
             }
         }
         Ok(counts)

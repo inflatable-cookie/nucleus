@@ -18,7 +18,9 @@ pub(super) const SCHEMA: &str = "
         WHERE checkout_path IS NOT NULL AND phase NOT IN ('done', 'cancelled');";
 
 fn path_text(path: &Path) -> Result<&str, StoreError> {
-    path.to_str().ok_or(StoreError::PlanningInput)
+    path.to_str().ok_or(StoreError::PlanningInput(
+        crate::planning::INVALID_PLANNING_INPUT,
+    ))
 }
 
 impl Store {

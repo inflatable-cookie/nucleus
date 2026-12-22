@@ -46,7 +46,9 @@ impl Store {
     pub fn create_mcp_token(&self, name: &str, now: i64) -> Result<CreatedMcpToken, StoreError> {
         let name = name.trim();
         if name.is_empty() {
-            return Err(StoreError::PlanningInput);
+            return Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            ));
         }
         let mut random = [0u8; 32];
         getrandom::fill(&mut random).map_err(|_| StoreError::McpTokenEntropy)?;

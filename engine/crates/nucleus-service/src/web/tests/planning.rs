@@ -158,7 +158,7 @@ async fn runway_admission_links_tasks_under_the_planners_current_phase() {
     let lane = format!("{PROJECT}/lanes/delivery");
     let runway_path = format!("{lane}/runway");
     let tasks = format!("{PROJECT}/tasks");
-    let mut edit = json!({"version":0,"title":"Delivery","aim":"Ship","document":""});
+    let mut edit = json!({"version":0,"title":"Delivery","aim":"Ship","document":"Fixture lane."});
     assert_eq!(
         put_as(&api, &lane, &PLANNER_KEY, &edit).await.status(),
         StatusCode::OK
@@ -258,7 +258,7 @@ async fn runway_writes_reject_wait_gates_with_dependency_guidance() {
     let lane = "/v1/planning-current/lanes/delivery";
     let runway_path = format!("{lane}/runway");
     let mut edit = json!({
-        "version":0,"title":"Delivery","aim":"Ship","document":"",
+        "version":0,"title":"Delivery","aim":"Ship","document":"Fixture lane.",
         "runway":[{"type":"gate","kind":"ui_check","title":"Visual sign-off"}]
     });
     assert_eq!(
@@ -302,7 +302,7 @@ async fn verified_planner_resume_records_the_exact_operator_relay() {
         lane,
         &PLANNER_KEY,
         &json!({
-            "version":0,"title":"Delivery","aim":"Ship","document":"",
+            "version":0,"title":"Delivery","aim":"Ship","document":"Fixture lane.",
             "runway":[{"type":"gate","kind":"ui_check","title":"Visual sign-off"}]
         }),
     )
@@ -351,7 +351,7 @@ async fn operator_passes_board_gates_without_a_relay_and_records_history() {
                 &lane,
                 &BOARD_KEY,
                 &json!({
-                    "version":0,"title":"Gate","aim":"Ship","document":"",
+                    "version":0,"title":"Gate","aim":"Ship","document":"Fixture lane.",
                     "runway":[{"type":"gate","kind":kind,"title":"Sign-off"}]
                 })
             )
@@ -395,7 +395,7 @@ async fn operator_gate_resume_rejects_a_delayed_retry_at_the_next_gate() {
             &lane,
             &BOARD_KEY,
             &json!({
-                "version":0,"title":"Gates","aim":"Ship","document":"",
+                "version":0,"title":"Gates","aim":"Ship","document":"Fixture lane.",
                 "runway":[{"type":"gate","kind":"ui_check","title":"First"},
                           {"type":"gate","kind":"decision","title":"Second"}]
             })
@@ -2440,7 +2440,7 @@ async fn milestone_http_routes_enforce_auth_fences_and_membership_rules() {
                 &api,
                 &format!("{PROJECT}/lanes/{key}"),
                 &PLANNER_KEY,
-                &json!({"version":0,"title":key,"aim":"Ship","document":""}),
+                &json!({"version":0,"title":key,"aim":"Ship","document":"Fixture lane."}),
             )
             .await
             .status(),
@@ -2729,7 +2729,7 @@ async fn milestone_admits_pinned_qa_and_tells_planner_about_verdict_and_settleme
                 &api,
                 &format!("{PROJECT}/lanes/{key}"),
                 &PLANNER_KEY,
-                &json!({"version": 0, "title": key, "aim": "Ship", "document": ""}),
+                &json!({"version": 0, "title": key, "aim": "Ship", "document": "Fixture lane."}),
             )
             .await
             .status(),

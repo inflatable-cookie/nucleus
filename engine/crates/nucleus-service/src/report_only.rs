@@ -8,7 +8,7 @@ use nucleus_forge::Branches;
 use nucleus_hosts::{HostError, NoticeOutcome, NoticeState, T3};
 use nucleus_store::{
     DispatchMode, EventDraft, StoreError, TaskRow,
-    planning::{Lane, WriteAt},
+    planning::{Lane, LaneVersionSummary, WriteAt},
 };
 use nucleus_work::{Checkout, CommitGraph, WorkError};
 
@@ -335,6 +335,12 @@ pub(super) enum ReportBasePin<'a> {
     RequireTip(&'a Head),
 }
 
+pub(crate) enum ReportLaneAccess {
+    Current,
+    Version(u64),
+    Write { version: u64, document: String },
+}
+
 impl Service {
     pub(super) async fn capture_report_base(
         &self,
@@ -407,12 +413,91 @@ impl Service {
         credential: &[u8; 32],
         project: &str,
         key: &str,
-        update: Option<(u64, String)>,
+        access: ReportLaneAccess,
     ) -> Result<Lane, ServiceError> {
         let _fence = self.report_fence(id).await;
         self.storage.database().verify()?;
         let mut state = self.state.lock().await;
-        let row = self.lookup(&state, id)?;
+        let is_write = matches!(access, ReportLaneAccess::Write { .. });
+        let (actor, pinned_baseline) =
+            self.authorize_run_lane(&state, id, instance, credential, project, key, is_write)?;
+        let mut lane = match (&pinned_baseline, &access) {
+            (Some(pin), ReportLaneAccess::Version(requested)) if *requested != pin.version => {
+                return Err(ServiceError::ReportInput(format!(
+                    "baseline lane {} is pinned to version {}",
+                    pin.key, pin.version
+                )));
+            }
+            (Some(pin), _) => state
+                .store
+                .lane_version(project, &pin.key, pin.version)?
+                .filter(|lane| lane.artifact() == *pin)
+                .ok_or(StoreError::PlanningMissing)?,
+            (None, ReportLaneAccess::Version(version)) => {
+                state.store.lane_version_checked(project, key, *version)?
+            }
+            (None, ReportLaneAccess::Current | ReportLaneAccess::Write { .. }) => state
+                .store
+                .lane(project, key)?
+                .ok_or(StoreError::PlanningMissing)?,
+        };
+        if let ReportLaneAccess::Write { version, document } = access {
+            lane.document.document = document;
+            lane = state.store.put_lane(
+                project,
+                key,
+                version,
+                lane.document,
+                WriteAt {
+                    actor: &actor,
+                    at_ms: now_ms(),
+                },
+            )?;
+            self.planning_changes.send_replace(());
+        }
+        Ok(lane)
+    }
+
+    /// List retained document versions for a lane authorized by the run ticket.
+    /// Pinned baseline lanes expose only their pinned version.
+    pub(crate) async fn report_lane_versions(
+        &self,
+        id: &str,
+        instance: &str,
+        credential: &[u8; 32],
+        project: &str,
+        key: &str,
+    ) -> Result<Vec<LaneVersionSummary>, ServiceError> {
+        let _fence = self.report_fence(id).await;
+        self.storage.database().verify()?;
+        let state = self.state.lock().await;
+        let (_, pinned_baseline) =
+            self.authorize_run_lane(&state, id, instance, credential, project, key, false)?;
+        let versions = state.store.lane_versions(project, key)?;
+        Ok(match pinned_baseline {
+            Some(pin) => versions
+                .into_iter()
+                .filter(|entry| entry.version == pin.version)
+                .collect(),
+            None => versions,
+        })
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "authenticates the run ticket and resolves lane scope in one lock hold"
+    )]
+    fn authorize_run_lane(
+        &self,
+        state: &State,
+        id: &str,
+        instance: &str,
+        credential: &[u8; 32],
+        project: &str,
+        key: &str,
+        write: bool,
+    ) -> Result<(String, Option<ReportArtifact>), ServiceError> {
+        let row = self.lookup(state, id)?;
         let run = row.task.authenticate_run(instance, credential)?;
         if run.launch().role != Role::Worker
             || run.last_send_at_ms().is_none()
@@ -429,7 +514,7 @@ impl Service {
             } else if let Some(baseline) =
                 report.baselines.iter().find(|baseline| baseline.key == key)
             {
-                if update.is_some() {
+                if write {
                     return Err(ServiceError::ReportInput(
                         "writes are bound to the report lane; baseline lanes are read-only".into(),
                     ));
@@ -439,35 +524,10 @@ impl Service {
                 return Err(CommandError::InvalidReportCredential.into());
             }
         } else {
-            self.check_brief_lane(&state, &row.task, project, key, update.is_some())?;
+            self.check_brief_lane(state, &row.task, project, key, write)?;
             None
         };
-        let mut lane = match pinned_baseline {
-            Some(pin) => state
-                .store
-                .lane_version(project, &pin.key, pin.version)?
-                .filter(|lane| lane.artifact() == pin)
-                .ok_or(StoreError::PlanningMissing)?,
-            None => state
-                .store
-                .lane(project, key)?
-                .ok_or(StoreError::PlanningMissing)?,
-        };
-        if let Some((version, text)) = update {
-            lane.document.document = text;
-            lane = state.store.put_lane(
-                project,
-                key,
-                version,
-                lane.document,
-                WriteAt {
-                    actor: &run.launch().thread,
-                    at_ms: now_ms(),
-                },
-            )?;
-            self.planning_changes.send_replace(());
-        }
-        Ok(lane)
+        Ok((run.launch().thread.clone(), pinned_baseline))
     }
 
     /// Admit an implementation run's lane read only when its held brief names

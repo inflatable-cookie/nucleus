@@ -8,7 +8,7 @@ use axum::{
     },
     http::{HeaderMap, StatusCode, request::Parts},
     response::{IntoResponse, Response},
-    routing::{delete, get, post, put},
+    routing::{delete, get, post},
 };
 use nucleus_core::{
     Authority, ReportArtifact, Role,
@@ -32,6 +32,7 @@ use crate::{
     diagnostics::StateGuard,
     planning::{ItemEditInput, ItemPromotion, LaneWrite, RunwayAction, TaskAdmission, stamp},
     project_archive::ProjectArchived,
+    report_only::ReportLaneAccess,
 };
 
 // A JSON string can use six bytes to escape one input byte.
@@ -117,18 +118,40 @@ struct ReportLaneEdit {
     document: String,
 }
 
+#[derive(Deserialize)]
+struct LaneQuery {
+    version: Option<u64>,
+    #[serde(default)]
+    versions: bool,
+}
+
 async fn run_lane(
     State(api): State<Api>,
     Path((task, instance, project, key)): Path<(String, String, String, String)>,
+    Query(query): Query<LaneQuery>,
     headers: HeaderMap,
-) -> Result<Json<ReportLane>, ApiError> {
+) -> Result<Response, ApiError> {
     let credential = credential(&headers)?;
+    if query.version.is_some() && query.versions {
+        return Err(ApiError::Invalid);
+    }
+    if query.versions {
+        let versions = api
+            .service
+            .report_lane_versions(&task, &instance, &credential, &project, &key)
+            .await
+            .map_err(run_api_error)?;
+        return Ok(Json(versions).into_response());
+    }
+    let access = query
+        .version
+        .map_or(ReportLaneAccess::Current, ReportLaneAccess::Version);
     let lane = api
         .service
-        .report_lane(&task, &instance, &credential, &project, &key, None)
+        .report_lane(&task, &instance, &credential, &project, &key, access)
         .await
         .map_err(run_api_error)?;
-    Ok(Json(lane.into()))
+    Ok(Json(ReportLane::from(lane)).into_response())
 }
 
 async fn put_run_lane(
@@ -147,7 +170,10 @@ async fn put_run_lane(
             &credential,
             &project,
             &key,
-            Some((input.version, input.document)),
+            ReportLaneAccess::Write {
+                version: input.version,
+                document: input.document,
+            },
         )
         .await
         .map_err(run_api_error)?;
@@ -176,7 +202,7 @@ pub(super) fn project_routes() -> Router<Api> {
 fn lane_routes() -> Router<Api> {
     Router::new()
         .route("/plan", get(plan).put(set_plan))
-        .route("/lanes/{key}", put(put_lane))
+        .route("/lanes/{key}", get(get_lane).put(put_lane))
         .route("/lanes/{key}/status", post(lane_status))
         .route("/lanes/{key}/runway", get(get_runway).put(set_runway))
         .route("/lanes/{key}/runway/{action}", post(change_runway))
@@ -440,6 +466,31 @@ fn runway_body<T>(input: Result<Json<T>, JsonRejection>) -> Result<T, ApiError> 
         }
         _ => body(input),
     }
+}
+
+async fn get_lane(
+    State(api): State<Api>,
+    Extension(scope): Extension<ControllerScope>,
+    ProjectSelector { project }: ProjectSelector,
+    Path(LanePath { key }): Path<LanePath>,
+    Query(query): Query<LaneQuery>,
+) -> Result<Response, ApiError> {
+    if query.version.is_some() && query.versions {
+        return Err(ApiError::Invalid);
+    }
+    let (state, project) = reading_in(&api, project.as_deref(), &scope).await?;
+    if query.versions {
+        return Ok(Json(state.store.lane_versions(&project, &key)?).into_response());
+    }
+    let lane = if let Some(version) = query.version {
+        state.store.lane_version_checked(&project, &key, version)?
+    } else {
+        state
+            .store
+            .lane(&project, &key)?
+            .ok_or(ServiceError::Store(StoreError::PlanningMissing))?
+    };
+    Ok(Json(lane).into_response())
 }
 
 async fn put_lane(

@@ -41,6 +41,12 @@ pub use removal::{ProjectRemoval, ProjectRemovalConfirmation, RemovalCleanup, Re
 /// Space for legacy Markdown even when every character uses four UTF-8 bytes.
 pub const MAX_TEXT_BYTES: usize = 4_000_000;
 
+/// Error message returned when a planning Markdown write receives empty or whitespace-only text.
+pub const EMPTY_MARKDOWN_ERROR: &str = "Markdown on stdin was empty; nothing changed";
+
+/// Default message for invalid planning inputs.
+pub(crate) const INVALID_PLANNING_INPUT: &str = "planning input is invalid";
+
 pub(super) const SCHEMA: &str = include_str!("schema.sql");
 pub(super) const RUN_PAPERCUT_SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS run_papercut_requests (
@@ -171,7 +177,7 @@ impl Store {
                 || !keys.insert(&entry.key)
                 || read::<Lane>(&tx, LaneRecord, project, &entry.key)?.is_none()
             {
-                return Err(StoreError::PlanningInput);
+                return Err(StoreError::PlanningInput(INVALID_PLANNING_INPUT));
             }
         }
         save(&tx, PlanRecord, project, project, "set", &input, stamp)?;
@@ -226,6 +232,92 @@ impl Store {
         version: u64,
     ) -> Result<Option<Lane>, StoreError> {
         lane_version(&self.connection, project, key, version)
+    }
+
+    /// Read the exact document version, distinguishing a missing lane from a
+    /// version that has been pruned or is no longer retained in history.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::PlanningMissing`] when no lane or lane history exists,
+    /// [`StoreError::LaneVersionNotRetained`] when the lane exists without that version,
+    /// or a database error.
+    pub fn lane_version_checked(
+        &self,
+        project: &str,
+        key: &str,
+        version: u64,
+    ) -> Result<Lane, StoreError> {
+        if let Some(lane) = self.lane_version(project, key, version)? {
+            return Ok(lane);
+        }
+        if self.lane_exists(project, key)? {
+            Err(StoreError::LaneVersionNotRetained {
+                key: key.to_owned(),
+                version,
+            })
+        } else {
+            Err(StoreError::PlanningMissing)
+        }
+    }
+
+    /// List retained document versions for a lane, newest first, with version,
+    /// write time, actor and UTF-8 document byte length.
+    ///
+    /// # Errors
+    /// Returns [`StoreError::PlanningMissing`] when no lane or lane history exists,
+    /// or a database error.
+    pub fn lane_versions(
+        &self,
+        project: &str,
+        key: &str,
+    ) -> Result<Vec<LaneVersionSummary>, StoreError> {
+        if !self.lane_exists(project, key)? {
+            return Err(StoreError::PlanningMissing);
+        }
+        let mut query = self.connection.prepare_cached(
+            "SELECT CAST(json_extract(snapshot, '$.version') AS INTEGER) AS version,
+                    at_ms,
+                    actor,
+                    length(CAST(coalesce(json_extract(snapshot, '$.document'), '') AS BLOB)) AS document_bytes
+             FROM planning_history
+             WHERE project = ?1 AND kind = 'lane' AND id = ?2
+               AND json_extract(snapshot, '$.version') IS NOT NULL
+             ORDER BY version DESC, (action = 'status') ASC, sequence DESC",
+        )?;
+        let rows = query.query_map(params![project, key], |row| {
+            let version: i64 = row.get(0)?;
+            let at_ms: i64 = row.get(1)?;
+            let actor: String = row.get(2)?;
+            let document_bytes: i64 = row.get(3)?;
+            Ok((version, at_ms, actor, document_bytes))
+        })?;
+        let mut seen = BTreeSet::new();
+        let mut versions = Vec::new();
+        for row in rows {
+            let (version, at_ms, actor, document_bytes) = row?;
+            let Ok(version) = u64::try_from(version) else {
+                continue;
+            };
+            if seen.insert(version) {
+                versions.push(LaneVersionSummary {
+                    version,
+                    at_ms,
+                    actor,
+                    document_bytes: usize::try_from(document_bytes).unwrap_or(0),
+                });
+            }
+        }
+        Ok(versions)
+    }
+
+    fn lane_exists(&self, project: &str, key: &str) -> Result<bool, StoreError> {
+        let exists: bool = self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM planning_lanes WHERE project = ?1 AND id = ?2)
+             OR EXISTS(SELECT 1 FROM planning_history WHERE project = ?1 AND kind = 'lane' AND id = ?2)",
+            params![project, key],
+            |row| row.get(0),
+        )?;
+        Ok(exists)
     }
 
     /// Write the lane document and its metadata at the expected version.
@@ -288,13 +380,16 @@ impl Store {
             runway,
             stamp,
         } = options;
+        if document.document.trim().is_empty() {
+            return Err(StoreError::PlanningInput(EMPTY_MARKDOWN_ERROR));
+        }
         if !valid_key(key)
             || document.title.trim().is_empty()
             || document.aim.trim().is_empty()
             || document.document.len() > MAX_TEXT_BYTES
             || !plan_fields.done_when.as_deref().is_none_or(valid_done_when)
         {
-            return Err(StoreError::PlanningInput);
+            return Err(StoreError::PlanningInput(INVALID_PLANNING_INPUT));
         }
         let tx = self.write_transaction()?;
         let current: Option<Lane> = read(&tx, LaneRecord, project, key)?;
@@ -362,7 +457,7 @@ impl Store {
             LaneDisposition::Done { note } | LaneDisposition::Dropped { note }
                 if note.trim().is_empty() =>
             {
-                return Err(StoreError::PlanningInput);
+                return Err(StoreError::PlanningInput(INVALID_PLANNING_INPUT));
             }
             _ => {}
         }
@@ -611,7 +706,7 @@ impl Store {
         let action = match &state {
             ItemState::Parked { reason, .. } if !reason.trim().is_empty() => "park",
             ItemState::Dropped { .. } => "drop",
-            _ => return Err(StoreError::PlanningInput),
+            _ => return Err(StoreError::PlanningInput(INVALID_PLANNING_INPUT)),
         };
         let tx = self.write_transaction()?;
         let saved = item_row(&tx, project, id)?;
@@ -939,7 +1034,8 @@ impl RecordKind {
 }
 
 fn table_name(kind: RecordKind) -> Result<&'static str, StoreError> {
-    kind.table().ok_or(StoreError::PlanningInput)
+    kind.table()
+        .ok_or(StoreError::PlanningInput(INVALID_PLANNING_INPUT))
 }
 
 fn read<T: DeserializeOwned>(
@@ -1103,7 +1199,8 @@ fn record_history(
     snapshot: &str,
     stamp: WriteAt<'_>,
 ) -> Result<(), StoreError> {
-    let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+    let at_ms = i64::try_from(stamp.at_ms)
+        .map_err(|_| StoreError::PlanningInput(INVALID_PLANNING_INPUT))?;
     tx.execute(
         "INSERT INTO planning_history (sequence, project, kind, id, actor, at_ms, action, snapshot)
          SELECT coalesce(max(version),0)+1, ?1, ?2, ?3, ?4, ?5, ?6, ?7 FROM planning_record_clocks",
@@ -1150,12 +1247,15 @@ fn next_version(current: u64, expected: u64) -> Result<u64, StoreError> {
 }
 
 fn validate_item(content: &ItemContent) -> Result<(), StoreError> {
+    if content.body.trim().is_empty() {
+        return Err(StoreError::PlanningInput(EMPTY_MARKDOWN_ERROR));
+    }
     if content.title.trim().is_empty()
         || content.body.len() > MAX_TEXT_BYTES
         || !content.lanes.iter().all(|key| valid_key(key))
         || content.lanes.iter().collect::<BTreeSet<_>>().len() != content.lanes.len()
     {
-        return Err(StoreError::PlanningInput);
+        return Err(StoreError::PlanningInput(INVALID_PLANNING_INPUT));
     }
     Ok(())
 }

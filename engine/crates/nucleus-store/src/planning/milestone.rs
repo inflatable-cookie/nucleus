@@ -31,7 +31,9 @@ impl MilestoneTargetKind {
         match raw {
             "milestone_qa" => Ok(Self::MilestoneQa),
             "release" => Ok(Self::Release),
-            _ => Err(StoreError::PlanningInput),
+            _ => Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            )),
         }
     }
 }
@@ -65,7 +67,9 @@ impl MilestoneStatus {
             "ready" => Ok(Self::Ready),
             "settled" => Ok(Self::Settled),
             "cancelled" => Ok(Self::Cancelled),
-            _ => Err(StoreError::PlanningInput),
+            _ => Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            )),
         }
     }
 }
@@ -87,7 +91,9 @@ impl MilestoneOutcome {
             "release_approved" => Ok(Self::ReleaseApproved),
             "held" => Ok(Self::Held),
             "cancelled" => Ok(Self::Cancelled),
-            _ => Err(StoreError::PlanningInput),
+            _ => Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            )),
         }
     }
 }
@@ -105,7 +111,9 @@ impl MilestoneMemberState {
         match raw {
             "active" => Ok(Self::Active),
             "ended" => Ok(Self::Ended),
-            _ => Err(StoreError::PlanningInput),
+            _ => Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            )),
         }
     }
 }
@@ -125,7 +133,9 @@ impl MilestoneMemberEndReason {
             "removed" => Ok(Self::Removed),
             "settled" => Ok(Self::Settled),
             "cancelled" => Ok(Self::Cancelled),
-            _ => Err(StoreError::PlanningInput),
+            _ => Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            )),
         }
     }
 }
@@ -339,13 +349,19 @@ fn validate_milestone_fields(
     report_lane_key: Option<&str>,
 ) -> Result<(), StoreError> {
     if title.trim().is_empty() || title.len() > MAX_TEXT_BYTES || scope.len() > MAX_TEXT_BYTES {
-        return Err(StoreError::PlanningInput);
+        return Err(StoreError::PlanningInput(
+            crate::planning::INVALID_PLANNING_INPUT,
+        ));
     }
     let Some(lane_key) = report_lane_key else {
-        return Err(StoreError::PlanningInput);
+        return Err(StoreError::PlanningInput(
+            crate::planning::INVALID_PLANNING_INPUT,
+        ));
     };
     if !valid_key(lane_key) || read::<Lane>(tx, LaneRecord, project, lane_key)?.is_none() {
-        return Err(StoreError::PlanningInput);
+        return Err(StoreError::PlanningInput(
+            crate::planning::INVALID_PLANNING_INPUT,
+        ));
     }
     Ok(())
 }
@@ -356,9 +372,13 @@ fn check_lane_joinable(
     lane_key: &str,
 ) -> Result<(), StoreError> {
     if !valid_key(lane_key) {
-        return Err(StoreError::PlanningInput);
+        return Err(StoreError::PlanningInput(
+            crate::planning::INVALID_PLANNING_INPUT,
+        ));
     }
-    let lane = read::<Lane>(tx, LaneRecord, project, lane_key)?.ok_or(StoreError::PlanningInput)?;
+    let lane = read::<Lane>(tx, LaneRecord, project, lane_key)?.ok_or(
+        StoreError::PlanningInput(crate::planning::INVALID_PLANNING_INPUT),
+    )?;
     if matches!(lane.disposition, LaneDisposition::Dropped { .. }) {
         return Err(StoreError::MilestoneRule(
             "dropped lane cannot join a milestone",
@@ -442,7 +462,9 @@ fn validate_request_id(request_id: Option<&str>) -> Result<Option<&str>, StoreEr
         {
             Ok(Some(value))
         }
-        Some(_) => Err(StoreError::PlanningInput),
+        Some(_) => Err(StoreError::PlanningInput(
+            crate::planning::INVALID_PLANNING_INPUT,
+        )),
     }
 }
 
@@ -464,7 +486,9 @@ fn validate_initial_lanes(
     let mut seen = BTreeSet::new();
     for lane_key in lanes {
         if !seen.insert(lane_key.as_str()) {
-            return Err(StoreError::PlanningInput);
+            return Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            ));
         }
         check_lane_joinable(tx, project, lane_key)?;
     }
@@ -532,11 +556,14 @@ impl Store {
         let request_id = validate_request_id(request_id)?.ok_or(StoreError::MilestoneInput(
             "milestone create requires requestId",
         ))?;
-        let at_ms = i64::try_from(stamp.at_ms).map_err(|_| StoreError::PlanningInput)?;
+        let at_ms = i64::try_from(stamp.at_ms)
+            .map_err(|_| StoreError::PlanningInput(crate::planning::INVALID_PLANNING_INPUT))?;
         if let Some(id) = input.id.as_deref()
             && !valid_key(id)
         {
-            return Err(StoreError::PlanningInput);
+            return Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            ));
         }
         let request_digest = hash_request_digest(&(
             "create",
@@ -681,7 +708,9 @@ impl Store {
         require_status(&row, MilestoneStatus::Open)?;
         let at_ms = super::wait::timestamp(stamp.at_ms)?;
         if reason.trim().is_empty() || reason.len() > MAX_TEXT_BYTES || !valid_key(lane_key) {
-            return Err(StoreError::PlanningInput);
+            return Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            ));
         }
         let updated = tx.execute(
             "UPDATE milestone_lanes
@@ -720,7 +749,9 @@ impl Store {
         stamp: WriteAt<'_>,
     ) -> Result<Milestone, StoreError> {
         if !valid_reason(reason) {
-            return Err(StoreError::PlanningInput);
+            return Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            ));
         }
         let tx = self.write_transaction()?;
         let row = check_milestone_revision(&tx, project, id, expected_revision)?;
@@ -749,7 +780,9 @@ impl Store {
                 .as_deref()
                 .is_some_and(|quote| !valid_reason(quote))
         {
-            return Err(StoreError::PlanningInput);
+            return Err(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT,
+            ));
         }
         let tx = self.write_transaction()?;
         let row = check_milestone_revision(&tx, project, id, expected_revision)?;

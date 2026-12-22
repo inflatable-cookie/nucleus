@@ -188,9 +188,9 @@ pub(crate) fn start_executions(
     })?;
     for shard in shards {
         let (index, branch) = shard?;
-        let worker_id = branch
-            .strip_prefix("ns-")
-            .ok_or(StoreError::PlanningInput)?;
+        let worker_id = branch.strip_prefix("ns-").ok_or(StoreError::PlanningInput(
+            crate::planning::INVALID_PLANNING_INPUT,
+        ))?;
         let mut identity = task.identity().clone();
         worker_id.clone_into(&mut identity.id);
         worker_id.clone_into(&mut identity.reference);
@@ -453,7 +453,9 @@ fn lease_wave(
             page.wave_number,
             page.base_head.as_str(),
             page.prev_wave_head.as_str(),
-            checkout.to_str().ok_or(StoreError::PlanningInput)?,
+            checkout.to_str().ok_or(StoreError::PlanningInput(
+                crate::planning::INVALID_PLANNING_INPUT
+            ))?,
             fresh_worker
         ],
     )?)?;

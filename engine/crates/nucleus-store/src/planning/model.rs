@@ -57,6 +57,16 @@ pub struct LaneDocument {
     pub document: String,
 }
 
+/// Summary metadata for one retained lane document version in `planning_history`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LaneVersionSummary {
+    pub version: u64,
+    pub at_ms: i64,
+    pub actor: String,
+    pub document_bytes: usize,
+}
+
 /// Optional plan fields updated per field alongside a single-lane write.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct LanePlanFields {
