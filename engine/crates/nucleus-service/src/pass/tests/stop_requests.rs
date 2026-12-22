@@ -2,7 +2,7 @@ use super::*;
 use serde_json::Value;
 
 #[tokio::test]
-async fn a_cancelled_worker_closes_its_pending_question_once_and_settles() {
+async fn a_cancelled_worker_closes_a_question_from_an_earlier_turn_and_settles() {
     revoked_worker_request(false).await;
 }
 
@@ -14,10 +14,9 @@ async fn an_uncertain_request_stop_waits_for_readback_without_resending() {
 async fn revoked_worker_request(uncertain: bool) {
     let (_home, mut service) = registry_fixture(GitHub::new("fixture").unwrap());
     let project = service.fixture();
-    let git = service.git.clone();
     let worktrees = crate::Worktrees::new(
         &service.storage,
-        &git,
+        &service.git,
         crate::Redactor::new([], crate::RedactionRules::common()),
     );
     let checkout = worktrees
@@ -80,15 +79,9 @@ async fn revoked_worker_request(uncertain: bool) {
             nucleus_store::TaskAdmissionFacts::default(),
         )
         .unwrap();
-    let row = service.task("worker").await.unwrap();
     let stop = async || {
-        Box::pin(service.stop_run(
-            &row,
-            &checkout,
-            observation.clone(),
-            &service.host.fixture_pass(),
-        ))
-        .await
+        let row = service.task("worker").await.unwrap();
+        Box::pin(service.advance(&row, &service.host.fixture_pass())).await
     };
     let first = stop().await;
     assert_eq!(writes.load(Ordering::Relaxed), 1, "{first:?}");
@@ -108,6 +101,14 @@ async fn revoked_worker_request(uncertain: bool) {
     assert_eq!(current.task.phase(), Phase::Cancelled);
     assert!(current.task.run().is_none(), "{next:?}");
     assert_eq!(writes.load(Ordering::Relaxed), 1);
+    let history = service.history("worker", None, 20).await.unwrap();
+    let ev: Vec<_> = history
+        .iter()
+        .filter(|ev| ev.content.kind == "run_request_stop")
+        .collect();
+    assert_eq!(ev.len(), 1);
+    let payload: Value = serde_json::from_str(&ev[0].content.detail).unwrap();
+    assert_eq!(payload["requestId"], "native-request");
     server.abort();
 }
 
@@ -128,17 +129,21 @@ async fn native_request_fixture(
     let open_row = json!({
         "id":thread, "projectId":binding.project_id, "worktreePath":binding.worktree_path,
         "branch":binding.branch, "status":"completed", "activeRunId":null,
-        "latestRunId":"native-turn", "pendingRequestCount":1, "settled":false,
-        "pendingRuntimeRequest":{"id":"native-request","kind":request_kind},
+        "latestRunId":"native-run-7", "pendingRequestCount":1, "settled":false,
+        "pendingRuntimeRequest":{"id":"native-request","kind":request_kind,"blocking":uncertain},
+        "updatedAt":"2026-12-21T09:00:00Z",
         "pendingBackgroundTasks":[]
     });
+    let message = format!("{instance}-message");
+    let runs = completed_native_runs(&message);
     let held = open_row.clone();
     let project_root = root.clone();
     let (host, server) = native_fixture(move |req| {
         let request_id = &req["id"];
         let is_open = pending.load(Ordering::Relaxed);
         let mut row = open_row.clone();
-        let sequence = if is_open { 11 } else { 12 };
+        let thread_sequence = if is_open { 11 } else { 22 };
+        let shell_sequence = if is_open { 21 } else { 23 };
         if !is_open {
             row["pendingRuntimeRequest"] = Value::Null;
             row["pendingRequestCount"] = json!(0);
@@ -151,22 +156,37 @@ async fn native_request_fixture(
         let snapshot = match req["tag"].as_str() {
             Some("orchestration.subscribeThread") => {
                 let requests = if is_open {
-                    json!([{"id":"native-request","kind":request_kind,"status":"pending"}])
+                    json!([{"id":"native-request","kind":request_kind,"status":"pending",
+                        "nodeId":"question-node","providerTurnId":"provider-turn-4",
+                        "responseCapability":if uncertain {
+                            json!({"type":"live","providerSessionId":"fixture-session"})
+                        } else {
+                            json!({"type":"message"})
+                        },
+                        "createdAt":"2026-11-29T02:31:00Z","resolvedAt":null}])
                 } else {
                     json!([])
                 };
-                json!({"snapshotSequence":sequence,"projection":{
+                json!({"snapshotSequence":thread_sequence,"projection":{
                     "thread":row,
-                    "runs":[{"id":"native-turn","status":"completed","userMessageId":format!("{instance}-message")}],
-                    "messages":[],"runtimeRequests":requests,"turnItems":[],
-                    "providerThreads":[{"id":"fixture-codex","status":"idle","pendingBackgroundTasks":[]}]
+                    "runs":runs,
+                    "messages":[{"id":message,"runId":"native-run-7"}],
+                    "providerTurns":[{"id":"provider-turn-4","nodeId":"native-node-4",
+                        "providerThreadId":"fixture-provider-thread","status":"completed"}],
+                    "nodes":[
+                        {"id":"native-node-4","runId":"native-run-4","kind":"root_turn"},
+                        {"id":"question-node","parentNodeId":"native-node-4","runId":"native-run-4",
+                            "kind":"user_input_request"}
+                    ],
+                    "runtimeRequests":requests,"turnItems":[],
+                    "providerThreads":[{"id":"fixture-provider-thread","status":"idle","pendingBackgroundTasks":[]}]
                 }})
             }
             Some("orchestration.getThreadFamily") => {
-                return success(json!({"snapshotSequence":sequence,"threads":[row]}));
+                return success(json!({"snapshotSequence":shell_sequence,"threads":[row]}));
             }
             Some("orchestration.subscribeShell") => json!({"snapshot":{
-                "snapshotSequence":sequence,
+                "snapshotSequence":shell_sequence,
                 "projects":[{"id":"local-fixture","workspaceRoot":project_root}],"threads":[row]
             }}),
             Some("orchestration.dispatchCommand") => {
@@ -181,7 +201,7 @@ async fn native_request_fixture(
                         "exit":{"_tag":"Failure","cause":[{"_tag":"Fail","error":"Unconfirmed"}]}});
                 }
                 pending.store(false, Ordering::Relaxed);
-                return success(json!({"sequence":12}));
+                return success(json!({"sequence":22}));
             }
             method => panic!("unexpected native method {method:?}"),
         };
@@ -192,10 +212,25 @@ async fn native_request_fixture(
     host.use_held_shell();
     host.fixture_project_shell(
         &json!({
-            "snapshotSequence":11, "threads":[held],
+            // T3's initial shell watermark includes events for other threads.
+            "snapshotSequence":21, "threads":[held],
             "projects":[{"id":"local-fixture","workspaceRoot":root}]
         }),
         "fixture-codex",
     );
     (host, server)
+}
+
+fn completed_native_runs(continuation_message: &str) -> Vec<Value> {
+    (1..=7)
+        .map(|ordinal| {
+            let user_message = if ordinal == 7 {
+                continuation_message.to_owned()
+            } else {
+                format!("earlier-message-{ordinal}")
+            };
+            json!({"id":format!("native-run-{ordinal}"),"ordinal":ordinal,
+                "status":"completed","userMessageId":user_message})
+        })
+        .collect()
 }

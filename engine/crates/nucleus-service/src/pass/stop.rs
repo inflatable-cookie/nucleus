@@ -207,18 +207,26 @@ impl Service {
         host: &impl TaskHost,
         dispatch: ControlDispatch,
     ) -> Result<Action, ServiceError> {
-        let _fence = self.effect(row).await?;
+        let id = &row.task.identity().id;
+        let declined = |error: &ServiceError| service_log!("{id}: run stop withheld: {error}");
+        let _fence = self.effect(row).await.inspect_err(declined)?;
         let target = DispatchTarget::Run {
             frozen: dispatch.binding(),
             checkout,
             launch: false,
         };
-        if let Some(_permit) = self.dispatch_gate(&row.task, target).await? {
+        if let Some(_permit) = self
+            .dispatch_gate(&row.task, target)
+            .await
+            .inspect_err(declined)?
+        {
             if let Some(payload) = dispatch.request_stop_payload() {
-                self.write_request_stop(&row.task.identity().id, payload.to_string(), dispatch)
+                self.write_request_stop(id, payload.to_string(), dispatch)
                     .await?;
             } else {
-                host.write_control(dispatch).await?;
+                host.write_control(dispatch)
+                    .await
+                    .inspect_err(|error| service_log!("{id}: run stop failed: {error}"))?;
             }
         }
         Ok(Action::Wait(WaitReason::Stopping))
@@ -241,11 +249,17 @@ impl Service {
             .claim_task_effect_after(id, &intent, false, Some(REFUSED))?
             .is_none()
         {
+            service_log!(
+                "{id}: request stop withheld: stop already recorded, awaiting T3 readback"
+            );
             return Ok(());
         }
         // Only a proven pre-wire refusal reopens the claim. A subsequent
         // observation of the pending request alone is not proof of non-delivery.
-        if let SendOutcome::NotSent(error) = self.host.write_stop(dispatch).await? {
+        let outcome = self.host.write_stop(dispatch).await.inspect_err(|error| {
+            service_log!("{id}: request stop delivery unconfirmed: {error}");
+        })?;
+        if let SendOutcome::NotSent(error) = outcome {
             let mut refused = event(REFUSED);
             refused.detail = intent.detail;
             self.state

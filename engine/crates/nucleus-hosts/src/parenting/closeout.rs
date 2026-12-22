@@ -202,7 +202,7 @@ impl T3 {
             if unchanged {
                 Ok(true)
             } else {
-                Err(HostError::Uncertain)
+                Err(HostError::ControlThreadChanged)
             }
         };
         match self

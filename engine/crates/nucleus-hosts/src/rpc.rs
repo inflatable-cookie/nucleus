@@ -83,6 +83,13 @@ impl ThreadFence {
             .is_some_and(|(revision, _)| revision > sequence)
     }
 
+    pub(crate) fn has_newer_thread_delta(&self, sequence: u64) -> bool {
+        // An initial shell snapshot carries a global watermark. Only a delta
+        // identifies a later event on this particular thread.
+        self.row_revision
+            .is_some_and(|(revision, initial)| !initial && revision > sequence)
+    }
+
     pub(crate) fn at_or_after(&self, sequence: u64) -> bool {
         self.row_revision
             .is_some_and(|(revision, _)| revision >= sequence)

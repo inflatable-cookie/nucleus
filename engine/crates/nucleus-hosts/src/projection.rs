@@ -681,24 +681,39 @@ impl Projection {
         self.pending_request().is_some()
     }
 
-    pub(crate) fn pending_request_stop(&self, message_id: &str) -> Option<(&str, &'static str)> {
-        if self.deleted()
-            || self.thread.active_run_id.is_some()
-            || self.runs.iter().any(|run| run.status.in_flight())
-            || !self
-                .delivery(message_id)
-                .1
-                .is_some_and(|run| run.status.run_state() == RunState::Ended)
-        {
-            return None;
+    pub(crate) fn pending_request_stop(
+        &self,
+        message_id: &str,
+    ) -> Result<Option<(&str, &'static str)>, &'static str> {
+        let Some(request) = self.pending_request() else {
+            return Ok(None);
+        };
+        if self.deleted() {
+            return Err("T3 thread is deleted");
         }
-        let request = self.pending_request()?;
+        if self.thread.active_run_id.is_some() || self.runs.iter().any(|run| run.status.in_flight())
+        {
+            return Err("T3 thread still has an active or queued run");
+        }
+        if !self
+            .delivery(message_id)
+            .1
+            .is_some_and(|run| run.status.run_state() == RunState::Ended)
+        {
+            return Err("revoked assignment has no confirmed terminal run");
+        }
+        // The request belongs to the bound thread and may predate this assignment.
+        let id = request
+            .id
+            .as_deref()
+            .filter(|id| !id.trim().is_empty())
+            .ok_or("pending T3 request has no ID")?;
         let decision = if request.kind == "user_input" {
             "cancel"
         } else {
             "decline"
         };
-        Some((request.id.as_deref()?, decision))
+        Ok(Some((id, decision)))
     }
 
     fn delivery(&self, id: &str) -> (Option<&Message>, Option<&Run>) {

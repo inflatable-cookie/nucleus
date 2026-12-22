@@ -404,9 +404,12 @@ Later decisions carry their own attribution.
     held live row cannot prove quiet, recheck the bound T3 family at or after
     the observed revision. Active turns are interrupted first. When the bound
     turn has ended and the thread has no active turn, cancel a pending T3
-    question or decline a pending approval without sending an answer. Record
-    the exact request stop before dispatch. A definite pre-wire refusal allows
-    another attempt. An uncertain send waits for readback without resending.
+    question or decline a pending approval on the bound thread, including
+    requests from earlier turns. Compare the thread snapshot sequence with
+    updates for that thread. The initial shell sequence is a global watermark.
+    Record the exact request stop before dispatch and log the reason when the
+    stop is withheld. A definite pre-wire refusal allows another attempt. An
+    uncertain send waits for readback without resending.
     An exact thread-not-found reply can settle a revoked
     run after the late-reply window even if the shell still lists it. Check
     local writers before releasing that custody.
