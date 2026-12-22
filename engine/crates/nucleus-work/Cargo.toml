@@ -12,6 +12,7 @@ longhorn-redact.workspace = true
 nucleus-core = { path = "../nucleus-core" }
 nucleus-store = { path = "../nucleus-store" }
 rustix.workspace = true
+serde_json.workspace = true
 sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true

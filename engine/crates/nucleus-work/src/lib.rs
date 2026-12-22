@@ -6,6 +6,7 @@
 )]
 
 mod custody;
+mod effigy;
 mod git;
 mod quarantine;
 mod retire;
@@ -21,6 +22,7 @@ pub use custody::{
     Checkout, Custody, Mutation, RetirementPermit, RetirementStep, WaveObservation, Worktrees,
     checkout_path,
 };
+pub use effigy::{Effigy, EffigyOutcome};
 pub use git::{CommitGraph, GitOperation, Landing};
 pub use quarantine::{QuarantineFailure, prune_quarantines};
 pub use retire::{CheckoutEntry, Retirement, TerminalWorkspace};

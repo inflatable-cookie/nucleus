@@ -336,6 +336,8 @@ fn release_commit(command: &std::path::Path) -> Option<String> {
 
 pub struct Service {
     storage: EngineStorage,
+    #[cfg(not(test))]
+    effigy: Arc<nucleus_work::Effigy>,
     volume: volume::WorkVolume,
     git: project::LocalGit,
     settings: SettingsFile,
@@ -678,6 +680,8 @@ impl Service {
         let github_accounts = Arc::new(github_accounts::GitHubAccounts::new(settings.clone()));
         let wake = Arc::new(Notify::new());
         Ok(Self {
+            #[cfg(not(test))]
+            effigy: Arc::new(nucleus_work::Effigy::new(storage.home())),
             storage,
             volume: volume::WorkVolume::new(Arc::clone(&wake)),
             git,
@@ -1155,7 +1159,12 @@ impl Service {
     pub async fn watch_host(&self) {
         let _subscription = self.watch_lock.lock().await;
         self.host.use_held_shell();
+        #[cfg(not(test))]
+        let effigy = self.watch_effigy();
+        #[cfg(test)]
+        let effigy = std::future::pending::<()>();
         tokio::join!(
+            Box::pin(effigy),
             self.watch_thread_hints(),
             Box::pin(self.watch_titles()),
             Box::pin(self.watch_housekeeping()),
@@ -2046,6 +2055,8 @@ impl Service {
         );
         #[cfg(test)]
         let worktrees = worktrees.with_git_timeout(Duration::from_mins(2));
+        #[cfg(not(test))]
+        let worktrees = self.with_effigy_retirement(worktrees);
         worktrees
     }
 

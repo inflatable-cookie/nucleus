@@ -716,6 +716,18 @@ stays outside trash pruning and keeps its registration. A later pass restores it
 without overwriting a recreated checkout. Git can remove only an absent
 checkout's verified registration.
 
+At the admitted disposal of an owned task checkout, after its processes stop and
+while its original path still exists, Nucleus runs
+`effigy container retire --worktree --yes --json` if the checkout has a root
+`effigy.toml`. The call has a two-minute limit. Nucleus records the outcome in
+task history and logs failures. Disposal proceeds after every Effigy outcome.
+Once per 24 hours, Nucleus also runs `effigy container retire --dead --yes --json`
+from its profile's maintenance directory, with a ten-minute limit. The sweep
+covers Effigy stacks machine-wide and logs its result. Both operations require
+the installed binary's `container retire --help` to advertise `--worktree`
+(Effigy #1420). Without that gate, an older dead-stack sweep could mistake an
+unmounted checkout for a deleted one and remove its database.
+
 The tracked-deletion proof claims task custody after reading the committed
 ignore rules and holds it from scratch setup through temporary file removal.
 Cleanup after a refused move takes a fresh claim and requires the same staging

@@ -15,7 +15,7 @@ use rustix::fs::{CWD, Mode, OFlags, RenameFlags, open, renameat_with};
 use sha2::{Digest, Sha256};
 
 use crate::{
-    WorkError,
+    Effigy, EffigyOutcome, WorkError,
     git::{CommitGraph, initializing},
     retire::CleanupTarget,
 };
@@ -106,6 +106,8 @@ impl<'a> RetirementStep<'a> {
     }
 }
 
+type ReportEffigy = dyn Fn(&str, EffigyOutcome) + Send + Sync;
+
 pub struct Worktrees<'a> {
     pub(super) root: StorageDirectory,
     pub(super) scratch: StorageDirectory,
@@ -114,6 +116,7 @@ pub struct Worktrees<'a> {
     pub(super) redactor: Redactor,
     pub(super) custody: Arc<Custody>,
     pub(super) git_timeout: Duration,
+    pub(super) effigy: Option<(Arc<Effigy>, Arc<ReportEffigy>)>,
 }
 
 pub struct Checkout<'a> {
@@ -176,7 +179,19 @@ impl<'a> Worktrees<'a> {
             redactor,
             custody: Arc::default(),
             git_timeout: GIT_TIMEOUT,
+            effigy: None,
         }
+    }
+
+    /// Enable best-effort container retirement on verified checkout disposal.
+    #[must_use]
+    pub fn with_effigy(
+        mut self,
+        effigy: Arc<Effigy>,
+        report: impl Fn(&str, EffigyOutcome) + Send + Sync + 'static,
+    ) -> Self {
+        self.effigy = Some((effigy, Arc::new(report)));
+        self
     }
 
     /// Override the wall-clock timeout used for ordinary Git commands.
@@ -271,6 +286,7 @@ impl Checkout<'_> {
         let branch = self.branch.clone();
         let cleanup = self.cleanup;
         let git_timeout = self.worktrees.git_timeout;
+        let effigy = self.worktrees.effigy.clone();
         move |custody| {
             let worktrees = Worktrees {
                 root,
@@ -280,6 +296,7 @@ impl Checkout<'_> {
                 redactor,
                 custody,
                 git_timeout,
+                effigy,
             };
             let checkout = Checkout {
                 worktrees: &worktrees,
