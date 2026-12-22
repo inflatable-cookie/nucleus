@@ -43,9 +43,12 @@ struct GitHubFacts {
     /// commit. The head has `v1`.
     base_files: Vec<&'static str>,
     base_event: Option<&'static str>,
-    /// Reruns of any run but the shortage's.
-    other_reruns: usize,
+    /// Reruns of any run but the shortage's, in order.
+    other_reruns: Vec<u64>,
+    other_attempt: u64,
     other_status: &'static str,
+    /// By default a rerun's delivery stays unknown.
+    rerun_reply: StatusCode,
 }
 
 type Facts = Arc<Mutex<GitHubFacts>>;
@@ -177,9 +180,25 @@ async fn github_annotations(State(facts): State<Facts>, Path(job): Path<u64>) ->
     )
 }
 
-/// What the forge reads to find the run's job graph.
+/// What the forge reads about workflow runs and their job graph.
 fn workflow_routes() -> Router<Facts> {
     Router::new()
+        .route(
+            &format!("/repos/{REPOSITORY}/actions/runs"),
+            get(|State(facts): State<Facts>| async move {
+                let facts = facts.lock().unwrap();
+                Json(json!({"total_count": 3, "workflow_runs": [{
+                    "id": RUN, "run_attempt": facts.attempt, "head_sha": facts.head,
+                    "status": facts.run_status
+                }, {
+                    "id": RUN + 1, "run_attempt": facts.other_attempt, "head_sha": facts.head,
+                    "status": facts.other_status
+                }, {
+                    "id": RUN + 2, "run_attempt": 1, "head_sha": facts.head,
+                    "status": "completed"
+                }]}))
+            }),
+        )
         .route(
             &format!("/repos/{REPOSITORY}/actions/runs/{RUN}"),
             get(|State(facts): State<Facts>| async move {
@@ -247,8 +266,10 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
         event: "pull_request",
         base_files: vec!["v1"],
         base_event: None,
-        other_reruns: 0,
+        other_reruns: Vec::new(),
+        other_attempt: 1,
         other_status: "completed",
+        rerun_reply: StatusCode::BAD_GATEWAY,
     }));
     let (forge, server) = serve_forge(
         Router::new()
@@ -278,19 +299,6 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
                 &format!("/repos/{REPOSITORY}/check-runs/{{job}}/annotations"),
                 get(github_annotations),
             )
-            .route(
-                &format!("/repos/{REPOSITORY}/actions/runs"),
-                get(|State(facts): State<Facts>| async move {
-                    let facts = facts.lock().unwrap();
-                    Json(json!({"total_count": 2, "workflow_runs": [{
-                        "id": RUN, "run_attempt": facts.attempt, "head_sha": facts.head,
-                        "status": facts.run_status
-                    }, {
-                        "id": RUN + 1, "run_attempt": 1, "head_sha": facts.head,
-                        "status": facts.other_status
-                    }]}))
-                }),
-            )
             .merge(workflow_routes())
             .route(
                 &format!("/repos/{REPOSITORY}/actions/runs/{{run}}/rerun-failed-jobs"),
@@ -301,10 +309,10 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
                         if run == RUN {
                             facts.reruns += 1;
                         } else {
-                            facts.other_reruns += 1;
+                            facts.other_reruns.push(run);
                         }
-                        // Ambiguous delivery. Keep replaying the old check and run until the test advances them.
-                        StatusCode::BAD_GATEWAY
+                        // Keep replaying the old check and run until the test advances them.
+                        facts.rerun_reply
                     },
                 ),
             )

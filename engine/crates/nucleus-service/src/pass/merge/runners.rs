@@ -38,7 +38,7 @@ impl Service {
             .await
             .store
             .runner_reruns(&task.identity().id, &binding)?;
-        let Some(record) = record else {
+        let Some(record) = record.filter(|record| record.confirmed) else {
             return Ok(pending);
         };
         let now = self.merge_now();
@@ -75,7 +75,8 @@ impl Service {
     }
 
     /// Rerun or keep waiting. `other_unsettled` keeps a due rerun back while
-    /// another one on this head has no known outcome. Breaks with the failed checks the worker must see.
+    /// another one on this head has no known outcome. Breaks with the failed
+    /// checks the worker must see.
     pub(super) async fn retry_runner_shortage(
         &self,
         row: &TaskRow,
@@ -102,6 +103,12 @@ impl Service {
         if !record.worker_checks.is_empty() {
             return Ok(ControlFlow::Break(record.worker_checks));
         }
+        if !record.confirmed {
+            // No shortage is established, so there is only evidence to read again.
+            return Ok(ControlFlow::Continue(Action::Wait(
+                WaitReason::ForgeUnknown,
+            )));
+        }
         let wait = |record: &RunnerReruns, next, now| {
             Ok(ControlFlow::Continue(runner_wait(record, next, now)))
         };
@@ -109,7 +116,13 @@ impl Service {
             self.notice_runner_exhaustion(row, head).await?;
             return wait(&record, None, now);
         }
-        let run = runs.iter().copied().find(|run| record.can_target(*run));
+        // A run already rerun at this attempt has no outcome yet, so the others
+        // wait for it. Then the one rerun least goes first.
+        let run = runs
+            .iter()
+            .copied()
+            .min_by_key(|run| (run.run_attempt, run.run_id))
+            .filter(|_| runs.iter().all(|run| record.can_target(*run)));
         let next = run.map(|_| record.next_retry_ms());
         let Some(run) = run.filter(|_| {
             !other_unsettled && !shortage.checks_pending && record.next_retry_ms() <= now

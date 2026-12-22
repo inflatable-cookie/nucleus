@@ -884,18 +884,25 @@ Later decisions carry their own attribution.
     base, so no base commit the head lacks may change that file, and the
     base must not have been replaced. If any of this can't be shown, the head
     gets one rerun while the failure is unproven. The next unproven failure
-    goes to the worker. A read that fails temporarily is repeated for five
-    minutes before it counts as unproven, and the 24-hour budget keeps
-    running. That covers only failures the missing evidence could explain,
-    by start time and `needs:`. Every other failure goes
-    to the worker at once, including a dependent that also needs another job
-    that failed.
+    goes to the worker. If the workflow file can't be read for now, Nucleus
+    tries again for five minutes before the failure counts as unproven, and
+    the 24-hour budget keeps running.
+
+    Only a confirmed runner cancellation permits a rerun for a shortage. If
+    GitHub's evidence for a cancelled job can't be read for now, a failure
+    that could depend only on that job waits up to five minutes while Nucleus
+    tries again. Then it goes to the worker with no rerun. Every other failure
+    goes to the worker at once, including a dependent that also needs another
+    job that failed.
 
     A gating cancellation without runner evidence in another run keeps its
-    own three reruns beside the shortage. The two never overlap: neither is
-    sent while a workflow on the head is active or the other's rerun is
-    unconfirmed. Once the three are spent, it goes to
-    the worker when the shortage ends or its budget runs out. The task's
+    own three reruns beside the shortage. The head has one rerun in flight at
+    a time, for one run. The next waits until no workflow on the head is
+    active and GitHub has refused the last one or shows that run's next
+    attempt. Neither an uncertain send nor a spent allowance settles it. Only
+    the same pre-start run may be sent again, within its three. Once those are
+    spent, or if the shortage's own rerun never settles, it goes to the worker
+    when the shortage ends or its budget runs out. The task's
     `runner_rerun` history and its wait show which rule applied.
 
 70. **A project can require an up-to-date base before merge.** Tom, 2026-11-28, relayed by a consumer planner ("Agree"), after two PRs that each passed review broke a project's main together three times in two days. The repository is private on the free plan, so GitHub can't enforce it. He chose Nucleus enforcing an up-to-date base over a paid GitHub plan. A project opts in with **Up-to-date base** in Settings → Projects, optionally naming a **Pre-merge check** command (an Effigy selector, for example). Before merging, Nucleus checks that the pull request's head contains the current tip of its base. If not, the task goes back to its worker with the existing base-moved instruction: rebase onto the current base, run the pre-merge check, push the same branch. The reviewer then judges the new head unless ruling 97 carries the approval forward. Planner reading, to keep ruling 13 intact: the worker runs the pre-merge check as part of the rebase. Nucleus itself runs no pre-merge process and holds no merge turn, so ruling 13's reason (deadlocked merge turns) still holds. Projects that don't opt in merge as before. Planner clarification, 2026-11-29: the gate checks only that the head contains the base tip, so merging the base into the branch satisfies it as well as a rebase. The instruction offers both, for release work whose published commits must keep their ancestry.

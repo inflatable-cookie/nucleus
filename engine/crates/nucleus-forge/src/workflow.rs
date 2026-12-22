@@ -65,7 +65,8 @@ pub(super) enum Link {
 #[derive(Clone)]
 enum Piece {
     Text(String),
-    Choice(Vec<String>),
+    /// These values in some order, as GitHub lists them after a matrix job's name.
+    Values(Vec<String>),
     Any,
 }
 
@@ -159,10 +160,27 @@ impl Job {
             .strategy
             .as_ref()
             .and_then(|strategy| strategy.matrix.as_ref());
+        // One combination has to produce the whole name.
+        match matrix.map(combinations) {
+            None => self.name_fits(key, check, None, false),
+            Some(None) => self.name_fits(key, check, None, true),
+            Some(Some(made)) => made
+                .iter()
+                .any(|values| self.name_fits(key, check, Some(values), true)),
+        }
+    }
+
+    fn name_fits(
+        &self,
+        key: &str,
+        check: &str,
+        values: Option<&Combination<'_>>,
+        has_matrix: bool,
+    ) -> bool {
         let from_key = vec![Piece::Text(key.to_owned())];
         let mut names = match &self.name {
             None => vec![from_key.clone()],
-            Some(Value::String(name)) => vec![pieces(name, matrix)],
+            Some(Value::String(name)) => vec![pieces(name, values)],
             Some(_) => vec![vec![Piece::Any]],
         };
         // A name that comes out empty falls back to the job key.
@@ -176,10 +194,10 @@ impl Job {
             // GitHub appends the matrix values when the name doesn't use them.
             name.extend([
                 Piece::Text(" (".into()),
-                Piece::Any,
+                listed_values(values, check),
                 Piece::Text(")".into()),
             ]);
-            matrix.is_some() && self.called_fits(name, check)
+            has_matrix && self.called_fits(name, check)
         })
     }
 
@@ -199,8 +217,8 @@ impl Job {
     }
 }
 
-fn pieces(name: &str, matrix: Option<&Value>) -> Vec<Piece> {
-    let combinations = matrix.and_then(combinations);
+/// A job name with its matrix values filled in. Without `values`, any will do.
+fn pieces(name: &str, values: Option<&Combination<'_>>) -> Vec<Piece> {
     let mut pieces = Vec::new();
     let mut rest = name;
     while let Some((text, after)) = rest.split_once("${{") {
@@ -210,16 +228,48 @@ fn pieces(name: &str, matrix: Option<&Value>) -> Vec<Piece> {
             return pieces;
         };
         pieces.push(
-            expression
-                .trim()
-                .strip_prefix("matrix.")
-                .and_then(|key| matrix_values(combinations.as_deref()?, key))
-                .map_or(Piece::Any, Piece::Choice),
+            values
+                .and_then(|values| matrix_value(values, expression.trim()))
+                .map_or(Piece::Any, Piece::Text),
         );
         rest = tail;
     }
     pieces.push(Piece::Text(rest.to_owned()));
     pieces
+}
+
+/// What `matrix.key` prints for one combination, or `None` when the expression
+/// is anything else or the value isn't a simple one.
+fn matrix_value(values: &Combination<'_>, expression: &str) -> Option<String> {
+    let (context, key) = expression.split_once('.')?;
+    let is_key = key
+        .bytes()
+        .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte));
+    if !context.eq_ignore_ascii_case("matrix") || !is_key {
+        return None;
+    }
+    values
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case(key))
+        // GitHub prints a missing value as an empty string.
+        .map_or(Some(String::new()), |(_, value)| plain(value))
+}
+
+fn listed_values(values: Option<&Combination<'_>>, check: &str) -> Piece {
+    let listed = values.and_then(|values| {
+        values
+            .values()
+            .map(|value| plain(value).filter(|text| !text.is_empty() && !text.contains(',')))
+            .collect::<Option<Vec<_>>>()
+    });
+    match listed {
+        // GitHub shortens a long list.
+        Some(mut listed) if !check.contains("...") => {
+            listed.sort_unstable();
+            Piece::Values(listed)
+        }
+        _ => Piece::Any,
+    }
 }
 
 type Combination<'a> = BTreeMap<&'a str, &'a Value>;
@@ -352,21 +402,6 @@ fn plain(value: &Value) -> Option<String> {
     }
 }
 
-/// Every value `matrix.name` takes, or `None` when that can't be told.
-fn matrix_values(combinations: &[Combination<'_>], name: &str) -> Option<Vec<String>> {
-    if !combinations.iter().any(|made| made.contains_key(name)) {
-        return None;
-    }
-    combinations
-        .iter()
-        // GitHub prints a missing value as an empty string.
-        .map(|made| {
-            made.get(name)
-                .map_or(Some(String::new()), |value| plain(value))
-        })
-        .collect()
-}
-
 fn matches(pieces: &[Piece], name: &str) -> bool {
     let mut ends = BTreeSet::from([0]);
     for piece in pieces {
@@ -377,9 +412,17 @@ fn matches(pieces: &[Piece], name: &str) -> bool {
         };
         ends = match piece {
             Piece::Text(text) => ends.iter().filter_map(|end| after(*end, text)).collect(),
-            Piece::Choice(values) => ends
+            Piece::Values(values) => ends
                 .iter()
-                .flat_map(|end| values.iter().filter_map(|value| after(*end, value)))
+                .flat_map(|start| (*start..=name.len()).map(move |end| (*start, end)))
+                .filter(|(start, end)| {
+                    name.get(*start..*end).is_some_and(|listed| {
+                        let mut listed = listed.split(", ").collect::<Vec<_>>();
+                        listed.sort_unstable();
+                        listed == *values
+                    })
+                })
+                .map(|(_, end)| end)
                 .collect(),
             Piece::Any => {
                 let Some(first) = ends.first().copied() else {
@@ -544,6 +587,32 @@ jobs:
                 "{a: {name: 'T ${{ matrix.V }}', strategy: {matrix: {v: [mac]}}}, b: {name: T mac}}",
                 "T mac",
                 None,
+            ),
+            // Values from different combinations never share a name.
+            (
+                "{a: {name: 'T ${{ matrix.o }} ${{ matrix.v }}', strategy: {matrix: {include: [{o: x, v: 1}, {o: y, v: 2}]}}}, b: {name: T x 2}}",
+                "T x 2",
+                Some("b"),
+            ),
+            (
+                "{a: {name: 'T ${{ matrix.o }} ${{ matrix.v }}', strategy: {matrix: {include: [{o: x, v: 1}, {o: y, v: 2}]}}}, b: {name: T x 2}}",
+                "T y 2",
+                Some("a"),
+            ),
+            (
+                "{a: {name: T, strategy: {matrix: {include: [{v: 1, o: x}, {v: 2, o: y}]}}}, b: {name: 'T (2, x)'}}",
+                "T (2, x)",
+                Some("b"),
+            ),
+            (
+                "{a: {name: T, strategy: {matrix: {include: [{v: 1, o: x}, {v: 2, o: y}]}}}, b: {name: 'T (2, x)'}}",
+                "T (2, y)",
+                Some("a"),
+            ),
+            (
+                "{a: {name: T, strategy: {matrix: {o: ['x,1', y]}}}}",
+                "T (x,1)",
+                Some("a"),
             ),
             ("{a: {uses: ./.github/x.yml}}", "a / test", Some("a")),
             ("{a: {uses: ./.github/x.yml}}", "a", None),

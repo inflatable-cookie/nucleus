@@ -80,6 +80,14 @@ struct Parent {
     sha: Head,
 }
 
+/// A job that ended without ever having a runner.
+pub(super) struct Confirmed {
+    job: reqwest::Url,
+    head: Head,
+    attempt: u64,
+    completed_ms: u64,
+}
+
 /// The job graph of one workflow run.
 enum Graph {
     Read(Arc<Workflow>),
@@ -94,6 +102,52 @@ struct Cause {
     cancelled_ms: u64,
     /// GitHub confirmed that the job never had a runner.
     confirmed: bool,
+}
+
+fn names<'a>(causes: &[&'a Cause]) -> Vec<&'a str> {
+    causes
+        .iter()
+        .map(|cause| cause.check.name.as_str())
+        .collect()
+}
+
+/// What ties a failed check to the jobs confirmed to have had no runner.
+fn confirmed_link(
+    graph: &Graph,
+    failed: &str,
+    causes: &[&Cause],
+    others: &[&str],
+) -> Option<ShortageLink> {
+    if causes.is_empty() {
+        return None;
+    }
+    match graph {
+        Graph::Unread(reason) => Some(ShortageLink::Unread((*reason).to_owned())),
+        Graph::Unusable(reason) => Some(ShortageLink::Unproven((*reason).to_owned())),
+        Graph::Read(workflow) => match workflow.link(failed, &names(causes), others) {
+            Link::Needs(name) => Some(ShortageLink::Needs(name)),
+            Link::Unmapped(reason) => Some(ShortageLink::Unproven(reason)),
+            Link::Independent => None,
+        },
+    }
+}
+
+/// A cancelled check with unread evidence that the failed one could depend on.
+fn unconfirmed_cause(
+    graph: &Graph,
+    failed: &str,
+    causes: &[&Cause],
+    others: &[&str],
+) -> Option<String> {
+    let first = causes.first()?.check.name.clone();
+    match graph {
+        Graph::Unread(_) | Graph::Unusable(_) => Some(first),
+        Graph::Read(workflow) => match workflow.link(failed, &names(causes), others) {
+            Link::Needs(name) => Some(name),
+            Link::Unmapped(_) => Some(first),
+            Link::Independent => None,
+        },
+    }
 }
 
 /// Safe to place in a URL path and a query as it stands.
@@ -129,7 +183,7 @@ impl GitHub {
             // A confirmed job is in the current attempt. Every job of an earlier
             // attempt started before it, so a later start also places the
             // failure in the current attempt. An earlier start rules it out.
-            let causes = cancelled
+            let (confirmed, unconfirmed): (Vec<_>, Vec<_>) = cancelled
                 .iter()
                 .filter(|cause| {
                     cause.check.run == run
@@ -137,18 +191,10 @@ impl GitHub {
                             .started_ms
                             .is_some_and(|started| started >= cause.cancelled_ms)
                 })
-                .collect::<Vec<_>>();
-            let confirmed = causes.iter().any(|cause| cause.confirmed);
-            let times = causes
-                .iter()
-                .filter(|cause| cause.confirmed == confirmed)
-                .map(|cause| cause.cancelled_ms)
-                .collect::<BTreeSet<_>>();
-            let (Some(first_cancelled_ms), Some(last_cancelled_ms)) =
-                (times.first().copied(), times.last().copied())
-            else {
+                .partition(|cause| cause.confirmed);
+            if confirmed.is_empty() && unconfirmed.is_empty() {
                 continue;
-            };
+            }
             let graph = match graphs.entry(run) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(
@@ -156,43 +202,33 @@ impl GitHub {
                         .await,
                 ),
             };
-            // Without a confirmed cancellation there is no shortage to rerun
-            // for yet, so any doubt means reading the evidence again.
-            let unproven = |reason: String| {
-                if confirmed {
-                    ShortageLink::Unproven(reason)
-                } else {
-                    ShortageLink::Unread(reason)
-                }
+            let others = failed
+                .iter()
+                .filter(|other| !other.gating && other.run == run)
+                .map(|other| other.name.as_str())
+                .collect::<Vec<_>>();
+            let link = match confirmed_link(graph, &failure.name, &confirmed, &others) {
+                Some(link) => link,
+                // It doesn't belong to a confirmed shortage. Reading the other
+                // cancellations again may still tie it to one.
+                None => match unconfirmed_cause(graph, &failure.name, &unconfirmed, &others) {
+                    Some(name) => ShortageLink::Unconfirmed(name),
+                    None => continue,
+                },
             };
-            let link = match graph {
-                Graph::Unread(reason) => ShortageLink::Unread((*reason).to_owned()),
-                Graph::Unusable(reason) => unproven((*reason).to_owned()),
-                Graph::Read(workflow) => {
-                    let names = causes
-                        .iter()
-                        .map(|cause| cause.check.name.as_str())
-                        .collect::<Vec<_>>();
-                    let others = failed
-                        .iter()
-                        .filter(|other| !other.gating && other.run == run)
-                        .map(|other| other.name.as_str())
-                        .collect::<Vec<_>>();
-                    match workflow.link(&failure.name, &names, &others) {
-                        Link::Needs(name)
-                            if causes
-                                .iter()
-                                .any(|cause| cause.confirmed && cause.check.name == name) =>
-                        {
-                            ShortageLink::Needs(name)
-                        }
-                        Link::Needs(name) => ShortageLink::Unread(format!(
-                            "GitHub's evidence for {name:?} couldn't be read"
-                        )),
-                        Link::Unmapped(reason) => unproven(reason),
-                        Link::Independent => continue,
-                    }
-                }
+            let causes = if matches!(link, ShortageLink::Unconfirmed(_)) {
+                &unconfirmed
+            } else {
+                &confirmed
+            };
+            let times = causes
+                .iter()
+                .map(|cause| cause.cancelled_ms)
+                .collect::<BTreeSet<_>>();
+            let (Some(first_cancelled_ms), Some(last_cancelled_ms)) =
+                (times.first().copied(), times.last().copied())
+            else {
+                continue;
             };
             checks.set_runner_evidence(
                 failure.index,
@@ -241,8 +277,6 @@ impl GitHub {
                 });
             }
         }
-        // Prefer an explanation that rests on confirmed evidence.
-        cancelled.sort_by_key(|cause| !cause.confirmed);
         cancelled
     }
 
@@ -420,6 +454,8 @@ impl GitHub {
         }
     }
 
+    /// Whether GitHub cancelled the job because no runner took it. A finished
+    /// job's record never changes, so a confirmed one is kept.
     async fn runner_cancellation(
         &self,
         mut account: Option<&mut Account>,
@@ -429,7 +465,21 @@ impl GitHub {
     ) -> Result<Option<RunnerEvidence>, ForgeError> {
         let (run, job_id) = (candidate.run, candidate.job_id);
         let job_url = self.repository_url(&target.branches, &format!("actions/jobs/{job_id}"))?;
-        let job: Job = self.read_in(account.as_deref_mut(), job_url).await?;
+        let known = self.cancellations.lock().await;
+        if let Some(known) = known
+            .iter()
+            .find(|known| known.job == job_url && known.head == *head)
+        {
+            return Ok(Some(if known.attempt == run.run_attempt {
+                RunnerEvidence::Unavailable(known.completed_ms)
+            } else {
+                RunnerEvidence::Stale
+            }));
+        }
+        drop(known);
+        let job: Job = self
+            .read_in(account.as_deref_mut(), job_url.clone())
+            .await?;
         if job.id != job_id || job.run_id != run.run_id {
             return Ok(None);
         }
@@ -465,6 +515,16 @@ impl GitHub {
                     .to_ascii_lowercase()
                     .contains("was not acquired by runner")
             }) {
+                let mut known = self.cancellations.lock().await;
+                if known.len() == 64 {
+                    known.pop_front();
+                }
+                known.push_back(Confirmed {
+                    job: job_url,
+                    head: job.head_sha,
+                    attempt: job.run_attempt,
+                    completed_ms,
+                });
                 return Ok(Some(RunnerEvidence::Unavailable(completed_ms)));
             }
             if annotations.len() < 100 {

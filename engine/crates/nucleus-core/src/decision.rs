@@ -125,11 +125,14 @@ pub struct PreStartCancelled {
     pub runner_shortage: Option<RunnerShortage>,
 }
 
-/// Positive GitHub evidence for every cancellation in this rerun batch.
+/// GitHub's evidence for a shortage of runners on one head.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerShortage {
     pub first_cancelled_ms: u64,
     pub last_cancelled_ms: u64,
+    /// GitHub confirmed that a cancelled job never had a runner. Without that
+    /// there is no shortage to rerun for, only evidence to read again.
+    pub confirmed: bool,
     pub checks_pending: bool,
     /// Failed gating checks that started after a cancellation in the same attempt.
     pub failures: Vec<ShortageFailure>,
@@ -157,6 +160,9 @@ pub enum ShortageLink {
     Unproven(String),
     /// The job graph couldn't be read this time, for this reason.
     Unread(String),
+    /// It could only depend on this cancelled check, and GitHub's evidence for
+    /// that one couldn't be read this time.
+    Unconfirmed(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

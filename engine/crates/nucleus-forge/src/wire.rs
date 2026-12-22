@@ -363,6 +363,8 @@ struct Shortages<'a> {
     checks: BTreeSet<&'a str>,
     runs: BTreeSet<WorkflowRunRef>,
     cancelled_ms: BTreeSet<u64>,
+    /// Cancellations whose evidence couldn't be read.
+    unconfirmed_ms: BTreeSet<u64>,
     failures: Vec<ShortageFailure>,
 }
 
@@ -382,8 +384,12 @@ impl<'a> Shortages<'a> {
                 last_cancelled_ms,
                 failure,
             }) => {
-                self.cancelled_ms
-                    .extend([*first_cancelled_ms, *last_cancelled_ms]);
+                let times = if matches!(failure.link, ShortageLink::Unconfirmed(_)) {
+                    &mut self.unconfirmed_ms
+                } else {
+                    &mut self.cancelled_ms
+                };
+                times.extend([*first_cancelled_ms, *last_cancelled_ms]);
                 self.failures.push(failure.clone());
                 failure.run
             }
@@ -406,8 +412,14 @@ impl<'a> Shortages<'a> {
         checks_pending: bool,
         cancelled_runs: &BTreeMap<&str, BTreeSet<WorkflowRunRef>>,
     ) -> Option<CheckState> {
-        let first_cancelled_ms = self.cancelled_ms.first().copied()?;
-        let last_cancelled_ms = self.cancelled_ms.last().copied()?;
+        let confirmed = !self.cancelled_ms.is_empty();
+        let times = if confirmed {
+            &self.cancelled_ms
+        } else {
+            &self.unconfirmed_ms
+        };
+        let first_cancelled_ms = times.first().copied()?;
+        let last_cancelled_ms = times.last().copied()?;
         // Rerunning a shortage's run also reruns its other cancelled jobs.
         let mut unexplained = PreStartCancelled {
             checks: Vec::new(),
@@ -430,6 +442,7 @@ impl<'a> Shortages<'a> {
             runner_shortage: Some(RunnerShortage {
                 first_cancelled_ms,
                 last_cancelled_ms,
+                confirmed,
                 checks_pending,
                 failures: self.failures,
                 unexplained,

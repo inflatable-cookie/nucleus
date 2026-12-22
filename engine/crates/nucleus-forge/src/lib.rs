@@ -344,6 +344,8 @@ pub struct GitHub {
     ancestors: Mutex<VecDeque<Url>>,
     /// Job graphs already proven for a workflow run. Reruns keep the same one.
     workflows: Mutex<VecDeque<(Url, Arc<workflow::Workflow>)>>,
+    /// Jobs confirmed to have had no runner.
+    cancellations: Mutex<VecDeque<runners::Confirmed>>,
     client: Client,
     origin: String,
     write_pacing: Duration,
@@ -418,6 +420,7 @@ impl GitHub {
             origin,
             ancestors: Mutex::default(),
             workflows: Mutex::default(),
+            cancellations: Mutex::default(),
             write_pacing: WRITE_PACING,
         })
     }
