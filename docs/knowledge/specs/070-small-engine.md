@@ -880,12 +880,19 @@ Later decisions carry their own attribution.
     confirmed runner cancellation in the same workflow run attempt, and the
     `needs:` in the run's workflow file at that head lead from its job to the
     cancelled one, directly or through other jobs. Each check must match
-    exactly one job. If the file can't be read or a check can't be matched,
-    the head gets one rerun while the failure is unproven. The next unproven
-    failure goes to the worker. A failed read that may pass on a retry is
-    read again first. Every other failure goes to the worker at once,
-    including a dependent that also needs another job that failed. The
-    task's `runner_rerun` history and its wait show which rule applied.
+    exactly one job. GitHub runs pull request workflows from a merge with the
+    base, so the head must also hold the base's latest change to that file.
+    If any of this can't be shown, the head gets one rerun while the failure
+    is unproven. The next unproven failure goes to the worker. A read that
+    fails temporarily is repeated for five minutes before it counts as
+    unproven, and the 24-hour budget keeps running. Every other failure goes
+    to the worker at once, including a dependent that also needs another job
+    that failed.
+
+    A gating cancellation without runner evidence in another run keeps its
+    own three reruns beside the shortage. Once those are spent, it goes to
+    the worker when the shortage ends or its budget runs out. The task's
+    `runner_rerun` history and its wait show which rule applied.
 
 70. **A project can require an up-to-date base before merge.** Tom, 2026-11-28, relayed by a consumer planner ("Agree"), after two PRs that each passed review broke a project's main together three times in two days. The repository is private on the free plan, so GitHub can't enforce it. He chose Nucleus enforcing an up-to-date base over a paid GitHub plan. A project opts in with **Up-to-date base** in Settings → Projects, optionally naming a **Pre-merge check** command (an Effigy selector, for example). Before merging, Nucleus checks that the pull request's head contains the current tip of its base. If not, the task goes back to its worker with the existing base-moved instruction: rebase onto the current base, run the pre-merge check, push the same branch. The reviewer then judges the new head unless ruling 97 carries the approval forward. Planner reading, to keep ruling 13 intact: the worker runs the pre-merge check as part of the rebase. Nucleus itself runs no pre-merge process and holds no merge turn, so ruling 13's reason (deadlocked merge turns) still holds. Projects that don't opt in merge as before. Planner clarification, 2026-11-29: the gate checks only that the head contains the base tip, so merging the base into the branch satisfies it as well as a rebase. The instruction offers both, for release work whose published commits must keep their ancestry.
 71. **A task with no PR to make can finish as Done.** Tom, 2026-11-29: "We need a way to mark a task that doesn't need to create a PR as done - audits and assessment type tasks have to be cancelled to be removed from the board right now". Audits, assessments and other read-only work finish as Done, never Cancelled. Two paths, both ending in Done with the report recorded. A brief marked `reportOnly: true` no longer needs a planning lane, a pinned commit or a digest. Without a lane, the worker's authenticated `report_ready` carries its findings as text, the task goes to Done on that report, and the planner gets the report as its notice. With a lane, the existing lane flow and report acceptance still apply. For a task already admitted as ordinary work, the planner or operator runs `done REF --reason TEXT`. It records Done with the reason and the worker's last report, and it's refused while the task has an open PR, an unmerged pushed branch ahead of its base, or a running role. Merge, review and closeout rules for code tasks are unchanged.

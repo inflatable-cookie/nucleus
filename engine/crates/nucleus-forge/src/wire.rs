@@ -387,13 +387,33 @@ impl<'a> Shortages<'a> {
     fn unproven(&self) -> impl Iterator<Item = &str> {
         self.failures
             .iter()
-            .filter(|failure| matches!(failure.link, ShortageLink::Unproven(_)))
+            .filter(|failure| !matches!(failure.link, ShortageLink::Needs(_)))
             .map(|failure| failure.check.as_str())
     }
 
-    fn state(self, checks_pending: bool) -> Option<CheckState> {
+    fn state(
+        self,
+        checks_pending: bool,
+        cancelled_runs: &BTreeMap<&str, BTreeSet<WorkflowRunRef>>,
+    ) -> Option<CheckState> {
         let first_cancelled_ms = self.cancelled_ms.first().copied()?;
         let last_cancelled_ms = self.cancelled_ms.last().copied()?;
+        // Rerunning a shortage's run also reruns its other cancelled jobs.
+        let mut unexplained = PreStartCancelled {
+            checks: Vec::new(),
+            workflow_runs: Vec::new(),
+            runner_shortage: None,
+        };
+        let mut unexplained_runs = BTreeSet::new();
+        for (name, runs) in cancelled_runs {
+            let mut other = runs.difference(&self.runs).copied().peekable();
+            if other.peek().is_some() {
+                unexplained.checks.push((*name).to_owned());
+                unexplained_runs.extend(other);
+            }
+        }
+        unexplained.workflow_runs = unexplained_runs.into_iter().collect();
+        let unexplained = (!unexplained.checks.is_empty()).then(|| Box::new(unexplained));
         Some(CheckState::PreStartCancelled(Box::new(PreStartCancelled {
             checks: self.checks.into_iter().map(str::to_owned).collect(),
             workflow_runs: self.runs.into_iter().collect(),
@@ -402,6 +422,7 @@ impl<'a> Shortages<'a> {
                 last_cancelled_ms,
                 checks_pending,
                 failures: self.failures,
+                unexplained,
             }),
         })))
     }
@@ -688,11 +709,7 @@ impl Checks {
                 .or_insert(result);
         }
         let has = |wanted| results.values().any(|result| *result == wanted);
-        // The bounded pre-start path keeps no record of unproven failures, so
-        // beside an unexplained cancellation they stay ordinary failures.
-        if has(CheckResult::Failed)
-            || (has(CheckResult::PreStartCancelled) && shortages.unproven().next().is_some())
-        {
+        if has(CheckResult::Failed) {
             let failures = results
                 .iter()
                 .filter(|(_, result)| {
@@ -710,6 +727,12 @@ impl Checks {
             return CheckState::Unknown;
         }
         let gating_pending = has(CheckResult::Pending);
+        let run_pending = contexts.nodes.iter().flatten().any(|check| {
+            check.workflow_run().is_some() && check.result().1 == CheckResult::Pending
+        });
+        if let Some(state) = shortages.state(run_pending || gating_pending, &pre_start_runs) {
+            return state;
+        }
         let cancelled_checks = results
             .iter()
             .filter(|(_, result)| **result == CheckResult::PreStartCancelled)
@@ -725,12 +748,6 @@ impl Checks {
                 &pre_start_runs,
                 cancelled_checks,
             );
-        }
-        let run_pending = contexts.nodes.iter().flatten().any(|check| {
-            check.workflow_run().is_some() && check.result().1 == CheckResult::Pending
-        });
-        if let Some(state) = shortages.state(run_pending || gating_pending) {
-            return state;
         }
         if gating_pending {
             return CheckState::Pending;

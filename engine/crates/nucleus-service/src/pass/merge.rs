@@ -196,7 +196,20 @@ impl Service {
                 .retry_runner_shortage(row, target, head, &shortage, &workflow_runs)
                 .await?
             {
-                ControlFlow::Continue(action) => Ok(action),
+                ControlFlow::Continue(waiting) => match shortage.unexplained {
+                    Some(unexplained) if !shortage.checks_pending => {
+                        self.rerun_beside_shortage(
+                            row,
+                            target,
+                            observation,
+                            head,
+                            *unexplained,
+                            waiting,
+                        )
+                        .await
+                    }
+                    _ => Ok(waiting),
+                },
                 ControlFlow::Break(failed) => {
                     self.fall_back_from_pre_start_cancellation(row, observation, failed)
                         .await
@@ -261,6 +274,49 @@ impl Service {
                 }
             }
         }
+    }
+
+    /// Give cancellations without runner evidence their own bounded reruns while
+    /// a shortage in another run waits. Once spent, they reach the worker when
+    /// the shortage ends or its budget runs out.
+    async fn rerun_beside_shortage(
+        &self,
+        row: &TaskRow,
+        target: &PullTarget,
+        observation: Observation,
+        head: &Head,
+        unexplained: PreStartCancelled,
+        waiting: Action,
+    ) -> Result<Action, ServiceError> {
+        let PreStartCancelled {
+            checks,
+            workflow_runs,
+            ..
+        } = unexplained;
+        let task = &row.task;
+        let id = &task.identity().id;
+        let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
+        let earlier = self.state.lock().await.store.check_reruns(id, url, head)?;
+        let block = earlier.and_then(|record| record.block(&workflow_runs, self.merge_now()));
+        let expired = matches!(
+            waiting,
+            Action::WaitForGitHubRunners {
+                exhausted: true,
+                ..
+            }
+        );
+        if block == Some(CheckRerunBlock::Exhausted) && expired {
+            return self
+                .fall_back_from_pre_start_cancellation(row, observation, checks)
+                .await;
+        }
+        if block.is_none() && self.dispatch_mode().await != DispatchMode::Stopped {
+            // Each claim is counted, so any outcome leaves these reruns bounded.
+            let _ = self
+                .send_check_reruns(target, id, url, head, &checks, &workflow_runs)
+                .await?;
+        }
+        Ok(waiting)
     }
 
     async fn send_check_reruns(

@@ -60,12 +60,17 @@ struct RunSource {
     event: String,
 }
 
+#[derive(Deserialize)]
+struct Commit {
+    sha: Head,
+}
+
 /// The job graph of one workflow run attempt.
 enum Graph {
     Read(Workflow),
-    Unreadable(&'static str),
-    /// Read it again on the next pass.
-    Unsettled,
+    Unusable(&'static str),
+    /// Worth reading again.
+    Unread(&'static str),
 }
 
 /// A failed read that says nothing about the evidence, so it can be repeated.
@@ -111,10 +116,6 @@ impl GitHub {
         let mut graphs = BTreeMap::new();
         for failure in failed.iter().filter(|failure| failure.gating) {
             let run = failure.run;
-            if unsettled.contains(&run) {
-                checks.set_runner_evidence(failure.index, RunnerEvidence::Unsettled);
-                continue;
-            }
             // The cancelled job is confirmed in the current attempt. Every job of
             // an earlier attempt started before it, so a later start also places
             // the failure in the current attempt.
@@ -128,6 +129,9 @@ impl GitHub {
                 causes.iter().map(|(_, at)| *at).min(),
                 causes.iter().map(|(_, at)| *at).max(),
             ) else {
+                if unsettled.contains(&run) {
+                    checks.set_runner_evidence(failure.index, RunnerEvidence::Unsettled);
+                }
                 continue;
             };
             let graph = match graphs.entry(run) {
@@ -138,11 +142,8 @@ impl GitHub {
                 ),
             };
             let link = match graph {
-                Graph::Unsettled => {
-                    checks.set_runner_evidence(failure.index, RunnerEvidence::Unsettled);
-                    continue;
-                }
-                Graph::Unreadable(reason) => ShortageLink::Unproven((*reason).to_owned()),
+                Graph::Unread(reason) => ShortageLink::Unread((*reason).to_owned()),
+                Graph::Unusable(reason) => ShortageLink::Unproven((*reason).to_owned()),
                 Graph::Read(workflow) => {
                     let cancelled = causes
                         .iter()
@@ -156,6 +157,11 @@ impl GitHub {
                     match workflow.link(&failure.name, &cancelled, &others) {
                         Link::Needs(check) => ShortageLink::Needs(check),
                         Link::Unmapped(reason) => ShortageLink::Unproven(reason),
+                        // It may still need a job whose evidence isn't in yet.
+                        Link::Independent if unsettled.contains(&run) => {
+                            checks.set_runner_evidence(failure.index, RunnerEvidence::Unsettled);
+                            continue;
+                        }
                         Link::Independent => continue,
                     }
                 }
@@ -175,7 +181,8 @@ impl GitHub {
         }
     }
 
-    /// Read the `needs:` graph from the run's own workflow file at the PR head.
+    /// Read the `needs:` graph from the run's workflow file at the PR head, once
+    /// that file is known to be the one GitHub ran.
     async fn workflow_graph(
         &self,
         mut account: Option<&mut Account>,
@@ -191,18 +198,25 @@ impl GitHub {
                 || source.run_attempt != run.run_attempt
                 || source.head_sha != *head
             {
-                return Ok(Graph::Unsettled);
-            }
-            // These runs use the base branch's file, not the one at the head.
-            if source.event == "pull_request_target" {
-                return Ok(Graph::Unreadable(
-                    "the workflow didn't run from the pull request's head",
-                ));
+                return Ok(Graph::Unread("GitHub reported another attempt of the run"));
             }
             let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"/._- ".contains(&byte);
             if !source.path.starts_with(".github/workflows/") || !source.path.bytes().all(plain) {
-                return Ok(Graph::Unreadable(
+                return Ok(Graph::Unusable(
                     "the run doesn't name a workflow file in this repository",
+                ));
+            }
+            let ran_from_head = match source.event.as_str() {
+                "push" | "workflow_dispatch" => true,
+                "pull_request" | "pull_request_review" | "pull_request_review_comment" => {
+                    self.base_file_is_in_head(account.as_deref_mut(), target, head, &source.path)
+                        .await?
+                }
+                _ => false,
+            };
+            if !ran_from_head {
+                return Ok(Graph::Unusable(
+                    "GitHub may have run a different version of the workflow file",
                 ));
             }
             let url = self.repository_url(
@@ -224,17 +238,45 @@ impl GitHub {
                 .ok()
                 .and_then(Workflow::parse)
                 .map_or(
-                    Graph::Unreadable("the workflow file's job graph couldn't be parsed"),
+                    Graph::Unusable("the workflow file's job graph couldn't be parsed"),
                     Graph::Read,
                 ))
         };
         read.await.unwrap_or_else(|error: ForgeError| {
+            let reason = "the workflow file couldn't be read";
             if transient(&error) {
-                Graph::Unsettled
+                Graph::Unread(reason)
             } else {
-                Graph::Unreadable("the workflow file couldn't be read")
+                Graph::Unusable(reason)
             }
         })
+    }
+
+    /// Whether the head already holds the base's latest change to `path`.
+    ///
+    /// GitHub runs these events from a merge of the head into the base, and
+    /// reports only the head. With no newer base change, no merge made since the
+    /// PR opened can have altered the head's version of the file.
+    async fn base_file_is_in_head(
+        &self,
+        mut account: Option<&mut Account>,
+        target: &PullTarget,
+        head: &Head,
+        path: &str,
+    ) -> Result<bool, ForgeError> {
+        let mut url = self.repository_url(&target.branches, "commits")?;
+        url.query_pairs_mut()
+            .append_pair("sha", &target.branches.base)
+            .append_pair("path", path)
+            .append_pair("per_page", "1");
+        let latest: Vec<Commit> = self.read_in(account.as_deref_mut(), url).await?;
+        match latest.first() {
+            Some(commit) => {
+                self.compare(account, &target.branches, &commit.sha, head)
+                    .await
+            }
+            None => Ok(true),
+        }
     }
 
     async fn read_in<T: DeserializeOwned>(

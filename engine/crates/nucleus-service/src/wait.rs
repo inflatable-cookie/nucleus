@@ -199,6 +199,9 @@ fn runner_wait(action: &Action) -> (Option<WaitReason>, Option<WaitDetail>) {
             ShortageLink::Unproven(reason) => format!(
                 "{check:?} failed after the shortage and may depend on it, but {reason}. It gets one rerun before the worker is asked."
             ),
+            ShortageLink::Unread(reason) => format!(
+                "{check:?} failed after the shortage and may depend on it, but {reason}. Nucleus tries again for 5 minutes, then allows one rerun before the worker is asked."
+            ),
         };
         detail.push(' ');
         detail.push_str(&reason);

@@ -184,6 +184,13 @@ async fn an_unproven_failure_gets_one_rerun_before_the_worker() {
     }
 }
 
+fn next_attempt(facts: &Facts, attempt: u64, cancelled_ms: u64) {
+    let mut facts = facts.lock().unwrap();
+    facts.attempt = attempt;
+    facts.cancelled_ms = cancelled_ms;
+    facts.beside[0] = in_attempt(failed(COVERAGE, RUN, cancelled_ms + 14_000), attempt);
+}
+
 #[tokio::test]
 async fn a_failed_graph_read_is_repeated_without_spending_the_rerun() {
     let (_home, service, facts, server) = shortage().await;
@@ -192,10 +199,15 @@ async fn a_failed_graph_read_is_repeated_without_spending_the_rerun() {
         facts.workflow.0 = StatusCode::BAD_GATEWAY;
         facts.beside = vec![failed(COVERAGE, RUN, START + 14_000)];
     }
-    assert_eq!(
-        step(&service, START + 2 * MINUTE).await,
-        Action::Wait(WaitReason::ForgeUnknown)
-    );
+    let reason = "the workflow file couldn't be read";
+    let read_until = START + 7 * MINUTE;
+    assert_waiting_with(
+        &service,
+        START + 2 * MINUTE,
+        (0, Some(read_until), false),
+        &[failure(1, ShortageLink::Unread(reason.into()))],
+    )
+    .await;
     {
         let mut facts = facts.lock().unwrap();
         assert_eq!(facts.reruns, 0);
@@ -203,12 +215,151 @@ async fn a_failed_graph_read_is_repeated_without_spending_the_rerun() {
     }
     assert_waiting_with(
         &service,
-        START + 2 * MINUTE,
-        (1, Some(START + 6 * MINUTE), false),
+        START + 3 * MINUTE,
+        (1, Some(START + 7 * MINUTE), false),
         &[failure(1, ShortageLink::Needs(MACOS.into()))],
     )
     .await;
     server.abort();
+}
+
+#[tokio::test]
+async fn a_lasting_graph_read_error_becomes_unproven_within_the_budget() {
+    for break_run in [false, true] {
+        let (_home, service, facts, server) = shortage().await;
+        {
+            let mut facts = facts.lock().unwrap();
+            if break_run {
+                facts.run_read = StatusCode::BAD_GATEWAY;
+            } else {
+                facts.workflow.0 = StatusCode::BAD_GATEWAY;
+            }
+            facts.beside = vec![failed(COVERAGE, RUN, START + 14_000)];
+        }
+        let waits = |action: &Action| matches!(action, Action::WaitForGitHubRunners { .. });
+        for (offset, reruns) in [(1, 0), (5, 0), (6, 1), (12, 1)] {
+            assert!(waits(&step(&service, START + offset * MINUTE).await));
+            assert_eq!(facts.lock().unwrap().reruns, reruns, "{offset}");
+        }
+        next_attempt(&facts, 2, START + 13 * MINUTE);
+        for offset in [14, 18] {
+            assert!(waits(&step(&service, START + offset * MINUTE).await));
+        }
+        assert_eq!(
+            step(&service, START + 19 * MINUTE).await,
+            Action::Advance(Phase::Working)
+        );
+        assert_eq!(facts.lock().unwrap().reruns, 1);
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn unreadable_evidence_does_not_stop_the_shortage_deadline() {
+    // The graph can't be read, then the cancelled job itself can't.
+    for break_job in [false, true] {
+        let (_home, service, facts, server) = shortage().await;
+        {
+            let mut facts = facts.lock().unwrap();
+            facts.workflow.0 = StatusCode::BAD_GATEWAY;
+            facts.beside = vec![failed(COVERAGE, RUN, START + 14_000)];
+        }
+        step(&service, START + MINUTE).await;
+        if break_job {
+            facts.lock().unwrap().annotations = StatusCode::BAD_GATEWAY;
+            assert_eq!(
+                step(&service, START + 2 * MINUTE).await,
+                Action::Wait(WaitReason::ForgeUnknown)
+            );
+        }
+        assert!(matches!(
+            step(&service, START + DAY).await,
+            Action::WaitForGitHubRunners {
+                exhausted: true,
+                ..
+            }
+        ));
+        let head = facts.lock().unwrap().head.clone();
+        let key = format!("runner-shortage-{ID}-{head}");
+        let notices = service.state.lock().await.store.tell_batch(&key).unwrap();
+        assert_eq!(notices.len(), 1);
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn a_workflow_the_head_cannot_vouch_for_leaves_the_failure_unproven() {
+    for (event, head_from_base_change) in [
+        ("pull_request", "behind"),
+        ("pull_request", "diverged"),
+        ("pull_request_target", "ahead"),
+    ] {
+        let (_home, service, facts, server) = shortage().await;
+        {
+            let mut facts = facts.lock().unwrap();
+            facts.event = event;
+            facts.head_from_base_change = head_from_base_change;
+            facts.beside = vec![failed(COVERAGE, RUN, START + 14_000)];
+        }
+        let reason = "GitHub may have run a different version of the workflow file";
+        assert_waiting_with(
+            &service,
+            START + 2 * MINUTE,
+            (1, Some(START + 6 * MINUTE), false),
+            &[failure(1, ShortageLink::Unproven(reason.into()))],
+        )
+        .await;
+        next_attempt(&facts, 2, START + 6 * MINUTE);
+        assert_eq!(
+            step(&service, START + 7 * MINUTE).await,
+            Action::Advance(Phase::Working)
+        );
+        assert_eq!(facts.lock().unwrap().reruns, 1);
+        server.abort();
+    }
+}
+
+#[tokio::test]
+async fn an_unexplained_cancellation_in_another_run_keeps_the_shortage() {
+    let mut windows = failed("Windows", RUN + 1, START);
+    windows["conclusion"] = json!("CANCELLED");
+    windows["steps"]["totalCount"] = json!(0);
+    windows["detailsUrl"] = Value::Null;
+    for proven in [true, false] {
+        let (_home, service, facts, server) = shortage().await;
+        {
+            let mut facts = facts.lock().unwrap();
+            if !proven {
+                facts.workflow.0 = StatusCode::NOT_FOUND;
+            }
+            facts.beside = vec![failed(COVERAGE, RUN, START + 14_000), windows.clone()];
+        }
+        // Each run spends its own reruns. Neither one wakes the worker.
+        for (offset, reruns, other) in [(1, 0, 1), (2, 1, 2), (3, 1, 3), (5, 1, 3)] {
+            let action = step(&service, START + offset * MINUTE).await;
+            assert!(
+                matches!(action, Action::WaitForGitHubRunners { .. }),
+                "{action:?}"
+            );
+            let facts = facts.lock().unwrap();
+            assert_eq!((facts.reruns, facts.other_reruns), (reruns, other));
+        }
+        next_attempt(&facts, 2, START + 6 * MINUTE);
+        let action = step(&service, START + 10 * MINUTE).await;
+        if proven {
+            assert!(matches!(action, Action::WaitForGitHubRunners { .. }));
+            assert_eq!(facts.lock().unwrap().reruns, 2);
+            // The spent cancellation reaches the worker once the budget ends.
+            assert_eq!(
+                step(&service, START + DAY).await,
+                Action::Advance(Phase::Working)
+            );
+        } else {
+            assert_eq!(action, Action::Advance(Phase::Working));
+            assert_eq!(facts.lock().unwrap().reruns, 1);
+        }
+        server.abort();
+    }
 }
 
 #[tokio::test]

@@ -133,6 +133,9 @@ pub struct RunnerShortage {
     pub checks_pending: bool,
     /// Failed gating checks that started after a cancellation in the same attempt.
     pub failures: Vec<ShortageFailure>,
+    /// Gating cancellations in other runs that have no runner evidence. They
+    /// keep their own bounded reruns.
+    pub unexplained: Option<Box<PreStartCancelled>>,
 }
 
 /// A failed check that is, or may be, a consequence of a runner shortage.
@@ -152,6 +155,8 @@ pub enum ShortageLink {
     Needs(String),
     /// The job graph couldn't settle it, for this reason.
     Unproven(String),
+    /// The job graph couldn't be read this time, for this reason.
+    Unread(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

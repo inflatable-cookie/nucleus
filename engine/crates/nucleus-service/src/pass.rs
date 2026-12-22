@@ -1084,8 +1084,13 @@ impl Service {
             Action::Close { workspace, .. } if let Some(target) = target.as_ref() => {
                 Box::pin(self.close(host, row, &checkout, &route, target, workspace)).await
             }
-            Action::Wait(WaitReason::ChecksPending) if task.phase() == Phase::Merging => {
-                self.pending_runner_retry(row).await
+            Action::Wait(reason @ WaitReason::ChecksPending) if task.phase() == Phase::Merging => {
+                self.pending_runner_retry(row, reason).await
+            }
+            Action::Wait(reason @ WaitReason::ForgeUnknown)
+                if task.phase() == Phase::Merging && forge_error.is_none() =>
+            {
+                self.pending_runner_retry(row, reason).await
             }
             Action::Wait(WaitReason::ForgeUnknown) if let Some(error) = forge_error => Err(error),
             Action::Wait(_) if forge_requested && let Some(error) = forge_error => Err(error),

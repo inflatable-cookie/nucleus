@@ -35,6 +35,12 @@ struct GitHubFacts {
     beside: Vec<Value>,
     optional: Vec<&'static str>,
     workflow: (StatusCode, String),
+    run_read: StatusCode,
+    event: &'static str,
+    /// How the base's latest change to the workflow compares with the head.
+    head_from_base_change: &'static str,
+    /// Reruns of any run but the shortage's.
+    other_reruns: usize,
 }
 
 type Facts = Arc<Mutex<GitHubFacts>>;
@@ -128,6 +134,54 @@ async fn github_annotations(State(facts): State<Facts>, Path(job): Path<u64>) ->
     )
 }
 
+/// What the forge reads to find the run's job graph.
+fn workflow_routes() -> Router<Facts> {
+    Router::new()
+        .route(
+            &format!("/repos/{REPOSITORY}/actions/runs/{RUN}"),
+            get(|State(facts): State<Facts>| async move {
+                let facts = facts.lock().unwrap();
+                let body = Json(json!({
+                    "id": RUN, "run_attempt": facts.attempt, "head_sha": facts.head,
+                    "path": ".github/workflows/ci.yml", "event": facts.event,
+                    "status": facts.run_status, "referenced_workflows": []
+                }));
+                (facts.run_read, body)
+            }),
+        )
+        .route(
+            &format!("/repos/{REPOSITORY}/commits"),
+            get(|uri: axum::http::Uri| async move {
+                let query = uri.query().unwrap();
+                assert!(
+                    query.contains("path=.github%2Fworkflows%2Fci.yml"),
+                    "{query}"
+                );
+                Json(json!([{"sha": "d".repeat(40)}]))
+            }),
+        )
+        .route(
+            &format!("/repos/{REPOSITORY}/compare/{{range}}"),
+            get(
+                |State(facts): State<Facts>, Path(range): Path<String>| async move {
+                    let facts = facts.lock().unwrap();
+                    assert_eq!(range, format!("{}...{}", "d".repeat(40), facts.head));
+                    Json(json!({"status": facts.head_from_base_change}))
+                },
+            ),
+        )
+        .route(
+            &format!("/repos/{REPOSITORY}/contents/.github/workflows/ci.yml"),
+            get(
+                |State(facts): State<Facts>, uri: axum::http::Uri| async move {
+                    let facts = facts.lock().unwrap();
+                    assert_eq!(uri.query(), Some(format!("ref={}", facts.head).as_str()));
+                    facts.workflow.clone()
+                },
+            ),
+        )
+}
+
 async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<()>) {
     let facts = Arc::new(Mutex::new(GitHubFacts {
         head: head.clone(),
@@ -145,6 +199,10 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
         beside: Vec::new(),
         optional: Vec::new(),
         workflow: (StatusCode::NOT_FOUND, String::new()),
+        run_read: StatusCode::OK,
+        event: "pull_request",
+        head_from_base_change: "ahead",
+        other_reruns: 0,
     }));
     let (forge, server) = serve_forge(
         Router::new()
@@ -176,36 +234,22 @@ async fn serve_runners(head: &Head) -> (GitHub, Facts, tokio::task::JoinHandle<(
                     }]}))
                 }),
             )
+            .merge(workflow_routes())
             .route(
-                &format!("/repos/{REPOSITORY}/actions/runs/{RUN}"),
-                get(|State(facts): State<Facts>| async move {
-                    let facts = facts.lock().unwrap();
-                    Json(json!({
-                        "id": RUN, "run_attempt": facts.attempt, "head_sha": facts.head,
-                        "path": ".github/workflows/ci.yml", "event": "pull_request",
-                        "status": facts.run_status, "referenced_workflows": []
-                    }))
-                }),
-            )
-            .route(
-                &format!("/repos/{REPOSITORY}/contents/.github/workflows/ci.yml"),
-                get(
-                    |State(facts): State<Facts>, uri: axum::http::Uri| async move {
-                        let facts = facts.lock().unwrap();
-                        assert_eq!(uri.query(), Some(format!("ref={}", facts.head).as_str()));
-                        facts.workflow.clone()
+                &format!("/repos/{REPOSITORY}/actions/runs/{{run}}/rerun-failed-jobs"),
+                post(
+                    |State(facts): State<Facts>, Path(run): Path<u64>| async move {
+                        let mut facts = facts.lock().unwrap();
+                        assert_eq!(facts.run_status, "completed");
+                        if run == RUN {
+                            facts.reruns += 1;
+                        } else {
+                            facts.other_reruns += 1;
+                        }
+                        // Ambiguous delivery. Keep replaying the old check and run until the test advances them.
+                        StatusCode::BAD_GATEWAY
                     },
                 ),
-            )
-            .route(
-                &format!("/repos/{REPOSITORY}/actions/runs/{RUN}/rerun-failed-jobs"),
-                post(|State(facts): State<Facts>| async move {
-                    let mut facts = facts.lock().unwrap();
-                    assert_eq!(facts.run_status, "completed");
-                    facts.reruns += 1;
-                    // Ambiguous delivery. Keep replaying the old check and run until the test advances them.
-                    StatusCode::BAD_GATEWAY
-                }),
             )
             .route(
                 &format!("/repos/{REPOSITORY}/pulls/1/merge"),

@@ -1,5 +1,7 @@
 //! Durable record of automatic reruns for pre-start cancelled required checks.
 
+use std::collections::BTreeSet;
+
 use nucleus_core::{Head, ShortageFailure, ShortageLink, WorkflowRunRef};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
@@ -188,6 +190,8 @@ const RUNNER_EVENT: &str = "runner_rerun";
 const FIRST_RUNNER_DELAY_MS: u64 = 120_000;
 const MAX_RUNNER_DELAY_MS: u64 = 3_600_000;
 const RUNNER_BUDGET_MS: u64 = 86_400_000;
+/// How long to retry reading a job graph before its failure counts as unproven.
+const GRAPH_READ_MS: u64 = 300_000;
 
 /// Retry budget and write intents for confirmed runner shortages on one PR head.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -210,14 +214,45 @@ pub struct RunnerReruns {
     /// Unproven failures seen after that rerun. They go to the worker.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub worker_checks: Vec<String>,
+    /// Run attempts whose job graph couldn't be read, and since when.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unread: Vec<UnreadGraph>,
 }
 
-fn is_unproven(failure: &ShortageFailure) -> bool {
-    matches!(failure.link, ShortageLink::Unproven(_))
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnreadGraph {
+    run: WorkflowRunRef,
+    since_ms: u64,
 }
 
 impl RunnerReruns {
-    fn observe_failures(&mut self, failures: &[ShortageFailure]) {
+    fn is_unproven(&self, failure: &ShortageFailure, now_ms: u64) -> bool {
+        match failure.link {
+            ShortageLink::Needs(_) => false,
+            ShortageLink::Unproven(_) => true,
+            ShortageLink::Unread(_) => self.unread.iter().any(|unread| {
+                unread.run == failure.run && now_ms >= unread.since_ms.saturating_add(GRAPH_READ_MS)
+            }),
+        }
+    }
+
+    fn observe_failures(&mut self, failures: &[ShortageFailure], now_ms: u64) {
+        let runs = failures
+            .iter()
+            .filter(|failure| matches!(failure.link, ShortageLink::Unread(_)))
+            .map(|failure| failure.run)
+            .collect::<BTreeSet<_>>();
+        self.unread = runs
+            .into_iter()
+            .map(|run| {
+                let earlier = self.unread.iter().find(|unread| unread.run == run).copied();
+                earlier.unwrap_or(UnreadGraph {
+                    run,
+                    since_ms: now_ms,
+                })
+            })
+            .collect();
         self.failures = failures.to_vec();
         self.worker_checks = self
             .unproven_rerun
@@ -228,7 +263,7 @@ impl RunnerReruns {
                 };
                 failures
                     .iter()
-                    .filter(|failure| is_unproven(failure) && !replayed(failure.run))
+                    .filter(|failure| self.is_unproven(failure, now_ms) && !replayed(failure.run))
                     .map(|failure| failure.check.clone())
                     .collect()
             })
@@ -246,6 +281,13 @@ impl RunnerReruns {
         self.last_cancelled_ms
             .max(self.last_attempt_ms)
             .saturating_add(delay)
+            .max(
+                self.unread
+                    .iter()
+                    .map(|unread| unread.since_ms.saturating_add(GRAPH_READ_MS))
+                    .max()
+                    .unwrap_or_default(),
+            )
     }
 
     #[must_use]
@@ -293,10 +335,11 @@ impl Store {
             failures: Vec::new(),
             unproven_rerun: None,
             worker_checks: Vec::new(),
+            unread: Vec::new(),
         });
         record.first_cancelled_ms = record.first_cancelled_ms.min(shortage.first_cancelled_ms);
         record.last_cancelled_ms = record.last_cancelled_ms.max(shortage.last_cancelled_ms);
-        record.observe_failures(&shortage.failures);
+        record.observe_failures(&shortage.failures, now_ms);
         if earlier.as_ref() != Some(&record) {
             append(&tx, task, &runner_audit(&record, now_ms)?)?;
         }
@@ -332,7 +375,7 @@ impl Store {
         if record
             .failures
             .iter()
-            .any(|failure| failure.run == run && is_unproven(failure))
+            .any(|failure| failure.run == run && record.is_unproven(failure, now_ms))
         {
             record.unproven_rerun = Some(run);
         }

@@ -16,12 +16,15 @@ fn runner_wait(record: &RunnerReruns, next_retry_ms: Option<u64>, now: u64) -> A
 }
 
 impl Service {
+    /// Keep a recorded shortage's deadline running while the checks are pending
+    /// or can't be settled.
     pub(in crate::pass) async fn pending_runner_retry(
         &self,
         row: &TaskRow,
+        reason: WaitReason,
     ) -> Result<Action, ServiceError> {
         let task = &row.task;
-        let pending = Action::Wait(WaitReason::ChecksPending);
+        let pending = Action::Wait(reason);
         let Some(pr) = task.pull_request() else {
             return Ok(pending);
         };
@@ -42,6 +45,8 @@ impl Service {
         if now >= record.expires_ms() {
             let _fence = self.effect(row).await?;
             self.notice_runner_exhaustion(row, &pr.head).await?;
+        } else if reason == WaitReason::ForgeUnknown {
+            return Ok(pending);
         }
         let next = Some(record.next_retry_ms()).filter(|next| *next > now);
         Ok(runner_wait(&record, next, now))

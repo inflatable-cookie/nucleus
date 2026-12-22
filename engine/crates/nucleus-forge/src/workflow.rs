@@ -159,27 +159,43 @@ impl Job {
             .strategy
             .as_ref()
             .and_then(|strategy| strategy.matrix.as_ref());
-        let mut name = match &self.name {
-            None => vec![Piece::Text(key.to_owned())],
-            Some(Value::String(name)) => pieces(name, matrix),
-            Some(_) => vec![Piece::Any],
+        let from_key = vec![Piece::Text(key.to_owned())];
+        let mut names = match &self.name {
+            None => vec![from_key.clone()],
+            Some(Value::String(name)) => vec![pieces(name, matrix)],
+            Some(_) => vec![vec![Piece::Any]],
         };
-        let called = |mut name: Vec<Piece>| {
-            if self.uses.is_some() {
-                name.extend([Piece::Text(" / ".into()), Piece::Any]);
-            }
-            matches(&name, check)
-        };
-        if called(name.clone()) {
-            return true;
+        // A name that comes out empty falls back to the job key.
+        if matches(&names[0], "") {
+            names.push(from_key);
         }
-        // GitHub appends the matrix values when the name doesn't use them.
-        name.extend([
-            Piece::Text(" (".into()),
-            Piece::Any,
-            Piece::Text(")".into()),
-        ]);
-        matrix.is_some() && called(name)
+        names.into_iter().any(|mut name| {
+            if self.called_fits(name.clone(), check) {
+                return true;
+            }
+            // GitHub appends the matrix values when the name doesn't use them.
+            name.extend([
+                Piece::Text(" (".into()),
+                Piece::Any,
+                Piece::Text(")".into()),
+            ]);
+            matrix.is_some() && self.called_fits(name, check)
+        })
+    }
+
+    fn called_fits(&self, mut name: Vec<Piece>, check: &str) -> bool {
+        if self.uses.is_some() {
+            name.extend([Piece::Text(" / ".into()), Piece::Any]);
+        }
+        // An empty value can leave an outer space that the check name lacks.
+        [
+            check.to_owned(),
+            format!("{check} "),
+            format!(" {check}"),
+            format!(" {check} "),
+        ]
+        .iter()
+        .any(|check| matches(&name, check))
     }
 }
 
@@ -205,7 +221,7 @@ fn pieces(name: &str, matrix: Option<&Value>) -> Vec<Piece> {
     pieces
 }
 
-/// Every value a matrix key can take, or `None` when the file doesn't list them
+/// Every value `matrix.key` can take, or `None` when the file doesn't list them
 /// all as plain values.
 fn matrix_values(matrix: &Value, key: &str) -> Option<Vec<String>> {
     let scalar = |value: &Value| match value {
@@ -214,28 +230,45 @@ fn matrix_values(matrix: &Value, key: &str) -> Option<Vec<String>> {
         Value::Number(number) => number.as_i64().map(|number| number.to_string()),
         _ => None,
     };
-    let axis = match matrix.get(key) {
-        None => Vec::new(),
-        Some(values) => values
-            .as_sequence()?
-            .iter()
-            .map(scalar)
-            .collect::<Option<_>>()?,
+    // GitHub ignores case in property names, so another spelling is no match here.
+    let respelled = |value: &Value| {
+        value.as_mapping().is_none_or(|entries| {
+            entries.keys().any(|name| {
+                name.as_str()
+                    .is_none_or(|name| name != key && name.eq_ignore_ascii_case(key))
+            })
+        })
     };
-    let included = match matrix.get("include") {
-        None => Vec::new(),
-        Some(entries) => entries
-            .as_sequence()?
-            .iter()
-            .map(|entry| entry.as_mapping().map(|entry| entry.get(key)))
-            .collect::<Option<Vec<_>>>()?
-            .into_iter()
-            .flatten()
-            .map(scalar)
-            .collect::<Option<_>>()?,
-    };
-    let values = [axis, included].concat();
-    (!values.is_empty()).then_some(values)
+    if respelled(matrix) {
+        return None;
+    }
+    let mut values = Vec::new();
+    if let Some(axis) = matrix.get(key) {
+        for value in axis.as_sequence()? {
+            values.push(scalar(value)?);
+        }
+    }
+    let mut can_be_missing = false;
+    if let Some(entries) = matrix.get("include") {
+        for entry in entries.as_sequence()? {
+            if respelled(entry) {
+                return None;
+            }
+            match entry.get(key) {
+                Some(value) => values.push(scalar(value)?),
+                // This entry can add a combination without the key, and GitHub
+                // renders a missing value as an empty string.
+                None => can_be_missing = true,
+            }
+        }
+    }
+    if values.is_empty() {
+        return None;
+    }
+    if can_be_missing {
+        values.push(String::new());
+    }
+    Some(values)
 }
 
 fn matches(pieces: &[Piece], name: &str) -> bool {
@@ -372,6 +405,27 @@ jobs:
                 "{a: {name: 'T ${{ matrix.v }}', strategy: {matrix: {v: '${{ fromJSON(x) }}'}}}}",
                 "T 3",
                 Some("a"),
+            ),
+            // An include entry without the key makes a combination named `T []`.
+            (
+                "{a: {name: 'T [${{ matrix.v }}]', strategy: {matrix: {v: [1], include: [{w: 2}]}}}, b: {name: 'T []'}}",
+                "T []",
+                None,
+            ),
+            (
+                "{a: {name: 'T ${{ matrix.v }}', strategy: {matrix: {v: [1], include: [{w: 2}]}}}, b: {name: T}}",
+                "T",
+                None,
+            ),
+            (
+                "{a: {name: '${{ matrix.v }}', strategy: {matrix: {v: [1], include: [{w: 2}]}}}, b: {name: a}}",
+                "a",
+                None,
+            ),
+            (
+                "{a: {name: 'T ${{ matrix.V }}', strategy: {matrix: {v: [mac]}}}, b: {name: T mac}}",
+                "T mac",
+                None,
             ),
             ("{a: {uses: ./.github/x.yml}}", "a / test", Some("a")),
             ("{a: {uses: ./.github/x.yml}}", "a", None),
