@@ -286,6 +286,7 @@ pub(crate) const fn retry(wait: Option<WaitReason>) -> (Duration, Priority) {
             | WaitReason::ProfilePaused,
         ) => (Duration::from_mins(1), Priority::Refresh),
         Some(WaitReason::ChecksPending) => (Duration::from_secs(15), Priority::Decision),
+        Some(WaitReason::GitHubRunners) => (Duration::from_mins(1), Priority::Decision),
         _ => (RETRY, Priority::Decision),
     }
 }

@@ -127,6 +127,7 @@ impl Task {
             | Action::Launch { .. }
             | Action::RemindReport
             | Action::Wait(_)
+            | Action::WaitForGitHubRunners { .. }
             | Action::Merge { .. }
             | Action::RerunChecks { .. }
             | Action::Close { .. }

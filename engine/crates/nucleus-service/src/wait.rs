@@ -159,9 +159,40 @@ pub(super) fn task_wait(
             (Some(reason), Some(detail))
         }
         Ok(Action::Wait(reason)) => (Some(*reason), None),
-        Ok(_) => (None, None),
+        Ok(action) => runner_wait(action),
         Err(error) => unmapped_wait(error),
     }
+}
+
+fn runner_wait(action: &Action) -> (Option<WaitReason>, Option<WaitDetail>) {
+    let Action::WaitForGitHubRunners {
+        attempts,
+        next_retry_ms,
+        exhausted,
+    } = action
+    else {
+        return (None, None);
+    };
+    let retry = next_retry_ms.and_then(|ms| {
+        time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(ms) * 1_000_000)
+            .ok()?
+            .format(&time::format_description::well_known::Rfc3339)
+            .ok()
+    });
+    let count = if *attempts == 1 {
+        "1 rerun recorded".into()
+    } else {
+        format!("{attempts} reruns recorded")
+    };
+    let detail = match (exhausted, retry) {
+        (true, _) => format!("{count}. The 24-hour retry window ended."),
+        (_, Some(at)) => format!("{count}. Next retry no earlier than {at}."),
+        _ => format!("{count}. Waiting for GitHub to report a completed attempt."),
+    };
+    (
+        Some(WaitReason::GitHubRunners),
+        Some(WaitDetail::GitHubRunners(detail)),
+    )
 }
 
 fn host_wait(row: &TaskRow, error: &HostError) -> (Option<WaitReason>, Option<WaitDetail>) {

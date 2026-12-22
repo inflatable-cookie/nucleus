@@ -97,6 +97,7 @@ const waitReason = z.enum([
   "external_merge_blocked",
   "workspace_unknown",
   "workspace_blocked",
+  "github_runners",
   "checks_pending",
   "base_fix_pending",
   "prerequisite",

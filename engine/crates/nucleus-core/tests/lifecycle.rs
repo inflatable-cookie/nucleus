@@ -2060,6 +2060,7 @@ fn pre_start_cancelled_checks_request_rerun_without_waking_worker() {
         run_attempt: 1,
     }];
     let payload = Box::new(PreStartCancelled {
+        runner_shortage: None,
         checks: vec!["macOS (arm64)".into()],
         workflow_runs: runs,
     });
@@ -2084,6 +2085,7 @@ fn pre_start_cancelled_checks_request_rerun_without_waking_worker() {
     let without_runs = open(
         'a',
         CheckState::PreStartCancelled(Box::new(PreStartCancelled {
+            runner_shortage: None,
             checks: vec!["macOS (arm64)".into()],
             workflow_runs: Vec::new(),
         })),

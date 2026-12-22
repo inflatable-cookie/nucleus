@@ -6,6 +6,7 @@
 )]
 
 mod review;
+mod runners;
 mod wire;
 
 pub use review::{
@@ -43,7 +44,7 @@ const CHECKS_QUERY: &str = "
             pageInfo{hasNextPage endCursor}
             nodes{
               __typename
-              ... on CheckRun{name conclusion isRequired(pullRequestNumber:$number) steps(first:1){totalCount} checkSuite{workflowRun{databaseId runAttempt}}}
+              ... on CheckRun{name detailsUrl conclusion isRequired(pullRequestNumber:$number) steps(first:1){totalCount} checkSuite{workflowRun{databaseId runAttempt}}}
               ... on StatusContext{context state isRequired(pullRequestNumber:$number)}
             }
           }
@@ -752,6 +753,10 @@ impl GitHub {
             if !checks.append(next) {
                 return Ok(CheckState::Unknown);
             }
+        }
+        if merge {
+            self.observe_runner_shortages(account, target, &pull.head.sha, &mut checks)
+                .await;
         }
         Ok(checks.state(merge))
     }

@@ -3336,6 +3336,7 @@ async fn pre_start_cancelled_required_checks_are_classified_distinctly_from_real
                 pre_start("macOS (arm64)", true, 9_000_000_001, 1),
             ],
             CheckState::PreStartCancelled(Box::new(nucleus_core::PreStartCancelled {
+                runner_shortage: None,
                 checks: vec!["macOS (arm64)".into()],
                 workflow_runs: vec![nucleus_core::WorkflowRunRef {
                     run_id: 9_000_000_001,

@@ -183,3 +183,168 @@ fn audit(record: &CheckRerunRecord, now_ms: u64) -> Result<EventDraft, StoreErro
         detail: serde_json::to_string(record)?,
     })
 }
+
+const RUNNER_EVENT: &str = "runner_rerun";
+const FIRST_RUNNER_DELAY_MS: u64 = 120_000;
+const MAX_RUNNER_DELAY_MS: u64 = 3_600_000;
+const RUNNER_BUDGET_MS: u64 = 86_400_000;
+
+/// Retry budget and write intents for confirmed runner shortages on one PR head.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunnerReruns {
+    #[serde(flatten)]
+    pub binding: CheckRerunBinding,
+    pub first_cancelled_ms: u64,
+    pub last_cancelled_ms: u64,
+    pub attempts: u32,
+    last_attempt_ms: u64,
+    /// Keep all claimed GitHub attempts in case a later observation replays one.
+    claimed_runs: Vec<WorkflowRunRef>,
+}
+
+impl RunnerReruns {
+    #[must_use]
+    pub const fn expires_ms(&self) -> u64 {
+        self.first_cancelled_ms.saturating_add(RUNNER_BUDGET_MS)
+    }
+
+    #[must_use]
+    pub fn next_retry_ms(&self) -> u64 {
+        let delay = (FIRST_RUNNER_DELAY_MS << self.attempts.min(5)).min(MAX_RUNNER_DELAY_MS);
+        self.last_cancelled_ms
+            .max(self.last_attempt_ms)
+            .saturating_add(delay)
+    }
+
+    #[must_use]
+    pub fn can_target(&self, run: WorkflowRunRef) -> bool {
+        !self
+            .claimed_runs
+            .iter()
+            .any(|claimed| claimed.run_id == run.run_id && claimed.run_attempt >= run.run_attempt)
+    }
+}
+
+impl Store {
+    /// Read retry evidence for one exact head.
+    ///
+    /// # Errors
+    /// Returns a storage error if the task journal cannot be read.
+    pub fn runner_reruns(
+        &self,
+        task: &str,
+        binding: &CheckRerunBinding,
+    ) -> Result<Option<RunnerReruns>, StoreError> {
+        read_runner_reruns(&self.connection, task, binding)
+    }
+
+    /// Start or refresh the head's budget from GitHub's cancellation timestamps.
+    ///
+    /// # Errors
+    /// Returns a storage error if the observation cannot be committed.
+    pub fn observe_runner_reruns(
+        &mut self,
+        task: &str,
+        binding: &CheckRerunBinding,
+        shortage: &nucleus_core::RunnerShortage,
+        now_ms: u64,
+    ) -> Result<RunnerReruns, StoreError> {
+        let tx = self.write_transaction()?;
+        let earlier = read_runner_reruns(&tx, task, binding)?;
+        let mut record = earlier.clone().unwrap_or_else(|| RunnerReruns {
+            binding: binding.clone(),
+            first_cancelled_ms: shortage.first_cancelled_ms,
+            last_cancelled_ms: shortage.last_cancelled_ms,
+            attempts: 0,
+            last_attempt_ms: 0,
+            claimed_runs: Vec::new(),
+        });
+        record.first_cancelled_ms = record.first_cancelled_ms.min(shortage.first_cancelled_ms);
+        record.last_cancelled_ms = record.last_cancelled_ms.max(shortage.last_cancelled_ms);
+        if earlier.as_ref() != Some(&record) {
+            append(&tx, task, &runner_audit(&record, now_ms)?)?;
+        }
+        tx.commit()?;
+        Ok(record)
+    }
+
+    /// Journal one eligible write immediately before it leaves for GitHub.
+    ///
+    /// # Errors
+    /// Returns a storage error if the claim cannot be committed.
+    pub fn claim_runner_rerun(
+        &mut self,
+        task: &str,
+        binding: &CheckRerunBinding,
+        run: WorkflowRunRef,
+        now_ms: u64,
+    ) -> Result<Option<RunnerReruns>, StoreError> {
+        let tx = self.write_transaction()?;
+        let Some(mut record) = read_runner_reruns(&tx, task, binding)? else {
+            return Ok(None);
+        };
+        if now_ms >= record.expires_ms()
+            || now_ms < record.next_retry_ms()
+            || !record.can_target(run)
+        {
+            return Ok(None);
+        }
+        record.attempts += 1;
+        record.last_attempt_ms = now_ms;
+        record.claimed_runs.push(run);
+        append(&tx, task, &runner_audit(&record, now_ms)?)?;
+        tx.commit()?;
+        Ok(Some(record))
+    }
+
+    /// A definitive refusal permits a later attempt after the recorded backoff.
+    ///
+    /// # Errors
+    /// Returns a storage error if the settled refusal cannot be committed.
+    pub fn refuse_runner_rerun(
+        &mut self,
+        task: &str,
+        claimed: &RunnerReruns,
+        now_ms: u64,
+    ) -> Result<(), StoreError> {
+        let tx = self.write_transaction()?;
+        if read_runner_reruns(&tx, task, &claimed.binding)?.as_ref() == Some(claimed) {
+            let mut record = claimed.clone();
+            record.claimed_runs.pop();
+            append(&tx, task, &runner_audit(&record, now_ms)?)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn read_runner_reruns(
+    connection: &Connection,
+    task: &str,
+    binding: &CheckRerunBinding,
+) -> Result<Option<RunnerReruns>, StoreError> {
+    let url = canonical_pull_url(&binding.pull_url);
+    let mut query = connection.prepare_cached(
+        "SELECT detail FROM events WHERE task_id = ?1 AND kind = ?2 ORDER BY sequence DESC",
+    )?;
+    let mut rows = query.query(params![task, RUNNER_EVENT])?;
+    while let Some(row) = rows.next()? {
+        let detail: String = row.get(0)?;
+        let record: RunnerReruns = serde_json::from_str(&detail)?;
+        if record.binding.head == binding.head
+            && canonical_pull_url(&record.binding.pull_url) == url
+        {
+            return Ok(Some(record));
+        }
+    }
+    Ok(None)
+}
+
+fn runner_audit(record: &RunnerReruns, now_ms: u64) -> Result<EventDraft, StoreError> {
+    Ok(EventDraft {
+        at: i64::try_from(now_ms).unwrap_or(i64::MAX),
+        kind: RUNNER_EVENT.into(),
+        detail: serde_json::to_string(record)?,
+    })
+}

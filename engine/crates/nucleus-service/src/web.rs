@@ -121,7 +121,8 @@ fn board_wait_detail(detail: &crate::WaitDetail) -> Option<&str> {
         | crate::WaitDetail::Observation(message) => Some(*message),
         crate::WaitDetail::Blocked(message)
         | crate::WaitDetail::SlotCap(message)
-        | crate::WaitDetail::BaseFix(message) => Some(message.as_str()),
+        | crate::WaitDetail::BaseFix(message)
+        | crate::WaitDetail::GitHubRunners(message) => Some(message.as_str()),
         crate::WaitDetail::Profile { detail, .. } => Some(detail.as_str()),
         crate::WaitDetail::Archive(_) | crate::WaitDetail::Prerequisites(_) => None,
     }
