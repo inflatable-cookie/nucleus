@@ -739,8 +739,20 @@ export function activityEntries(pages: readonly RustHistoryPage[]): ActivityEntr
       (record) => record.kind === "run_reported" && record.outcome?.kind === "review",
     );
     presentation.forEach((record, position) => {
-      const add = (text: string, tone: TimelineTone, detail: string | null = null) =>
-        entries.push({ key: `${sequence}:${position}`, at: content.at, text, detail, tone });
+      const add = (
+        text: string,
+        tone: TimelineTone,
+        detail: string | null = null,
+        detailHint?: string,
+      ) =>
+        entries.push({
+          key: `${sequence}:${position}`,
+          at: content.at,
+          text,
+          detail,
+          detailHint,
+          tone,
+        });
       switch (record.kind) {
         case "run_started":
           add(
@@ -789,6 +801,14 @@ export function activityEntries(pages: readonly RustHistoryPage[]): ActivityEntr
           break;
         case "question":
           add("Question asked", "warning");
+          break;
+        case "approval_carried_over":
+          add(
+            "Approval kept: rebase left the diff unchanged",
+            "success",
+            `${record.approvedHead.slice(0, 7)} → ${record.newHead.slice(0, 7)}`,
+            `Approved head ${record.approvedHead}\nNew head ${record.newHead}`,
+          );
           break;
         case "merged":
           add("Merged", "success", record.commit.slice(0, 7));

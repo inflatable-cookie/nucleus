@@ -655,8 +655,20 @@ impl GitHub {
     /// Returns an error when evidence is unreadable, incomplete, or bound to
     /// another branch, repository or head. The engine treats errors as unknown.
     pub async fn observe(&self, target: &PullTarget) -> Result<Forge, ForgeError> {
-        self.observe_pull(target, self.pull(target).await?, false)
-            .await
+        self.observe_with_base(target).await.map(|(forge, _)| forge)
+    }
+
+    /// Read the PR observation paired with the base tip from the same REST response.
+    ///
+    /// # Errors
+    /// Returns the same evidence and transport errors as [`Self::observe`].
+    pub async fn observe_with_base(
+        &self,
+        target: &PullTarget,
+    ) -> Result<(Forge, Head), ForgeError> {
+        let pull = self.pull(target).await?;
+        let base = pull.base.sha.clone();
+        Ok((self.observe_pull(target, pull, false).await?, base))
     }
 
     /// Read the check rollup for a task due to merge (required checks, or all
@@ -1078,6 +1090,7 @@ impl GitHub {
                 .await?;
         }
         if !current {
+            // Preflight already observed passing checks at this exact head.
             return Ok(MergeAttempt::skipped(
                 latest_base,
                 latest.forge(CheckState::BaseMoved),
@@ -1140,15 +1153,28 @@ impl GitHub {
                 && base_moved
                 && *checks != CheckState::Conflict
             {
-                *checks = CheckState::BaseMoved;
+                *checks = base_moved_state(checks);
             }
             if *write == MergeWrite::HeadMismatch
-                && !matches!(checks, CheckState::Conflict | CheckState::BaseMoved)
+                && !matches!(
+                    checks,
+                    CheckState::Conflict
+                        | CheckState::BaseMoved
+                        | CheckState::BaseMovedWithUnreadyChecks
+                )
             {
                 return Err(ForgeError::HeadNotRefreshed);
             }
         }
         Ok(observed)
+    }
+}
+
+fn base_moved_state(checks: &CheckState) -> CheckState {
+    if matches!(checks, CheckState::Ready | CheckState::BaseMoved) {
+        CheckState::BaseMoved
+    } else {
+        CheckState::BaseMovedWithUnreadyChecks
     }
 }
 

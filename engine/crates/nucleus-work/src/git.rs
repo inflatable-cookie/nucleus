@@ -285,6 +285,65 @@ impl Checkout<'_> {
         Ok(common.trim() == ancestor.as_str())
     }
 
+    /// Read a normalized PR patch against the unique merge base of the two pins.
+    ///
+    /// # Errors
+    /// Returns an error when the checkout or patch cannot be verified.
+    pub fn review_patch(&self, head: &Head, base: &Head) -> Result<Vec<u8>, WorkError> {
+        self.owned_identity()?;
+        let common: Head = self
+            .git(
+                &self.path,
+                &[
+                    "--no-replace-objects",
+                    "merge-base",
+                    "--all",
+                    head.as_str(),
+                    base.as_str(),
+                ],
+            )?
+            .parse()?;
+        // Git's normal stdout reader trims, decodes and redacts the output.
+        // A private scratch file preserves the exact diff bytes, including binary patches.
+        let _custody = self.admit()?;
+        self.worktrees.scratch.ensure()?;
+        let patch = tempfile::NamedTempFile::new_in(self.worktrees.scratch.path())?;
+        let output = patch.path().to_str().ok_or(WorkError::InvalidPath)?;
+        self.git(
+            &self.path,
+            &[
+                "--no-replace-objects",
+                "-c",
+                "diff.suppressBlankEmpty=false",
+                "diff",
+                "--no-color",
+                "--no-ext-diff",
+                "--no-textconv",
+                "--full-index",
+                "--binary",
+                "-M",
+                "-l0",
+                "-U3",
+                "--inter-hunk-context=0",
+                "--diff-algorithm=myers",
+                "--no-indent-heuristic",
+                "--no-relative",
+                "--src-prefix=a/",
+                "--dst-prefix=b/",
+                "--ignore-submodules=none",
+                "--submodule=short",
+                &format!("--output={output}"),
+                common.as_str(),
+                head.as_str(),
+                "--",
+            ],
+        )?;
+        let bytes = read_regular_file(patch.path(), 16 * 1024 * 1024)?.ok_or(
+            WorkError::NotUpdated("The review patch could not be read within the size limit."),
+        )?;
+        Ok(normalize_review_patch(&bytes))
+    }
+
     /// Verify that the pinned commit can be checked out locally.
     ///
     /// # Errors
@@ -632,6 +691,24 @@ impl Checkout<'_> {
             source,
         )
     }
+}
+
+fn normalize_review_patch(patch: &[u8]) -> Vec<u8> {
+    let mut normalized = Vec::with_capacity(patch.len());
+    for line in patch.split_inclusive(|&byte| byte == b'\n') {
+        if line.starts_with(b"index ") {
+            continue;
+        }
+        if let Some(range) = line.strip_prefix(b"@@ -")
+            && let Some(end) = range.windows(3).position(|part| part == b" @@")
+        {
+            normalized.extend_from_slice(b"@@");
+            normalized.extend_from_slice(&range[end..]);
+        } else {
+            normalized.extend_from_slice(line);
+        }
+    }
+    normalized
 }
 
 fn wait_for_removal(

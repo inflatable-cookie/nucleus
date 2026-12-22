@@ -1,5 +1,5 @@
 use nucleus_core::{
-    Entry, Phase, Review, Role, Task, Verdict, WaitReason,
+    Entry, Head, Phase, Review, Role, Task, Verdict, WaitReason,
     acp::lifecycle::{
         Lifecycle, Milestone, Outcome, Participant, RoleCard, Step, StepKey, StepState, StepTone,
         StepVisit, Transcript,
@@ -26,6 +26,7 @@ pub(super) struct Audit {
     last_phase: Option<Phase>,
     sent_at_ms: Option<u64>,
     pull_request_url: Option<String>,
+    carried_approval: Option<(Head, Head)>,
     step_visits: [Vec<StepVisit>; 7],
 }
 
@@ -185,7 +186,15 @@ impl Audit {
                     }
                     self.pull_request_url = Some(url);
                 }
+                Milestone::ApprovalCarriedOver {
+                    approved_head,
+                    new_head,
+                } => {
+                    self.last_phase = Some(Phase::Merging);
+                    self.carried_approval = Some((approved_head, new_head));
+                }
                 Milestone::Verdict { verdict } => {
+                    self.carried_approval = None;
                     self.verdict(verdict, &event.event, task, ended);
                 }
                 Milestone::Question { question } => {
@@ -583,6 +592,14 @@ pub(crate) fn read(
                 current_note(task, key, state_label)
             } else {
                 None
+            };
+            let note = if key == StepKey::Merge && let Some((approved, new)) = &audit.carried_approval
+                && matches!(task.verdict(), Some(Verdict::Reviewed { head, decision: Review::Approve, .. }) if head == new)
+            {
+                let reason = format!("Approval kept: rebase left the diff unchanged\nApproved head {approved}\nNew head {new}");
+                Some(match note { Some(status) => format!("{reason}\n{status}"), None => reason })
+            } else {
+                note
             };
             let visits = audit.step_visits[step_slot(key)].clone();
             let (entered_at_ms, left_at_ms) = visits.last().map_or((None, None), |visit| {

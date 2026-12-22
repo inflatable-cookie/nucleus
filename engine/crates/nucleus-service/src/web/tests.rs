@@ -1867,7 +1867,7 @@ async fn seed_question_and_failed_runs(
         .save(&row, answered, &at_event("command", 30_000))
         .await
         .unwrap();
-    seed_failed_run(service, head, row).await;
+    Box::pin(seed_failed_run(service, head, row)).await;
 }
 
 async fn seed_failed_run(

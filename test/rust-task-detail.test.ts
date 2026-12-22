@@ -1227,6 +1227,11 @@ void test("every history record kind renders, and an unknown one is skipped", as
         ],
       },
       {
+        sequence: 10,
+        content: at(2),
+        presentation: [{ kind: "approval_carried_over", approvedHead: head, newHead: mergeCommit }],
+      },
+      {
         sequence: 8,
         content: at(2),
         presentation: [{ kind: "merged", commit: mergeCommit }],
@@ -1345,6 +1350,7 @@ void test("every history record kind renders, and an unknown one is skipped", as
     "Done",
     "Merged",
     "External merge accepted",
+    "Approval kept: rebase left the diff unchanged",
     "Approved",
     "Run could not finish",
     "Tests failed",

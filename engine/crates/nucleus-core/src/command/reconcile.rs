@@ -1,10 +1,10 @@
 use crate::decision::{
-    Action, CloseWorkspace, Decision, Forge, Observation, Observed, RunState, Transition, decide,
-    decision,
+    Action, CloseWorkspace, Decision, Forge, MergeRecovery, Observation, Observed, RunState,
+    Transition, decide, decision,
 };
 use crate::model::{
-    BaseFailureWait, Head, OpenQuestion, Phase, Question, Report, Run, Task, Verdict,
-    WorkContinuation,
+    BaseFailureWait, Entry, Head, OpenQuestion, Phase, Question, RefreshApproval, Report, Review,
+    ReviewPatch, Role, Run, Task, Verdict, WorkContinuation,
 };
 
 /// A local decision bound to the task and observation that justified it.
@@ -45,6 +45,105 @@ impl Reconciliation<'_> {
         )
     }
 
+    /// The previous patch is eligible only while settling a new, authenticated
+    /// head from the dedicated base refresh continuation.
+    #[must_use]
+    pub fn approval_refresh(&self) -> Option<(&Head, &Head, &Head)> {
+        if !matches!(
+            self.decision,
+            Decision::Advance(Transition::Phase(Phase::Reviewing))
+        ) || self.task.identity.entry != Entry::Brief
+            || self.task.phase != Phase::Working
+        {
+            return None;
+        }
+        let run = self.task.run()?;
+        let Report::Work(work) = run.report()? else {
+            return None;
+        };
+        let Observed::Known(Forge::Open { pr, .. }) = &self.observation.forge else {
+            return None;
+        };
+        let patch = &self
+            .task
+            .work_continuation
+            .as_ref()?
+            .refresh_approval
+            .as_ref()?
+            .patch;
+        if run.launch().role != Role::Worker
+            || run.revoked()
+            || pr != &work.pull_request
+            || self
+                .task
+                .pr
+                .as_ref()
+                .is_none_or(|prior| prior.url != pr.url || prior.head != patch.head)
+            || patch.head == pr.head
+        {
+            return None;
+        }
+        Some((&patch.head, &patch.base, &pr.head))
+    }
+
+    /// Settle the worker report after the service proved the two patches equal.
+    #[must_use]
+    pub fn carry_approval(self, current_base: Head) -> Option<Task> {
+        let (_, _, head) = self.approval_refresh()?;
+        let approval = self
+            .task
+            .work_continuation
+            .as_ref()?
+            .refresh_approval
+            .as_ref()?;
+        let mut updated = self.task.clone();
+        updated.advance(Transition::Phase(Phase::Merging), self.observation, None);
+        let Verdict::Reviewed {
+            decision: Review::Approve,
+            summary,
+            no_code_defect,
+            ..
+        } = &approval.verdict
+        else {
+            return None;
+        };
+        updated.verdict = Some(Verdict::Reviewed {
+            head: head.clone(),
+            decision: Review::Approve,
+            summary: summary.clone(),
+            no_code_defect: *no_code_defect,
+        });
+        updated.threads.review_patch = Some(Box::new(ReviewPatch {
+            head: head.clone(),
+            base: current_base,
+            reviewed_head: approval.patch.reviewed_head.clone(),
+        }));
+        Some(updated)
+    }
+
+    /// Bind a newly settled approval to the base observed with its PR head.
+    #[must_use]
+    pub fn into_updated_task_with_review_base(self, base: &Head) -> Task {
+        let published_review = self.requires_review_publication();
+        let mut updated = self.into_updated_task(None);
+        if published_review
+            && updated.identity.entry == Entry::Brief
+            && let Some(Verdict::Reviewed {
+                head,
+                decision: Review::Approve,
+                ..
+            }) = &updated.verdict
+            && updated.phase == Phase::Merging
+        {
+            updated.threads.review_patch = Some(Box::new(ReviewPatch {
+                head: head.clone(),
+                base: base.clone(),
+                reviewed_head: head.clone(),
+            }));
+        }
+        updated
+    }
+
     /// Apply the decision to its task snapshot after service-owned effects.
     #[must_use]
     pub fn into_updated_task(self, pre_merge_check: Option<&str>) -> Task {
@@ -55,6 +154,23 @@ impl Reconciliation<'_> {
 }
 
 impl Task {
+    /// The published review stays bound to the originally reviewed commit.
+    #[must_use]
+    pub fn approval_publication_head<'a>(&'a self, approved_head: &'a Head) -> &'a Head {
+        self.threads
+            .review_patch
+            .as_ref()
+            .filter(|patch| patch.head == *approved_head)
+            .map_or(approved_head, |patch| &patch.reviewed_head)
+    }
+
+    /// A refused merge with a head mismatch cannot carry its approval forward.
+    pub fn discard_refresh_approval(&mut self) {
+        if let Some(work) = &mut self.work_continuation {
+            work.refresh_approval = None;
+        }
+    }
+
     /// Plan a local update using the service's exact observations.
     #[must_use]
     pub fn plan_reconciliation<'a>(&'a self, observation: &'a Observation) -> Reconciliation<'a> {
@@ -108,6 +224,9 @@ impl Task {
                 self.attempts += 1;
             }
             Action::Ask(question) => {
+                if let Some(work) = &mut self.work_continuation {
+                    work.refresh_approval = None;
+                }
                 self.settle_run(observation);
                 if let Some(pr) = observation.pr() {
                     self.observe_pr(pr);
@@ -225,7 +344,7 @@ impl Task {
             author.worker_head = Some(work.pull_request.head.clone());
         }
         if let Transition::RecoverMerge(recovery) = transition {
-            self.request_work(recovery.work_continuation(&self.identity.base, pre_merge_check));
+            self.recover_merge(recovery, pre_merge_check);
             return;
         }
         if let Transition::RecordBaseFailure(failure) = transition {
@@ -244,6 +363,7 @@ impl Task {
                 ..
             }) = report
         {
+            self.threads.review_patch = None;
             self.threads.batch_approval_instance = None;
             self.threads.applied_review_sequence = Some(self.threads.launch_sequence);
             self.verdict = Some(Verdict::Reviewed {
@@ -259,6 +379,25 @@ impl Task {
         }
     }
 
+    fn recover_merge(&mut self, recovery: MergeRecovery, pre_merge_check: Option<&str>) {
+        let keep_candidate = recovery.can_carry_approval();
+        let mut work = recovery.work_continuation(&self.identity.base, pre_merge_check);
+        if keep_candidate {
+            work.refresh_approval = self.approved_patch_for_refresh().map(Box::new);
+        }
+        self.request_work(work);
+    }
+
+    fn approved_patch_for_refresh(&self) -> Option<RefreshApproval> {
+        let patch = self.threads.review_patch.as_deref()?;
+        let verdict = self.verdict.as_ref()?;
+        (self.approves(&patch.head) && self.pr.as_ref().is_some_and(|pr| pr.head == patch.head))
+            .then(|| RefreshApproval {
+                patch: patch.clone(),
+                verdict: verdict.clone(),
+            })
+    }
+
     fn record_base_failure(&mut self, failure: crate::model::BaseFailureReport) {
         let require_new_head_from = self
             .work_continuation
@@ -271,6 +410,7 @@ impl Task {
             .map(|work| work.instruction.clone())
             .unwrap_or_default();
         self.work_continuation = Some(WorkContinuation {
+            refresh_approval: None,
             held_context: None,
             instruction,
             require_new_head_from,
@@ -445,6 +585,7 @@ impl Task {
             None => instruction,
         };
         self.work_continuation = Some(WorkContinuation {
+            refresh_approval: None,
             held_context,
             instruction,
             require_new_head_from,

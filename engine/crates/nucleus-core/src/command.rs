@@ -406,6 +406,7 @@ impl Task {
             text,
         );
         self.work_continuation = Some(WorkContinuation {
+            refresh_approval: None,
             held_context: Some(held_context),
             instruction: appended(previous.as_ref().map(|work| work.instruction.clone()), text),
             require_new_head_from: previous
@@ -484,6 +485,7 @@ impl Task {
             self.move_to(Phase::Working);
         } else {
             self.request_work(WorkContinuation {
+                refresh_approval: None,
                 held_context: None,
                 instruction: instruction.to_owned(),
                 require_new_head_from: None,
@@ -499,6 +501,7 @@ impl Task {
         if self.pr.as_ref().is_some_and(|pr| self.approves(&pr.head)) {
             self.verdict = None;
         }
+        self.threads.review_patch = None;
         self.move_to(Phase::Working);
         self.work_continuation = Some(work);
     }

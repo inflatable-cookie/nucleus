@@ -17,7 +17,7 @@ use nucleus_store::{
 };
 use tokio::sync::RwLockReadGuard;
 
-use super::{capture_forge, record_forge_failure, seen, superseded};
+use super::{ReconcileEvidence, capture_forge, record_forge_failure, seen, superseded};
 use crate::{Service, ServiceError, event, now_ms, project::ProjectRoute};
 
 enum RerunBatch {
@@ -70,31 +70,9 @@ impl Service {
         let (write, observed) = attempt.readback(&self.forge).await;
         let observed = capture_forge(self, observed);
         if write == MergeWrite::HeadMismatch {
-            // The refusal invalidates this approval even if project settings changed.
-            let _projects = self.project_writes.read().await;
-            // Persist the refused approval first. The next pass verifies a merged
-            // readback against the base and source without that approval.
-            observation.forge = match observed {
-                Ok(Forge::Merged { .. }) => Observed::Unknown,
-                other => seen(other),
-            };
-            let next = decide(task, &observation);
-            if next == Action::Advance(Phase::Working) {
-                // Returning to work retires the same approval as the mismatch path.
-                return self.apply(row, &observation, next).await;
-            }
-            let mut updated = task.clone();
-            if updated.merge_head_mismatched(head) {
-                let next = updated.reconcile(&observation);
-                let mut history = event("merge_head_changed");
-                history.detail = serde_json::json!({
-                    "refusedHead": head, "priorVerdict": task.verdict()
-                })
-                .to_string();
-                self.save(row, updated, &history).await?;
-                return Ok(next);
-            }
-            return Ok(Action::Wait(WaitReason::ForgeUnknown));
+            return self
+                .reconcile_refused_head(row, observation, head, observed)
+                .await;
         }
         let observed = observed?;
         self.verify_external_merge(task, target, &observed).await?;
@@ -128,6 +106,50 @@ impl Service {
             return Ok(Action::Wait(WaitReason::ForgeUnknown));
         }
         self.apply(row, &observation, next).await
+    }
+
+    async fn reconcile_refused_head(
+        &self,
+        row: &TaskRow,
+        mut observation: Observation,
+        head: &Head,
+        observed: Result<Forge, ForgeError>,
+    ) -> Result<Action, ServiceError> {
+        let task = &row.task;
+        // The refusal invalidates this approval even if project settings changed.
+        let _projects = self.project_writes.read().await;
+        // Persist the refused approval first. The next pass verifies a merged
+        // readback against the base and source without that approval.
+        observation.forge = match observed {
+            Ok(Forge::Merged { .. }) => Observed::Unknown,
+            other => seen(other),
+        };
+        let next = decide(task, &observation);
+        if next == Action::Advance(Phase::Working) {
+            // Returning to work retires the same approval as the mismatch path.
+            return self
+                .apply_with_limit(
+                    row,
+                    &observation,
+                    next,
+                    None,
+                    Some(ReconcileEvidence::MergeHeadMismatch),
+                    |_| Ok(()),
+                )
+                .await;
+        }
+        let mut updated = task.clone();
+        if updated.merge_head_mismatched(head) {
+            let next = updated.reconcile(&observation);
+            let mut history = event("merge_head_changed");
+            history.detail = serde_json::json!({
+                "refusedHead": head, "priorVerdict": task.verdict()
+            })
+            .to_string();
+            self.save(row, updated, &history).await?;
+            return Ok(next);
+        }
+        Ok(Action::Wait(WaitReason::ForgeUnknown))
     }
 
     /// Hold the project route stable only while applying merge evidence locally.

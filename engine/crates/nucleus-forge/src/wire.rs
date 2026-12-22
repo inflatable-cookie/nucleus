@@ -626,20 +626,37 @@ impl Checks {
         if self.mergeable == "CONFLICTING" || self.merge_state_status == "DIRTY" {
             return CheckState::Conflict;
         }
-        if self.mergeable == "MERGEABLE" && self.merge_state_status == "BEHIND" {
-            return CheckState::BaseMoved;
-        }
         let required = self.required_state(named);
+        let review = self.review_decision.as_deref();
+        let rollup = self.status_check_rollup.as_ref();
+        let rollup_state = rollup.map(|rollup| rollup.state.as_str());
+        if self.mergeable == "MERGEABLE" && self.merge_state_status == "BEHIND" {
+            let only_base_moved = required == CheckState::Ready
+                && matches!(review, None | Some("APPROVED"))
+                && match rollup_state {
+                    None | Some("SUCCESS") => true,
+                    Some("PENDING" | "EXPECTED") => {
+                        named && rollup.is_some_and(Rollup::pending_is_optional)
+                    }
+                    Some("ERROR" | "FAILURE") => {
+                        named && rollup.is_some_and(Rollup::failure_is_optional)
+                    }
+                    _ => false,
+                };
+            return if only_base_moved {
+                CheckState::BaseMoved
+            } else {
+                CheckState::BaseMovedWithUnreadyChecks
+            };
+        }
         if matches!(required, CheckState::FailedRequired(_)) {
             return required;
         }
-        let review = self.review_decision.as_deref();
-        let rollup = self.status_check_rollup.as_ref();
         match (
             self.mergeable.as_str(),
             self.merge_state_status.as_str(),
             review,
-            rollup.map(|rollup| rollup.state.as_str()),
+            rollup_state,
         ) {
             (_, _, Some("CHANGES_REQUESTED" | "REVIEW_REQUIRED"), _) => CheckState::Blocked,
             _ if required != CheckState::Ready => required,

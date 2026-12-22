@@ -1,8 +1,8 @@
 use std::{num::NonZeroU64, time::SystemTime};
 
 use nucleus_core::{
-    Action, Forge, Observation, Observed, Phase, PullRequest, Report, Review, Verdict, WaitReason,
-    Workspace,
+    Action, Forge, Head, Observation, Observed, Phase, PullRequest, Report, Review, Verdict,
+    WaitReason, Workspace,
 };
 use nucleus_forge::{ForgeError, GitHub, PullTarget, ReviewBinding, ReviewError, ReviewWrite};
 use nucleus_store::{
@@ -13,7 +13,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Service, ServiceError, State, WaitDetail, event, github_accounts::ReviewerCredential,
-    project::ProjectRoute,
+    pass::ReconcileEvidence, project::ProjectRoute,
 };
 
 // Give GitHub time to expose a review whose POST reply was lost.
@@ -144,7 +144,7 @@ impl ReviewGate<'_> {
         &self.row.task.identity().id
     }
 
-    fn check(&self, service: &Service, state: &State) -> Result<(), ServiceError> {
+    pub(super) fn check(&self, service: &Service, state: &State) -> Result<(), ServiceError> {
         let route = service.resolve_project(state, self.row.task.identity());
         if state.planner_authority_epoch != self.planner_epoch
             || !route.is_ok_and(|route| route == *self.route)
@@ -192,8 +192,9 @@ impl Service {
         target: &PullTarget,
         observation: &Observation,
         action: Action,
+        base: Option<&Head>,
     ) -> Result<Action, ServiceError> {
-        self.apply_reviewer_transition_inner(gate, target, observation, action)
+        self.apply_reviewer_transition_inner(gate, target, observation, action, base)
             .await
             .map_err(|error| match error {
                 ServiceError::Forge(ForgeError::Deferred { until }) => {
@@ -209,6 +210,7 @@ impl Service {
         target: &PullTarget,
         observation: &Observation,
         action: Action,
+        base: Option<&Head>,
     ) -> Result<Action, ServiceError> {
         let row = gate.row;
         let task = &row.task;
@@ -262,7 +264,9 @@ impl Service {
                     .await
                 {
                     Ok(true) => {
-                        return self.apply_published_review(gate, observation, action).await;
+                        return self
+                            .apply_published_review(gate, observation, action, base)
+                            .await;
                     }
                     Ok(false) | Err(ServiceError::ReviewPublication(_)) => {}
                     Err(error) => return Err(error),
@@ -292,7 +296,8 @@ impl Service {
             .publish_review(gate, target, &request, publication.as_ref())
             .await?
         {
-            self.apply_published_review(gate, observation, action).await
+            self.apply_published_review(gate, observation, action, base)
+                .await
         } else {
             Ok(Action::Wait(WaitReason::Stopping))
         }
@@ -303,11 +308,17 @@ impl Service {
         gate: &ReviewGate<'_>,
         observation: &Observation,
         action: Action,
+        base: Option<&Head>,
     ) -> Result<Action, ServiceError> {
         let _projects = self.project_writes.read().await;
-        self.apply_with_limit(gate.row, observation, action, None, |state| {
-            gate.check(self, state)
-        })
+        self.apply_with_limit(
+            gate.row,
+            observation,
+            action,
+            None,
+            base.map(ReconcileEvidence::ReviewBase),
+            |state| gate.check(self, state),
+        )
         .await
     }
 
@@ -884,7 +895,7 @@ impl Service {
         let ReviewPublicationOutcome::Verified(review_id) = publication.outcome else {
             return Err(PublicationError::Unverified.into());
         };
-        if intent.head != *head
+        if intent.head != *task.approval_publication_head(head)
             || intent.decision != Review::Approve
             || task
                 .pull_request()

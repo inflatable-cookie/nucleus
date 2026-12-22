@@ -772,6 +772,8 @@ pub struct Threads {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) applied_review_sequence: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) review_patch: Option<Box<ReviewPatch>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) wave_review_head: Option<Head>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) batch_approval_instance: Option<String>,
@@ -843,9 +845,25 @@ impl Threads {
     }
 }
 
+/// The patch at the head currently approved, and the original published review.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct ReviewPatch {
+    pub(crate) head: Head,
+    pub(crate) base: Head,
+    pub(crate) reviewed_head: Head,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RefreshApproval {
+    pub(crate) patch: ReviewPatch,
+    pub(crate) verdict: Verdict,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct WorkContinuation {
     pub(crate) instruction: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) refresh_approval: Option<Box<RefreshApproval>>,
     pub(crate) require_new_head_from: Option<Head>,
     /// A check failure can be a flake: that head may return once no gating check fails.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -1359,6 +1377,7 @@ impl Task {
         {
             return false;
         }
+        self.discard_refresh_approval();
         self.question = Some(OpenQuestion {
             head: self.pr.as_ref().map(|pr| pr.head.clone()),
             question: Question::Allowance { used_ms, limit_ms },

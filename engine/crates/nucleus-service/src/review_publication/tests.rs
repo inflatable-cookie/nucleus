@@ -29,6 +29,7 @@ use crate::{
     tests::{REPOSITORY, forge_checks, forge_pull, reservation},
 };
 
+mod approval_refresh;
 mod lost_merge;
 use lost_merge::MergeReply;
 
@@ -76,6 +77,7 @@ struct ForgeFixture {
     /// JSON pointers and values written over the PR REST reply.
     pull_changes: Mutex<Vec<(&'static str, Value)>>,
     checks_pending: AtomicBool,
+    compare_status: Mutex<Option<&'static str>>,
     graphql_reply: Mutex<Option<(StatusCode, Value)>>,
     pull_unreadable: AtomicBool,
     hold: Mutex<Option<(&'static str, usize)>>,
@@ -104,6 +106,7 @@ impl ForgeFixture {
             merge_replies: Mutex::default(),
             pull_changes: Mutex::default(),
             checks_pending: AtomicBool::new(false),
+            compare_status: Mutex::default(),
             graphql_reply: Mutex::default(),
             pull_unreadable: AtomicBool::new(false),
             hold: Mutex::default(),
@@ -327,6 +330,15 @@ async fn create_service(
                     lost_merge::reply(&remote, reply)
                 },
             ),
+        )
+        .route(
+            &format!("/repos/{REPOSITORY}/compare/{{range}}"),
+            get(|State(remote): State<Arc<ForgeFixture>>| async move {
+                match *remote.compare_status.lock().unwrap() {
+                    Some(status) => Json(json!({"status": status})).into_response(),
+                    None => StatusCode::NOT_FOUND.into_response(),
+                }
+            }),
         )
         .route(
             "/redirected/merge",

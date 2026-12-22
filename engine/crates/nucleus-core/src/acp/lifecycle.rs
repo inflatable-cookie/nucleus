@@ -150,6 +150,10 @@ pub enum Milestone {
     Question {
         question: Question,
     },
+    ApprovalCarriedOver {
+        approved_head: Head,
+        new_head: Head,
+    },
     Merged {
         commit: Head,
     },
