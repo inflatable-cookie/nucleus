@@ -6,8 +6,8 @@ use super::{
     ProfileCatalog, Read, ReplayAuthorization, Reply, RetainedThread, Run, RunDispatch,
     RunObservation, RunRequest, RunState, SendOutcome, SnoozeUpdate, StopMode, StopProgress,
     T3Pass, TaskHost, ThreadRead, Wire, archive_command, assignment_rejected, clock_ms, current,
-    delegated_child, is_preparing_stalled, json, missing_receipt, parent_thread,
-    queued_continuation, rejected, retained_row_matches, role_reply_wait, worker_continuation,
+    delegated_child, is_preparing_stalled, missing_receipt, parent_thread, queued_continuation,
+    rejected, retained_row_matches, role_reply_wait, run_state::stop_command, worker_continuation,
 };
 
 impl TaskHost for T3Pass<'_> {
@@ -447,25 +447,10 @@ impl TaskHost for T3Pass<'_> {
             .host
             .delivery(run, &wire, ThreadRead::Stop, missing)
             .await?;
-        let message = wire.message_id(&launch.instance);
-        if let Some((command, target)) = thread
-            .as_ref()
-            .and_then(|thread| thread.stop_command(&message))
+        if let Some(thread) = &thread
+            && let Some(progress) = stop_command(run, &wire, thread, &fence, mode, now_ms)
         {
-            let stalled = mode != StopMode::Cancel
-                && is_preparing_stalled(run, thread.as_ref(), &message, now_ms);
-            let dispatch = ControlDispatch {
-                binding: wire.binding,
-                fence: None,
-                payload: json!({
-                    "type": command, "commandId": format!("{}-{command}", launch.instance),
-                    "threadId": launch.thread, "runId": target,
-                }),
-            };
-            if stalled {
-                return Ok(StopProgress::PreparingStalled(dispatch));
-            }
-            return Ok(StopProgress::Write(dispatch));
+            return Ok(progress);
         }
         if thread.is_none()
             && state == RunState::ReadyToSend

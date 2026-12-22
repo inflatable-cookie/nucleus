@@ -18,6 +18,12 @@ impl ControlDispatch {
     pub const fn binding(&self) -> &Binding {
         &self.binding
     }
+
+    /// The exact wire to journal before attempting a revoked run's request stop.
+    #[must_use]
+    pub fn request_stop_payload(&self) -> Option<&Value> {
+        (self.payload["type"] == "runtime-request.respond").then_some(&self.payload)
+    }
 }
 
 /// A single exact send, scoped to the run and timestamp that authorized it.

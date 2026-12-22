@@ -2,6 +2,7 @@ mod merge_cases;
 mod provider_helpers;
 mod retirement;
 mod revisions;
+mod stop_requests;
 
 use std::sync::{
     Arc,

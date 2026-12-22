@@ -97,6 +97,7 @@ struct Thread {
     deleted_at: Option<String>,
     updated_at: Option<String>,
     parent_thread_id: Option<String>,
+    active_run_id: Option<String>,
     lineage: Option<Lineage>,
     provider_instance_id: Option<String>,
     active_provider_thread_id: Option<String>,
@@ -140,6 +141,7 @@ struct Message {
 
 #[derive(Deserialize)]
 struct Request {
+    id: Option<String>,
     status: String,
     kind: String,
 }
@@ -469,10 +471,7 @@ impl Projection {
             return Ok(RunState::ReadyToSend);
         };
         if run.status.in_flight()
-            && let Some(pending) = self
-                .runtime_requests
-                .iter()
-                .find(|request| request.status == "pending")
+            && let Some(pending) = self.pending_request()
         {
             return Ok(if pending.kind == "user_input" {
                 RunState::Input
@@ -670,6 +669,36 @@ impl Projection {
             status if status.in_flight() => Some(("run.interrupt", &run.id)),
             _ => None,
         }
+    }
+
+    fn pending_request(&self) -> Option<&Request> {
+        self.runtime_requests
+            .iter()
+            .find(|request| request.status == "pending")
+    }
+
+    pub(crate) fn has_pending_request(&self) -> bool {
+        self.pending_request().is_some()
+    }
+
+    pub(crate) fn pending_request_stop(&self, message_id: &str) -> Option<(&str, &'static str)> {
+        if self.deleted()
+            || self.thread.active_run_id.is_some()
+            || self.runs.iter().any(|run| run.status.in_flight())
+            || !self
+                .delivery(message_id)
+                .1
+                .is_some_and(|run| run.status.run_state() == RunState::Ended)
+        {
+            return None;
+        }
+        let request = self.pending_request()?;
+        let decision = if request.kind == "user_input" {
+            "cancel"
+        } else {
+            "decline"
+        };
+        Some((request.id.as_deref()?, decision))
     }
 
     fn delivery(&self, id: &str) -> (Option<&Message>, Option<&Run>) {

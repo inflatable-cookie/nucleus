@@ -214,8 +214,47 @@ impl Service {
             launch: false,
         };
         if let Some(_permit) = self.dispatch_gate(&row.task, target).await? {
-            host.write_control(dispatch).await?;
+            if let Some(payload) = dispatch.request_stop_payload() {
+                self.write_request_stop(&row.task.identity().id, payload.to_string(), dispatch)
+                    .await?;
+            } else {
+                host.write_control(dispatch).await?;
+            }
         }
         Ok(Action::Wait(WaitReason::Stopping))
+    }
+
+    async fn write_request_stop(
+        &self,
+        id: &str,
+        detail: String,
+        dispatch: ControlDispatch,
+    ) -> Result<(), ServiceError> {
+        const REFUSED: &str = "run_request_stop_refused";
+        let mut intent = event("run_request_stop");
+        intent.detail = detail;
+        if self
+            .state
+            .lock()
+            .await
+            .store
+            .claim_task_effect_after(id, &intent, false, Some(REFUSED))?
+            .is_none()
+        {
+            return Ok(());
+        }
+        // Only a proven pre-wire refusal reopens the claim. A subsequent
+        // observation of the pending request alone is not proof of non-delivery.
+        if let SendOutcome::NotSent(error) = self.host.write_stop(dispatch).await? {
+            let mut refused = event(REFUSED);
+            refused.detail = intent.detail;
+            self.state
+                .lock()
+                .await
+                .store
+                .record_task_effect(id, &refused)?;
+            service_log!("{id}: request stop not sent: {error}");
+        }
+        Ok(())
     }
 }

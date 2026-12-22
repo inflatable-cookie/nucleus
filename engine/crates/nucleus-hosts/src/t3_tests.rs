@@ -1928,6 +1928,8 @@ async fn a_revoked_run_stays_stopping_while_its_native_run_is_active() {
     revoke(&mut task, &observation, Command::Move(Phase::Reviewing));
     let mut running = snapshot(&binding, &instance, "running", false);
     running["projection"]["thread"]["activeRunId"] = json!(NATIVE_RUN);
+    running["projection"]["runtimeRequests"] =
+        json!([{"id":"open-approval","status":"pending","kind":"permission"}]);
     let (client, calls) = server(vec![
         ("orchestration.subscribeThread", Response::Snapshot(running)),
         ("orchestration.dispatchCommand", Response::Success),
