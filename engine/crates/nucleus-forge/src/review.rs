@@ -81,8 +81,19 @@ impl ReviewBinding<'_> {
     }
 
     fn verify(&self, review: WireReview) -> Result<VerifiedReview, ReviewError> {
+        self.verify_heads(review, &[self.head])
+    }
+
+    fn verify_heads(
+        &self,
+        review: WireReview,
+        allowed_heads: &[&Head],
+    ) -> Result<VerifiedReview, ReviewError> {
         if review.user.as_ref().map(|user| user.id) != Some(self.author)
-            || review.commit_id.as_ref() != Some(self.head)
+            || !review
+                .commit_id
+                .as_ref()
+                .is_some_and(|commit| allowed_heads.contains(&commit))
             || review.state != self.state()
         {
             return Err(ReviewError::Mismatched);
@@ -240,12 +251,27 @@ impl GitHub {
         binding: &ReviewBinding<'_>,
         id: NonZeroU64,
     ) -> Result<VerifiedReview, ReviewError> {
+        self.read_review_for_heads(target, binding, id, &[binding.head])
+            .await
+    }
+
+    /// Verify the known review ID against an explicit set of allowed commit heads.
+    ///
+    /// # Errors
+    /// Returns an error for missing, unreadable or inconsistent remote evidence.
+    pub async fn read_review_for_heads(
+        &self,
+        target: &PullTarget,
+        binding: &ReviewBinding<'_>,
+        id: NonZeroU64,
+        allowed_heads: &[&Head],
+    ) -> Result<VerifiedReview, ReviewError> {
         let url = format!("{}/{}/reviews/{id}", self.origin, target.path());
         let review: WireReview = self.get(url).await?;
         if review.id != id {
             return Err(ReviewError::Mismatched);
         }
-        binding.verify(review)
+        binding.verify_heads(review, allowed_heads)
     }
 
     /// Reconcile an existing intent using its exact marker and body.

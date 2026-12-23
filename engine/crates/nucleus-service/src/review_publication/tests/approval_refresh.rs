@@ -390,3 +390,195 @@ async fn changed_unreadable_or_out_of_scope_refreshes_require_full_review() {
         Box::pin(run_refresh(case)).await;
     }
 }
+
+fn github_review_json(author_id: u64, commit_id: &Head, state: &str, body: &str) -> Value {
+    let review_url = format!("https://github.com/{REPOSITORY}/pull/1#pullrequestreview-17");
+    let pull_api_url = format!("https://api.github.com/repos/{REPOSITORY}/pulls/1");
+    json!({
+        "id": 17,
+        "node_id": "PRR_kwDOFixture17",
+        "user": {
+            "login": "review-fixture",
+            "id": author_id,
+            "node_id": "U_kgDOFixture",
+            "type": "User",
+            "site_admin": false,
+        },
+        "body": body,
+        "state": state,
+        "html_url": review_url,
+        "pull_request_url": pull_api_url,
+        "author_association": "COLLABORATOR",
+        "submitted_at": "2026-12-23T00:09:28Z",
+        "commit_id": commit_id,
+        "_links": {
+            "html": { "href": review_url },
+            "pull_request": { "href": pull_api_url },
+        },
+    })
+}
+
+async fn approve_initial_patch(
+    service: &Service,
+    remote: &ForgeFixture,
+) -> (Head, std::path::PathBuf, String) {
+    select_reviewer(service, 42, "selected-reviewer");
+    let project = service.fixture();
+    let repo = &project.checkout;
+    std::fs::write(repo.join("patch.txt"), TEXT).unwrap();
+    let base = commit(repo, "Base with fixture file");
+    let worktrees = service.worktrees();
+    let checkout = worktrees.checkout(repo, REPOSITORY, TASK).unwrap();
+    checkout.allocate(&base).unwrap();
+    let path = checkout.path().to_path_buf();
+    std::fs::write(path.join("patch.txt"), PATCHED).unwrap();
+    let approved = commit(&path, "Original patch");
+    set_pull(remote, &approved, &base);
+
+    let (task, credential, _) = reserved_reviewer_with(TASK, &approved, |_| LaunchInputs {
+        scratch: None,
+        thread: "thread:approval-reviewer".into(),
+        started_at: 2,
+        input: "Fixture review".into(),
+    });
+    let instance = task.run().unwrap().launch().instance.clone();
+    service
+        .state
+        .lock()
+        .await
+        .store
+        .create_with_facts(&task, &event("fixture"), TaskAdmissionFacts::default())
+        .unwrap();
+    service
+        .report(
+            TASK,
+            &instance,
+            credential.as_bytes(),
+            Report::Review {
+                head: approved.clone(),
+                decision: Review::Approve,
+                summary: "Fixture review".into(),
+                finding_titles: Vec::new(),
+                no_code_defect: false,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        advance(service).await.unwrap(),
+        Action::Advance(Phase::Merging)
+    );
+    let original_body = remote.remote.lock().unwrap().as_ref().unwrap()["body"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    (approved, path, original_body)
+}
+
+#[tokio::test]
+async fn carried_approval_verifies_rebased_review_commit_and_rejects_mismatches() {
+    let remote = ForgeFixture::new(10, Delivery::Saved);
+    let (_home, service, server) = create_service(&remote).await;
+    configure_pre_merge_check(&service).await;
+    let (approved, path, original_body) = approve_initial_patch(&service, &remote).await;
+
+    let prefix = "inserted before the old context\n";
+    let new_base = move_base(&service.fixture().checkout, Refresh::Identical, prefix);
+    set_pull(&remote, &approved, &new_base);
+    *remote.compare_status.lock().unwrap() = Some("diverged");
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Advance(Phase::Working)
+    );
+
+    let key = reserve_worker(&service).await;
+    let carried = refresh_checkout(&path, Refresh::Identical, prefix, &new_base);
+    assert_eq!(
+        report_refresh(&service, &remote, &carried, &new_base, &key).await,
+        Action::Advance(Phase::Merging)
+    );
+    *remote.compare_status.lock().unwrap() = Some("ahead");
+
+    let third_head: Head = "c".repeat(40).parse().unwrap();
+    for (label, mutated) in [
+        (
+            "third head",
+            github_review_json(42, &third_head, "APPROVED", &original_body),
+        ),
+        (
+            "different author",
+            github_review_json(99, &carried, "APPROVED", &original_body),
+        ),
+        (
+            "non-APPROVED state",
+            github_review_json(42, &carried, "COMMENTED", &original_body),
+        ),
+        (
+            "changed body",
+            github_review_json(
+                42,
+                &carried,
+                "APPROVED",
+                &format!("{original_body}\nedited"),
+            ),
+        ),
+    ] {
+        *remote.remote.lock().unwrap() = Some(mutated);
+        assert!(
+            matches!(
+                advance(&service).await,
+                Err(ServiceError::ReviewPublication(
+                    PublicationError::Unverified
+                ))
+            ),
+            "{label} must fail as Unverified"
+        );
+        assert!(
+            remote.merges.lock().unwrap().is_empty(),
+            "{label} must not merge"
+        );
+    }
+
+    // After force-pushing the rebase, GitHub reports the original review with
+    // `commit_id` moved to the carried head.
+    *remote.remote.lock().unwrap() =
+        Some(github_review_json(42, &carried, "APPROVED", &original_body));
+    remote
+        .merge_replies
+        .lock()
+        .unwrap()
+        .push_back(MergeReply::MergedReceipt);
+    assert_eq!(
+        advance(&service).await.unwrap(),
+        Action::Advance(Phase::Closing)
+    );
+    assert_eq!(
+        *remote.merges.lock().unwrap(),
+        vec![json!({"merge_method": "merge", "sha": carried})]
+    );
+    assert_eq!(remote.posts.lock().unwrap().len(), 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn uncarried_approval_rejects_review_moved_to_another_head() {
+    let remote = ForgeFixture::new(10, Delivery::Saved);
+    let (_home, service, server) = create_service(&remote).await;
+    let (_approved, _path, original_body) = approve_initial_patch(&service, &remote).await;
+
+    let other_head: Head = "b".repeat(40).parse().unwrap();
+    *remote.remote.lock().unwrap() = Some(github_review_json(
+        42,
+        &other_head,
+        "APPROVED",
+        &original_body,
+    ));
+    assert!(matches!(
+        advance(&service).await,
+        Err(ServiceError::ReviewPublication(
+            PublicationError::Unverified
+        ))
+    ));
+    assert!(remote.merges.lock().unwrap().is_empty());
+    server.abort();
+}
