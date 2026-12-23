@@ -8,6 +8,7 @@
 mod review;
 mod runners;
 mod wire;
+mod workflow;
 
 pub use review::{
     AuthenticatedGitHubUser, ReviewBinding, ReviewError, ReviewWrite, VerifiedReview,
@@ -20,7 +21,9 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use nucleus_core::{Action, CheckState, Forge, Head, Observation, Observed, Task, decide};
+use nucleus_core::{
+    Action, CheckState, Forge, Head, Observation, Observed, ShortageProof, Task, decide,
+};
 use reqwest::{
     Client, IntoUrl, RequestBuilder, Response, StatusCode, Url,
     header::{ACCEPT, AUTHORIZATION, ETAG, HeaderMap, HeaderValue, IF_NONE_MATCH, RETRY_AFTER},
@@ -44,7 +47,7 @@ const CHECKS_QUERY: &str = "
             pageInfo{hasNextPage endCursor}
             nodes{
               __typename
-              ... on CheckRun{name detailsUrl conclusion isRequired(pullRequestNumber:$number) steps(first:1){totalCount} checkSuite{workflowRun{databaseId runAttempt}}}
+              ... on CheckRun{name detailsUrl startedAt completedAt conclusion isRequired(pullRequestNumber:$number) steps(first:1){totalCount} checkSuite{workflowRun{databaseId runAttempt}}}
               ... on StatusContext{context state isRequired(pullRequestNumber:$number)}
             }
           }
@@ -221,6 +224,7 @@ impl Branches {
         Ok(PullTarget {
             branches: self.clone(),
             number: self.repository.pull_number(value)?,
+            shortage: None,
         })
     }
 }
@@ -299,13 +303,29 @@ impl Repository {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct PullTarget {
     branches: Branches,
     number: i32,
+    shortage: Option<ShortageProof>,
 }
 
+/// The same pull request. What is proven about its checks isn't its identity.
+impl PartialEq for PullTarget {
+    fn eq(&self, other: &Self) -> bool {
+        self.branches == other.branches && self.number == other.number
+    }
+}
+
+impl Eq for PullTarget {}
+
 impl PullTarget {
+    /// Keep what is already proven about a runner shortage on this pull request.
+    #[must_use]
+    pub fn with_shortage(self, shortage: Option<ShortageProof>) -> Self {
+        Self { shortage, ..self }
+    }
+
     #[must_use]
     pub const fn number(&self) -> i32 {
         self.number
@@ -341,6 +361,8 @@ pub struct GitHub {
     account: SharedAccount,
     accounts: Arc<OnceCell<Mutex<BTreeMap<NonZeroU64, SharedAccount>>>>,
     ancestors: Mutex<VecDeque<Url>>,
+    /// Job graphs already proven for a workflow run. Reruns keep the same one.
+    workflows: Mutex<VecDeque<(Url, Arc<workflow::Workflow>)>>,
     client: Client,
     origin: String,
     write_pacing: Duration,
@@ -414,6 +436,7 @@ impl GitHub {
             accounts: Arc::default(),
             origin,
             ancestors: Mutex::default(),
+            workflows: Mutex::default(),
             write_pacing: WRITE_PACING,
         })
     }

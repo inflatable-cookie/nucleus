@@ -1,6 +1,10 @@
 //! Durable record of automatic reruns for pre-start cancelled required checks.
 
-use nucleus_core::{Head, WorkflowRunRef};
+use std::collections::BTreeSet;
+
+use nucleus_core::{
+    Head, RunnerShortage, ShortageFailure, ShortageLink, ShortageProof, StarvedJob, WorkflowRunRef,
+};
 use rusqlite::{Connection, params};
 use serde::{Deserialize, Serialize};
 
@@ -35,6 +39,13 @@ pub struct CheckRerunRecord {
     pub checks: Vec<String>,
     /// Timestamp (ms) of the most recent claimed rerun.
     pub last_attempt_ms: u64,
+    /// Runs of the most recent rerun that GitHub refused or was never sent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    settled: Vec<WorkflowRunRef>,
+    /// Runs of earlier reruns that never got a known outcome. Later replies
+    /// say nothing about those.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    earlier_unsettled: Vec<WorkflowRunRef>,
 }
 
 /// Why a pre-start check rerun is not sent on this pass.
@@ -61,8 +72,10 @@ impl CheckRerunRecord {
         if self.attempts == 0 {
             return None;
         }
-        if !self.workflow_runs.is_empty()
-            && self.workflow_runs.as_slice() == workflow_runs
+        if self
+            .workflow_runs
+            .iter()
+            .any(|sent| workflow_runs.contains(sent))
             && now_ms.saturating_sub(self.last_attempt_ms) < RERUN_SPACING_MS
         {
             return Some(CheckRerunBlock::Waiting);
@@ -71,6 +84,24 @@ impl CheckRerunRecord {
             return Some(CheckRerunBlock::Exhausted);
         }
         None
+    }
+
+    /// Whether a rerun was sent for this run attempt and has no known outcome.
+    /// A refusal settles only the request it answers. A later attempt settles all.
+    #[must_use]
+    pub fn is_unsettled(&self, run: WorkflowRunRef) -> bool {
+        self.unsettled().contains(&run)
+    }
+
+    /// Every run attempt with a rerun that has no known outcome.
+    #[must_use]
+    pub fn unsettled(&self) -> BTreeSet<WorkflowRunRef> {
+        self.workflow_runs
+            .iter()
+            .filter(|run| !self.settled.contains(run))
+            .chain(&self.earlier_unsettled)
+            .copied()
+            .collect()
     }
 }
 
@@ -111,14 +142,45 @@ impl Store {
         }
         let claimed = CheckRerunRecord {
             binding,
-            attempts: prior.map_or(1, |prior| prior.attempts.saturating_add(1)),
+            attempts: prior
+                .as_ref()
+                .map_or(1, |prior| prior.attempts.saturating_add(1)),
             workflow_runs,
             checks,
             last_attempt_ms: now_ms,
+            settled: Vec::new(),
+            earlier_unsettled: prior
+                .map(|prior| prior.unsettled().into_iter().collect())
+                .unwrap_or_default(),
         };
         append(&tx, task, &audit(&claimed, now_ms)?)?;
         tx.commit()?;
         Ok(CheckRerunClaim::Claimed(claimed))
+    }
+
+    /// Record the runs of a claimed rerun that GitHub refused or was never sent.
+    ///
+    /// # Errors
+    /// Returns an error if the outcome cannot be committed.
+    pub fn settle_check_rerun(
+        &mut self,
+        task: &str,
+        claimed: &CheckRerunRecord,
+        settled: Vec<WorkflowRunRef>,
+        now_ms: u64,
+    ) -> Result<(), StoreError> {
+        let tx = self.write_transaction()?;
+        if read(&tx, task, &claimed.binding.pull_url, &claimed.binding.head)?.as_ref()
+            == Some(claimed)
+        {
+            let answered = CheckRerunRecord {
+                settled,
+                ..claimed.clone()
+            };
+            append(&tx, task, &audit(&answered, now_ms)?)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// Undo a claimed attempt when GitHub deferred the request before acting.
@@ -143,6 +205,8 @@ impl Store {
             workflow_runs: Vec::new(),
             checks: claimed.checks.clone(),
             last_attempt_ms: 0,
+            settled: Vec::new(),
+            earlier_unsettled: claimed.earlier_unsettled.clone(),
         };
         append(&tx, task, &audit(&reverted, now_ms)?)?;
         tx.commit()?;
@@ -188,8 +252,10 @@ const RUNNER_EVENT: &str = "runner_rerun";
 const FIRST_RUNNER_DELAY_MS: u64 = 120_000;
 const MAX_RUNNER_DELAY_MS: u64 = 3_600_000;
 const RUNNER_BUDGET_MS: u64 = 86_400_000;
+/// How long to retry reading evidence before going on without it.
+const EVIDENCE_READ_MS: u64 = 300_000;
 
-/// Retry budget and write intents for confirmed runner shortages on one PR head.
+/// Retry budget and write intents for runner shortages on one PR head.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunnerReruns {
@@ -197,13 +263,145 @@ pub struct RunnerReruns {
     pub binding: CheckRerunBinding,
     pub first_cancelled_ms: u64,
     pub last_cancelled_ms: u64,
+    /// GitHub has confirmed a runner shortage on this head. Until then nothing
+    /// is rerun for one.
+    #[serde(default = "confirmed")]
+    pub confirmed: bool,
     pub attempts: u32,
     last_attempt_ms: u64,
     /// Keep all claimed GitHub attempts in case a later observation replays one.
     claimed_runs: Vec<WorkflowRunRef>,
+    /// Failed checks last seen beside the shortage, and what ties them to it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub failures: Vec<ShortageFailure>,
+    /// The one rerun this head may spend on a failure without proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unproven_rerun: Option<WorkflowRunRef>,
+    /// Failures for the worker: unproven ones seen after that rerun, and those
+    /// whose cancelled job was never confirmed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub worker_checks: Vec<String>,
+    /// Run attempts with evidence that couldn't be read, and since when.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    unread: Vec<UnreadEvidence>,
+    /// Every job confirmed to have had no runner on this head.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    starved_jobs: Vec<StarvedJob>,
+    /// The latest proven link of each failed check in each workflow run.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    proven: Vec<ShortageFailure>,
+}
+
+/// Records from before the field existed were made only for confirmed shortages.
+const fn confirmed() -> bool {
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UnreadEvidence {
+    run: WorkflowRunRef,
+    since_ms: u64,
 }
 
 impl RunnerReruns {
+    fn is_unproven(&self, failure: &ShortageFailure, now_ms: u64) -> bool {
+        match failure.link {
+            ShortageLink::Needs(_) | ShortageLink::Unconfirmed(_) => false,
+            ShortageLink::Unproven(_) => true,
+            ShortageLink::Unread(_) => self.stayed_unread(failure.run, now_ms),
+        }
+    }
+
+    fn stayed_unread(&self, run: WorkflowRunRef, now_ms: u64) -> bool {
+        self.unread.iter().any(|unread| {
+            unread.run == run && now_ms >= unread.since_ms.saturating_add(EVIDENCE_READ_MS)
+        })
+    }
+
+    fn is_for_worker(&self, failure: &ShortageFailure, now_ms: u64) -> bool {
+        if matches!(failure.link, ShortageLink::Unconfirmed(_)) {
+            // A rerun already sent for this attempt may still replace the failure.
+            return self.can_target(failure.run) && self.stayed_unread(failure.run, now_ms);
+        }
+        // The attempt that was rerun can be read again before GitHub moves on.
+        self.unproven_rerun.is_some_and(|spent| {
+            self.is_unproven(failure, now_ms)
+                && (failure.run.run_id != spent.run_id
+                    || failure.run.run_attempt > spent.run_attempt)
+        })
+    }
+
+    /// The evidence a later read error can't undo.
+    #[must_use]
+    pub fn proof(&self) -> ShortageProof {
+        ShortageProof {
+            head: self.binding.head.clone(),
+            jobs: self.starved_jobs.clone(),
+            needs: self.proven.clone(),
+        }
+    }
+
+    fn keep_proof(&mut self, shortage: &RunnerShortage) {
+        for job in &shortage.jobs {
+            if !self.starved_jobs.contains(job) {
+                self.starved_jobs.push(*job);
+            }
+        }
+        for failure in &shortage.failures {
+            if !matches!(failure.link, ShortageLink::Needs(_)) {
+                continue;
+            }
+            let earlier = self.proven.iter_mut().find(|earlier| {
+                earlier.check == failure.check && earlier.run.run_id == failure.run.run_id
+            });
+            match earlier {
+                Some(earlier) => earlier.clone_from(failure),
+                None => self.proven.push(failure.clone()),
+            }
+        }
+    }
+
+    fn observe_cancellations(&mut self, shortage: &RunnerShortage) {
+        if shortage.confirmed && !self.confirmed {
+            self.confirmed = true;
+            self.first_cancelled_ms = shortage.first_cancelled_ms;
+            self.last_cancelled_ms = shortage.last_cancelled_ms;
+        } else if shortage.confirmed == self.confirmed {
+            self.first_cancelled_ms = self.first_cancelled_ms.min(shortage.first_cancelled_ms);
+            self.last_cancelled_ms = self.last_cancelled_ms.max(shortage.last_cancelled_ms);
+        }
+    }
+
+    fn observe_failures(&mut self, failures: &[ShortageFailure], now_ms: u64) {
+        let runs = failures
+            .iter()
+            .filter(|failure| {
+                matches!(
+                    failure.link,
+                    ShortageLink::Unread(_) | ShortageLink::Unconfirmed(_)
+                )
+            })
+            .map(|failure| failure.run)
+            .collect::<BTreeSet<_>>();
+        self.unread = runs
+            .into_iter()
+            .map(|run| {
+                let earlier = self.unread.iter().find(|unread| unread.run == run).copied();
+                earlier.unwrap_or(UnreadEvidence {
+                    run,
+                    since_ms: now_ms,
+                })
+            })
+            .collect();
+        self.failures = failures.to_vec();
+        self.worker_checks = failures
+            .iter()
+            .filter(|failure| self.is_for_worker(failure, now_ms))
+            .map(|failure| failure.check.clone())
+            .collect();
+    }
+
     #[must_use]
     pub const fn expires_ms(&self) -> u64 {
         self.first_cancelled_ms.saturating_add(RUNNER_BUDGET_MS)
@@ -215,6 +413,19 @@ impl RunnerReruns {
         self.last_cancelled_ms
             .max(self.last_attempt_ms)
             .saturating_add(delay)
+            .max(
+                self.unread
+                    .iter()
+                    .map(|unread| unread.since_ms.saturating_add(EVIDENCE_READ_MS))
+                    .max()
+                    .unwrap_or_default(),
+            )
+    }
+
+    /// Run attempts that were sent a rerun GitHub didn't refuse.
+    #[must_use]
+    pub fn sent(&self) -> &[WorkflowRunRef] {
+        &self.claimed_runs
     }
 
     #[must_use]
@@ -247,7 +458,7 @@ impl Store {
         &mut self,
         task: &str,
         binding: &CheckRerunBinding,
-        shortage: &nucleus_core::RunnerShortage,
+        shortage: &RunnerShortage,
         now_ms: u64,
     ) -> Result<RunnerReruns, StoreError> {
         let tx = self.write_transaction()?;
@@ -256,12 +467,20 @@ impl Store {
             binding: binding.clone(),
             first_cancelled_ms: shortage.first_cancelled_ms,
             last_cancelled_ms: shortage.last_cancelled_ms,
+            confirmed: shortage.confirmed,
             attempts: 0,
             last_attempt_ms: 0,
             claimed_runs: Vec::new(),
+            failures: Vec::new(),
+            unproven_rerun: None,
+            worker_checks: Vec::new(),
+            unread: Vec::new(),
+            starved_jobs: Vec::new(),
+            proven: Vec::new(),
         });
-        record.first_cancelled_ms = record.first_cancelled_ms.min(shortage.first_cancelled_ms);
-        record.last_cancelled_ms = record.last_cancelled_ms.max(shortage.last_cancelled_ms);
+        record.observe_cancellations(shortage);
+        record.keep_proof(shortage);
+        record.observe_failures(&shortage.failures, now_ms);
         if earlier.as_ref() != Some(&record) {
             append(&tx, task, &runner_audit(&record, now_ms)?)?;
         }
@@ -284,15 +503,24 @@ impl Store {
         let Some(mut record) = read_runner_reruns(&tx, task, binding)? else {
             return Ok(None);
         };
-        if now_ms >= record.expires_ms()
+        if !record.confirmed
+            || now_ms >= record.expires_ms()
             || now_ms < record.next_retry_ms()
             || !record.can_target(run)
+            || !record.worker_checks.is_empty()
         {
             return Ok(None);
         }
         record.attempts += 1;
         record.last_attempt_ms = now_ms;
         record.claimed_runs.push(run);
+        if record
+            .failures
+            .iter()
+            .any(|failure| failure.run == run && record.is_unproven(failure, now_ms))
+        {
+            record.unproven_rerun = Some(run);
+        }
         append(&tx, task, &runner_audit(&record, now_ms)?)?;
         tx.commit()?;
         Ok(Some(record))
@@ -311,7 +539,10 @@ impl Store {
         let tx = self.write_transaction()?;
         if read_runner_reruns(&tx, task, &claimed.binding)?.as_ref() == Some(claimed) {
             let mut record = claimed.clone();
-            record.claimed_runs.pop();
+            let refused = record.claimed_runs.pop();
+            if record.unproven_rerun == refused {
+                record.unproven_rerun = None;
+            }
             append(&tx, task, &runner_audit(&record, now_ms)?)?;
         }
         tx.commit()?;

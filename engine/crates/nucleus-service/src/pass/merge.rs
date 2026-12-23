@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, ops::ControlFlow, time::SystemTime};
 
 use nucleus_core::{
     Action, CheckState, Forge, Head, Observation, Observed, Phase, PreStartCancelled, Question,
-    Repair, Task, Verdict, WaitReason, WorkflowRunRef, decide,
+    Repair, RunnerShortage, Task, Verdict, WaitReason, WorkflowRunRef, decide,
 };
 use nucleus_forge::{ForgeError, MergeAttempt, MergeWrite, PullTarget, RerunWrite};
 use nucleus_store::{
@@ -23,6 +23,24 @@ use crate::{Service, ServiceError, event, now_ms, project::ProjectRoute};
 enum RerunBatch {
     Exhausted,
     AllRefused,
+}
+
+/// The pre-start run to send next: one still without an outcome, else the one
+/// after the last sent.
+fn next_pre_start_run(
+    earlier: Option<&CheckRerunRecord>,
+    runs: &[WorkflowRunRef],
+) -> Option<WorkflowRunRef> {
+    let unsettled = |run: &&WorkflowRunRef| earlier.is_some_and(|sent| sent.is_unsettled(**run));
+    let last = earlier.and_then(|sent| sent.workflow_runs.last());
+    runs.iter()
+        .find(unsettled)
+        .or_else(|| {
+            runs.iter()
+                .find(|run| last.is_some_and(|last| run.run_id > last.run_id))
+        })
+        .or_else(|| runs.first())
+        .copied()
 }
 
 impl Service {
@@ -178,6 +196,55 @@ impl Service {
             .await
     }
 
+    async fn rerun_shortage(
+        &self,
+        row: &TaskRow,
+        target: &PullTarget,
+        observation: Observation,
+        head: &Head,
+        shortage: RunnerShortage,
+        workflow_runs: Vec<WorkflowRunRef>,
+    ) -> Result<Action, ServiceError> {
+        // A run can move between the two kinds as its evidence is read.
+        let observed = workflow_runs
+            .iter()
+            .chain(
+                shortage
+                    .unexplained
+                    .iter()
+                    .flat_map(|unexplained| &unexplained.workflow_runs),
+            )
+            .copied()
+            .collect::<Vec<_>>();
+        match self
+            .retry_runner_shortage(row, target, head, &shortage, &workflow_runs, &observed)
+            .await?
+        {
+            ControlFlow::Continue(waiting) => match shortage.unexplained {
+                Some(unexplained)
+                    if !shortage.checks_pending
+                        && matches!(waiting, Action::WaitForGitHubRunners { .. }) =>
+                {
+                    self.rerun_beside_shortage(
+                        row,
+                        target,
+                        observation,
+                        head,
+                        *unexplained,
+                        &observed,
+                        waiting,
+                    )
+                    .await
+                }
+                _ => Ok(waiting),
+            },
+            ControlFlow::Break(failed) => {
+                self.fall_back_from_pre_start_cancellation(row, observation, failed)
+                    .await
+            }
+        }
+    }
+
     async fn rerun_pre_start_checks_fenced(
         &self,
         row: &TaskRow,
@@ -193,12 +260,38 @@ impl Service {
         } = cancelled;
         if let Some(shortage) = runner_shortage {
             return self
-                .retry_runner_shortage(row, target, head, &shortage, &workflow_runs)
+                .rerun_shortage(row, target, observation, head, shortage, workflow_runs)
                 .await;
         }
         let task = &row.task;
         let id = &task.identity().id;
         let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
+        if self.confirmed_shortage(row, head).await?.is_some() {
+            // The shortage left the gate, but either kind of rerun may still be
+            // in flight, so this head keeps to one at a time.
+            let observed = workflow_runs.clone();
+            let cancelled = PreStartCancelled {
+                checks,
+                workflow_runs,
+                runner_shortage: None,
+            };
+            let waiting = if self.dispatch_mode().await == DispatchMode::Stopped {
+                WaitReason::DispatchPaused
+            } else {
+                WaitReason::ChecksPending
+            };
+            return self
+                .rerun_beside_shortage(
+                    row,
+                    target,
+                    observation,
+                    head,
+                    cancelled,
+                    &observed,
+                    Action::Wait(waiting),
+                )
+                .await;
+        }
         let earlier = self.state.lock().await.store.check_reruns(id, url, head)?;
         if let Some(block) =
             earlier.and_then(|record| record.block(&workflow_runs, self.merge_now()))
@@ -215,7 +308,7 @@ impl Service {
             return Ok(Action::Wait(WaitReason::DispatchPaused));
         }
         let outcome = self
-            .send_check_reruns(target, id, url, head, &checks, &workflow_runs)
+            .send_check_reruns(target, id, url, head, &checks, &workflow_runs, false)
             .await?;
         match outcome {
             ControlFlow::Break(action) => Ok(action),
@@ -256,6 +349,73 @@ impl Service {
         }
     }
 
+    /// Give cancellations without runner evidence their own bounded reruns on a
+    /// head that has, or had, a shortage in another run. Only one rerun is in flight on the head:
+    /// a run is sent alone, and the next waits until GitHub refuses it or shows
+    /// its next attempt. Once spent, they reach the worker when the shortage
+    /// ends or its budget runs out.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one pass's evidence for both kinds of rerun"
+    )]
+    async fn rerun_beside_shortage(
+        &self,
+        row: &TaskRow,
+        target: &PullTarget,
+        observation: Observation,
+        head: &Head,
+        unexplained: PreStartCancelled,
+        observed: &[WorkflowRunRef],
+        waiting: Action,
+    ) -> Result<Action, ServiceError> {
+        let PreStartCancelled {
+            checks,
+            workflow_runs,
+            ..
+        } = unexplained;
+        let task = &row.task;
+        let id = &task.identity().id;
+        let url = &task.pull_request().ok_or(ServiceError::Input)?.url;
+        let earlier = self.state.lock().await.store.check_reruns(id, url, head)?;
+        let Some(run) = next_pre_start_run(earlier.as_ref(), &workflow_runs) else {
+            return Ok(waiting);
+        };
+        let block = earlier.and_then(|record| record.block(&[run], self.merge_now()));
+        let expired = self
+            .confirmed_shortage(row, head)
+            .await?
+            .is_some_and(|record| self.merge_now() >= record.expires_ms());
+        let shortage_gates = matches!(waiting, Action::WaitForGitHubRunners { .. });
+        let for_worker = match block {
+            Some(CheckRerunBlock::Exhausted) if expired || !shortage_gates => true,
+            Some(_) => return Ok(waiting),
+            None => {
+                let unsettled = self
+                    .rerun_unsettled(row, target, head, observed, Some(run))
+                    .await?;
+                if unsettled && !expired {
+                    return Ok(waiting);
+                }
+                unsettled
+            }
+        };
+        if for_worker {
+            return self
+                .fall_back_from_pre_start_cancellation(row, observation, checks)
+                .await;
+        }
+        if self.dispatch_mode().await != DispatchMode::Stopped {
+            // Each claim is counted, so any outcome leaves these reruns bounded.
+            let _ = self
+                .send_check_reruns(target, id, url, head, &checks, &[run], true)
+                .await?;
+        }
+        Ok(waiting)
+    }
+
+    /// Send one counted batch. `when_idle` first confirms that nothing on the
+    /// head is running and that these runs are still at the observed attempts.
+    #[expect(clippy::too_many_arguments, reason = "one rerun batch and its guard")]
     async fn send_check_reruns(
         &self,
         target: &PullTarget,
@@ -264,6 +424,7 @@ impl Service {
         head: &Head,
         checks: &[String],
         workflow_runs: &[WorkflowRunRef],
+        when_idle: bool,
     ) -> Result<ControlFlow<Action, RerunBatch>, ServiceError> {
         let _operation = self
             .volume
@@ -274,30 +435,34 @@ impl Service {
             .map(|run| run.run_id)
             .collect::<BTreeSet<_>>();
         let mut claimed: Option<CheckRerunRecord> = None;
-        let mut any_queued = false;
-        let mut any_unknown = false;
+        // Runs whose rerun GitHub accepted or may have received.
+        let mut sent = BTreeSet::new();
         let mut deferred_until: Option<SystemTime> = None;
         let mut withheld = false;
         for run_id in run_ids {
             let mut claim_result: Result<Option<CheckRerunClaim>, ServiceError> = Ok(None);
             let slot = &mut claim_result;
             let already_claimed = claimed.is_some();
-            let write = self
-                .forge
-                .rerun_failed_jobs(target, run_id, || async {
-                    if already_claimed {
-                        return self.dispatch_mode().await != DispatchMode::Stopped;
-                    }
-                    let binding = CheckRerunBinding {
-                        pull_url: url.to_owned(),
-                        head: head.clone(),
-                    };
-                    *slot = self
-                        .claim_check_rerun(id, binding, checks.to_vec(), workflow_runs.to_vec())
-                        .await;
-                    matches!(slot, Ok(Some(CheckRerunClaim::Claimed(_))))
-                })
-                .await;
+            let admit = async {
+                if already_claimed {
+                    return self.dispatch_mode().await != DispatchMode::Stopped;
+                }
+                let binding = CheckRerunBinding {
+                    pull_url: url.to_owned(),
+                    head: head.clone(),
+                };
+                *slot = self
+                    .claim_check_rerun(id, binding, checks.to_vec(), workflow_runs.to_vec())
+                    .await;
+                matches!(slot, Ok(Some(CheckRerunClaim::Claimed(_))))
+            };
+            let write = if when_idle && !already_claimed {
+                self.forge
+                    .rerun_runner_shortage(target, head, run_id, workflow_runs, || admit)
+                    .await
+            } else {
+                self.forge.rerun_failed_jobs(target, run_id, || admit).await
+            };
             if !already_claimed {
                 match claim_result? {
                     Some(CheckRerunClaim::Blocked(CheckRerunBlock::Waiting)) => {
@@ -311,8 +476,9 @@ impl Service {
                 }
             }
             match write {
-                RerunWrite::Queued => any_queued = true,
-                RerunWrite::Unknown => any_unknown = true,
+                RerunWrite::Queued | RerunWrite::Unknown => {
+                    sent.insert(run_id);
+                }
                 RerunWrite::Refused { .. } => {}
                 RerunWrite::Deferred { until } => {
                     deferred_until = Some(deferred_until.map_or(until, |prev| prev.max(until)));
@@ -324,25 +490,30 @@ impl Service {
                 }
             }
         }
-        if let Some(until) = deferred_until {
-            if !any_queued
-                && !any_unknown
-                && let Some(record) = claimed.as_ref()
-            {
-                let mut state = self.state.lock().await;
-                state
-                    .store
-                    .defer_check_rerun(id, record, self.merge_now())?;
+        if let Some(record) = claimed.as_ref() {
+            let settled = workflow_runs
+                .iter()
+                .filter(|run| !sent.contains(&run.run_id))
+                .copied()
+                .collect::<Vec<_>>();
+            let now = self.merge_now();
+            let mut state = self.state.lock().await;
+            if deferred_until.is_some() && sent.is_empty() {
+                state.store.defer_check_rerun(id, record, now)?;
+            } else if !settled.is_empty() {
+                state.store.settle_check_rerun(id, record, settled, now)?;
             }
+        }
+        if let Some(until) = deferred_until {
             let error = ForgeError::Deferred { until };
             record_forge_failure(self, &error);
             return Err(error.into());
         }
-        if withheld && !any_queued && !any_unknown {
-            return Ok(ControlFlow::Break(Action::Wait(WaitReason::DispatchPaused)));
-        }
-        if any_queued || any_unknown {
+        if !sent.is_empty() {
             return Ok(ControlFlow::Break(Action::Wait(WaitReason::ChecksPending)));
+        }
+        if withheld {
+            return Ok(ControlFlow::Break(Action::Wait(WaitReason::DispatchPaused)));
         }
         Ok(ControlFlow::Continue(RerunBatch::AllRefused))
     }

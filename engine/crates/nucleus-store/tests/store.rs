@@ -2471,3 +2471,60 @@ fn check_reruns_enforce_spacing_limit_head_scope_and_defer_rollback() {
         CheckRerunClaim::Claimed(record) if record.attempts == 1
     ));
 }
+
+/// Later replies on the same head say nothing about an earlier uncertain send.
+#[test]
+fn an_uncertain_check_rerun_outlives_later_outcomes() {
+    use nucleus_core::WorkflowRunRef;
+    use nucleus_store::{CheckRerunBinding, CheckRerunClaim};
+
+    let home = tempfile::tempdir().unwrap();
+    let storage = fixture_storage(home.path());
+    let mut store = Store::open(&storage).expect("open store");
+    let id = "uncertain-rerun";
+    let task = occupancy_task(id, "example/alpha", "normal", None);
+    store
+        .create_with_facts(&task, &event("created"), TaskAdmissionFacts::default())
+        .unwrap();
+    let binding = CheckRerunBinding {
+        pull_url: "https://github.com/example/alpha/pull/667".into(),
+        head: "a".repeat(40).parse().unwrap(),
+    };
+    let run = |run_id| WorkflowRunRef {
+        run_id,
+        run_attempt: 1,
+    };
+    let claim = |store: &mut Store, runs: Vec<WorkflowRunRef>, minute: u64| match store
+        .claim_check_rerun(id, binding.clone(), Vec::new(), runs, minute * 60_000)
+        .unwrap()
+    {
+        CheckRerunClaim::Claimed(record) => record,
+        other @ CheckRerunClaim::Blocked(_) => panic!("{other:?}"),
+    };
+    let unsettled = |store: &Store| {
+        let record = store
+            .check_reruns(id, &binding.pull_url, &binding.head)
+            .unwrap()
+            .unwrap();
+        [1, 2].map(|id| record.is_unsettled(run(id)))
+    };
+
+    // One batch: the first run's outcome is unknown, the second is refused.
+    let batch = claim(&mut store, vec![run(1), run(2)], 1);
+    assert_eq!(unsettled(&store), [true, true]);
+    store
+        .settle_check_rerun(id, &batch, vec![run(2)], 60_000)
+        .unwrap();
+    assert_eq!(unsettled(&store), [true, false]);
+    // A deferred retry, then a refused one, leave the first send open.
+    let deferred = claim(&mut store, vec![run(1)], 2);
+    store.defer_check_rerun(id, &deferred, 120_000).unwrap();
+    assert_eq!(unsettled(&store), [true, false]);
+    let refused = claim(&mut store, vec![run(1)], 3);
+    store
+        .settle_check_rerun(id, &refused, vec![run(1)], 180_000)
+        .unwrap();
+    drop(store);
+    let store = Store::open(&storage).expect("reopen store");
+    assert_eq!(unsettled(&store), [true, false]);
+}

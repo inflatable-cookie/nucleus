@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use nucleus_core::{
-    CheckState, Forge, Head, PreStartCancelled, PullRequest, RunnerShortage, WorkflowRunRef,
+    CheckState, Forge, Head, PreStartCancelled, PullRequest, RunnerShortage, ShortageFailure,
+    ShortageLink, StarvedJob, WorkflowRunRef,
 };
 use serde::Deserialize;
 use serde_json::Value;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{AuthenticatedGitHubUser, ForgeError};
 
@@ -78,6 +80,9 @@ pub(crate) struct Checks {
     // GitHub may return null. Omitting a selected field is incomplete evidence.
     #[serde(deserialize_with = "Deserialize::deserialize")]
     status_check_rollup: Option<Rollup>,
+    /// Jobs confirmed to have had no runner.
+    #[serde(skip)]
+    pub(super) starved: Vec<StarvedJob>,
 }
 
 #[derive(Deserialize)]
@@ -173,8 +178,12 @@ enum NamedCheck {
         name: String,
         #[serde(default)]
         details_url: Option<String>,
+        #[serde(default)]
+        started_at: Option<String>,
+        #[serde(default)]
+        completed_at: Option<String>,
         #[serde(skip)]
-        runner_evidence: Option<RunnerEvidence>,
+        runner_evidence: Option<Box<RunnerEvidence>>,
         #[serde(deserialize_with = "Deserialize::deserialize")]
         conclusion: Option<String>,
         #[serde(rename = "isRequired")]
@@ -228,6 +237,20 @@ impl NamedCheck {
         self.workflow_run()
     }
 
+    fn started_ms(&self) -> Option<u64> {
+        let Self::CheckRun { started_at, .. } = self else {
+            return None;
+        };
+        timestamp_ms(started_at.as_deref()?)
+    }
+
+    fn completed_ms(&self) -> Option<u64> {
+        let Self::CheckRun { completed_at, .. } = self else {
+            return None;
+        };
+        timestamp_ms(completed_at.as_deref()?)
+    }
+
     fn runner_candidate(&self, repository: &crate::Repository) -> Option<(WorkflowRunRef, u64)> {
         let Self::CheckRun { details_url, .. } = self else {
             return None;
@@ -254,19 +277,17 @@ impl NamedCheck {
             runner_evidence, ..
         } = self
         {
-            *runner_evidence = Some(evidence);
+            *runner_evidence = Some(Box::new(evidence));
         }
     }
 
-    fn runner_cancelled_ms(&self) -> Option<u64> {
-        if let Self::CheckRun {
-            runner_evidence: Some(RunnerEvidence::Unavailable(ms)),
-            ..
-        } = self
-        {
-            return Some(*ms);
+    fn runner_evidence(&self) -> Option<&RunnerEvidence> {
+        match self {
+            Self::CheckRun {
+                runner_evidence, ..
+            } => runner_evidence.as_deref(),
+            Self::StatusContext { .. } => None,
         }
-        None
     }
 
     fn result(&self) -> (&str, CheckResult) {
@@ -279,7 +300,7 @@ impl NamedCheck {
                 ..
             } => (
                 name,
-                if matches!(runner_evidence, Some(RunnerEvidence::Stale)) {
+                if matches!(runner_evidence.as_deref(), Some(RunnerEvidence::Stale)) {
                     Unknown
                 } else if self.pre_start_workflow_run().is_some() {
                     PreStartCancelled
@@ -309,8 +330,135 @@ impl NamedCheck {
 }
 
 pub(super) enum RunnerEvidence {
+    /// The facts belong to another attempt.
     Stale,
+    /// When GitHub cancelled the job.
     Unavailable(u64),
+    /// This check failed after those cancellations, for a reason tied to them.
+    Failed {
+        first_cancelled_ms: u64,
+        last_cancelled_ms: u64,
+        failure: ShortageFailure,
+    },
+}
+
+/// A cancelled check that may never have had a runner.
+pub(super) struct RunnerCandidate {
+    pub(super) index: usize,
+    pub(super) name: String,
+    pub(super) run: WorkflowRunRef,
+    pub(super) job_id: u64,
+    pub(super) completed_ms: Option<u64>,
+}
+
+/// A failed check and when it started.
+pub(super) struct FailedCheck {
+    pub(super) index: usize,
+    pub(super) name: String,
+    pub(super) run: WorkflowRunRef,
+    pub(super) started_ms: Option<u64>,
+    pub(super) gating: bool,
+}
+
+/// Runner-shortage evidence gathered from the gating checks.
+#[derive(Default)]
+struct Shortages<'a> {
+    checks: BTreeSet<&'a str>,
+    runs: BTreeSet<WorkflowRunRef>,
+    cancelled_ms: BTreeSet<u64>,
+    /// Cancellations whose evidence couldn't be read.
+    unconfirmed_ms: BTreeSet<u64>,
+    failures: Vec<ShortageFailure>,
+}
+
+impl<'a> Shortages<'a> {
+    /// Take a check that belongs to a shortage. Any other check is left alone.
+    fn absorb(&mut self, name: &'a str, check: &NamedCheck) -> bool {
+        let run = match check.runner_evidence() {
+            Some(RunnerEvidence::Unavailable(at)) => {
+                let Some(run) = check.pre_start_workflow_run() else {
+                    return false;
+                };
+                self.cancelled_ms.insert(*at);
+                run
+            }
+            Some(RunnerEvidence::Failed {
+                first_cancelled_ms,
+                last_cancelled_ms,
+                failure,
+            }) => {
+                let times = if matches!(failure.link, ShortageLink::Unconfirmed(_)) {
+                    &mut self.unconfirmed_ms
+                } else {
+                    &mut self.cancelled_ms
+                };
+                times.extend([*first_cancelled_ms, *last_cancelled_ms]);
+                self.failures.push(failure.clone());
+                failure.run
+            }
+            _ => return false,
+        };
+        self.runs.insert(run);
+        self.checks.insert(name);
+        true
+    }
+
+    fn unproven(&self) -> impl Iterator<Item = &str> {
+        self.failures
+            .iter()
+            .filter(|failure| !matches!(failure.link, ShortageLink::Needs(_)))
+            .map(|failure| failure.check.as_str())
+    }
+
+    fn state(
+        self,
+        checks_pending: bool,
+        jobs: &[StarvedJob],
+        cancelled_runs: &BTreeMap<&str, BTreeSet<WorkflowRunRef>>,
+    ) -> Option<CheckState> {
+        let confirmed = !self.cancelled_ms.is_empty();
+        let times = if confirmed {
+            &self.cancelled_ms
+        } else {
+            &self.unconfirmed_ms
+        };
+        let first_cancelled_ms = times.first().copied()?;
+        let last_cancelled_ms = times.last().copied()?;
+        // Rerunning a shortage's run also reruns its other cancelled jobs.
+        let mut unexplained = PreStartCancelled {
+            checks: Vec::new(),
+            workflow_runs: Vec::new(),
+            runner_shortage: None,
+        };
+        let mut unexplained_runs = BTreeSet::new();
+        for (name, runs) in cancelled_runs {
+            let mut other = runs.difference(&self.runs).copied().peekable();
+            if other.peek().is_some() {
+                unexplained.checks.push((*name).to_owned());
+                unexplained_runs.extend(other);
+            }
+        }
+        unexplained.workflow_runs = unexplained_runs.into_iter().collect();
+        let unexplained = (!unexplained.checks.is_empty()).then(|| Box::new(unexplained));
+        Some(CheckState::PreStartCancelled(Box::new(PreStartCancelled {
+            checks: self.checks.into_iter().map(str::to_owned).collect(),
+            workflow_runs: self.runs.into_iter().collect(),
+            runner_shortage: Some(RunnerShortage {
+                first_cancelled_ms,
+                last_cancelled_ms,
+                confirmed,
+                jobs: jobs.to_vec(),
+                checks_pending,
+                failures: self.failures,
+                unexplained,
+            }),
+        })))
+    }
+}
+
+pub(super) fn timestamp_ms(value: &str) -> Option<u64> {
+    let at = OffsetDateTime::parse(value, &Rfc3339).ok()?;
+    u64::try_from(at.unix_timestamp_nanos() / 1_000_000).ok()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -347,6 +495,14 @@ impl GraphReply {
             .and_then(Value::as_u64)
             .map(|count| count > 0)
             .ok_or(ForgeError::Incomplete)
+    }
+
+    /// The repository a query without errors returned.
+    pub(crate) fn repository(mut self) -> Option<Value> {
+        if self.has_errors() {
+            return None;
+        }
+        self.0.pointer_mut("/data/repository").map(Value::take)
     }
 
     fn has_errors(&self) -> bool {
@@ -449,26 +605,56 @@ impl GraphReply {
 }
 
 impl Checks {
+    fn contexts(&self) -> impl Iterator<Item = (usize, &NamedCheck, bool)> {
+        let nodes = self
+            .status_check_rollup
+            .as_ref()
+            .and_then(|rollup| rollup.contexts.as_ref())
+            .map_or(&[][..], |contexts| &contexts.nodes);
+        let any_required = nodes.iter().flatten().any(NamedCheck::is_required);
+        nodes.iter().enumerate().filter_map(move |(index, check)| {
+            let check = check.as_ref()?;
+            Some((index, check, !any_required || check.is_required()))
+        })
+    }
+
+    /// Failed workflow checks on this head, whether or not they gate the merge.
+    pub(super) fn failed_checks(&self) -> Vec<FailedCheck> {
+        self.contexts()
+            .filter_map(|(index, check, gating)| {
+                let (name, result) = check.result();
+                (result == CheckResult::Failed).then_some(())?;
+                Some(FailedCheck {
+                    index,
+                    name: name.to_owned(),
+                    run: check.workflow_run()?,
+                    started_ms: check.started_ms(),
+                    gating,
+                })
+            })
+            .collect()
+    }
+
+    /// Cancelled checks to confirm: those that gate the merge, and any other in
+    /// a run whose gating check failed, since that check may only report on them.
     pub(super) fn runner_candidates(
         &self,
         repository: &crate::Repository,
-    ) -> impl Iterator<Item = (usize, WorkflowRunRef, u64)> {
-        let contexts = self
-            .status_check_rollup
-            .as_ref()
-            .and_then(|rollup| rollup.contexts.as_ref());
-        let any_required = contexts
-            .is_some_and(|contexts| contexts.nodes.iter().flatten().any(NamedCheck::is_required));
-        contexts
-            .into_iter()
-            .flat_map(|contexts| contexts.nodes.iter().enumerate())
-            .filter_map(move |(index, check)| {
-                let check = check
-                    .as_ref()
-                    .filter(|check| !any_required || check.is_required())?;
+        failed: &[FailedCheck],
+    ) -> Vec<RunnerCandidate> {
+        self.contexts()
+            .filter_map(|(index, check, gating)| {
                 let (run, job_id) = check.runner_candidate(repository)?;
-                Some((index, run, job_id))
+                let wanted = gating || failed.iter().any(|check| check.gating && check.run == run);
+                wanted.then(|| RunnerCandidate {
+                    index,
+                    name: check.result().0.to_owned(),
+                    run,
+                    job_id,
+                    completed_ms: check.completed_ms(),
+                })
             })
+            .collect()
     }
 
     pub(super) fn set_runner_evidence(&mut self, index: usize, evidence: RunnerEvidence) {
@@ -537,10 +723,7 @@ impl Checks {
         }
         let mut results = BTreeMap::new();
         let mut pre_start_runs: BTreeMap<&str, BTreeSet<WorkflowRunRef>> = BTreeMap::new();
-        let mut runner_runs = BTreeSet::new();
-        let mut runner_checks = BTreeSet::new();
-        let mut first_cancelled_ms = u64::MAX;
-        let mut last_cancelled_ms = 0;
+        let mut shortages = Shortages::default();
         for check in contexts
             .nodes
             .iter()
@@ -551,13 +734,7 @@ impl Checks {
             if name.trim().is_empty() {
                 return CheckState::Unknown;
             }
-            if let Some(run) = check.pre_start_workflow_run()
-                && let Some(cancelled_ms) = check.runner_cancelled_ms()
-            {
-                runner_runs.insert(run);
-                runner_checks.insert(name);
-                first_cancelled_ms = first_cancelled_ms.min(cancelled_ms);
-                last_cancelled_ms = last_cancelled_ms.max(cancelled_ms);
+            if shortages.absorb(name, check) {
                 continue;
             }
             if let Some(run) = check.pre_start_workflow_run() {
@@ -575,14 +752,28 @@ impl Checks {
                 .filter(|(_, result)| {
                     matches!(result, CheckResult::Failed | CheckResult::PreStartCancelled)
                 })
-                .map(|(name, _)| (*name).to_owned())
-                .collect::<Vec<_>>();
+                .map(|(name, _)| *name)
+                .chain(shortages.unproven())
+                .collect::<BTreeSet<_>>()
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
             return CheckState::FailedRequired(failures);
         }
         if incomplete || has(CheckResult::Unknown) {
             return CheckState::Unknown;
         }
         let gating_pending = has(CheckResult::Pending);
+        let run_pending = contexts.nodes.iter().flatten().any(|check| {
+            check.workflow_run().is_some() && check.result().1 == CheckResult::Pending
+        });
+        if let Some(state) = shortages.state(
+            run_pending || gating_pending,
+            &self.starved,
+            &pre_start_runs,
+        ) {
+            return state;
+        }
         let cancelled_checks = results
             .iter()
             .filter(|(_, result)| **result == CheckResult::PreStartCancelled)
@@ -598,20 +789,6 @@ impl Checks {
                 &pre_start_runs,
                 cancelled_checks,
             );
-        }
-        if !runner_runs.is_empty() {
-            let checks_pending = contexts.nodes.iter().flatten().any(|check| {
-                check.workflow_run().is_some() && check.result().1 == CheckResult::Pending
-            }) || gating_pending;
-            return CheckState::PreStartCancelled(Box::new(PreStartCancelled {
-                checks: runner_checks.into_iter().map(str::to_owned).collect(),
-                workflow_runs: runner_runs.into_iter().collect(),
-                runner_shortage: Some(RunnerShortage {
-                    first_cancelled_ms,
-                    last_cancelled_ms,
-                    checks_pending,
-                }),
-            }));
         }
         if gating_pending {
             return CheckState::Pending;
