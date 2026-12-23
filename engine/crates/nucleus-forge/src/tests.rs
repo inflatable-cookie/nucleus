@@ -2375,6 +2375,52 @@ async fn readback_rejects_wrong_id_author_head_or_verdict() {
 }
 
 #[tokio::test]
+async fn readback_for_heads_accepts_only_explicit_allowed_heads() {
+    let body = "LGTM\n\n<!-- nucleus-review:abc -->";
+    let reviewed = sha('a');
+    let carried = sha('b');
+    let (operator, thread) = server(vec![
+        Some(formal_review(7, 42, 'a', "APPROVED", body)),
+        Some(formal_review(7, 42, 'b', "APPROVED", body)),
+        Some(formal_review(7, 42, 'c', "APPROVED", body)),
+        Some(formal_review(7, 99, 'b', "APPROVED", body)),
+        Some(formal_review(7, 42, 'b', "DISMISSED", body)),
+        Some(formal_review(8, 42, 'b', "APPROVED", body)),
+        Some(formal_review(7, 42, 'b', "APPROVED", body)),
+    ]);
+    let target = branches().target(PR_URL).expect("fixture target");
+    let binding = ReviewBinding {
+        pull_author: 11.try_into().unwrap(),
+        author: 42.try_into().unwrap(),
+        head: &reviewed,
+        decision: Review::Approve,
+    };
+    let id = 7.try_into().unwrap();
+    let allowed = [&reviewed, &carried];
+    for _ in 0..2 {
+        let verified = operator
+            .read_review_for_heads(&target, &binding, id, &allowed)
+            .await
+            .unwrap();
+        assert_eq!(verified.id, id);
+        assert_eq!(verified.body, body);
+    }
+    for _ in 0..4 {
+        assert!(matches!(
+            operator
+                .read_review_for_heads(&target, &binding, id, &allowed)
+                .await,
+            Err(ReviewError::Mismatched)
+        ));
+    }
+    assert!(matches!(
+        operator.read_review(&target, &binding, id).await,
+        Err(ReviewError::Mismatched)
+    ));
+    thread.join().unwrap();
+}
+
+#[tokio::test]
 async fn ancestry_proofs_follow_the_current_pull_ref_and_branch_tip() {
     let target = branches().target(PR_URL).unwrap();
     let reference =

@@ -895,7 +895,8 @@ impl Service {
         let ReviewPublicationOutcome::Verified(review_id) = publication.outcome else {
             return Err(PublicationError::Unverified.into());
         };
-        if intent.head != *task.approval_publication_head(head)
+        let publication_head = task.approval_publication_head(head);
+        if intent.head != *publication_head
             || intent.decision != Review::Approve
             || task
                 .pull_request()
@@ -903,11 +904,17 @@ impl Service {
         {
             return Err(PublicationError::Unverified.into());
         }
-        let review = self
-            .forge
-            .read_review(target, &binding(intent), review_id)
-            .await
-            .map_err(verified_review_error)?;
+        let review_binding = binding(intent);
+        let review = if publication_head == head {
+            self.forge
+                .read_review(target, &review_binding, review_id)
+                .await
+        } else {
+            self.forge
+                .read_review_for_heads(target, &review_binding, review_id, &[&intent.head, head])
+                .await
+        }
+        .map_err(verified_review_error)?;
         if digest(&review.body) != intent.body_digest {
             return Err(PublicationError::Unverified.into());
         }
