@@ -551,7 +551,7 @@ fn provider_pauses_survive_reopen_and_expire_at_the_deadline() {
 }
 
 #[test]
-fn only_the_displayed_fallback_can_be_cleared_after_reopen() {
+fn the_displayed_fallback_can_be_cleared_after_reopen() {
     use nucleus_store::SubscriptionPause;
     let home = tempfile::tempdir().unwrap();
     let storage = fixture_storage(home.path());
@@ -568,18 +568,31 @@ fn only_the_displayed_fallback_can_be_cleared_after_reopen() {
         Some(estimate)
     );
     assert_eq!(store.fallback_pause_groups(5).unwrap(), ["group"]);
-    assert!(!store.clear_fallback_pause("group", 60_000).unwrap());
+    assert!(!store.clear_subscription_pause("group", 60_000).unwrap());
     pause(&store, "group", 70_000, 6).unwrap();
     assert!(!store.set_subscription_pause("group", estimate, 7).unwrap());
-    assert!(!store.clear_fallback_pause("group", 70_000).unwrap());
+    assert!(!store.clear_subscription_pause("group", 80_000).unwrap());
     assert!(store.fallback_pause_groups(7).unwrap().is_empty());
     assert!(
         store
             .set_subscription_pause("group", estimate, 70_000)
             .unwrap()
     );
-    assert!(store.clear_fallback_pause("group", 80_000).unwrap());
+    assert!(store.clear_subscription_pause("group", 80_000).unwrap());
     assert_eq!(store.provider_pause("group", 70_000).unwrap(), None);
+}
+
+#[test]
+fn a_reported_pause_can_only_be_cleared_at_the_displayed_deadline() {
+    let home = tempfile::tempdir().unwrap();
+    let store = Store::open(&fixture_storage(home.path())).unwrap();
+    pause(&store, "group", 70_000, 5).unwrap();
+    assert!(store.fallback_pause_groups(5).unwrap().is_empty());
+    assert!(!store.clear_subscription_pause("group", 80_000).unwrap());
+    assert_eq!(store.provider_pause("group", 5).unwrap(), Some(70_000));
+    assert!(store.clear_subscription_pause("group", 70_000).unwrap());
+    assert_eq!(store.provider_pause("group", 5).unwrap(), None);
+    assert!(!store.clear_subscription_pause("group", 70_000).unwrap());
 }
 
 #[test]

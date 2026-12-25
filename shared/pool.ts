@@ -103,7 +103,7 @@ const liftAt = (row: AvailabilityRow) =>
  * expired Settings pause cannot hide a provider limit still blocking the same
  * group, and a group blocked by both returns only after the cause that clears
  * last (an indefinite pause clears last of all). Its row is that cause's row,
- * so the reason, retry time and any fallback-clear control stay truthful.
+ * so the reason, retry time and control follow that cause.
  */
 export function mergeAvailability<T extends AvailabilityRow>(
   settings: readonly T[],

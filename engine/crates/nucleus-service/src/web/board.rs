@@ -525,7 +525,7 @@ impl Board {
                 .route("/api/engine/profiles/usage", get(profile_usage))
                 .route(
                     "/api/engine/profiles/pauses/{group}/clear",
-                    post(settings::clear_fallback_pause),
+                    post(settings::clear_provider_pause),
                 )
                 .route(
                     "/api/engine/tasks",

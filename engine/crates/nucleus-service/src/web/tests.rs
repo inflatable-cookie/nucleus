@@ -768,7 +768,7 @@ async fn assert_paired_pause_clear(
         }
     };
     assert_eq!(
-        click("codex-team", deadline, cookie).await,
+        click("codex-team", deadline - 1, cookie).await,
         StatusCode::CONFLICT
     );
     let estimate = nucleus_store::SubscriptionPause {
@@ -797,6 +797,13 @@ async fn assert_paired_pause_clear(
     let usage = read_paired_task(api, "/api/engine/profiles/usage", cookie).await;
     assert_eq!(usage["limitedGroups"], json!({"codex-team":deadline}));
     assert!(usage.get("fallbackGroups").is_none());
+    assert_eq!(click("codex-team", deadline, cookie).await, StatusCode::OK);
+    assert_eq!(
+        click("codex-team", deadline, cookie).await,
+        StatusCode::CONFLICT
+    );
+    let usage = read_paired_task(api, "/api/engine/profiles/usage", cookie).await;
+    assert_eq!(usage["limitedGroups"], json!({}));
 }
 
 fn subscription_catalog_reply(request: &Value) -> Value {

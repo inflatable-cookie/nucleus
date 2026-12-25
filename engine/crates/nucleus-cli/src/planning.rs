@@ -225,14 +225,14 @@ pub(super) enum ProfileAction {
         #[arg(long)]
         reason: String,
     },
-    /// Clear an estimated pause after a top-up. Use only on the operator's instruction.
+    /// Clear a reported or estimated provider pause. Use only on the operator's instruction.
     #[command(name = "profiles.clear-pause", hide = true)]
     ProfilesClearPause {
-        /// The subscription group listed in fallbackGroups by profiles.pauses.
+        /// The subscription group listed in limitedGroups by profiles.pauses.
         group: String,
         /// The exact deadline from limitedGroups, in Unix milliseconds.
         expected_until_ms: u64,
-        /// Why the estimated pause can be cleared.
+        /// Why the provider pause can be cleared.
         #[arg(long)]
         reason: String,
     },

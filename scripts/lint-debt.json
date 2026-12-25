@@ -99,7 +99,7 @@
   "client/settings-profile-helpers.ts:quality(no-unsafe-dictionary-type)": 4,
   "client/settings-profiles.tsx:import(no-namespace)": 1,
   "client/settings-profiles.tsx:quality(no-conditional-empty-object-spread)": 4,
-  "client/settings-profiles.tsx:quality(no-unknown-returns)": 2,
+  "client/settings-profiles.tsx:quality(no-unknown-returns)": 1,
   "client/settings-profiles.tsx:react(purity)": 1,
   "client/settings-profiles.tsx:react(set-state-in-effect)": 2,
   "client/settings-profiles.tsx:typescript(no-import-type-side-effects)": 1,

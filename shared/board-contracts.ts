@@ -478,6 +478,7 @@ export const availabilityControl = defineRpc({
   input: z.union([
     availabilityMarkSchema,
     z.object({ action: z.literal("remove"), group: z.string().trim().min(1) }).strict(),
+    z.object({ action: z.literal("clear"), group: z.string(), untilMs: z.number().int() }).strict(),
   ]),
   output: z.object({ ok: z.literal(true) }),
 });

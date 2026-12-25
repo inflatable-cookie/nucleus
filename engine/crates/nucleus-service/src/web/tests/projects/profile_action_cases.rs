@@ -154,7 +154,7 @@ async fn estimated_pause(registry: &Registry, until_ms: u64) {
 }
 
 #[tokio::test]
-async fn recording_a_pause_preserves_authoritative_evidence() {
+async fn recording_and_clearing_a_reported_pause_uses_its_exact_deadline() {
     let registry = configured().await;
     let until = now_ms() + 60_000;
     estimated_pause(&registry, until + 60_000).await;
@@ -189,20 +189,30 @@ async fn recording_a_pause_preserves_authoritative_evidence() {
             json!({"group":GROUP,"untilMs":until,"changed":false})
         );
     }
+    let reported = read(&registry, PAUSES).await;
+    assert_eq!(reported["limitedGroups"][GROUP], until);
+    assert!(reported.get("fallbackGroups").is_none());
+    let stale = send(
+        &registry,
+        PAUSE,
+        pause_edit("clear_fallback", until + 60_000),
+    )
+    .await;
+    assert_eq!(stale.status(), StatusCode::CONFLICT);
     let clear = send(&registry, PAUSE, pause_edit("clear_fallback", until)).await;
+    assert_eq!(clear.status(), StatusCode::OK);
+    assert_eq!(read(&registry, PAUSES).await["limitedGroups"], json!({}));
     assert_eq!(
-        clear.status(),
-        StatusCode::CONFLICT,
-        "same deadline, different source"
+        read(&registry, SETTINGS).await["value"]["pausedGroups"],
+        json!([GROUP])
     );
-    let after = read(&registry, PAUSES).await;
-    assert_eq!(after["limitedGroups"][GROUP], until);
-    assert!(after.get("fallbackGroups").is_none());
     let audit = read(&registry, ACTIONS).await;
-    assert_eq!(audit.as_array().unwrap().len(), 2);
-    assert_action(&audit[0], "profiles.clear-pause", GROUP, "refused");
-    assert_action(&audit[1], "profiles.pause", GROUP, "applied");
-    assert_eq!(audit[1]["change"], json!({"untilMs":until}));
+    assert_eq!(audit.as_array().unwrap().len(), 3);
+    assert_action(&audit[0], "profiles.clear-pause", GROUP, "applied");
+    assert_eq!(audit[0]["change"], json!({"untilMs":until}));
+    assert_action(&audit[1], "profiles.clear-pause", GROUP, "refused");
+    assert_action(&audit[2], "profiles.pause", GROUP, "applied");
+    assert_eq!(audit[2]["change"], json!({"untilMs":until}));
 }
 
 #[tokio::test]

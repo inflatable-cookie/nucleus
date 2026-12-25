@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useTick } from "./use-tick";
 import { ScrollView, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import type { z } from "zod";
 import { useRpc } from "./shell";
 import {
   ActionButton,
@@ -33,6 +34,8 @@ import {
   usageWindow,
   type UsageRole,
 } from "./settings-profile-helpers";
+
+type SaveAvailability = (value: z.input<typeof api.availabilityControl.input>) => Promise<unknown>;
 
 /**
  * Display order for the Settings Profiles list: capability-bracket order
@@ -78,7 +81,7 @@ export function ProfilesPanel({
   usageError?: unknown;
   busy: boolean;
   savePool: (entry: PoolEntry, groupChanged?: boolean) => Promise<void>;
-  saveAvailability: (value: UiQueueState["availability"][number]) => Promise<unknown>;
+  saveAvailability: SaveAvailability;
 }) {
   const queryClient = useQueryClient();
   const canEdit = state?.canEditSettings === true;
@@ -469,18 +472,16 @@ function Availability({
   state: UiQueueState & ProfileUsageState;
   busy: boolean;
   canEdit: boolean;
-  save: (v: UiQueueState["availability"][number]) => Promise<unknown>;
+  save: SaveAvailability;
 }) {
   const current = state.availability.find((a) => a.group === group);
   const [editing, setEditing] = useState(false),
     [reason, setReason] = useState(current?.reason ?? ""),
     [retryAt, setRetryAt] = useState(current?.retryAt ?? "");
   const paused = Boolean(activeGroupLimit(state.availability, group));
-  // The operator's own pause can be lifted before its retry time; a provider
-  // limit clears only through its fallback control and keeps its deadline.
   const resumable = paused && current?.settingsPause === true;
-  const clearable = paused && current?.resetUnknown === true;
-  const control = clearable
+  const providerRetryAt = paused && !resumable ? current?.retryAt : null;
+  const control = providerRetryAt
     ? `Clear ${group} pause`
     : resumable && current.retryAt
       ? `Resume ${group}`
@@ -509,21 +510,24 @@ function Availability({
                   : "Unavailable"
                 : "Available"}
           </Text>
-          {canEdit && paused && (clearable || resumable || !current?.retryAt) && (
+          {canEdit && paused && (
             <Button
               small
               c={c}
               text={control}
               disabled={busy}
-              onPress={() =>
-                void save({
-                  group,
-                  unavailable: false,
-                  reason: clearable ? "Reset by operator" : "Resumed by operator",
-                  retryAt: clearable ? current?.retryAt : null,
-                  ...(clearable && { resetUnknown: true }),
-                })
-              }
+              onPress={() => {
+                if (providerRetryAt) {
+                  void save({ action: "clear", group, untilMs: Date.parse(providerRetryAt) });
+                } else {
+                  void save({
+                    group,
+                    unavailable: false,
+                    reason: "Resumed by operator",
+                    retryAt: null,
+                  });
+                }
+              }}
             />
           )}
           {canEdit && (

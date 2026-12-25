@@ -76,8 +76,8 @@ returns at. Times are Unix milliseconds.
   reset.
 - `nucleus profiles.pauses` reads current deadlines and their fallback groups.
 - `nucleus profiles.clear-pause GROUP EXPECTED_UNTIL_MS --reason TEXT` clears an
-  estimated pause after a top-up, with the exact deadline from
-  `limitedGroups`, and only for a group listed in `fallbackGroups`.
+  estimated or reported provider limit with its exact deadline from
+  `limitedGroups`.
 
 ## MCP client tokens (operator only)
 

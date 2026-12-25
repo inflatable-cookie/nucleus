@@ -353,41 +353,37 @@ export function createRustProfiles(rust: RustApi) {
         };
       },
     ),
-    "queue.availability": route(
-      api.availabilityControl.input,
-      async (
-        input: api.UiQueueState["availability"][number] | { action: "remove"; group: string },
-      ) => {
-        if (!("action" in input) && input.unavailable === false && input.resetUnknown) {
-          if (!input.retryAt) throw new Error("Refresh Profiles to read the current pause.");
-          return rust.clearFallbackPause(input.group, Date.parse(input.retryAt));
-        }
-        const pause = !("action" in input) && input.unavailable !== false;
-        await editProfiles((value) => {
-          const groups = new Set(value.pausedGroups ?? []);
-          const details: PauseDetails = { ...value.pauseDetails };
-          if (pause) {
-            groups.add(input.group);
-            details[input.group] = {
-              reason: input.reason.trim() || "Paused in Settings",
-              retryAtMs: retryDeadline(input.retryAt),
-            };
-          } else {
-            groups.delete(input.group);
-            delete details[input.group];
-          }
-          const next: RustProfilesValue = {
-            ...value,
-            pausedGroups: [...groups].sort(),
+    "queue.availability": route(api.availabilityControl.input, async (input) => {
+      if (input.action === "clear") return rust.clearProviderPause(input.group, input.untilMs);
+      if (input.action === undefined && input.unavailable === false && input.resetUnknown) {
+        if (!input.retryAt) throw new Error("Refresh Profiles to read the current pause.");
+        return rust.clearProviderPause(input.group, Date.parse(input.retryAt));
+      }
+      const pause = input.action === undefined && input.unavailable !== false;
+      await editProfiles((value) => {
+        const groups = new Set(value.pausedGroups ?? []);
+        const details: PauseDetails = { ...value.pauseDetails };
+        if (pause) {
+          groups.add(input.group);
+          details[input.group] = {
+            reason: input.reason.trim() || "Paused in Settings",
+            retryAtMs: retryDeadline(input.retryAt),
           };
-          // The stored value keeps no empty detail map, as the engine writes it.
-          if (Object.keys(details).length) next.pauseDetails = details;
-          else delete next.pauseDetails;
-          return next;
-        });
-        return { ok: true };
-      },
-    ),
+        } else {
+          groups.delete(input.group);
+          delete details[input.group];
+        }
+        const next: RustProfilesValue = {
+          ...value,
+          pausedGroups: [...groups].sort(),
+        };
+        // The stored value keeps no empty detail map, as the engine writes it.
+        if (Object.keys(details).length) next.pauseDetails = details;
+        else delete next.pauseDetails;
+        return next;
+      });
+      return { ok: true };
+    }),
   };
 
   return { handlers };

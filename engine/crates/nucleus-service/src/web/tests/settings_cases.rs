@@ -331,6 +331,10 @@ async fn board_profiles_use_dispatch_subscription_groups_and_pause_the_same_grou
         })
     ));
     assert_paired_pause_clear(&api, &service, &cookie, now, deadline).await;
+    let Ok(LaunchSelection::Profile(resumed)) = select().await else {
+        panic!("team profile eligible after clearing the provider limit")
+    };
+    assert_eq!(resumed.group, launch.group);
     native.abort();
 }
 

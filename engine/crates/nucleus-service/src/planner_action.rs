@@ -174,7 +174,8 @@ pub(crate) struct PauseChange {
 #[serde(rename_all = "snake_case")]
 enum PauseAction {
     Record,
-    ClearFallback,
+    #[serde(rename = "clear_fallback")]
+    Clear,
 }
 
 #[derive(Serialize)]
@@ -456,7 +457,7 @@ impl Service {
                 }
                 "profiles.pause"
             }
-            PauseAction::ClearFallback => {
+            PauseAction::Clear => {
                 if i64::try_from(until_ms).is_err() {
                     return Err(StorageError::InvalidSettings(
                         "untilMs exceeds the maximum supported timestamp".into(),
@@ -471,8 +472,8 @@ impl Service {
             PauseAction::Record => self
                 .publish_subscription_pause(&mut delegation.state, &group, until_ms, now)
                 .map(|deadline| json!({"group": group, "untilMs": deadline, "changed": true})),
-            PauseAction::ClearFallback => self
-                .publish_fallback_clear(&mut delegation.state, &group, until_ms)
+            PauseAction::Clear => self
+                .publish_subscription_clear(&mut delegation.state, &group, until_ms)
                 .map(|()| json!({"group": group, "changed": true})),
         };
         let outcome = match &published {
