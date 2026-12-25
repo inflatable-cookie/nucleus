@@ -26,6 +26,7 @@ use crate::{
 };
 
 const PROBE_LIMIT: Duration = Duration::from_secs(5);
+const CAPABILITY_TTL: Duration = Duration::from_mins(1);
 const SWEEP_LIMIT: Duration = Duration::from_mins(10);
 const SWEEP_INTERVAL: Duration = Duration::from_hours(24);
 const OUTPUT_LIMIT: usize = 64 * 1024;
@@ -54,7 +55,7 @@ impl EffigyOutcome {
     }
 }
 
-type Capability = (PathBuf, FileStamp, Result<(), String>);
+type Capability = (PathBuf, FileStamp, Instant, Result<(), String>);
 
 /// The installed Effigy and its capability cache. The engine owns the
 /// maintenance directory, outside every checkout.
@@ -62,6 +63,7 @@ pub struct Effigy {
     directory: PathBuf,
     path: OsString,
     capability: Mutex<Option<Capability>>,
+    capability_ttl: Duration,
     worktree_limit: Duration,
 }
 
@@ -83,8 +85,16 @@ impl Effigy {
             directory: home.join("effigy-maintenance"),
             path,
             capability: Mutex::default(),
+            capability_ttl: CAPABILITY_TTL,
             worktree_limit,
         }
+    }
+
+    /// Override how long a successful capability probe is reused.
+    #[must_use]
+    pub fn with_capability_ttl(mut self, ttl: Duration) -> Self {
+        self.capability_ttl = ttl;
+        self
     }
 
     fn open_directory(&self) -> io::Result<File> {
@@ -172,9 +182,10 @@ impl Effigy {
             .capability
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some((path, stamp, capability)) = &*cached
+        if let Some((path, stamp, probed_at, capability)) = &*cached
             && path == &binary
             && *stamp == identity
+            && probed_at.elapsed() < self.capability_ttl
         {
             capability.clone()?;
         } else {
@@ -201,7 +212,7 @@ impl Effigy {
             } else {
                 Err("capability probe did not advertise --worktree".into())
             };
-            *cached = Some((binary.clone(), identity, capability.clone()));
+            *cached = Some((binary.clone(), identity, Instant::now(), capability.clone()));
             capability?;
         }
         Ok((binary, identity))

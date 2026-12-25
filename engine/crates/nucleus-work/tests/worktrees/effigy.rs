@@ -47,6 +47,43 @@ esac
         )
     }
 
+    fn effigy_with_probe_ttl(&self, ttl: Duration) -> Effigy {
+        self.effigy().with_capability_ttl(ttl)
+    }
+
+    fn install_wrapper(&self, help: &str) {
+        let target = self.home.path().join("installed-effigy");
+        fs::write(
+            self.bin.join("effigy"),
+            format!("#!/bin/sh\nexec '{}' \"$@\"\n", target.display()),
+        )
+        .unwrap();
+        fs::set_permissions(self.bin.join("effigy"), fs::Permissions::from_mode(0o755)).unwrap();
+        self.write_wrapper_target(help);
+    }
+
+    fn write_wrapper_target(&self, help: &str) {
+        let target = self.home.path().join("installed-effigy");
+        let script = self.home.path().join("installed-effigy.next");
+        fs::write(
+            &script,
+            format!(
+                r#"#!/bin/sh
+printf '%s|%s\n' "$PWD" "$*" >> "{}"
+case "$*" in
+    'container retire --help') {help} ;;
+    'container retire --dead --yes --json') printf '%s\n' '{{"outcome":"retired"}}' ;;
+    *) exit 99 ;;
+esac
+"#,
+                self.bin.join("calls").display(),
+            ),
+        )
+        .unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        fs::rename(script, target).unwrap();
+    }
+
     fn calls(&self) -> Vec<String> {
         fs::read_to_string(self.bin.join("calls"))
             .unwrap_or_default()
@@ -196,6 +233,69 @@ fn effigy_failing_probe_blocks_worktree_and_dead_stack_retirement() {
                 .all(|call| call.ends_with("|container retire --help"))
         );
     }
+}
+
+#[test]
+fn effigy_capability_cache_expires_for_wrapper_upgrades_and_downgrades() {
+    let fixture = Fixture::new();
+    fixture.install_wrapper("printf '%s\\n' --dead");
+    let wrapper = fixture.bin.join("effigy");
+    let wrapper_stamp = fs::metadata(&wrapper).unwrap();
+    let ttl = Duration::from_millis(500);
+    let effigy = fixture.effigy_with_probe_ttl(ttl);
+    let now = SystemTime::now();
+    let interval = Duration::from_hours(24);
+    let help_calls = |calls: &[String]| {
+        calls
+            .iter()
+            .filter(|call| call.ends_with("|container retire --help"))
+            .count()
+    };
+
+    let first = effigy.sweep_due(now).unwrap().unwrap();
+    assert_eq!(first.outcome, "skipped");
+    assert!(first.failed);
+    assert_eq!(fixture.calls().len(), 1);
+    assert_eq!(help_calls(&fixture.calls()), 1);
+
+    fixture.write_wrapper_target(HELP);
+    let second = effigy.sweep_due(now + interval).unwrap().unwrap();
+    assert_eq!(second.outcome, "skipped");
+    assert!(second.failed);
+    assert_eq!(fixture.calls().len(), 1);
+
+    thread::sleep(ttl + Duration::from_millis(100));
+    let third = effigy.sweep_due(now + interval * 2).unwrap().unwrap();
+    assert_eq!(third.outcome, "retired");
+    assert!(!third.failed);
+    let calls = fixture.calls();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(help_calls(&calls), 2);
+    assert!(calls[2].ends_with("|container retire --dead --yes --json"));
+
+    fixture.write_wrapper_target("printf '%s\\n' --dead");
+    let fourth = effigy.sweep_due(now + interval * 3).unwrap().unwrap();
+    assert_eq!(fourth.outcome, "retired");
+    assert!(!fourth.failed);
+    let calls = fixture.calls();
+    assert_eq!(calls.len(), 4);
+    assert_eq!(help_calls(&calls), 2);
+    assert!(calls[3].ends_with("|container retire --dead --yes --json"));
+
+    thread::sleep(ttl + Duration::from_millis(100));
+    let fifth = effigy.sweep_due(now + interval * 4).unwrap().unwrap();
+    assert_eq!(fifth.outcome, "skipped");
+    assert!(fifth.failed);
+    let calls = fixture.calls();
+    assert_eq!(calls.len(), 5);
+    assert_eq!(help_calls(&calls), 3);
+    assert!(calls[4].ends_with("|container retire --help"));
+
+    let after_stamp = fs::metadata(&wrapper).unwrap();
+    assert_eq!(after_stamp.dev(), wrapper_stamp.dev());
+    assert_eq!(after_stamp.ino(), wrapper_stamp.ino());
+    assert_eq!(after_stamp.mtime(), wrapper_stamp.mtime());
+    assert_eq!(after_stamp.mtime_nsec(), wrapper_stamp.mtime_nsec());
 }
 
 #[test]

@@ -1,0 +1,1 @@
+Nucleus expires its cached Effigy capability probe after a short TTL, so upgrading or downgrading Effigy behind a launcher script no longer leaves worktree retirement stuck on an old capability result.
