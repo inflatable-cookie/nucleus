@@ -2188,6 +2188,86 @@ const pauseFixtureProfile = [
 
 const emptyUsageWindow = { counts: {}, groups: {}, sample: 0 };
 
+void test("the built Profiles board clears a reported provider limit with its exact deadline", async (t) => {
+  const fake = engine();
+  fake.setProfiles(pauseFixtureProfile, []);
+  const deadline = Date.now() + 86_400_000;
+  const available = {
+    recent: emptyUsageWindow,
+    worker: emptyUsageWindow,
+    reviewer: emptyUsageWindow,
+    totals: {},
+    groupTotals: {},
+  };
+  fake.setUsage({ ...available, limitedGroups: { team: deadline } });
+  const output = await mkdtemp(join(process.env.TMPDIR!, "reported-limit-board-"));
+  t.after(() => rm(output, { recursive: true, force: true }));
+  const bundle = await buildBoardBundle(output);
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', {
+    url: "http://127.0.0.1:4319/settings",
+    runScripts: "dangerously",
+    pretendToBeVisual: true,
+  });
+  t.after(() => dom.window.close());
+  const clears: unknown[] = [];
+  const encoder = new TextEncoder();
+  let usageChanged: (() => void) | undefined;
+  const fetcher: typeof fetch = async (url, init) => {
+    if (String(url) === "/api/engine/theme") return Response.json({ theme: null });
+    if (String(url) === "/api/engine/events")
+      return new Response(
+        new ReadableStream({
+          start(controller) {
+            controller.enqueue(encoder.encode("event: refresh\ndata: {}\n\n"));
+            usageChanged = () =>
+              controller.enqueue(encoder.encode("event: profile-usage\ndata: {}\n\n"));
+            init?.signal?.addEventListener("abort", () => controller.close(), { once: true });
+          },
+        }),
+      );
+    if (String(url).endsWith("/profiles/pauses/team/clear")) {
+      assert.equal(init?.method, "POST");
+      clears.push(JSON.parse(String(init.body)));
+      fake.setUsage(available);
+      usageChanged?.();
+      return Response.json({ ok: true });
+    }
+    return fake.fetcher(url, init);
+  };
+  Object.assign(dom.window, {
+    matchMedia: () => Object.assign(new dom.window.EventTarget(), { matches: true }),
+    fetch: fetcher,
+    TextDecoder,
+    TextEncoder,
+    AbortController,
+  });
+  Object.defineProperty(dom.window, "crypto", { value: webcrypto });
+  Object.defineProperty(dom.window.HTMLCanvasElement.prototype, "getContext", {
+    value: () => ({ fillStyle: "" }),
+  });
+  const doc = dom.window.document;
+  const control = (label: string) => doc.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+  dom.window.eval(`(() => { ${bundle} })()`);
+  await waitFor(
+    () => Boolean(control("Profiles")),
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "Profiles tab",
+  );
+  control("Profiles")?.click();
+  const label = "Clear team pause";
+  await waitFor(() => Boolean(control(label)), HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS, label);
+  assert.ok(
+    doc.body.textContent?.includes(`Unavailable until ${new Date(deadline).toLocaleString()}`),
+  );
+  control(label)?.click();
+  await waitFor(
+    () => clears.length === 1 && !control(label),
+    HOST_RUN_FIXTURE_EVENT_TIMEOUT_MS,
+    "the cleared group becomes available",
+  );
+  assert.deepEqual(clears, [{ untilMs: deadline }]);
+});
+
 void test("an expired Settings pause leaves an active provider limit and its clear control visible", async (t) => {
   installNativeStubs();
   const fake = engine();

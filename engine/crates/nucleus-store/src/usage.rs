@@ -85,18 +85,18 @@ impl super::Store {
             .query_map([sql_millis(now)?], |row| row.get(0))?.collect::<Result<_,_>>()?)
     }
 
-    /// Release only the estimated deadline that the operator saw.
+    /// Release the provider pause at the exact deadline that the operator saw.
     ///
     /// # Errors
     /// Returns a database error if the deadline cannot be cleared.
-    pub fn clear_fallback_pause(
+    pub fn clear_subscription_pause(
         &self,
         group: &str,
         expected: u64,
     ) -> Result<bool, super::StoreError> {
         Ok(self.connection.execute(
-            "DELETE FROM provider_pauses WHERE group_id=?1 AND until_ms=?2 AND fallback_until_ms=?2",
-            params![group,sql_millis(expected)?],
+            "DELETE FROM provider_pauses WHERE group_id=?1 AND until_ms=?2",
+            params![group, sql_millis(expected)?],
         )? > 0)
     }
 }

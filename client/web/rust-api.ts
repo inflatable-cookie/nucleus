@@ -424,7 +424,7 @@ export function createRustApi(fetcher: typeof fetch = fetch) {
     storage: shareRead(() => board.read(storageView, "/settings/storage")),
     storedProfiles: shareRead(() => board.read(profilesSnapshot, "/settings/profiles")),
     profileUsage: () => board.read(profileUsage, "/profiles/usage"),
-    clearFallbackPause: (group: string, untilMs: number) =>
+    clearProviderPause: (group: string, untilMs: number) =>
       board.read(
         z.object({ ok: z.literal(true) }),
         `/profiles/pauses/${encodeURIComponent(group)}/clear`,

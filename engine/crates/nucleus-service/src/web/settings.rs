@@ -57,7 +57,7 @@ pub(super) async fn pause_group(
     Ok(Json(json!({"group":group, "untilMs":until_ms})))
 }
 
-pub(super) async fn clear_fallback_pause(
+pub(super) async fn clear_provider_pause(
     State(api): State<Api>,
     Extension(authority): Extension<Authority>,
     Path(group): Path<String>,
@@ -67,7 +67,7 @@ pub(super) async fn clear_fallback_pause(
     let pause: ProviderPause = settings_body(input)?;
     let mut state = api.service.state.lock().await;
     api.service
-        .publish_fallback_clear(&mut state, &group, pause.until_ms)?;
+        .publish_subscription_clear(&mut state, &group, pause.until_ms)?;
     Ok(Json(json!({"ok":true})))
 }
 
@@ -1150,13 +1150,16 @@ impl Service {
         Ok(deadline)
     }
 
-    pub(crate) fn publish_fallback_clear(
+    pub(crate) fn publish_subscription_clear(
         &self,
         state: &mut crate::State,
         group: &str,
         expected_until_ms: u64,
     ) -> Result<(), ServiceError> {
-        if !state.store.clear_fallback_pause(group, expected_until_ms)? {
+        if !state
+            .store
+            .clear_subscription_pause(group, expected_until_ms)?
+        {
             return Err(ServiceError::FallbackPauseChanged);
         }
         self.profile_usage_changes.send_replace(());

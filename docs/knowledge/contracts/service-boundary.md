@@ -246,10 +246,10 @@ retry time launches again at it.
 identifies estimates in `fallbackGroups`. `profiles.pause GROUP UNTIL_MS
 --reason TEXT` records a known configured group's provider reset. An equal or
 later authoritative deadline is already in effect.
-`profiles.clear-pause GROUP EXPECTED_UNTIL_MS --reason TEXT` clears a fallback
-estimate only if its source and exact deadline still match. The clear leaves
-any pause in `pausedGroups` in effect. A repeat after a clear returns a
-conflict. Deadlines use Unix milliseconds.
+`profiles.clear-pause GROUP EXPECTED_UNTIL_MS --reason TEXT` clears a reported
+or estimated provider limit if its exact deadline still matches. The clear
+leaves any pause in `pausedGroups` in effect. A changed deadline or a repeat
+after a clear returns a conflict. Deadlines use Unix milliseconds.
 
 `nucleus projects.get` reads the Projects settings and revision. A planner can
 update one project registration with `project.update PROJECT REVISION --reason
