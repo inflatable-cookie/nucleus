@@ -119,9 +119,13 @@ impl AgentIo {
     }
 
     async fn update(&mut self, kind: &str) -> Value {
+        self.update_for(SESSION, kind).await
+    }
+
+    async fn update_for(&mut self, session_id: &str, kind: &str) -> Value {
         let frame = self.read().await;
         assert_eq!(frame["method"], "session/update");
-        assert_eq!(frame["params"]["sessionId"], SESSION);
+        assert_eq!(frame["params"]["sessionId"], session_id);
         let update = &frame["params"]["update"];
         assert_eq!(update["sessionUpdate"], kind);
         update.clone()
@@ -275,11 +279,13 @@ async fn inbox_forms(fail_first_stream: bool) {
     );
     let mut agent = AgentIo::spawn(Some(&pointer), Some(home.path()));
     let opened = agent.call(1, "session/new", json!({})).await;
-    assert_eq!(opened["result"]["sessionId"], SESSION);
+    let session = opened["result"]["sessionId"]
+        .as_str()
+        .expect("inbox session");
     agent
         .send(
             json!({"jsonrpc":"2.0","id":2,"method":"session/prompt","params":{
-                "sessionId":SESSION,"prompt":"move queued"
+                "sessionId":session,"prompt":"move queued"
             }}),
         )
         .await;
@@ -287,7 +293,7 @@ async fn inbox_forms(fail_first_stream: bool) {
     let second = agent.read().await;
     for form in [&first, &second] {
         assert_eq!(form["method"], "elicitation/create");
-        assert_eq!(form["params"]["sessionId"], SESSION);
+        assert_eq!(form["params"]["sessionId"], session);
     }
     assert_eq!(
         first["params"]["requestedSchema"]["required"],
@@ -556,6 +562,34 @@ async fn legacy_writer_binding_attaches_after_a_transient_read_error() {
     server.abort();
 }
 
+#[tokio::test]
+async fn fresh_session_ids_load_in_a_relaunched_agent() {
+    let (mut agent, _fixture, home, server) = loopback().await;
+    let cwd = home.path().join("checkout");
+    let first = agent.call(1, "session/new", json!({"cwd":cwd})).await;
+    let second = agent.call(2, "session/new", json!({"cwd":cwd})).await;
+    let first = first["result"]["sessionId"]
+        .as_str()
+        .expect("first session");
+    let second = second["result"]["sessionId"]
+        .as_str()
+        .expect("second session");
+    assert_ne!(first, second);
+    assert_ne!(first, SESSION);
+    assert_ne!(second, SESSION);
+    drop(agent);
+
+    let pointer = home.path().join("binding.json");
+    let mut agent = AgentIo::spawn(Some(&pointer), Some(&cwd));
+    for (id, session) in [(1, first), (2, second), (3, SESSION)] {
+        let params = json!({"cwd":cwd,"sessionId":session});
+        let loaded = agent.call(id, "session/load", params).await;
+        assert_eq!(loaded["result"]["sessionId"], session);
+    }
+    server.abort();
+    assert!(server.await.unwrap_err().is_cancelled());
+}
+
 struct AttachGate {
     attempts: AtomicUsize,
     started: Notify,
@@ -624,7 +658,8 @@ async fn cancel_reaches_a_held_turn_while_another_session_retries_attach() {
     let api = delayed_task_router(Arc::clone(&fixture), Arc::clone(&gate));
     let server = tokio::spawn(async move { axum::serve(listener, api).await.unwrap() });
     let mut agent = AgentIo::spawn(Some(&root), Some(&root));
-    let opened = agent.call(1, "session/new", json!({"cwd":active})).await;
+    let params = json!({"cwd":active,"sessionId":active_id});
+    let opened = agent.call(1, "session/load", params).await;
     assert_eq!(opened["result"]["sessionId"], active_id);
     agent
         .request(
@@ -800,10 +835,10 @@ async fn attachment_limits_refuse_excess_requests_and_release_failed_slots() {
                 inbox_credential: [5; 32],
             },
         );
-        sessions.push((cwd.clone(), session));
         agent
-            .send(json!({"jsonrpc":"2.0","id":id,"method":"session/new","params":{"cwd":cwd}}))
+            .request(id, "session/load", json!({"cwd":cwd,"sessionId":session}))
             .await;
+        sessions.push((cwd, session));
         if id < 9 {
             sockets.push(pending_inbox_request(&listener).await);
         }
@@ -831,7 +866,11 @@ async fn attachment_limits_refuse_excess_requests_and_release_failed_slots() {
     }
     let (cwd, session_id) = sessions.pop().unwrap();
     agent
-        .send(json!({"jsonrpc":"2.0","id":10,"method":"session/new","params":{"cwd":cwd}}))
+        .request(
+            10,
+            "session/load",
+            json!({"cwd":cwd,"sessionId":session_id}),
+        )
         .await;
     let mut socket = pending_inbox_request(&listener).await;
     socket
@@ -1074,14 +1113,14 @@ async fn a_missed_report_wake_releases_the_old_turn_on_the_next_task_change() {
 async fn the_current_prompt_keeps_the_hold_through_pause_and_read_failures() {
     let (mut agent, fixture, home, server) = loopback().await;
     fixture.state.store(0, Ordering::Relaxed);
-    agent
-        .call(
-            1,
-            "session/load",
-            json!({"sessionId":SESSION,"cwd":"/fixture"}),
-        )
+    let opened = agent
+        .call(1, "session/new", json!({"cwd":"/fixture"}))
         .await;
-    agent.update("plan").await;
+    let fresh_id = opened["result"]["sessionId"]
+        .as_str()
+        .expect("task session");
+    assert_ne!(fresh_id, SESSION);
+    agent.update_for(fresh_id, "plan").await;
     // Recovery alone does not follow: a prompt without the exact hold ends
     // after the retried read.
     let reads = fixture.detail_calls.load(Ordering::Relaxed);
@@ -1090,7 +1129,7 @@ async fn the_current_prompt_keeps_the_hold_through_pause_and_read_failures() {
         .call(
             3,
             "session/prompt",
-            json!({"sessionId":SESSION,"prompt":"steer"}),
+            json!({"sessionId":fresh_id,"prompt":"steer"}),
         )
         .await;
     assert_eq!(other["result"]["stopReason"], "end_turn");
@@ -1098,7 +1137,7 @@ async fn the_current_prompt_keeps_the_hold_through_pause_and_read_failures() {
     fixture.detail_failures.store(1, Ordering::Relaxed);
     agent
         .send(json!({"jsonrpc":"2.0","id":2,"method":"session/prompt",
-        "params":{"sessionId":SESSION,"prompt":HOLD_PROMPT}}))
+        "params":{"sessionId":fresh_id,"prompt":HOLD_PROMPT}}))
         .await;
     tokio::time::timeout(Duration::from_secs(10), fixture.stream_ready.notified())
         .await
@@ -1106,12 +1145,15 @@ async fn the_current_prompt_keeps_the_hold_through_pause_and_read_failures() {
     assert_eq!(fixture.detail_failures.load(Ordering::Relaxed), 0);
     fixture.state.store(8, Ordering::Relaxed);
     let _ = fixture.changes.send(());
-    let plan = agent.update("plan").await;
+    let plan = agent.update_for(fresh_id, "plan").await;
     assert_eq!(
         plan["entries"][1]["content"],
         "fixture#67 · Working · Waiting for capacity"
     );
-    assert_eq!(agent.update("tool_call").await["toolCallId"], INSTANCE);
+    assert_eq!(
+        agent.update_for(fresh_id, "tool_call").await["toolCallId"],
+        INSTANCE
+    );
     let pointer = home.path().join("binding.json");
     let mut renewed: Binding =
         serde_json::from_reader(std::fs::File::open(&pointer).unwrap()).unwrap();

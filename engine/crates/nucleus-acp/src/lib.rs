@@ -34,6 +34,7 @@ use tokio::{
 const MODELS: [&str; 2] = ["nucleus", "nucleus-quiet"];
 const MAX_ATTACHMENTS: usize = 8;
 const MAX_DEFERRED_FRAMES: usize = 16;
+const SESSION_NONCE_BYTES: usize = 16;
 type Output = mpsc::UnboundedSender<Value>;
 type SessionRequest = (Value, SessionAction);
 
@@ -297,16 +298,11 @@ impl Agent {
             .ok_or(Failure::Binding)?;
         let (session_id, binding) = match client::binding(&cwd) {
             Ok(binding) => {
-                if loading && params["sessionId"] != binding.id() {
-                    return Err(Failure::Binding);
-                }
-                (binding.id().to_owned(), Some(binding))
+                let session_id =
+                    bound_session_id(binding.id(), loading.then(|| &params["sessionId"]))?;
+                (session_id, Some(binding))
             }
-            Err(Failure::Missing) if !loading => {
-                let mut random = [0; 16];
-                getrandom::fill(&mut random).map_err(|_| Failure::Binding)?;
-                (format!("unbound-{}", hex::encode(random)), None)
-            }
+            Err(Failure::Missing) if !loading => (format!("unbound-{}", session_nonce()?), None),
             Err(error) => return Err(error),
         };
         let structured = self.structured && structured(params);
@@ -478,6 +474,34 @@ impl Agent {
     }
 }
 
+fn bound_session_id(binding_id: &str, requested: Option<&Value>) -> Result<String, Failure> {
+    let Some(requested) = requested else {
+        return Ok(format!("{binding_id}~{}", session_nonce()?));
+    };
+    let id = requested.as_str().ok_or(Failure::Binding)?;
+    if id == binding_id
+        || id
+            .strip_prefix(binding_id)
+            .and_then(|suffix| suffix.strip_prefix('~'))
+            .is_some_and(|nonce| {
+                nonce.len() == SESSION_NONCE_BYTES * 2
+                    && nonce
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+    {
+        Ok(id.to_owned())
+    } else {
+        Err(Failure::Binding)
+    }
+}
+
+fn session_nonce() -> Result<String, Failure> {
+    let mut random = [0; SESSION_NONCE_BYTES];
+    getrandom::fill(&mut random).map_err(|_| Failure::Binding)?;
+    Ok(hex::encode(random))
+}
+
 impl Session {
     async fn initial_updates(&self) -> Result<Vec<Value>, Failure> {
         let client = self.client.as_ref().expect("bound session attachment");
@@ -525,7 +549,7 @@ async fn task_prompt(
 ) -> Result<(), Failure> {
     // T3 ACP supplies text without authenticated author metadata. Its only
     // special text is a read-only hold bound to a recorded preparation.
-    if matches!(client.renew_task_reader(cwd, session), Ok(false)) {
+    if matches!(client.renew_task_reader(cwd), Ok(false)) {
         return Ok(());
     }
     // A first-read outage must not release the parent before the hold is read.
@@ -566,7 +590,7 @@ async fn task_prompt(
                 | Failure::Refused(_)),
             ) => {
                 if matches!(error, Failure::Unauthorized)
-                    && matches!(client.renew_task_reader(cwd, session), Ok(false))
+                    && matches!(client.renew_task_reader(cwd), Ok(false))
                 {
                     return Ok(());
                 }
@@ -659,8 +683,45 @@ pub async fn fixture_task_prompt(
 mod reconnect_tests;
 
 #[cfg(test)]
-mod session_model_tests {
+mod session_tests {
     use super::*;
+
+    #[test]
+    fn bound_sessions_get_fresh_ids_that_load_alongside_the_legacy_id() {
+        let binding_id = "nucleus-fixture";
+        let first = bound_session_id(binding_id, None).unwrap();
+        let second = bound_session_id(binding_id, None).unwrap();
+        assert_ne!(first, second);
+        assert_ne!(first, binding_id);
+        assert_ne!(second, binding_id);
+        for id in [first.as_str(), second.as_str(), binding_id] {
+            assert_eq!(bound_session_id(binding_id, Some(&json!(id))).unwrap(), id);
+        }
+    }
+
+    #[test]
+    fn bound_session_load_requires_the_exact_binding_and_a_valid_suffix() {
+        let binding_id = "nucleus-fixture";
+        let other = bound_session_id("nucleus-fixture-other", None).unwrap();
+        for id in [
+            json!(other),
+            json!("nucleus-other"),
+            json!(format!("{binding_id}~")),
+            json!(format!("{binding_id}~{}", "a".repeat(31))),
+            json!(format!("{binding_id}~{}", "a".repeat(33))),
+            json!(format!("{binding_id}~{}", "A".repeat(32))),
+            json!(format!("{binding_id}~{}", "g".repeat(32))),
+            Value::Null,
+        ] {
+            assert!(
+                matches!(
+                    bound_session_id(binding_id, Some(&id)),
+                    Err(Failure::Binding)
+                ),
+                "unexpectedly accepted {id}"
+            );
+        }
+    }
 
     #[tokio::test]
     async fn set_model_requires_an_existing_session_and_does_not_leak_across_sessions() {
