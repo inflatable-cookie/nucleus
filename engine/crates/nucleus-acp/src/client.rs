@@ -146,6 +146,7 @@ pub(crate) fn enter_scratch(workspace: &Path, scratch: &Path) -> Result<(), Fail
 pub(crate) struct ServiceClient {
     http: Client,
     endpoint: SocketAddr,
+    binding_id: String,
     task: Option<String>,
     auth: HeaderValue,
     attempt: Arc<Mutex<HashMap<String, usize>>>,
@@ -203,6 +204,7 @@ impl ServiceClient {
         Ok(Self {
             http,
             endpoint,
+            binding_id: binding.id().to_owned(),
             task,
             auth: authorization(key)?,
             attempt: Arc::default(),
@@ -223,11 +225,15 @@ impl ServiceClient {
 
     /// Reload a rotated reader. A valid binding with a different identity
     /// positively replaces this session. An unreadable file proves neither.
-    pub(crate) fn renew_task_reader(&mut self, cwd: &Path, session: &str) -> Result<bool, Failure> {
-        let SessionBinding::Task(next) = binding(cwd)? else {
+    pub(crate) fn renew_task_reader(&mut self, cwd: &Path) -> Result<bool, Failure> {
+        self.reload(binding(cwd)?)
+    }
+
+    fn reload(&mut self, binding: SessionBinding) -> Result<bool, Failure> {
+        let SessionBinding::Task(next) = binding else {
             return Ok(false);
         };
-        if next.session_id != session || self.task.as_deref() != Some(&next.task_id) {
+        if next.session_id != self.binding_id || self.task.as_deref() != Some(&next.task_id) {
             return Ok(false);
         }
         self.auth = authorization(&next.credential)?;
@@ -502,6 +508,38 @@ mod tests {
         assert_eq!(event["refused"], false);
         assert!(event["latency_ms"].as_u64().is_some());
         assert_eq!(event["attempt"], 1);
+    }
+
+    #[test]
+    fn reload_rotates_the_reader_only_for_the_same_binding_and_task() {
+        let initial = "127.0.0.1:1234".parse().unwrap();
+        let rotated = "127.0.0.1:4321".parse().unwrap();
+        let binding = |session_id: &str, task_id: &str, endpoint, credential| {
+            SessionBinding::Task(nucleus_core::acp::Binding {
+                session_id: session_id.into(),
+                task_id: task_id.into(),
+                endpoint,
+                credential,
+                command_credential: None,
+                scratch_dir: None,
+            })
+        };
+        let original = binding("nucleus-fixture", "t-fixture", initial, [0; 32]);
+        let mut client = ServiceClient::new(&original, None).unwrap();
+        assert!(
+            client
+                .reload(binding(original.id(), "t-fixture", rotated, [1; 32]))
+                .unwrap()
+        );
+        for (session_id, task_id) in [("nucleus-other", "t-fixture"), (original.id(), "t-other")] {
+            assert!(
+                !client
+                    .reload(binding(session_id, task_id, initial, [2; 32]))
+                    .unwrap()
+            );
+        }
+        assert_eq!(client.endpoint, rotated);
+        assert_eq!(client.auth, authorization(&[1; 32]).unwrap());
     }
 
     #[tokio::test]

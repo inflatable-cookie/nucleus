@@ -613,6 +613,14 @@ impl Acp {
         .await
         .expect("ACP response deadline")
     }
+
+    async fn open(&mut self, cwd: &std::path::Path, binding_id: &str) -> String {
+        self.send(1, "session/new", json!({"cwd": cwd})).await;
+        let opened = self.response(1).await;
+        let session = opened["result"]["sessionId"].as_str().expect("ACP session");
+        assert!(session.starts_with(&format!("{binding_id}~")));
+        session.to_owned()
+    }
 }
 
 #[tokio::test]
@@ -658,8 +666,7 @@ async fn restart_a_killed_engine(named_endpoint: bool) {
         Acp::spawn(command, &fixture, &binding)
     });
     for client in &mut clients {
-        client.send(1, "session/new", json!({"cwd": inbox})).await;
-        assert_eq!(client.response(1).await["result"]["sessionId"], session);
+        let session = client.open(&inbox, &session).await;
         client
             .send(
                 2,
@@ -748,8 +755,7 @@ async fn idle_acp_clients_restart_an_engine_whose_supervisor_and_child_both_died
         Acp::spawn(fixture.environment(endpoint), &fixture, &binding),
     ];
     for client in &mut clients {
-        client.send(1, "session/new", json!({"cwd": inbox})).await;
-        assert_eq!(client.response(1).await["result"]["sessionId"], session);
+        client.open(&inbox, &session).await;
     }
 
     let killed = Instant::now();

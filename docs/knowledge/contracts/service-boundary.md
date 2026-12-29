@@ -18,6 +18,11 @@ owns native thread creation, parenting, notices and presentation. See the
 [CLI](../../../engine/crates/nucleus-cli/src/main.rs) and
 [ACP implementation](../../../engine/crates/nucleus-acp/src/lib.rs).
 
+For a bound workspace, ACP `session/new` returns the binding ID followed by `~`
+and a fresh 32-character lowercase hexadecimal nonce. `session/load` accepts
+that format or the legacy bare ID for the same binding. Reader renewal checks
+the canonical binding ID and task ID.
+
 The service is the writer. Clients submit scoped commands and render the
 service's recorded facts. A projection, possession of a task reference or a
 source file opens no write authority.
