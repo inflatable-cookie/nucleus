@@ -8,7 +8,10 @@ use std::{
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::{Duration, Instant, SystemTime},
 };
 
@@ -118,10 +121,19 @@ impl Effigy {
 
     /// Attempt a dead-stack sweep once per 24 hours. The start timestamp and
     /// lock survive independent watchers and the timestamp survives restarts.
+    /// Setting `cancelled` kills the running command's process group. A sweep
+    /// cancelled after it starts still counts as that day's attempt.
     ///
     /// # Errors
     /// Returns an error if the engine cannot verify the directory or record the attempt.
-    pub fn sweep_due(&self, now: SystemTime) -> io::Result<Option<EffigyOutcome>> {
+    pub fn sweep_due(
+        &self,
+        now: SystemTime,
+        cancelled: &AtomicBool,
+    ) -> io::Result<Option<EffigyOutcome>> {
+        if cancelled.load(Ordering::Acquire) {
+            return Ok(None);
+        }
         let directory = self.open_directory()?;
         match flock(&directory, FlockOperation::NonBlockingLockExclusive) {
             Ok(()) => {}
@@ -163,10 +175,11 @@ impl Effigy {
             &self.directory,
             RetireMode::Dead,
             SWEEP_LIMIT,
+            cancelled,
         )))
     }
 
-    fn capable_binary(&self) -> Result<(PathBuf, FileStamp), String> {
+    fn capable_binary(&self, cancelled: &AtomicBool) -> Result<(PathBuf, FileStamp), String> {
         // Resolve absolute PATH entries before changing cwd. A task checkout
         // must never supply the binary, even when PATH has a relative entry.
         let (binary, identity) = env::split_paths(&self.path)
@@ -195,6 +208,7 @@ impl Effigy {
                 &self.directory,
                 &["--help"],
                 PROBE_LIMIT,
+                cancelled,
             )
             .map_err(|error| format!("capability probe: {error}"))?;
             if !output.status.success() {
@@ -218,10 +232,16 @@ impl Effigy {
         Ok((binary, identity))
     }
 
-    fn retire(&self, cwd: &Path, mode: RetireMode, limit: Duration) -> EffigyOutcome {
+    fn retire(
+        &self,
+        cwd: &Path,
+        mode: RetireMode,
+        limit: Duration,
+        cancelled: &AtomicBool,
+    ) -> EffigyOutcome {
         let result = (|| {
             self.open_directory().map_err(|error| error.to_string())?;
-            let (binary, identity) = self.capable_binary()?;
+            let (binary, identity) = self.capable_binary(cancelled)?;
             if path_stamp(&binary).ok().flatten() != Some(identity) {
                 return Err("effigy changed after the capability probe".into());
             }
@@ -231,16 +251,17 @@ impl Effigy {
                 cwd,
                 &[mode.flag(), "--yes", "--json"],
                 limit,
+                cancelled,
             ))
         })();
         match result {
             Err(reason) => EffigyOutcome::new("skipped", Some(reason), true),
             Ok(Ok(output)) => retirement_outcome(&output, mode),
             Ok(Err(error)) => {
-                let outcome = if error.kind() == ErrorKind::TimedOut {
-                    "timed_out"
-                } else {
-                    "unavailable"
+                let outcome = match error.kind() {
+                    ErrorKind::TimedOut => "timed_out",
+                    ErrorKind::Interrupted => "cancelled",
+                    _ => "unavailable",
                 };
                 EffigyOutcome::new(outcome, Some(error.to_string()), true)
             }
@@ -254,7 +275,12 @@ impl Effigy {
     ) -> EffigyOutcome {
         match cwd.join("effigy.toml").try_exists() {
             Ok(true) => match check() {
-                Ok(true) => self.retire(cwd, RetireMode::Worktree, self.worktree_limit),
+                Ok(true) => self.retire(
+                    cwd,
+                    RetireMode::Worktree,
+                    self.worktree_limit,
+                    &AtomicBool::new(false),
+                ),
                 Ok(false) => EffigyOutcome::new("checkout_changed", None, false),
                 Err(error) => EffigyOutcome::new("skipped", Some(error.to_string()), true),
             },
@@ -321,6 +347,7 @@ fn run(
     cwd: &Path,
     args: &[&str],
     limit: Duration,
+    cancelled: &AtomicBool,
 ) -> io::Result<Output> {
     let deadline = Instant::now() + limit;
     let mut child = Command::new(binary)
@@ -357,6 +384,12 @@ fn run(
                     stdout: out,
                     stderr: err,
                 });
+            }
+            if cancelled.load(Ordering::Acquire) {
+                return Err(io::Error::new(
+                    ErrorKind::Interrupted,
+                    "Effigy was cancelled",
+                ));
             }
             if Instant::now() >= deadline {
                 return Err(io::Error::new(
