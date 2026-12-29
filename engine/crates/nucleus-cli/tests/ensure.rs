@@ -271,6 +271,87 @@ async fn two_ensure_calls_share_one_detached_engine() {
     assert_eq!(fixture.launches().len(), 2);
 }
 
+/// Start an engine whose Effigy sweep hangs, and return the sweep's process.
+async fn ensure_with_a_hanging_sweep(fixture: &Profile, endpoint: SocketAddr) -> Pid {
+    let bin = fixture.home.join("bin");
+    fs::create_dir_all(&bin).expect("fixture bin");
+    let effigy = bin.join("effigy");
+    fs::write(
+        &effigy,
+        r#"#!/bin/sh
+case "$*" in
+    *--help) echo --worktree ;;
+    *)
+        echo "$$" >"$NUCLEUS_FIXTURE_HOME/sweep.next"
+        mv "$NUCLEUS_FIXTURE_HOME/sweep.next" "$NUCLEUS_FIXTURE_HOME/sweep"
+        exec sleep 60 ;;
+esac
+"#,
+    )
+    .expect("write the hanging Effigy");
+    fs::set_permissions(&effigy, fs::Permissions::from_mode(0o700)).expect("executable Effigy");
+    let output = fixture
+        .ensure(endpoint)
+        .env(
+            "PATH",
+            format!("{}:/usr/bin:/bin:/usr/sbin:/sbin", bin.display()),
+        )
+        .output()
+        .await
+        .expect("ensure invocation");
+    assert!(output.status.success(), "{}", fixture.log("serve.log"));
+    timeout(FIXTURE_PROCESS_TIMEOUT, async {
+        while !fixture.home.join("sweep").exists() {
+            sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the sweep starts");
+    let sweep = fixture.log("sweep").trim().parse().expect("sweep PID");
+    Pid::from_raw(sweep).expect("positive sweep PID")
+}
+
+async fn startup_lock_released(fixture: &Profile) {
+    let lock = fs::File::open(fixture.home.join("serve.lock")).expect("startup lock");
+    timeout(Duration::from_secs(10), async {
+        while flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
+            sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .expect("the startup lock is released");
+}
+
+#[tokio::test]
+async fn shutdown_during_an_effigy_sweep_is_clean() {
+    let fixture = Profile::new().await;
+    let sweep = ensure_with_a_hanging_sweep(&fixture, free_endpoint().await).await;
+    kill_process(fixture.launches()[0], Signal::TERM).expect("stop the fixture engine");
+    startup_lock_released(&fixture).await;
+    let outlived = kill_process_group(sweep, Signal::KILL).is_ok();
+    assert_cause(&last_exit_cause(&fixture.log("serve.log")), "exit code 0");
+    assert!(!outlived, "the sweep outlived the engine");
+}
+
+#[tokio::test]
+async fn an_orphaned_effigy_sweep_does_not_hold_the_startup_lock() {
+    let fixture = Profile::new().await;
+    let endpoint = free_endpoint().await;
+    let sweep = ensure_with_a_hanging_sweep(&fixture, endpoint).await;
+    let lock = fs::File::open(fixture.home.join("serve.lock")).expect("startup lock");
+    // The engine alone keeps the lock when its parent dies.
+    kill_process(fixture.launches()[0], Signal::KILL).expect("kill the supervisor");
+    sleep(Duration::from_millis(200)).await;
+    assert_eq!(
+        flock(&lock, FlockOperation::NonBlockingLockExclusive),
+        Err(Errno::WOULDBLOCK)
+    );
+    drop(lock);
+    kill_process(fixture.engine(), Signal::KILL).expect("kill the engine");
+    startup_lock_released(&fixture).await;
+    kill_process_group(sweep, Signal::KILL).expect("the orphaned sweep was still running");
+}
+
 #[tokio::test]
 async fn ensure_does_not_start_behind_an_unverified_listener() {
     let fixture = Profile::new().await;

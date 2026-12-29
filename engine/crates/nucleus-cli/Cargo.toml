@@ -23,7 +23,7 @@ nucleus-hosts = { path = "../nucleus-hosts" }
 nucleus-service = { path = "../nucleus-service" }
 nucleus-store = { path = "../nucleus-store" }
 reqwest.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["stdio"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

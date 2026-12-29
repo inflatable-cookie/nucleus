@@ -1,5 +1,7 @@
 //! Scheduled backups, trash and scratch sweeps, and archived-thread pruning.
 
+#[cfg(not(test))]
+use std::sync::atomic::AtomicBool;
 use std::{
     sync::{Arc, atomic::Ordering},
     time::Duration,
@@ -44,15 +46,25 @@ impl Service {
 
     #[cfg(not(test))]
     pub(super) async fn watch_effigy(&self) {
+        // Shutdown drops this future but cannot stop a blocking call, so the drop
+        // tells a running sweep to end.
+        struct CancelOnDrop(Arc<AtomicBool>);
+        impl Drop for CancelOnDrop {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::Release);
+            }
+        }
+        let cancel = CancelOnDrop(Arc::default());
         let mut ticks = tokio::time::interval(Duration::from_mins(1));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticks.tick().await;
             let effigy = Arc::clone(&self.effigy);
+            let cancelled = Arc::clone(&cancel.0);
             let background = self.volume.background.clone();
             let result = tokio::task::spawn_blocking(move || {
                 let _operation = background.start("Effigy dead-stack sweep");
-                effigy.sweep_due(std::time::SystemTime::now())
+                effigy.sweep_due(std::time::SystemTime::now(), &cancelled)
             })
             .await;
             match result {

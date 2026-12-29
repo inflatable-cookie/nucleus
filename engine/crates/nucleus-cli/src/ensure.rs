@@ -2,7 +2,10 @@ use std::{
     env,
     fs::File,
     net::{Ipv4Addr, SocketAddr},
-    os::unix::{fs::MetadataExt, process::CommandExt},
+    os::{
+        fd::IntoRawFd,
+        unix::{fs::MetadataExt, process::CommandExt},
+    },
     path::PathBuf,
     process::{Child, Command, Stdio},
     time::Duration,
@@ -10,8 +13,9 @@ use std::{
 
 use rustix::{
     fs::{FlockOperation, Mode, OFlags, flock, open},
-    io::{Errno, FdFlags, fcntl_setfd},
+    io::{Errno, fcntl_dupfd_cloexec},
     process::setsid,
+    stdio::dup2_stdin,
 };
 use tokio::time::{Instant, sleep};
 
@@ -121,10 +125,10 @@ fn take_lock(lock: &File) -> Result<bool> {
 }
 
 fn start(endpoint: SocketAddr, args: &Args, lock: &File) -> Result<Child> {
-    // This CLI invocation spawns only the detached launcher. Give that process
-    // a copy of the startup lock so it survives this coordinator exiting.
+    // Hand the startup lock to the launcher as its stdin, so the lock survives
+    // this coordinator exiting. The launcher and the serve parent pass stdin on
+    // to the engine, which takes it with `keep_startup_lock`.
     let inherited = lock.try_clone()?;
-    fcntl_setfd(&inherited, FdFlags::empty())?;
     let mut command = Command::new(env::current_exe()?);
     command.args(["--endpoint", &endpoint.to_string(), "ensure", "--detached"]);
     if let Some(home) = &args.home {
@@ -135,12 +139,20 @@ fn start(endpoint: SocketAddr, args: &Args, lock: &File) -> Result<Child> {
         .arg(&args.control_key_file)
         .arg("--serve-launcher")
         .arg(&args.serve_launcher)
-        .stdin(Stdio::null())
+        .stdin(inherited)
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    let child = command.spawn()?;
-    drop(inherited);
-    Ok(child)
+    Ok(command.spawn()?)
+}
+
+/// Move the startup lock off the engine's stdin before it starts any child.
+/// The engine then holds the lock until it exits, and no child inherits it.
+pub(super) fn keep_startup_lock() -> Result<()> {
+    let lock = fcntl_dupfd_cloexec(std::io::stdin(), 3)?;
+    dup2_stdin(File::open("/dev/null")?)?;
+    // Leave the descriptor open for the life of the process.
+    let _ = lock.into_raw_fd();
+    Ok(())
 }
 
 fn is_caller_session_env(key: &std::ffi::OsStr) -> bool {

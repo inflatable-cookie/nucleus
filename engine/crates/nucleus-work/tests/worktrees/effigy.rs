@@ -1,4 +1,11 @@
-use std::{sync::mpsc, thread, time::SystemTime};
+use std::{
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
+    thread,
+    time::SystemTime,
+};
 
 use nucleus_work::Effigy;
 
@@ -222,7 +229,10 @@ fn effigy_failing_probe_blocks_worktree_and_dead_stack_retirement() {
         let (_, outcomes) = fixture.remove_checkout(Arc::clone(&effigy), true);
         assert_eq!(outcomes[0].outcome, "skipped");
         assert!(outcomes[0].failed);
-        let outcome = effigy.sweep_due(SystemTime::now()).unwrap().unwrap();
+        let outcome = effigy
+            .sweep_due(SystemTime::now(), &AtomicBool::new(false))
+            .unwrap()
+            .unwrap();
         assert!(outcome.failed);
         assert_eq!(outcome.outcome, "skipped");
         let calls = fixture.calls();
@@ -252,20 +262,29 @@ fn effigy_capability_cache_expires_for_wrapper_upgrades_and_downgrades() {
             .count()
     };
 
-    let first = effigy.sweep_due(now).unwrap().unwrap();
+    let first = effigy
+        .sweep_due(now, &AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
     assert_eq!(first.outcome, "skipped");
     assert!(first.failed);
     assert_eq!(fixture.calls().len(), 1);
     assert_eq!(help_calls(&fixture.calls()), 1);
 
     fixture.write_wrapper_target(HELP);
-    let second = effigy.sweep_due(now + interval).unwrap().unwrap();
+    let second = effigy
+        .sweep_due(now + interval, &AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
     assert_eq!(second.outcome, "skipped");
     assert!(second.failed);
     assert_eq!(fixture.calls().len(), 1);
 
     thread::sleep(ttl + Duration::from_millis(100));
-    let third = effigy.sweep_due(now + interval * 2).unwrap().unwrap();
+    let third = effigy
+        .sweep_due(now + interval * 2, &AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
     assert_eq!(third.outcome, "retired");
     assert!(!third.failed);
     let calls = fixture.calls();
@@ -274,7 +293,10 @@ fn effigy_capability_cache_expires_for_wrapper_upgrades_and_downgrades() {
     assert!(calls[2].ends_with("|container retire --dead --yes --json"));
 
     fixture.write_wrapper_target("printf '%s\\n' --dead");
-    let fourth = effigy.sweep_due(now + interval * 3).unwrap().unwrap();
+    let fourth = effigy
+        .sweep_due(now + interval * 3, &AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
     assert_eq!(fourth.outcome, "retired");
     assert!(!fourth.failed);
     let calls = fixture.calls();
@@ -283,7 +305,10 @@ fn effigy_capability_cache_expires_for_wrapper_upgrades_and_downgrades() {
     assert!(calls[3].ends_with("|container retire --dead --yes --json"));
 
     thread::sleep(ttl + Duration::from_millis(100));
-    let fifth = effigy.sweep_due(now + interval * 4).unwrap().unwrap();
+    let fifth = effigy
+        .sweep_due(now + interval * 4, &AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
     assert_eq!(fifth.outcome, "skipped");
     assert!(fifth.failed);
     let calls = fixture.calls();
@@ -324,7 +349,12 @@ fn effigy_daily_sweep_is_persistent_and_excludes_concurrent_sweeps() {
             }
         }
         let effigy = fixture.effigy();
-        let running = scope.spawn(move || effigy.sweep_due(now).unwrap().unwrap());
+        let running = scope.spawn(move || {
+            effigy
+                .sweep_due(now, &AtomicBool::new(false))
+                .unwrap()
+                .unwrap()
+        });
         let release = ReleaseOnDrop(maintenance.join("release"));
         let observed_by = std::time::Instant::now() + Duration::from_secs(10);
         while fixture.calls().len() < 2 {
@@ -338,7 +368,7 @@ fn effigy_daily_sweep_is_persistent_and_excludes_concurrent_sweeps() {
         assert!(
             fixture
                 .effigy()
-                .sweep_due(now + sweep_interval)
+                .sweep_due(now + sweep_interval, &AtomicBool::new(false))
                 .unwrap()
                 .is_none()
         );
@@ -347,12 +377,12 @@ fn effigy_daily_sweep_is_persistent_and_excludes_concurrent_sweeps() {
     });
     let next = fixture.effigy();
     assert!(
-        next.sweep_due(now + Duration::from_hours(23))
+        next.sweep_due(now + Duration::from_hours(23), &AtomicBool::new(false))
             .unwrap()
             .is_none()
     );
     assert_eq!(
-        next.sweep_due(now + sweep_interval)
+        next.sweep_due(now + sweep_interval, &AtomicBool::new(false))
             .unwrap()
             .unwrap()
             .outcome,
@@ -374,9 +404,55 @@ fn effigy_daily_sweep_is_persistent_and_excludes_concurrent_sweeps() {
         ],
     );
     fixture.install("printf '%s\n' --dead", "exit 99");
-    let result = next.sweep_due(now + sweep_interval * 2).unwrap().unwrap();
+    let result = next
+        .sweep_due(now + sweep_interval * 2, &AtomicBool::new(false))
+        .unwrap()
+        .unwrap();
     assert_eq!(result.outcome, "skipped");
     assert!(result.failed);
     assert_eq!(fixture.calls().len(), 5);
     assert!(fixture.calls()[4].ends_with("|container retire --help"));
+}
+
+#[test]
+fn effigy_cancelled_sweep_kills_its_process_group() {
+    // Hang in the capability probe and in the sweep itself.
+    let hang = "/bin/sleep 300 & echo $! > sleeper.next; /bin/mv sleeper.next sleeper; wait";
+    for (help, outcome) in [(HELP, "cancelled"), (hang, "skipped")] {
+        let fixture = Fixture::new();
+        fixture.install(help, hang);
+        let effigy = fixture.effigy();
+        let cancelled = AtomicBool::new(false);
+        let sleeper = fixture.home.path().join("effigy-maintenance/sleeper");
+        let result = thread::scope(|scope| {
+            let running = scope.spawn(|| effigy.sweep_due(SystemTime::now(), &cancelled));
+            let deadline = std::time::Instant::now() + Duration::from_secs(4);
+            while !sleeper.exists() && std::time::Instant::now() < deadline {
+                thread::sleep(Duration::from_millis(10));
+            }
+            cancelled.store(true, Ordering::Release);
+            running.join().unwrap().unwrap().unwrap()
+        });
+        assert_eq!(result.outcome, outcome);
+        assert!(result.failed);
+        let pid: i32 = fs::read_to_string(&sleeper)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let pid = rustix::process::Pid::from_raw(pid).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while rustix::process::test_kill_process(pid).is_ok() {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the sweep's child outlived it"
+            );
+            thread::sleep(Duration::from_millis(10));
+        }
+        // A sweep that starts already cancelled does nothing.
+        let calls = fixture.calls().len();
+        let later = SystemTime::now() + Duration::from_hours(48);
+        assert!(effigy.sweep_due(later, &cancelled).unwrap().is_none());
+        assert_eq!(fixture.calls().len(), calls);
+    }
 }

@@ -528,6 +528,7 @@ async fn run(serve_lock: &mut Option<Arc<OwnedFd>>) -> Result<()> {
                         info.to_string().replace(['\r', '\n'], " ")
                     ));
                 }));
+                ensure::keep_startup_lock()?;
                 match Box::pin(serve(
                     endpoint,
                     args.home.as_deref(),

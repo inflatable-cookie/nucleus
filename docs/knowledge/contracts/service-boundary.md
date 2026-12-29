@@ -440,6 +440,10 @@ supervisor records `signal 9 (KILL)`. The profile stays locked through shutdown.
 On startup, the engine logs that the previous run `ended unannounced` with that
 cause and reconciles interrupted work from durable state and current observations.
 
+Shutdown cancels a running Effigy dead-stack sweep and kills its
+process group. The engine and its supervisor hold the startup lock
+(`serve.lock`) until they exit. No other child process inherits it.
+
 The engine owns its durable database, settings, backups and credentials.
 Storage defaults to the internal drive. Worktrees, scratch and builds may use
 operator-configured roots or Barge resource classes. A missing required volume
