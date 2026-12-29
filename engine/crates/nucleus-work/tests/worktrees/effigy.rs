@@ -417,7 +417,7 @@ fn effigy_daily_sweep_is_persistent_and_excludes_concurrent_sweeps() {
 #[test]
 fn effigy_cancelled_sweep_kills_its_process_group() {
     // Hang in the capability probe and in the sweep itself.
-    let hang = "/bin/sleep 300 & echo $! > sleeper.next; mv sleeper.next sleeper; wait";
+    let hang = "/bin/sleep 300 & echo $! > sleeper.next; /bin/mv sleeper.next sleeper; wait";
     for (help, outcome) in [(HELP, "cancelled"), (hang, "skipped")] {
         let fixture = Fixture::new();
         fixture.install(help, hang);
