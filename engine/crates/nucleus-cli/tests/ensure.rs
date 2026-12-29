@@ -106,6 +106,9 @@ exec "$NUCLEUS_FIXTURE_BINARY" --endpoint "$NUCLEUS_FIXTURE_ENDPOINT" ensure \
         let endpoint = endpoint.to_string();
         let mut command = Command::new(CLI);
         command
+            // Do not let the host's Effigy and its container runtime into the
+            // fixture engine's maintenance sweep.
+            .env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin")
             .env("NUCLEUS_ENGINE_CONTROL_KEY", KEY)
             .env("NUCLEUS_ENGINE_T3_CALLER_KEY", "12".repeat(32))
             .env("NUCLEUS_ENGINE_T3_BEARER", "synthetic")
