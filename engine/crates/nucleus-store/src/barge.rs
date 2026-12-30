@@ -55,7 +55,17 @@ pub(crate) fn project_class(class: &'static str, project: &str) -> Result<PathBu
     })
 }
 
-fn place(class: &'static str, project: &str) -> Result<PathBuf, PlacementError> {
+/// Read the builds placement without depending on its disk being mounted.
+pub(crate) fn builds_path() -> Result<PathBuf, StorageError> {
+    configured_class("builds")
+        .map(|(_, path)| path.join("nucleus"))
+        .map_err(|error| StorageError::BargePlacement {
+            class: "builds",
+            reason: error.to_string(),
+        })
+}
+
+fn configured_class(class: &'static str) -> Result<(VolumeSpec, PathBuf), PlacementError> {
     let account = Barge::open_read_only()?;
     let layout = account.layout()?;
     let placement = layout
@@ -63,12 +73,17 @@ fn place(class: &'static str, project: &str) -> Result<PathBuf, PlacementError> 
         .get(&class.parse::<barge::Class>()?)
         .ok_or(PlacementError::UnconfiguredClass)?;
     let disk = registered_disk(account.state_dir(), &placement.volume)?;
+    let path = disk.base().join(&placement.path);
+    Ok((disk, path))
+}
+
+fn place(class: &'static str, project: &str) -> Result<PathBuf, PlacementError> {
+    let (disk, path) = configured_class(class)?;
     let platform = barge::os::PlatformOs;
     let actual = platform.volume_identity(&disk.mount)?;
     if !actual.is_some_and(|uuid| uuid.eq_ignore_ascii_case(&disk.uuid)) {
         return Err(PlacementError::IdentityMismatch);
     }
-    let path = disk.base().join(&placement.path);
     // A class under a nested mount or a symlink must not be substituted for
     // the path on the verified device.
     let device = |path: &Path| fs::metadata(path).map(|metadata| metadata.dev());
@@ -150,7 +165,7 @@ mod tests {
                 })
                 .unwrap();
             let client = settings.storage().expect("ACP startup placement");
-            let (_, engine, _lock) = settings
+            let (_, engine, lock) = settings
                 .lock_profile()
                 .unwrap()
                 .into_storage()
@@ -158,8 +173,24 @@ mod tests {
             for storage in [client, engine] {
                 assert_eq!(storage.work().path(), disk.join("worktrees/nucleus"));
                 assert_eq!(storage.scratch().path(), disk.join("scratch/nucleus"));
-                assert_eq!(storage.builds().path(), disk.join("builds/nucleus"));
+                assert_eq!(storage.builds_root(), disk.join("builds/nucleus"));
+                assert_eq!(
+                    storage.staged_builds().unwrap().path(),
+                    storage.builds_root()
+                );
                 Store::open(&storage).expect("open engine storage");
+            }
+            drop(lock);
+            fs::rename(disk.join("builds"), disk.join("offline-builds")).unwrap();
+            let client = settings.storage().expect("ACP can start without builds");
+            let (_, engine, _lock) = settings
+                .lock_profile()
+                .unwrap()
+                .into_storage()
+                .expect("engine can start without builds");
+            for storage in [client, engine] {
+                assert_eq!(storage.builds_root(), disk.join("builds/nucleus"));
+                assert!(storage.staged_builds().is_err());
             }
             return;
         }
@@ -167,7 +198,7 @@ mod tests {
         let fixture = tempfile::tempdir().unwrap();
         let home = fixture.path().canonicalize().unwrap();
         let disk = home.join("disk");
-        for class in ["scratch", "worktrees", "builds"] {
+        for class in ["scratch", "worktrees", "builds/nucleus"] {
             fs::create_dir_all(disk.join(class)).unwrap();
         }
         let account = home.join("barge-state");

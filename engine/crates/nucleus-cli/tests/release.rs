@@ -1,6 +1,5 @@
-//! `release activate` and `rollback` against two staged releases and a real
-//! engine. The installation starts as it does on a hand-rolled host: a written
-//! service launcher and an ACP launcher the installed engine generated.
+//! `release activate` and `rollback` against staged releases and a real
+//! engine. The legacy installation runs from the builds root.
 
 use std::{
     fs::{self, File},
@@ -24,6 +23,8 @@ const CLI: &str = env!("CARGO_BIN_EXE_nucleus");
 const A: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const B: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 const OLD: &str = "cccccccccccccccccccccccccccccccccccccccc";
+const D: &str = "dddddddddddddddddddddddddddddddddddddddd";
+const E: &str = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
 // Real engines start and stop on a scratch volume shared with builds.
 const TIMEOUT: Duration = Duration::from_mins(2);
 
@@ -164,7 +165,7 @@ exec "{release}/nucleus" --endpoint {endpoint} serve --home "$root" --board-asse
         if let Some(script) = script {
             write(&binary, script, 0o700);
         } else {
-            // Cloning `A` takes no more room; only `A` crosses volumes.
+            // Copy A from the fixture after its initial cross-volume copy.
             let source = if sha == A {
                 PathBuf::from(CLI)
             } else {
@@ -179,6 +180,7 @@ exec "{release}/nucleus" --endpoint {endpoint} serve --home "$root" --board-asse
             0o600,
         );
         write(&release.join("skills/nucleus/SKILL.md"), sha, 0o600);
+        write(&release.join("skills/nucleus/batch.md"), "reference", 0o600);
         write(
             &release.join("board-assets/index.html"),
             &format!("<title>{sha}</title>"),
@@ -201,6 +203,10 @@ exec "{release}/nucleus" --endpoint {endpoint} serve --home "$root" --board-asse
 
     fn service(&self) -> PathBuf {
         self.home.join("bin/nucleus-engine-service")
+    }
+
+    fn local_release(&self, sha: &str) -> PathBuf {
+        self.home.join("releases").join(sha)
     }
 
     fn acp(&self) -> PathBuf {
@@ -293,7 +299,7 @@ exec "{release}/nucleus" --endpoint {endpoint} serve --home "$root" --board-asse
 
     /// The links, both launchers and the running engine all belong to `sha`.
     async fn assert_serving(&self, sha: &str) {
-        let release = self.releases.join(sha);
+        let release = self.local_release(sha);
         let (service, acp, runtime, skill) = self.installed();
         assert_eq!(runtime, release.join("nucleus"));
         assert_eq!(skill, release.join("skills/nucleus"));
@@ -375,6 +381,34 @@ async fn activate_switches_the_release_and_rollback_returns() {
     );
     install.assert_serving(B).await;
     assert_eq!(install.dispatch_mode().await, "running");
+    let installed = install.local_release(B);
+    for path in [installed.parent().unwrap(), installed.as_path()] {
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o700
+        );
+    }
+    let staged = install.releases.join(B);
+    for entry in [
+        "nucleus",
+        "nucleus.sha256",
+        "release.json",
+        "board-assets/index.html",
+        "board-assets/app.js",
+        "skills/nucleus/SKILL.md",
+        "skills/nucleus/batch.md",
+    ] {
+        assert_eq!(
+            fs::read(installed.join(entry)).unwrap(),
+            fs::read(staged.join(entry)).unwrap()
+        );
+    }
+    assert_eq!(
+        fs::metadata(installed.join("nucleus"))
+            .unwrap()
+            .permissions(),
+        fs::metadata(staged.join("nucleus")).unwrap().permissions()
+    );
 
     let status = install
         .run(
@@ -393,6 +427,9 @@ async fn activate_switches_the_release_and_rollback_returns() {
     assert_eq!(outcome(&status)["release"], B);
     assert_eq!(outcome(&status)["version"], env!("CARGO_PKG_VERSION"));
 
+    // Take the whole builds root offline after the initial legacy migration.
+    let builds = install.releases.parent().unwrap();
+    fs::rename(builds, builds.with_file_name("offline-builds")).unwrap();
     let rolled = install.release(&["rollback"]).await;
     assert!(rolled.status.success(), "{}", install.explain(&rolled));
     assert_eq!(
@@ -401,6 +438,7 @@ async fn activate_switches_the_release_and_rollback_returns() {
     );
     install.assert_serving(A).await;
     assert_eq!(install.dispatch_mode().await, "running");
+    assert!(!builds.exists());
 }
 
 #[tokio::test]
@@ -422,12 +460,14 @@ async fn a_failed_check_leaves_the_installation_unchanged() {
         stderr(&refused)
     );
     assert_eq!((install.installed(), install.engine()), before);
+    assert!(!install.local_release(B).exists());
     assert_eq!(install.dispatch_mode().await, "running");
 }
 
 #[tokio::test]
-async fn an_engine_that_fails_to_listen_leaves_dispatch_paused() {
+async fn an_engine_that_fails_to_listen_restores_the_legacy_engine() {
     let install = Install::new().await;
+    let before = install.installed();
     let schema = install.schema().await;
     install.stage(
         OLD,
@@ -441,22 +481,21 @@ async fn an_engine_that_fails_to_listen_leaves_dispatch_paused() {
     let message = stderr(&failed);
     assert!(
         message.contains("release activate stopped at starting the new engine")
-            && message.contains("nothing is listening")
-            && message.contains("Dispatch is left paused (it was running)"),
+            && message.contains("Restored the earlier engine and Dispatch mode"),
         "{}",
         install.explain(&failed)
     );
-    assert_eq!(
-        install.installed().2,
-        install.releases.join(OLD).join("nucleus")
-    );
+    assert_eq!(install.installed(), before);
+    assert_eq!(install.json("/v1/health").await["engine"]["release"], A);
+    assert_eq!(install.dispatch_mode().await, "running");
+    assert!(!install.home.join("release-activations.json").exists());
 
-    // Rollback works with the engine down and returns to the release that ran.
-    let rolled = install.release(&["rollback"]).await;
+    // Explicit rollback can install a legacy release if its local copy is absent.
+    let rolled = install.release(&["rollback", A]).await;
     assert!(rolled.status.success(), "{}", install.explain(&rolled));
     assert_eq!(outcome(&rolled)["release"], A);
     install.assert_serving(A).await;
-    assert_eq!(install.dispatch_mode().await, "paused");
+    assert_eq!(install.dispatch_mode().await, "running");
 }
 
 #[tokio::test]
@@ -504,6 +543,7 @@ async fn rollback_trusts_the_recorded_schema_of_a_release_that_cannot_answer() {
         install.explain(&activated)
     );
     install.stage(A, Some(MUTE));
+    fs::remove_dir_all(install.local_release(A)).expect("simulate a legacy-only release");
     // Past the release check, so the stand-in binary is started and fails.
     let started = install.release(&["rollback"]).await;
     assert!(
@@ -530,7 +570,7 @@ async fn a_swap_that_fails_restores_the_launchers_and_links() {
         assert!(!failed.status.success());
         assert!(
             stderr(&failed).contains("release activate stopped at writing launchers and links")
-                && stderr(&failed).contains("the earlier launchers and links are back"),
+                && stderr(&failed).contains("The earlier launchers and links are back"),
             "{}",
             stderr(&failed)
         );
@@ -580,8 +620,9 @@ async fn a_held_lock_or_two_credential_sources_change_nothing() {
 }
 
 #[tokio::test]
-async fn an_engine_that_does_not_name_its_release_leaves_dispatch_paused() {
+async fn failed_health_verification_restores_legacy_launchers_and_links() {
     let install = Install::new().await;
+    let before = install.installed();
     write(
         &install.releases.join(B).join("release.json"),
         "{}\n",
@@ -594,9 +635,67 @@ async fn an_engine_that_does_not_name_its_release_leaves_dispatch_paused() {
     assert!(
         message.contains("release activate stopped at checking the new engine")
             && message.contains("does not report this release's commit")
-            && message.contains("Dispatch is left paused (it was running)"),
+            && message.contains("Restored the earlier engine and Dispatch mode"),
         "{}",
         install.explain(&failed)
     );
-    assert_eq!(install.dispatch_mode().await, "paused");
+    assert_eq!(install.installed(), before);
+    assert_eq!(install.json("/v1/health").await["engine"]["release"], A);
+    assert_eq!(install.dispatch_mode().await, "running");
+    assert!(!install.home.join("release-activations.json").exists());
+}
+
+#[tokio::test]
+async fn a_healthy_activation_prunes_only_old_installed_releases() {
+    let install = Install::new().await;
+    for sha in [OLD, D, E] {
+        install.stage(sha, Some("#!/bin/sh\nexit 1\n"));
+        directory(&install.local_release(sha));
+    }
+    let temporary = install.local_release(".install-interrupted");
+    directory(&temporary);
+    let unrelated = install.local_release("notes");
+    directory(&unrelated);
+    let activated = install.release(&["activate", B]).await;
+    assert!(
+        activated.status.success(),
+        "{}",
+        install.explain(&activated)
+    );
+    assert_eq!(outcome(&activated)["previous"], A);
+    assert!(install.local_release(A).is_dir());
+    assert!(install.local_release(B).is_dir());
+    assert_eq!(
+        [OLD, D, E]
+            .into_iter()
+            .filter(|sha| install.local_release(sha).is_dir())
+            .count(),
+        1,
+    );
+    assert!(unrelated.is_dir());
+    assert!(!temporary.exists());
+    for sha in [A, B, OLD, D, E] {
+        assert!(install.releases.join(sha).join("nucleus").is_file());
+    }
+}
+
+#[tokio::test]
+async fn rollback_refuses_a_corrupt_local_copy_and_activation_can_repair_it() {
+    let install = Install::new().await;
+    let local = install.local_release(B);
+    directory(&local);
+    write(&local.join("nucleus"), "an incomplete copy", 0o700);
+
+    let refused = install.release(&["rollback", B]).await;
+    assert!(!refused.status.success(), "{}", install.explain(&refused));
+    assert_eq!(Install::read(&local.join("nucleus")), "an incomplete copy");
+    assert_eq!(install.dispatch_mode().await, "running");
+
+    let activated = install.release(&["activate", B]).await;
+    assert!(
+        activated.status.success(),
+        "{}",
+        install.explain(&activated)
+    );
+    install.assert_serving(B).await;
 }

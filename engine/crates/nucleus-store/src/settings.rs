@@ -461,7 +461,7 @@ pub struct EngineStorage {
     database: StorageDirectory,
     work: StorageDirectory,
     scratch: StorageDirectory,
-    builds: StorageDirectory,
+    builds: PathBuf,
     backup: StorageDirectory,
     log: StorageDirectory,
 }
@@ -498,11 +498,13 @@ impl EngineStorage {
             for (class, explicit, path) in [
                 ("worktrees", &settings.work_root, &mut barge_paths.worktrees),
                 ("scratch", &settings.scratch_root, &mut barge_paths.scratch),
-                ("builds", &settings.builds_root, &mut barge_paths.builds),
             ] {
                 if explicit.is_none() {
                     *path = Some(class_path(class)?);
                 }
+            }
+            if settings.builds_root.is_none() {
+                barge_paths.builds = Some(crate::barge::builds_path()?);
             }
         }
         let scratch = settings
@@ -531,13 +533,17 @@ impl EngineStorage {
                 .workspace()
                 .map_or_else(|| roots.state().join("work"), Path::to_path_buf)
         });
-        let builds = settings.builds_root.clone().unwrap_or_else(|| {
-            if roots.cache().starts_with(home) {
-                scratch.join("cargo-target")
-            } else {
-                roots.cache().join("builds")
-            }
-        });
+        let builds = barge_paths
+            .builds
+            .clone()
+            .or_else(|| settings.builds_root.clone())
+            .unwrap_or_else(|| {
+                if roots.cache().starts_with(home) {
+                    scratch.join("cargo-target")
+                } else {
+                    roots.cache().join("builds")
+                }
+            });
         let storage = Self {
             home: home.to_path_buf(),
             placement: settings.placement,
@@ -545,7 +551,7 @@ impl EngineStorage {
             database: directory(resolved.durable_database_dir())?,
             work: class_directory("worktrees", &barge_paths.worktrees, work)?,
             scratch: class_directory("scratch", &barge_paths.scratch, scratch.clone())?,
-            builds: class_directory("builds", &barge_paths.builds, builds)?,
+            builds,
             backup: directory(roots.backup().to_path_buf())?,
             log: directory(log)?,
             barge_paths,
@@ -564,7 +570,6 @@ impl EngineStorage {
             &storage.database,
             &storage.work,
             &storage.scratch,
-            &storage.builds,
             &storage.backup,
             &storage.log,
         ] {
@@ -642,8 +647,26 @@ impl EngineStorage {
 
     /// The root for Cargo output and other expendable builds.
     #[must_use]
-    pub const fn builds(&self) -> &StorageDirectory {
+    pub fn builds_root(&self) -> &Path {
         &self.builds
+    }
+
+    /// Open and verify the builds placement when a staged artifact is needed.
+    ///
+    /// # Errors
+    /// Returns an error if the configured builds directory cannot be verified.
+    pub fn staged_builds(&self) -> Result<StorageDirectory, StorageError> {
+        let directory = if self.barge_paths.builds.is_some() {
+            let path = crate::barge::class_path("builds")?;
+            if path != self.builds {
+                return Err(StorageError::VolumeUnavailable);
+            }
+            StorageDirectory::barge(path)?
+        } else {
+            StorageDirectory::native(self.builds.clone())?
+        };
+        directory.verify()?;
+        Ok(directory)
     }
 
     #[must_use]
@@ -1381,7 +1404,7 @@ mod tests {
             let storage = settings.storage().expect("resolve internal roots");
             assert!(storage.scratch().path().starts_with(root.join("cache")));
             assert!(storage.work().path().starts_with(root.join("state")));
-            assert!(storage.builds().path().starts_with(root.join("cache")));
+            assert!(storage.builds_root().starts_with(root.join("cache")));
             assert!(storage.log().path().starts_with(&home));
             assert!(storage.backup().path().starts_with(&home));
             assert!(storage.bin().path().starts_with(&home));
@@ -1412,7 +1435,7 @@ mod tests {
             |class| Ok(classes.join(class).join("nucleus")),
         )
         .expect("resolve classes and the explicit override");
-        assert_eq!(storage.builds().path(), home.join("my-builds"));
+        assert_eq!(storage.builds_root(), home.join("my-builds"));
         assert_eq!(storage.work().path(), classes.join("worktrees/nucleus"));
         storage
             .work()

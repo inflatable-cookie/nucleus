@@ -445,14 +445,16 @@ process group. The engine and its supervisor hold the startup lock
 (`serve.lock`) until they exit. No other child process inherits it.
 
 The engine owns its durable database, settings, backups and credentials.
-Storage defaults to the internal drive. Worktrees, scratch and builds may use
-operator-configured roots or Barge resource classes. A missing required volume
-blocks use of that placement. It does not move an active profile or route work
-to internal storage. Engine and ACP startup read Barge's layout and verify the
-selected registered disk. Additive volume metadata and unrelated RAM records
-do not affect that lookup. Keep the registered project checkout and its Git common
-directory in project custody. The [release contract](release.md) owns roll and
-rollback. [Spec 070 ruling 19](../specs/070-small-engine.md#rulings) and
+Storage defaults to the internal drive, where activated releases run from
+`<engine-home>/releases/<sha>/`. Worktrees, scratch and staged builds may use
+operator-configured roots or Barge resource classes. Engine and ACP startup
+verify the required worktree and scratch placements. Activation and rollback
+verify the builds placement when they need to copy a staged release. An
+unavailable required volume blocks access to that placement. Additive volume
+metadata and unrelated RAM records do not affect placement lookup. Keep the
+registered project checkout and its Git common directory in project custody.
+The [release contract](release.md) owns roll and rollback.
+[Spec 070 rulings 19 and 99](../specs/070-small-engine.md#rulings) and
 [storage configuration](../../../engine/crates/nucleus-store/src/settings.rs)
 own root selection.
 

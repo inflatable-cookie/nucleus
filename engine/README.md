@@ -75,7 +75,8 @@ exec "$release/nucleus" serve --home "$engine_home" --actor operator \
   --acp-provider nucleus-rust --board-assets "$release/board-assets"
 ```
 
-`release activate` replaces this file with a generated launcher. It carries over
+`release activate` replaces this file with a generated launcher for the installed
+release under `<engine-home>/releases/<sha>/`. It carries over
 the `serve` command's `--actor`, `--t3` and `--acp-provider` values and nothing
 else. It reads `t3-caller.key`, `t3-runtime.key` (or `t3-runtime-bearer`) and
 `github-token` from the ACP launcher's control-key directory. Without a

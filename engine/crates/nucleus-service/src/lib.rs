@@ -68,7 +68,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     net::SocketAddr,
     os::fd::OwnedFd,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -330,11 +330,27 @@ pub enum ServiceError {
 }
 
 /// The commit an installed release records beside its binary.
-fn release_commit(command: &std::path::Path) -> Option<String> {
+fn release_commit(command: &Path) -> Option<String> {
     let metadata = std::fs::read(command.parent()?.join("release.json")).ok()?;
     serde_json::from_slice::<serde_json::Value>(&metadata).ok()?["sourceCommit"]
         .as_str()
         .map(str::to_owned)
+}
+
+/// The relative path to the active release's binary link under the engine bin directory.
+pub const RELEASE_RUNTIME_LINK: &str = "nucleus-engine-runtime";
+
+fn run_report_command(storage: &EngineStorage, binary: PathBuf) -> PathBuf {
+    let releases = storage.home().join("releases");
+    let runtime = storage.bin().path().join(RELEASE_RUNTIME_LINK);
+    if binary.parent().and_then(Path::parent) == Some(releases.as_path())
+        && std::fs::read_link(&runtime).as_deref().ok() == Some(binary.as_path())
+    {
+        // Assignments can outlive the binary that issued them.
+        runtime
+    } else {
+        binary
+    }
 }
 
 #[cfg(test)]
@@ -646,7 +662,6 @@ impl Service {
         storage.pin_roots()?;
         #[cfg(test)]
         storage.pin_fixture_roots()?;
-        storage.builds().ensure()?;
         storage.log().ensure()?;
         let git = project::LocalGit(storage.scratch().path().into());
         if !callback.ip().is_loopback()
@@ -690,6 +705,8 @@ impl Service {
         host.use_held_shell();
         let github_accounts = Arc::new(github_accounts::GitHubAccounts::new(settings.clone()));
         let wake = Arc::new(Notify::new());
+        let release = release_commit(&report_command);
+        let report_command = run_report_command(&storage, report_command);
         Ok(Self {
             #[cfg(not(test))]
             effigy: Arc::new(nucleus_work::Effigy::new(storage.home())),
@@ -705,7 +722,7 @@ impl Service {
             native_inbox: None,
             board: std::sync::OnceLock::new(),
             callback,
-            release: release_commit(&report_command),
+            release,
             report_command,
             state: Arc::new(StateMutex::new(State {
                 store,

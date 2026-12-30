@@ -630,7 +630,7 @@ async fn status(
             "database": storage.database().path(),
             "work": storage.work().path(),
             "scratch": storage.scratch().path(),
-            "builds": storage.builds().path(),
+            "builds": storage.builds_root(),
             "backup": storage.backup().path(),
             "log": storage.log().path(),
         },
