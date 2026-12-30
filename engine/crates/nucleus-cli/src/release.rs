@@ -1,12 +1,12 @@
-//! `release activate` and `release rollback` (Spec 070 ruling 92). A release is
-//! a staged `<builds-root>/releases/<sha>/` directory. Switching to one writes
-//! both launchers and both links for it, restarts the engine and checks it.
+//! `release activate` and `release rollback` (Spec 070 rulings 92 and 99).
+//! The builds root supplies staged releases. Engines run from copies installed
+//! under the profile home.
 
 use std::{
     collections::BTreeMap,
     fs,
     fs::File,
-    io::{self, Write},
+    io::{self, BufRead, BufReader, Write},
     net::{Ipv4Addr, SocketAddr},
     os::unix::fs::{DirBuilderExt, MetadataExt, PermissionsExt, symlink},
     path::{Path, PathBuf},
@@ -17,12 +17,13 @@ use std::{
 use clap::Subcommand;
 use nix::{errno::Errno, sys::signal, unistd::Pid};
 use nucleus_hosts::NUCLEUS_RUST_PROVIDER;
+use nucleus_service::RELEASE_RUNTIME_LINK;
 use nucleus_store::{
     DispatchMode, DispatchSettings, EngineStorage, Hosts, SCHEMA_VERSION, SettingsFile,
     database_schema_version,
 };
 use reqwest::Method;
-use rustix::fs::{FlockOperation, Mode, OFlags, flock, open};
+use rustix::fs::{CWD, FlockOperation, Mode, OFlags, RenameFlags, flock, open, renameat_with};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -42,9 +43,10 @@ use crate::{
 };
 
 const SERVICE_MARKER: &str = "#!/bin/sh\n# nucleus-engine-service-launcher-v1\n";
-const RUNTIME_LINK: &str = "nucleus-engine-runtime";
 const RECORD: &str = "release-activations.json";
 const STOP_LIMIT: Duration = Duration::from_secs(15);
+const INSTALL_PREFIX: &str = ".install-";
+const KEEP_RELEASES: usize = 3;
 
 #[derive(Subcommand)]
 pub(super) enum Action {
@@ -128,7 +130,7 @@ impl Record {
     }
 }
 
-/// A staged release that passed its checks.
+/// A staged or installed release.
 struct Release {
     sha: String,
     directory: PathBuf,
@@ -137,48 +139,56 @@ struct Release {
 }
 
 impl Release {
-    fn check(releases: &Path, sha: &str) -> Result<Self> {
-        if sha.len() != 40
-            || !sha
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-        {
-            return Err("name a release by its 40-digit commit".into());
-        }
-        let directory = releases.join(sha);
-        if !fs::symlink_metadata(&directory).is_ok_and(|metadata| metadata.is_dir()) {
-            return Err(format!("no staged release at {}", directory.display()).into());
-        }
-        let release = Self {
+    fn new(directory: PathBuf, sha: &str) -> Self {
+        Self {
             sha: sha.into(),
             directory,
             reports_commit: false,
-        };
-        let binary = release.binary();
+        }
+    }
+
+    fn check(&self) -> Result<()> {
+        for path in [
+            self.directory.clone(),
+            self.directory.join("skills"),
+            self.skill(),
+            self.assets(),
+        ] {
+            require_directory(&path)?;
+        }
+        let binary = self.binary();
         for path in [
             binary.clone(),
-            release.directory.join("nucleus.sha256"),
-            release.skill().join("SKILL.md"),
-            release.assets().join("index.html"),
-            release.assets().join("app.js"),
+            self.directory.join("nucleus.sha256"),
+            self.skill().join("SKILL.md"),
+            self.assets().join("index.html"),
+            self.assets().join("app.js"),
         ] {
             if !fs::symlink_metadata(&path)
                 .is_ok_and(|metadata| metadata.is_file() && metadata.len() > 0)
             {
-                return Err(format!("the staged release is missing {}", path.display()).into());
+                return Err(format!("the release is missing {}", path.display()).into());
             }
         }
         if fs::metadata(&binary)?.mode() & 0o100 == 0 {
             return Err(format!("{} is not executable", binary.display()).into());
         }
-        let expected = format!(
-            "{}  nucleus\n",
-            hex::encode(Sha256::digest(fs::read(&binary)?))
-        );
-        if fs::read_to_string(release.directory.join("nucleus.sha256"))? != expected {
+        let mut digest = Sha256::new();
+        let mut reader = BufReader::new(File::open(&binary)?);
+        loop {
+            let bytes = reader.fill_buf()?;
+            if bytes.is_empty() {
+                break;
+            }
+            digest.update(bytes);
+            let count = bytes.len();
+            reader.consume(count);
+        }
+        let expected = format!("{}  nucleus\n", hex::encode(digest.finalize()));
+        if fs::read_to_string(self.directory.join("nucleus.sha256"))? != expected {
             return Err(format!("{} does not match nucleus.sha256", binary.display()).into());
         }
-        Ok(release)
+        Ok(())
     }
 
     fn binary(&self) -> PathBuf {
@@ -215,6 +225,176 @@ impl Release {
             .parse()
             .ok()
     }
+}
+
+fn is_commit(sha: &str) -> bool {
+    sha.len() == 40
+        && sha
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn require_directory(path: &Path) -> Result<fs::Metadata> {
+    match fs::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => Ok(metadata),
+        _ => Err(format!("{} must be an existing directory", path.display()).into()),
+    }
+}
+
+fn require_private_directory(path: &Path, device: u64) -> Result<()> {
+    let metadata = require_directory(path)?;
+    if metadata.dev() != device
+        || metadata.uid() != rustix::process::geteuid().as_raw()
+        || metadata.mode() & 0o777 != 0o700
+    {
+        return Err(format!(
+            "{} must be owner-only on the engine home's volume",
+            path.display()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+fn create_private_directory(path: &Path) -> io::Result<()> {
+    fs::DirBuilder::new().mode(0o700).create(path)
+}
+
+fn installed_releases(storage: &EngineStorage) -> Result<PathBuf> {
+    let home = storage.home();
+    let releases = home.join("releases");
+    if storage.builds_root() == home || storage.builds_root().starts_with(&releases) {
+        return Err("the builds root overlaps the installed releases directory".into());
+    }
+    match create_private_directory(&releases) {
+        Ok(()) => sync_directory(home)?,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    require_private_directory(&releases, fs::metadata(home)?.dev())?;
+    Ok(releases)
+}
+
+fn install_release(
+    storage: &EngineStorage,
+    releases: &Path,
+    sha: &str,
+    repair: bool,
+) -> Result<Release> {
+    if !is_commit(sha) {
+        return Err("name a release by its 40-digit commit".into());
+    }
+    let target = Release::new(releases.join(sha), sha);
+    let replacing = match fs::symlink_metadata(&target.directory) {
+        Ok(_) => {
+            require_private_directory(&target.directory, fs::metadata(releases)?.dev())?;
+            match target.check() {
+                Ok(()) => return Ok(target),
+                Err(error) if !repair => return Err(error),
+                Err(_) => true,
+            }
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+        Err(error) => return Err(error.into()),
+    };
+
+    let builds = storage.staged_builds().map_err(|error| {
+        format!(
+            "cannot use staged releases at {}: {error}",
+            storage.builds_root().display()
+        )
+    })?;
+    let staged = builds.path().join("releases");
+    require_directory(&staged)?;
+    let source = Release::new(staged.join(sha), sha);
+    source.check()?;
+    let temporary = tempfile::Builder::new()
+        .prefix(INSTALL_PREFIX)
+        .permissions(fs::Permissions::from_mode(0o700))
+        .tempdir_in(releases)?;
+    let copy = Release::new(temporary.path().to_path_buf(), sha);
+    create_private_directory(&copy.directory.join("skills"))?;
+    for entry in [
+        "nucleus",
+        "nucleus.sha256",
+        "board-assets",
+        "skills/nucleus",
+    ] {
+        copy_release_entry(&source.directory.join(entry), &copy.directory.join(entry))?;
+    }
+    // Health reads the source commit from this file. Older releases can lack it.
+    let metadata = source.directory.join("release.json");
+    match fs::symlink_metadata(&metadata) {
+        Ok(entry) if entry.is_file() => {
+            copy_release_entry(&metadata, &copy.directory.join("release.json"))?;
+        }
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        _ => return Err(format!("invalid release metadata at {}", metadata.display()).into()),
+    }
+    copy.check()?;
+    sync_directory(&copy.directory.join("skills"))?;
+    sync_directory(&copy.directory)?;
+    if replacing {
+        // Exchange with the verified copy so the installed path is never missing.
+        renameat_with(
+            CWD,
+            &copy.directory,
+            CWD,
+            &target.directory,
+            RenameFlags::EXCHANGE,
+        )?;
+        temporary.close()?;
+    } else {
+        fs::rename(&copy.directory, &target.directory)?;
+        let _ = temporary.keep();
+    }
+    sync_directory(releases)?;
+    Ok(target)
+}
+
+fn copy_release_entry(source: &Path, target: &Path) -> Result<()> {
+    let kind = fs::symlink_metadata(source)?.file_type();
+    if kind.is_dir() {
+        create_private_directory(target)?;
+        for entry in fs::read_dir(source)? {
+            let entry = entry?;
+            copy_release_entry(&entry.path(), &target.join(entry.file_name()))?;
+        }
+        sync_directory(target)
+    } else if kind.is_file() {
+        fs::copy(source, target)?;
+        nucleus_core::durability::sync_all(&File::open(target)?)?;
+        Ok(())
+    } else {
+        Err(format!("cannot copy special release entry {}", source.display()).into())
+    }
+}
+
+fn prune_releases(releases: &Path, active: &str, previous: Option<&str>) -> Result<()> {
+    let mut older = Vec::new();
+    let mut kept = 0;
+    for entry in fs::read_dir(releases)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if name.starts_with(INSTALL_PREFIX) {
+            fs::remove_dir_all(entry.path())?;
+        } else if is_commit(name) {
+            if name == active || Some(name) == previous {
+                kept += 1;
+            } else {
+                older.push((entry.metadata()?.modified()?, entry.path()));
+            }
+        }
+    }
+    older.sort_unstable_by(|left, right| right.cmp(left));
+    for (_, path) in older.into_iter().skip(KEEP_RELEASES.saturating_sub(kept)) {
+        fs::remove_dir_all(path)?;
+    }
+    sync_directory(releases)
 }
 
 /// A link that activation swaps, with the target it had before.
@@ -291,6 +471,32 @@ struct Launcher {
     prior: Vec<u8>,
 }
 
+struct SwitchFiles {
+    links: [Link; 2],
+    record_path: PathBuf,
+    prior_record: Option<Vec<u8>>,
+}
+
+impl SwitchFiles {
+    fn read(storage: &EngineStorage) -> Result<Self> {
+        let record_path = storage.home().join(RECORD);
+        Ok(Self {
+            links: [
+                Link::read(storage.bin().path().join(RELEASE_RUNTIME_LINK))?,
+                Link::read(storage.home().join("skills/nucleus"))?,
+            ],
+            prior_record: private_file(&record_path)?.map(read).transpose()?,
+            record_path,
+        })
+    }
+}
+
+struct SwitchTarget {
+    release: Release,
+    schema: Option<i32>,
+    prior_schema: Option<i32>,
+}
+
 /// The installation as the current launchers describe it.
 struct Engine<'a> {
     settings: &'a SettingsFile,
@@ -349,19 +555,21 @@ impl<'a> Engine<'a> {
         })
     }
 
-    /// The staged target and the database schema it reads, if the database
+    /// The installed target and the database schema it reads, if the database
     /// allows starting it. Releases move forward only.
     async fn check(
         &self,
         releases: &Path,
         sha: &str,
         record: &Record,
-    ) -> Result<(Release, Option<i32>)> {
-        let mut target = Release::check(releases, sha)?;
+        repair: bool,
+    ) -> Result<SwitchTarget> {
+        let database = database_schema_version(self.storage)?;
+        let mut target = install_release(self.storage, releases, sha, repair)?;
         let asked = target.schema().await;
         target.reports_commit = asked.is_some();
         let schema = asked.or_else(|| record.schemas.get(sha).copied());
-        if let Some(database) = database_schema_version(self.storage)? {
+        if let Some(database) = database {
             let schema = schema.ok_or("cannot tell which database schema this release reads")?;
             if schema < database {
                 return Err(format!(
@@ -370,30 +578,73 @@ impl<'a> Engine<'a> {
                 .into());
             }
         }
-        Ok((target, schema))
+        Ok(SwitchTarget {
+            release: target,
+            schema,
+            prior_schema: database,
+        })
     }
 
     async fn switch(&self, verb: &str, sha: &str, mut record: Record) -> Result<Outcome> {
-        let releases = self.storage.builds().path().join("releases").canonicalize();
-        let releases = releases.map_err(|error| stopped(verb, "the release check", &error))?;
-        let (target, schema) = self
-            .check(&releases, sha, &record)
+        let release_check =
+            |error: Box<dyn std::error::Error>| stopped(verb, "the release check", &error);
+        let releases = installed_releases(self.storage).map_err(release_check)?;
+        let target = self
+            .check(&releases, sha, &record, verb == "activate")
             .await
-            .map_err(|error| stopped(verb, "the release check", &error))?;
-        let links = [
-            Link::read(self.storage.bin().path().join(RUNTIME_LINK))?,
-            Link::read(self.storage.home().join("skills/nucleus"))?,
-        ];
-        let (acp, service) = self
-            .launchers(&target)
-            .map_err(|error| stopped(verb, "launcher generation", &error))?;
-        self.remember(&mut record, &releases, &links[0], &target, schema)
+            .map_err(release_check)?;
+        let files = SwitchFiles::read(self.storage)?;
+        let legacy = self.storage.builds_root().join("releases");
+        let prior_binary = files.links[0].prior.clone().or_else(|| {
+            let words = serve_words(std::str::from_utf8(&self.service.prior).ok()?);
+            words.get(1).map(PathBuf::from)
+        });
+        let current = self
+            .current_release(&releases, &legacy, prior_binary.as_deref())
+            .await;
+        if let Some(current) = current {
+            if let Some(database) = target.prior_schema {
+                record.schemas.insert(current.to_owned(), database);
+            }
+            if current != sha {
+                record.previous = Some(current.to_owned());
+            }
+        }
+        if let Some(schema) = target.schema {
+            record.schemas.insert(sha.to_owned(), schema);
+        }
+        let prior = prior_binary.as_deref().filter(|_| current.is_some());
+        let prior_mode = self
+            .apply_switch(verb, &target, &files, &record, prior)
             .await?;
 
-        let record_path = self.storage.home().join(RECORD);
-        let prior_record = private_file(&record_path)?.map(read).transpose()?;
-        // Keep T3 setup and launcher refresh out from before the first write
-        // until any restore is done.
+        if let Some(previous) = current.filter(|current| *current != sha)
+            && let Err(error) = install_release(self.storage, &releases, previous, false)
+        {
+            eprintln!("could not keep the earlier release {previous} in the engine home: {error}");
+        }
+        if let Err(error) = prune_releases(&releases, sha, record.previous.as_deref()) {
+            eprintln!("release {verb} succeeded, but pruning installed releases failed: {error}");
+        }
+        Ok(Outcome {
+            release: target.release.sha,
+            previous: record.previous,
+            dispatch: prior_mode,
+        })
+    }
+
+    async fn apply_switch(
+        &self,
+        verb: &str,
+        target: &SwitchTarget,
+        files: &SwitchFiles,
+        record: &Record,
+        prior_binary: Option<&Path>,
+    ) -> Result<DispatchMode> {
+        let (acp, service) = self
+            .launchers(&target.release)
+            .map_err(|error| stopped(verb, "launcher generation", &error))?;
+        // Keep T3 setup and launcher refresh out through any restore.
         let setup = open_setup_directory(&self.acp.path)?.ok_or("bin directory is missing")?;
         lock_setup(&setup).map_err(|error| stopped(verb, "locking the launchers", &error))?;
         let prior_mode = self
@@ -404,9 +655,13 @@ impl<'a> Engine<'a> {
             self.storage.log().ensure()?;
             replace_file(&self.service.path, service.as_bytes(), 0o700)?;
             replace_file(&self.acp.path, acp.as_bytes(), 0o700)?;
-            links[0].point(&target.binary())?;
-            links[1].point(&target.skill())?;
-            replace_file(&record_path, &serde_json::to_vec_pretty(&record)?, 0o600)
+            files.links[0].point(&target.release.binary())?;
+            files.links[1].point(&target.release.skill())?;
+            replace_file(
+                &files.record_path,
+                &serde_json::to_vec_pretty(record)?,
+                0o600,
+            )
         };
         let ready = match swap() {
             Ok(()) => self
@@ -418,13 +673,7 @@ impl<'a> Engine<'a> {
         let running = match ready {
             Ok(running) => running,
             Err((step, error)) => {
-                let mut message = stopped(verb, step, &error);
-                match self.undo(&links, &record_path, prior_record.as_deref()) {
-                    Ok(()) => message.push_str("; the earlier launchers and links are back"),
-                    Err(error) => {
-                        message = format!("{message}; restoring them also failed: {error}");
-                    }
-                }
+                let mut message = self.undo_swap(files, &stopped(verb, step, &error));
                 if let Err(error) = self.resume(prior_mode).await {
                     message = format!("{message}; Dispatch is still paused: {error}");
                 }
@@ -432,71 +681,70 @@ impl<'a> Engine<'a> {
             }
         };
 
-        // The new engine refreshes its own launcher when it starts.
-        drop(setup);
-        // The engine is about to stop. From here a failure leaves Dispatch paused.
-        if let Err((step, error)) = self.restart(&running, &target, schema).await {
-            let listening = match listeners(self.endpoint.port()) {
-                Ok(found) if found.is_empty() => "nothing is listening",
-                _ => "something is listening",
-            };
+        if let Err(error) = stop(&running).await {
+            let message = self.undo_swap(files, &stopped(verb, "stopping the engine", &error));
             return Err(format!(
-                "{}. Launchers and links point to {}, {listening} on {}, and Dispatch is left {} (it was {}).",
-                stopped(verb, step, &error),
-                target.sha,
-                self.endpoint,
-                mode_name(paused(prior_mode)),
-                mode_name(prior_mode),
+                "{message}. Dispatch is left {}.",
+                mode_name(paused(prior_mode))
             )
             .into());
         }
+        if let Err((step, error)) = self.start_and_verify(&target.release, target.schema).await {
+            let mut message = stopped(verb, step, &error);
+            if let Some(prior) = prior_binary {
+                match self.restore_engine(target, files, prior, prior_mode).await {
+                    Ok(()) => {
+                        return Err(format!(
+                            "{message}. Restored the earlier engine and Dispatch mode"
+                        )
+                        .into());
+                    }
+                    Err(error) => {
+                        message =
+                            format!("{message}. Restoring the earlier engine failed: {error}");
+                    }
+                }
+            }
+            return Err(format!(
+                "{message}. Dispatch is left {} (it was {}).",
+                mode_name(paused(prior_mode)),
+                mode_name(prior_mode)
+            )
+            .into());
+        }
+        drop(setup);
         self.resume(prior_mode)
             .await
             .map_err(|error| stopped(verb, "restoring Dispatch", &error))?;
-        Ok(Outcome {
-            release: target.sha,
-            previous: record.previous,
-            dispatch: prior_mode,
-        })
+        Ok(prior_mode)
     }
 
-    /// Record what rollback needs. Only a release seen serving is worth
-    /// returning to, and the database is at the schema it reads.
-    async fn remember(
+    /// Identify a release seen serving, including a pre-installation release
+    /// still running directly from the builds root.
+    async fn current_release<'binary>(
         &self,
-        record: &mut Record,
         releases: &Path,
-        runtime: &Link,
-        target: &Release,
-        schema: Option<i32>,
-    ) -> Result<()> {
-        let current = runtime
-            .prior
-            .as_deref()
-            .and_then(Path::parent)
-            .filter(|release| release.parent() == Some(releases))
-            .and_then(|release| release.file_name()?.to_str());
-        if let Some(current) = current
-            && self.serves(&releases.join(current).join("nucleus")).await
+        legacy: &Path,
+        binary: Option<&'binary Path>,
+    ) -> Option<&'binary str> {
+        let binary = binary?;
+        let release = binary.parent()?;
+        let current = release.file_name()?.to_str()?;
+        if binary.file_name()? == "nucleus"
+            && (release.parent() == Some(releases) || release.parent() == Some(legacy))
+            && is_commit(current)
+            && self.serves(binary).await
         {
-            if let Some(database) = database_schema_version(self.storage)? {
-                record.schemas.insert(current.to_owned(), database);
-            }
-            if current != target.sha {
-                record.previous = Some(current.to_owned());
-            }
+            return Some(current);
         }
-        if let Some(schema) = schema {
-            record.schemas.insert(target.sha.clone(), schema);
-        }
-        Ok(())
+        None
     }
 
     /// Put back everything the swap writes. One failure does not stop the rest.
-    fn undo(&self, links: &[Link], record: &Path, prior_record: Option<&[u8]>) -> Result<()> {
-        let record = match prior_record {
-            Some(bytes) => replace_file(record, bytes, 0o600),
-            None => match fs::remove_file(record) {
+    fn undo(&self, files: &SwitchFiles) -> Result<()> {
+        let record = match files.prior_record.as_deref() {
+            Some(bytes) => replace_file(&files.record_path, bytes, 0o600),
+            None => match fs::remove_file(&files.record_path) {
                 Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
                 _ => Ok(()),
             },
@@ -506,8 +754,34 @@ impl<'a> Engine<'a> {
             replace_file(&self.acp.path, &self.acp.prior, 0o700),
             record,
         ];
-        restored.extend(links.iter().map(Link::restore));
+        restored.extend(files.links.iter().map(Link::restore));
         restored.into_iter().collect()
+    }
+
+    fn undo_swap(&self, files: &SwitchFiles, message: &str) -> String {
+        match self.undo(files) {
+            Ok(()) => format!("{message}. The earlier launchers and links are back"),
+            Err(error) => {
+                format!("{message}. Restoring the launchers and links also failed: {error}")
+            }
+        }
+    }
+
+    async fn restore_engine(
+        &self,
+        target: &SwitchTarget,
+        files: &SwitchFiles,
+        prior: &Path,
+        prior_mode: DispatchMode,
+    ) -> Result<()> {
+        self.stop_failed_release(&target.release, target.prior_schema)
+            .await?;
+        self.undo(files)?;
+        self.start().await?;
+        if !self.serves(prior).await {
+            return Err("the listener is not running the earlier release".into());
+        }
+        self.resume(prior_mode).await
     }
 
     /// Both launchers for `target`, from the generators and never by editing the
@@ -672,22 +946,39 @@ impl<'a> Engine<'a> {
         }
     }
 
-    async fn restart(
-        &self,
-        running: &[Pid],
-        target: &Release,
-        schema: Option<i32>,
-    ) -> std::result::Result<(), (&'static str, Box<dyn std::error::Error>)> {
-        stop(running)
-            .await
-            .map_err(|error| ("stopping the engine", error))?;
+    async fn stop_failed_release(&self, target: &Release, database: Option<i32>) -> Result<()> {
+        let check_schema = || -> Result<()> {
+            if database_schema_version(self.storage)? != database {
+                return Err("the database schema changed during startup".into());
+            }
+            Ok(())
+        };
+        check_schema()?;
+        let binary = target.binary();
+        let found = listeners(self.endpoint.port())?;
+        if !found.iter().all(|process| runs(*process, &binary)) {
+            return Err("the listener is not running the attempted release".into());
+        }
+        stop(&found).await?;
+        check_schema()
+    }
+
+    async fn start(&self) -> Result<()> {
         let start = ensure::Args {
             home: Some(self.storage.home().to_path_buf()),
             control_key_file: self.key_file.clone(),
             serve_launcher: self.service.path.clone(),
             detached: false,
         };
-        Box::pin(ensure::start_if_absent(self.endpoint, start, false))
+        Box::pin(ensure::start_if_absent(self.endpoint, start, false)).await
+    }
+
+    async fn start_and_verify(
+        &self,
+        target: &Release,
+        schema: Option<i32>,
+    ) -> std::result::Result<(), (&'static str, Box<dyn std::error::Error>)> {
+        self.start()
             .await
             .map_err(|error| ("starting the new engine", error))?;
         self.verify(target, schema)

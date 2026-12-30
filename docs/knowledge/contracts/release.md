@@ -66,21 +66,38 @@ later database and refuses an older one by name. Schema upgrades follow the
 
 Run [milestone QA](milestone-qa.md) against a published main commit. Keep
 artifacts and private validation evidence in the configured scratch location.
-Installation writes only to the builds root.
+Staging writes the release to the builds root.
 
 The engine owns activation
-([Spec 070 ruling 92](../specs/070-small-engine.md#rulings)). `release activate`
-checks the release, pauses Dispatch, regenerates both launchers, swaps the
-`bin/nucleus-engine-runtime` runtime link and managed skill link, restarts
-through `ensure`, checks the listener, schema
-and board assets, then restores the earlier Dispatch mode. A failure before the
-restart puts the earlier launchers and links back. A failure after it leaves
-Dispatch paused and says what is linked and listening. Interrupted runs are
-reconciled by engine startup. Keep T3 and its daemon running.
+([Spec 070 rulings 92 and 99](../specs/070-small-engine.md#rulings)).
+`release activate` uses a verified copy under `<engine-home>/releases/<sha>/`.
+When a copy is needed, it checks the staged release, copies the payload and
+release metadata byte for byte, verifies the copied binary's checksum, and
+publishes the owner-only directory by atomic rename after syncing it.
 
-`release rollback [<sha>]` takes the same path to a release still in the builds
-root, by default the one serving before the current one. Releases move forward:
-both commands refuse a release whose schema is older than the database.
+Activation pauses Dispatch, points both launchers, the
+`bin/nucleus-engine-runtime` link and the managed skill link at the installed
+copy, then restarts through `ensure` and checks the listener, schema and board
+assets. After health verification it restores the earlier Dispatch mode and
+keeps up to three installed releases, including the active and previous releases.
+Pruning applies only under the engine home. Run assignments issued by an
+installed release use the runtime link for reports so their commands survive
+pruning. The first activation also tries to keep a local copy of the release
+that was serving from the builds root.
+
+A failed swap restores the earlier launchers and links. If startup or health
+verification fails, activation tries to restore the earlier engine and Dispatch
+mode when it can identify the prior release and the database schema has stayed
+the same. If recovery cannot complete, Dispatch stays paused. Engine startup
+reconciles interrupted runs. Keep T3 and its daemon running.
+
+`release rollback [<sha>]` uses the installed copy first, including when the
+builds volume is offline. Run it through
+`<engine-home>/bin/nucleus-engine-runtime` when using the installed CLI. It
+defaults to the release serving before the current one. If that copy is absent,
+a staged release can supply it. Releases built before ruling 99 may still
+require their builds volume at startup. Both commands refuse a release whose
+schema is older than the database.
 Restoring an older database is an operator-directed recovery with dispatch held
 until the later native effects are reconciled. See
 [engine store recovery](../operations/restore.md).

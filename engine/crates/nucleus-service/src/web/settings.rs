@@ -494,7 +494,7 @@ pub(crate) fn storage_view(
             "databaseRoot": service.storage.database().path(),
             "workRoot": service.storage.work().path(),
             "scratchRoot": service.storage.scratch().path(),
-            "buildsRoot": service.storage.builds().path(),
+            "buildsRoot": service.storage.builds_root(),
             "backupRoot": service.storage.backup().path(),
             "logRoot": service.storage.log().path(),
         },

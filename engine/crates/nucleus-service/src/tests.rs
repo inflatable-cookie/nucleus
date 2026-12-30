@@ -37,6 +37,37 @@ pub(super) const REGISTERED_PROJECT: &str = "fixture-product";
 pub(super) const HOST_PROJECT: &str = "local-fixture";
 const PR: &str = "https://github.com/inflatable-cookie/nucleus-fixture/pull/1";
 
+#[test]
+fn installed_engines_issue_report_commands_that_survive_pruning() {
+    use std::{fs, os::unix::fs::symlink};
+
+    let temporary = tempfile::tempdir().unwrap();
+    let home = temporary.path().canonicalize().unwrap();
+    let settings = SettingsFile::open(&home).unwrap();
+    settings
+        .configure(&settings.read().unwrap(), |settings| {
+            settings.enabled = true;
+        })
+        .unwrap();
+    let storage = settings.storage().unwrap();
+    storage.bin().ensure().unwrap();
+    let runtime = storage.bin().path().join(RELEASE_RUNTIME_LINK);
+    let prior = home.join("releases/prior/nucleus");
+    let next = home.join("releases/next/nucleus");
+    for binary in [&prior, &next] {
+        fs::create_dir_all(binary.parent().unwrap()).unwrap();
+        fs::write(binary, "test binary").unwrap();
+    }
+    assert_eq!(run_report_command(&storage, prior.clone()), prior);
+    symlink(&prior, &runtime).unwrap();
+    let issued = run_report_command(&storage, prior.clone());
+    assert_eq!(issued, runtime);
+    fs::remove_file(&runtime).unwrap();
+    symlink(&next, &runtime).unwrap();
+    fs::remove_dir_all(prior.parent().unwrap()).unwrap();
+    assert_eq!(issued.canonicalize().unwrap(), next);
+}
+
 pub(super) fn author_declaration() -> AuthorDeclaration {
     AuthorDeclaration {
         models: vec!["fixture/FIRST".into()],
