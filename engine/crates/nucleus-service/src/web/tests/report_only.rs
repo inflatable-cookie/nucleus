@@ -329,15 +329,26 @@ async fn text_report_finishes_on_callback_and_sends_one_notice_to_its_origin() {
     assert_eq!(fixture.notice_pass().await.unwrap(), Action::Nothing);
     fixture.service.notify_completion(&done).await.unwrap();
     assert!(!fixture.checkout.exists());
-    let notices = fixture.notices.lock().unwrap();
-    let [notice] = notices.sends.as_slice() else {
-        panic!("expected one report notice")
-    };
-    assert_eq!(notice["threadId"], PLANNER);
-    assert_eq!(notice["dispatchMode"]["type"], "queue_after_active");
-    let text = notice["text"].as_str().unwrap();
-    assert!(text.contains("Audit complete"));
-    assert!(text.contains(findings["report_ready"]["summary"].as_str().unwrap()));
+    {
+        let notices = fixture.notices.lock().unwrap();
+        let [notice] = notices.sends.as_slice() else {
+            panic!("expected one report notice")
+        };
+        assert_eq!(notice["threadId"], PLANNER);
+        assert_eq!(notice["dispatchMode"]["type"], "queue_after_active");
+        let reference = done.reference();
+        let text = notice["text"].as_str().unwrap();
+        assert!(text.contains(reference.as_ref()));
+        assert!(text.contains("Audit complete"));
+        assert!(text.contains(&format!("nucleus report.get {reference}")));
+        assert!(!text.contains(findings["report_ready"]["summary"].as_str().unwrap()));
+    }
+
+    let stored = planner_report(&fixture).await;
+    assert_eq!(
+        stored["delivery"]["summary"],
+        findings["report_ready"]["summary"]
+    );
 }
 
 #[tokio::test]
@@ -1290,14 +1301,73 @@ async fn revised_report_opens_its_own_planner_notice() {
     let messages = &fixture.notices.lock().unwrap().sends;
     assert_eq!(messages.len(), 2);
     assert_ne!(messages[0]["commandId"], messages[1]["commandId"]);
-    assert!(messages[0]["text"].as_str().unwrap().contains("qa v2"));
-    assert!(messages[1]["text"].as_str().unwrap().contains("qa v3"));
-    assert!(
-        messages[1]["text"]
-            .as_str()
-            .unwrap()
-            .contains("Use done with the exact artifact")
-    );
+    let reference = revised_ready.reference();
+    let first_text = messages[0]["text"].as_str().unwrap();
+    let second_text = messages[1]["text"].as_str().unwrap();
+    assert!(first_text.contains("qa v2"));
+    assert!(second_text.contains("qa v3"));
+    assert!(first_text.contains("Milestone QA"));
+    assert!(second_text.contains("Milestone QA"));
+    assert!(first_text.contains(&format!("nucleus report.get {reference}")));
+    assert!(second_text.contains(&format!("nucleus report.get {reference}")));
+    assert!(!first_text.contains("Qualification settled."));
+    assert!(!second_text.contains("Qualification settled."));
+    assert!(!second_text.contains("Rechecked existing evidence."));
+    assert!(second_text.contains("Use done with the exact artifact"));
+}
+
+#[tokio::test]
+async fn lane_report_notice_with_blank_headline_falls_back_to_brief_title() {
+    let fixture = ReportFixture::new().await;
+    fixture.admit().await;
+    let turn = fixture.reserve().await;
+    let saved = fixture.write(&turn, 1, "qualified").await;
+    let body = "Full report body that must stay out of planner messages.";
+    let delivery = json!({"report_ready": {
+        "artifact": saved["artifact"],
+        "headline": "   \n  ",
+        "summary": body,
+        "head": fixture.head,
+    }});
+    let ready = fixture.deliver(&turn, &delivery).await;
+    fixture.service.host.wait_for_requests().await;
+    assert_eq!(fixture.notice_pass().await.unwrap(), Action::Nothing);
+    {
+        let notices = fixture.notices.lock().unwrap();
+        let [notice] = notices.sends.as_slice() else {
+            panic!("expected one report notice")
+        };
+        let reference = ready.reference();
+        let text = notice["text"].as_str().unwrap();
+        assert!(text.contains(reference.as_ref()));
+        assert!(text.contains("Milestone QA"));
+        assert!(text.contains(&format!("nucleus report.get {reference}")));
+        assert!(!text.contains(body));
+    }
+
+    let stored = planner_report(&fixture).await;
+    assert_eq!(stored["delivery"]["summary"], body);
+}
+
+async fn planner_report(fixture: &ReportFixture) -> Value {
+    let response = fixture
+        .api
+        .clone()
+        .oneshot(
+            Request::get(format!("/v1/tasks/{TASK}/report"))
+                .header("host", LOCAL_HOST)
+                .header(
+                    "authorization",
+                    format!("Bearer {}", hex::encode(PLANNER_KEY)),
+                )
+                .header("x-nucleus-t3-caller", PLANNER)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    json_body(response).await
 }
 
 #[tokio::test]

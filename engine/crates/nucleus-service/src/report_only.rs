@@ -613,13 +613,11 @@ impl Service {
         else {
             return Ok(Action::Nothing);
         };
+        let reference = row.reference();
+        let headline = report_notice_headline(task, delivery.headline.as_deref());
         let text = format!(
-            "Nucleus report ready for {}\n{}\nArtifact: {} v{} ({})\nUse done with the exact artifact and an acceptance reason, or move to work with an instruction.",
-            row.reference(),
-            delivery.headline.as_deref().unwrap_or(&delivery.summary),
-            artifact.key,
-            artifact.version,
-            artifact.digest
+            "Nucleus report ready for {reference}\n{headline}\nArtifact: {} v{} ({})\nRead with `nucleus report.get {reference}`.\nUse done with the exact artifact and an acceptance reason, or move to work with an instruction.",
+            artifact.key, artifact.version, artifact.digest
         );
         let pending = self
             .send_planner_notice(row, PlannerNotice::ReportReady, &text)
@@ -816,11 +814,10 @@ impl Service {
         }
         let text = batch_completion_text(&self.state.lock().await.store, row)?;
         let report = row.task.text_report().map(|delivery| {
+            let reference = row.reference();
+            let headline = report_notice_headline(&row.task, delivery.headline.as_deref());
             format!(
-                "Nucleus report for {}\n{}\n\n{}",
-                row.reference(),
-                delivery.headline.as_deref().unwrap_or_default(),
-                delivery.summary
+                "Nucleus report ready for {reference}\n{headline}\nRead with `nucleus report.get {reference}`."
             )
         });
         let mut recheck = false;
@@ -1270,6 +1267,13 @@ impl State {
             artifact.key, artifact.version, artifact.digest
         )))
     }
+}
+
+fn report_notice_headline(task: &Task, headline: Option<&str>) -> String {
+    headline
+        .map(str::trim)
+        .filter(|text| !text.is_empty())
+        .map_or_else(|| crate::titles::brief_title(task), str::to_owned)
 }
 
 fn completion_notice_text(row: &TaskRow) -> String {
