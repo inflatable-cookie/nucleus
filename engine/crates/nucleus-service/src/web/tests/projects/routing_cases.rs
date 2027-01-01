@@ -208,12 +208,11 @@ async fn a_failed_slot_rank_still_sends_an_independent_report_notice() {
     };
     assert_eq!(send["threadId"], "alpha-planner");
     assert_eq!(send["accepted"], true);
-    assert!(
-        send["text"]
-            .as_str()
-            .unwrap()
-            .contains("Synthetic qualification passed")
-    );
+    let reference = notice.reference();
+    let text = send["text"].as_str().unwrap();
+    assert!(text.contains("Qualify the fixture"));
+    assert!(text.contains(&format!("nucleus report.get {reference}")));
+    assert!(!text.contains("Synthetic qualification passed"));
     assert!(native.launches.is_empty());
 }
 
