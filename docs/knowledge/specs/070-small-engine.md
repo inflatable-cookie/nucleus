@@ -404,7 +404,11 @@ Later decisions carry their own attribution.
     Retained reads record a missing bounded projection when the shell still
     lists the thread. When an exact stop read shows a revoked run ended and the
     held live row cannot prove quiet, recheck the bound T3 family at or after
-    the observed revision. Active turns are interrupted first. When the bound
+    the observed revision. A live run whose turn ended gets the same recheck
+    when its held row is older than the thread and T3 lists no open work: T3
+    sends no shell update when a later event, such as an idle session closing,
+    leaves the row unchanged. An open command keeps the role running until T3
+    closes it. Active turns are interrupted first. When the bound
     turn has ended and the thread has no active turn, cancel a pending T3
     question or decline a pending approval on the bound thread, including
     requests from earlier turns. Compare the thread snapshot sequence with

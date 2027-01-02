@@ -1917,6 +1917,147 @@ async fn revoked_reviewer_settles_when_background_work_clears_without_a_shell_ev
     assert_eq!(request, json!({"threadId":THREAD}));
 }
 
+/// T3's shape for a command left open by an ended Antigravity turn.
+fn open_command(view: &mut Value) {
+    view["turnItemsOmitLocalVisible"] = json!(true);
+    view["projection"]["visibleTurnItems"] = json!([{"visibility":"local","item":{
+        "id":"selector-command","type":"command_execution","status":"running","runId":NATIVE_RUN
+    }}]);
+}
+
+/// Hold the turn's row at sequence 16, as T3 leaves it when later events change nothing in it.
+fn hold_lagging_row(client: &T3, row: &Value) {
+    client.rpc.use_held_shell();
+    client
+        .rpc
+        .fixture_shell(&json!({"kind":"snapshot","snapshot":{
+            "snapshotSequence":15,"projects":[],"threads":[]
+        }}));
+    client.rpc.fixture_shell(&json!({
+        "kind":"thread.updated","sequence":16,"location":"active","thread":row
+    }));
+}
+
+#[tokio::test]
+async fn an_ended_turn_is_reminded_when_its_held_row_never_catches_up() {
+    use nucleus_core::{Action, decide};
+
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let (mut task, mut observation, instance) = reserve(binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    // The idle session's detach follows the row's last change.
+    let mut ended = snapshot(&binding, &instance, "completed", false);
+    ended["snapshotSequence"] = json!(18);
+    let quiet = shell_row(&ended);
+    let mut stale = quiet.clone();
+    stale["pendingBackgroundTasks"] = json!([{"kind":"command","taskId":"selector-command"}]);
+    for held in [&quiet, &stale] {
+        let (client, calls) = server(vec![
+            (
+                "orchestration.subscribeThread",
+                Response::Snapshot(ended.clone()),
+            ),
+            (
+                "orchestration.getThreadFamily",
+                Response::Value(json!({"snapshotSequence":18,"threads":[quiet]})),
+            ),
+        ])
+        .await;
+        hold_lagging_row(&client, held);
+        let host = quiet_pass(&client)
+            .observe_run(task.run().unwrap(), 2)
+            .await
+            .unwrap()
+            .host;
+        assert_eq!(
+            host,
+            Host::Current {
+                instance: instance.clone(),
+                state: RunState::Ended
+            }
+        );
+        observation.host = Observed::Known(host);
+        assert_eq!(decide(&task, &observation), Action::RemindReport);
+        assert_eq!(calls.await.unwrap().len(), 2);
+    }
+}
+
+#[tokio::test]
+async fn an_ended_turn_keeps_running_while_t3_lists_its_command_or_a_new_turn() {
+    let checkout = checkout_fixture();
+    let binding = binding(checkout.path());
+    let (mut task, _, instance) = reserve(binding.clone());
+    task.record_send(&instance, 1).unwrap();
+    let mut ended = snapshot(&binding, &instance, "completed", false);
+    ended["snapshotSequence"] = json!(18);
+    let quiet = shell_row(&ended);
+    let command = json!([{"kind":"command","taskId":"selector-command"}]);
+    let mut busy = quiet.clone();
+    busy["pendingBackgroundTasks"] = command.clone();
+
+    let mut open = ended.clone();
+    open_command(&mut open);
+    let mut rostered = ended.clone();
+    rostered["projection"]["providerThreads"] =
+        json!([{"id":"provider","status":"idle","pendingBackgroundTasks":command}]);
+    for view in [open, rostered] {
+        let (client, calls) = server(vec![(
+            "orchestration.subscribeThread",
+            Response::Snapshot(view),
+        )])
+        .await;
+        hold_lagging_row(&client, &busy);
+        assert_eq!(
+            quiet_pass(&client)
+                .observe_run(task.run().unwrap(), 2)
+                .await
+                .unwrap()
+                .host,
+            Host::Current {
+                instance: instance.clone(),
+                state: RunState::Running
+            }
+        );
+        assert_eq!(calls.await.unwrap().len(), 1, "listed work needs no reread");
+    }
+
+    for (sequence, field, value) in [
+        (17, "pendingBackgroundTasks", json!([])),
+        (18, "pendingBackgroundTasks", command),
+        (18, "activeRunId", json!("follow-up-run")),
+        (18, "handoffBlocked", json!(true)),
+    ] {
+        let mut current = quiet.clone();
+        current[field] = value;
+        let (client, calls) = server(vec![
+            (
+                "orchestration.subscribeThread",
+                Response::Snapshot(ended.clone()),
+            ),
+            (
+                "orchestration.getThreadFamily",
+                Response::Value(json!({"snapshotSequence":sequence,"threads":[current]})),
+            ),
+        ])
+        .await;
+        hold_lagging_row(&client, &quiet);
+        assert_eq!(
+            quiet_pass(&client)
+                .observe_run(task.run().unwrap(), 2)
+                .await
+                .unwrap()
+                .host,
+            Host::Current {
+                instance: instance.clone(),
+                state: RunState::Running
+            },
+            "{field} at {sequence}"
+        );
+        assert_eq!(calls.await.unwrap().len(), 2);
+    }
+}
+
 #[tokio::test]
 async fn a_revoked_run_stays_stopping_while_its_native_run_is_active() {
     use nucleus_core::{Action, WaitReason};

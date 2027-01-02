@@ -125,7 +125,7 @@ impl TaskHost for T3Pass<'_> {
         } else {
             ThreadRead::Observation
         };
-        let (thread, state, _) = self
+        let (thread, state, fence) = self
             .host
             .delivery(run, &wire, policy, missing_receipt(run, &wire))
             .await?;
@@ -148,12 +148,12 @@ impl TaskHost for T3Pass<'_> {
         }
         let background_pending =
             if let Some(view) = thread.as_ref().filter(|_| state == RunState::Ended) {
-                !self
+                let id = &run.launch().thread;
+                !(self
                     .host
-                    .projection_quiet(&run.launch().thread, view, |row| {
-                        retained_row_matches(&wire, row)
-                    })
+                    .projection_quiet(id, view, |row| retained_row_matches(&wire, row))
                     .await?
+                    || self.host.lagging_row_quiet(id, view, &wire, &fence).await?)
             } else {
                 false
             };
