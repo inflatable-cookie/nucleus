@@ -1,0 +1,1 @@
+Task stops and restarts on macOS can proceed when an unrelated process has a revoked working directory after a volume disconnect. The board and `nucleus next` identify the PID when a working directory still blocks custody.

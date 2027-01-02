@@ -10,6 +10,13 @@ use super::{DEADLINE, HostError, Inventory, ProcessPaths, live_processes};
 // the lookup returns so later passes cannot accumulate more blocked workers.
 static CWD_PROBE: Semaphore = Semaphore::const_new(1);
 
+pub(super) fn detached_cwd(name: &[u8]) -> bool {
+    // XNU's PROC_PIDVNODEPATHINFO can return ENOENT for a revoked vnode.
+    // sysinfo discards the errno. lsof puts it in the cwd NAME field in the
+    // C locale, so only the exact diagnostic counts as evidence of detachment.
+    name == b"cwd|rtd info error: No such file or directory"
+}
+
 pub(super) async fn inventory(scratch: &Path) -> Result<Inventory, HostError> {
     let user = geteuid().as_raw();
     let refresh = async {

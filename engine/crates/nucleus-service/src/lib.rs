@@ -452,6 +452,7 @@ enum WaitDetail {
     BeforeSend(Option<&'static str>),
     ConfirmingDelivery(&'static str),
     Observation(&'static str),
+    ProcessCheck(nucleus_hosts::ProcessEvidenceFailure),
     Blocked(String),
     Profile {
         label: String,
@@ -1443,8 +1444,10 @@ impl Service {
             } else {
                 schedule::retry(wait)
             };
-            if matches!(&detail, Some(WaitDetail::Observation(_)))
-                && wait == Some(WaitReason::HostUnknown)
+            if matches!(
+                &detail,
+                Some(WaitDetail::Observation(_) | WaitDetail::ProcessCheck(_))
+            ) && wait == Some(WaitReason::HostUnknown)
                 && row
                     .task
                     .run()
