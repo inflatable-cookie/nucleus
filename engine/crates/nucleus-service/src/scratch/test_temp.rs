@@ -4277,12 +4277,12 @@ mod tests {
         let key_text = key.to_string_lossy().into_owned();
         let lease_path = root.path().join(LEASES).join(&key);
 
+        // This test asserts persistent-failure logging and recovery, not process census capture.
         for _ in 0..2 {
             let barge = fixture.barge.clone();
-            let runtime = tokio::runtime::Handle::current();
             service
-                .sweep_released_test_temp_with(Some(barge), move |scratch_root| {
-                    runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+                .sweep_released_test_temp_with(Some(barge), |_| {
+                    Ok(nucleus_hosts::TrashCensus::fixture_quiet())
                 })
                 .await;
             assert!(barge_scratch.root.path.is_dir());
@@ -4300,10 +4300,9 @@ mod tests {
         assert_eq!(matching_logs, 1, "failure must be logged exactly once");
 
         drop(area_guard);
-        let runtime = tokio::runtime::Handle::current();
         service
-            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
-                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_quiet())
             })
             .await;
         assert!(!barge_scratch.root.path.exists());
