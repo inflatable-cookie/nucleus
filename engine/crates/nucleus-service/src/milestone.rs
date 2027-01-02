@@ -242,9 +242,30 @@ fn build_milestone_qa_brief(pending: &PendingMilestoneQaAdmission, pin_sha: &str
         "## Deliverable".to_owned(),
         String::new(),
         format!(
-            "Follow `docs/knowledge/contracts/milestone-qa.md` and record the machine-readable YAML block (`pinSha`, `verdict`, `slices`, and `faults`) in lane `{lane}`, then report `report_ready` with the exact lane artifact.",
+            "Run the repository's own full QA selectors (its `effigy qa` list, or the equivalent in its `AGENTS.md`) from a clean checkout of `{pin_sha}`, one run key per selector, and record the result in lane `{lane}`. Write each selector into the lane document as soon as it settles, then report `report_ready` with the exact lane artifact (`key`, `version`, `digest`).",
             lane = pending.report_lane_key,
         ),
+        String::new(),
+        "The lane document must contain this machine-readable YAML block (fenced as ```yaml or as frontmatter). Nucleus refuses `report_ready` and acceptance when it is incomplete:".to_owned(),
+        String::new(),
+        "```yaml".to_owned(),
+        format!("pinSha: \"{pin_sha}\""),
+        "verdict: pass # pass | fail | incomplete".to_owned(),
+        "slices:".to_owned(),
+        "  - selector: \"engine:fmt\"".to_owned(),
+        "    runKey: \"qa-<sha7>-engine-fmt\"".to_owned(),
+        "    exitCode: 0".to_owned(),
+        "    counts: \"1 passed, 0 failed, 0 skipped\"".to_owned(),
+        "    log: \"effigy run logs qa-<sha7>-engine-fmt\"".to_owned(),
+        "    failing: false".to_owned(),
+        "faults: []".to_owned(),
+        "```".to_owned(),
+        String::new(),
+        "- `pinSha` is the full 40-character pinned commit above.".to_owned(),
+        "- Every slice carries all six fields: `selector`, `runKey`, `exitCode` (an integer), `counts` (the runner's printed test counts), `log` (the retained log path or key) and `failing` (`true` when `exitCode` is not 0).".to_owned(),
+        "- List a slice for every selector that ran. A selector that never ran is left out and the verdict is `incomplete`, never `pass`.".to_owned(),
+        "- `faults` holds execution or cleanup faults (infrastructure, log or teardown). They never overwrite a recorded test result.".to_owned(),
+        "- `verdict: pass` needs every slice at `exitCode: 0` and `failing: false`.".to_owned(),
         String::new(),
     ]
     .join("\n")
@@ -397,6 +418,37 @@ mod tests {
         let parsed = BriefPolicy::parse(&brief).expect("valid YAML frontmatter");
         assert_eq!(parsed.report_only, Some(true));
         assert_eq!(parsed.report_lane.as_deref(), Some("qa"));
+    }
+
+    #[test]
+    fn milestone_qa_brief_is_self_contained_and_carries_the_slice_schema() {
+        let pending = PendingMilestoneQaAdmission {
+            project_id: "proj".into(),
+            milestone_id: "ms-1".into(),
+            revision: 1,
+            title: "Cut 2".into(),
+            scope: "Verify".into(),
+            report_lane_key: "qa".into(),
+            members: vec!["lane-a".into()],
+        };
+        let pin = "0123456789abcdef0123456789abcdef01234567";
+        let brief = build_milestone_qa_brief(&pending, pin);
+        assert!(
+            !brief.contains("milestone-qa.md") && !brief.contains("docs/knowledge"),
+            "the brief must not point at a file the repository may not have"
+        );
+        assert!(brief.contains(&format!("pinSha: \"{pin}\"")));
+        for field in [
+            "selector", "runKey", "exitCode", "counts", "log", "failing", "faults",
+        ] {
+            assert!(
+                brief.contains(&format!("{field}:")),
+                "{field} in the example"
+            );
+        }
+        // The example in the brief is itself a record Nucleus accepts.
+        let example_pass = nucleus_core::milestone_qa_evidence_problems(&brief, pin);
+        assert_eq!(example_pass, Vec::<String>::new());
     }
 
     #[tokio::test]

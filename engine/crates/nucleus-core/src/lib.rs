@@ -23,7 +23,8 @@ pub use decision::{
 };
 pub use milestone_qa::{
     MilestoneQaEvaluation, MilestoneQaParseError, MilestoneQaRecord, MilestoneQaSlice,
-    MilestoneQaVerdict, evaluate_milestone_qa_record, parse_milestone_qa_record,
+    MilestoneQaVerdict, evaluate_milestone_qa_record, milestone_qa_evidence_problems,
+    parse_milestone_qa_record,
 };
 pub use model::{
     Acceptance, AuthorDeclaration, Authority, BaseFailureReport, BaseFailureWait, Brief,

@@ -1987,7 +1987,7 @@ fn accept_test_qa(
     let lane = store.put_lane("project", "qa", version, LaneDocument {
         title: "QA".into(),
         aim: "Qualify the pinned scope".into(),
-        document: format!("---\npinSha: {recorded_pin}\nverdict: {verdict}\nslices:\n  - selector: check\n    runKey: qa-check\n    exitCode: {}\n    log: qa-check\nfaults: []\n---\n", i32::from(verdict != "pass")),
+        document: format!("---\npinSha: {recorded_pin}\nverdict: {verdict}\nslices:\n  - selector: check\n    runKey: qa-check\n    exitCode: {code}\n    counts: \"1 check\"\n    log: qa-check\n    failing: {failing}\nfaults: []\n---\n", code = i32::from(verdict != "pass"), failing = verdict != "pass"),
     }, STAMP).unwrap();
     let before = store.row(id).unwrap().unwrap();
     let mut qa = before.task.clone();

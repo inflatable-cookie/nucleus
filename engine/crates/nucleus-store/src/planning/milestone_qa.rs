@@ -163,6 +163,17 @@ impl Store {
         Ok(pending)
     }
 
+    /// Whether the task is the Milestone QA task linked to a milestone.
+    ///
+    /// # Errors
+    /// Returns an error if the milestones cannot be read.
+    pub fn is_milestone_qa_task(&self, task_id: &str) -> Result<bool, StoreError> {
+        Ok(self
+            .connection
+            .prepare_cached("SELECT 1 FROM milestones WHERE qa_task_id = ?1 LIMIT 1")?
+            .exists([task_id])?)
+    }
+
     /// Admit QA and link it to the milestone in the same transaction. A duplicate
     /// or a stale reconciliation candidate returns `None`.
     ///

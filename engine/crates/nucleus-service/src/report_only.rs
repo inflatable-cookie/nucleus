@@ -2,7 +2,7 @@
 
 use nucleus_core::{
     Action, Authority, CommandError, Head, Identity, Phase, ReportArtifact, Role, Task, WaitReason,
-    Workspace,
+    Workspace, milestone_qa_evidence_problems,
 };
 use nucleus_forge::Branches;
 use nucleus_hosts::{HostError, NoticeOutcome, NoticeState, T3};
@@ -1252,6 +1252,9 @@ impl State {
         if exact.as_ref().is_some_and(matches)
             && (!latest_required || latest.as_ref().is_some_and(matches))
         {
+            if let Some(lane) = &exact {
+                self.verify_milestone_qa_evidence(task, lane)?;
+            }
             return Ok(());
         }
         let stored = exact.map_or_else(
@@ -1265,6 +1268,32 @@ impl State {
         Err(ServiceError::ReportInput(format!(
             "lane {} report names v{} digest {}; {stored}; {latest}. Re-read the lane and use its exact artifact",
             artifact.key, artifact.version, artifact.digest
+        )))
+    }
+}
+
+impl State {
+    /// A Milestone QA record must carry complete per-selector evidence before
+    /// it is delivered or accepted.
+    fn verify_milestone_qa_evidence(&self, task: &Task, lane: &Lane) -> Result<(), ServiceError> {
+        let Some(pin) = task
+            .report_task()
+            .and_then(|report| report.planning_base.as_ref())
+        else {
+            return Ok(());
+        };
+        if !self.store.is_milestone_qa_task(&task.identity().id)? {
+            return Ok(());
+        }
+        let problems = milestone_qa_evidence_problems(&lane.document.document, pin.as_str());
+        if problems.is_empty() {
+            return Ok(());
+        }
+        Err(ServiceError::ReportInput(format!(
+            "the Milestone QA record in lane {} v{} is incomplete: {}. Each slice needs selector, runKey, exitCode, counts, log and failing; fix the lane document and use the new artifact",
+            lane.key,
+            lane.version,
+            problems.join("; ")
         )))
     }
 }
