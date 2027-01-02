@@ -2240,10 +2240,9 @@ mod tests {
         record(&root.path().join(LEASES).join(&absent_key), &absent_lease).unwrap();
         assert!(absent_present_dir.is_dir());
 
-        let runtime = tokio::runtime::Handle::current();
         service
-            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
-                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_quiet())
             })
             .await;
 
@@ -2350,10 +2349,9 @@ mod tests {
         )
         .unwrap();
 
-        let runtime = tokio::runtime::Handle::current();
         service
-            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
-                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_quiet())
             })
             .await;
 
@@ -3854,10 +3852,9 @@ mod tests {
         .unwrap();
         assert_eq!(fs::read(live_dir.join("data.txt")).unwrap(), b"still-used");
 
-        let runtime = tokio::runtime::Handle::current();
         service
-            .sweep_released_test_temp_with(Some(barge.clone()), move |scratch_root| {
-                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            .sweep_released_test_temp_with(Some(barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_quiet())
             })
             .await;
         assert!(!legacy_done_dir.exists());
@@ -4234,10 +4231,9 @@ mod tests {
         )
         .unwrap();
 
-        let runtime = tokio::runtime::Handle::current();
         service
-            .sweep_released_test_temp_with(Some(fixture.barge.clone()), move |scratch_root| {
-                runtime.block_on(nucleus_hosts::TrashCensus::capture(scratch_root.path()))
+            .sweep_released_test_temp_with(Some(fixture.barge.clone()), |_| {
+                Ok(nucleus_hosts::TrashCensus::fixture_quiet())
             })
             .await;
 
