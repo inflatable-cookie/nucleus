@@ -137,9 +137,19 @@ slices:
 faults: []
 ```
 
-Each slice carries its `selector`, `runKey`, `exitCode`, test `counts`, retained
-`log` reference, and a boolean `failing` flag. Record execution or cleanup
-faults in `faults` apart from `slices`.
+Each slice carries all six of `selector`, `runKey`, `exitCode` (an integer),
+`counts`, `log` and `failing`, and the record carries `faults`. `failing` is
+`true` whenever `exitCode` is not 0. Record execution or cleanup faults in
+`faults` apart from `slices`.
+
+Nucleus checks this before it accepts the record. `report_ready` and `done`
+refuse a lane artifact for a milestone's QA task when the block is unreadable,
+names another pin, or any slice lacks one of those fields; the refusal names the
+slice and field so the worker can fix the lane and report the new artifact. A
+`pass` verdict over incomplete evidence evaluates as `incomplete`, never `pass`.
+
+The generated brief carries this schema inline, so it does not depend on this
+file existing in the repository under test.
 
 An infrastructure, log or teardown fault never overwrites a recorded test
 result, and never turns an unfinished scope into a pass: unproved scope stays

@@ -1,0 +1,1 @@
+Milestone QA briefs now carry the full per-selector record schema instead of pointing at a Nucleus file, and Nucleus refuses `report_ready` or acceptance for a QA record whose slices lack `selector`, `runKey`, `exitCode`, `counts`, `log` or `failing`.

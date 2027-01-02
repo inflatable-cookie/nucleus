@@ -17,9 +17,9 @@ pub enum MilestoneQaVerdict {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MilestoneQaSlice {
-    #[serde(alias = "command")]
+    #[serde(default, alias = "command")]
     pub selector: String,
-    #[serde(alias = "run_key")]
+    #[serde(default, alias = "run_key")]
     pub run_key: String,
     #[serde(default, alias = "exit_code")]
     pub exit_code: Option<i64>,
@@ -106,11 +106,16 @@ impl std::error::Error for MilestoneQaParseError {
 pub fn parse_milestone_qa_record(
     document: &str,
 ) -> Result<MilestoneQaRecord, MilestoneQaParseError> {
+    let value = milestone_qa_record_value(document)?;
+    yaml_serde::from_value(value).map_err(MilestoneQaParseError::InvalidYaml)
+}
+
+fn milestone_qa_record_value(document: &str) -> Result<yaml_serde::Value, MilestoneQaParseError> {
     if let Ok(Some(front)) = crate::Brief::frontmatter(document)
         && let Ok(value) = yaml_serde::from_str::<yaml_serde::Value>(front)
         && value.get("verdict").is_some()
     {
-        return yaml_serde::from_value(value).map_err(MilestoneQaParseError::InvalidYaml);
+        return Ok(value);
     }
 
     let mut candidates = Vec::new();
@@ -135,9 +140,7 @@ pub fn parse_milestone_qa_record(
     let mut last_error = None;
     for block in candidates.into_iter().rev() {
         match yaml_serde::from_str::<yaml_serde::Value>(&block) {
-            Ok(value) if value.get("verdict").is_some() => {
-                return yaml_serde::from_value(value).map_err(MilestoneQaParseError::InvalidYaml);
-            }
+            Ok(value) if value.get("verdict").is_some() => return Ok(value),
             Ok(_) => {}
             Err(err) => {
                 if last_error.is_none() {
@@ -148,6 +151,119 @@ pub fn parse_milestone_qa_record(
     }
 
     Err(last_error.unwrap_or(MilestoneQaParseError::MissingVerdict))
+}
+
+const PIN_KEYS: &[&str] = &["pinSha", "pin_sha", "sha", "pin", "commit"];
+const SELECTOR_KEYS: &[&str] = &["selector", "command"];
+const RUN_KEY_KEYS: &[&str] = &["runKey", "run_key"];
+const EXIT_CODE_KEYS: &[&str] = &["exitCode", "exit_code"];
+const COUNTS_KEYS: &[&str] = &["counts"];
+const LOG_KEYS: &[&str] = &["log", "logRef", "log_ref", "logPath", "log_path"];
+const FAILING_KEYS: &[&str] = &["failing"];
+
+fn first_key<'a>(map: &'a yaml_serde::Value, keys: &[&str]) -> Option<&'a yaml_serde::Value> {
+    keys.iter()
+        .find_map(|key| map.get(*key))
+        .filter(|value| !value.is_null())
+}
+
+fn is_blank(value: &yaml_serde::Value) -> bool {
+    value.as_str().is_some_and(|text| text.trim().is_empty())
+}
+
+fn slice_problems(index: usize, slice: &yaml_serde::Value) -> Vec<String> {
+    let label = first_key(slice, SELECTOR_KEYS)
+        .and_then(yaml_serde::Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .map_or_else(
+            || format!("slice {}", index + 1),
+            |selector| format!("slice {} ({selector})", index + 1),
+        );
+    if !slice.is_mapping() {
+        return vec![format!("{label} must be a mapping")];
+    }
+    let mut problems = Vec::new();
+    for (name, keys) in [
+        ("selector", SELECTOR_KEYS),
+        ("runKey", RUN_KEY_KEYS),
+        ("counts", COUNTS_KEYS),
+        ("log", LOG_KEYS),
+    ] {
+        if first_key(slice, keys).is_none_or(is_blank) {
+            problems.push(format!("{label} is missing `{name}`"));
+        }
+    }
+    let exit_code = first_key(slice, EXIT_CODE_KEYS);
+    match exit_code.map(yaml_serde::Value::as_i64) {
+        None => problems.push(format!("{label} is missing `exitCode`")),
+        Some(None) => problems.push(format!("{label} `exitCode` must be an integer")),
+        Some(Some(_)) => {}
+    }
+    match first_key(slice, FAILING_KEYS).map(yaml_serde::Value::as_bool) {
+        None => problems.push(format!("{label} is missing `failing`")),
+        Some(None) => problems.push(format!("{label} `failing` must be true or false")),
+        Some(Some(false)) if exit_code.and_then(yaml_serde::Value::as_i64) != Some(0) => {
+            problems.push(format!(
+                "{label} has a missing or non-zero `exitCode` but `failing` is false"
+            ));
+        }
+        Some(Some(_)) => {}
+    }
+    problems
+}
+
+/// Structural problems with the record's verdict, slices and faults. The pin is
+/// checked separately.
+fn record_problems(record: &yaml_serde::Value) -> Vec<String> {
+    let mut problems = Vec::new();
+    match record.get("verdict").and_then(yaml_serde::Value::as_str) {
+        Some("pass" | "fail" | "incomplete") => {}
+        _ => problems.push("`verdict` must be pass, fail or incomplete".into()),
+    }
+    match record.get("slices") {
+        None => problems.push("the record has no `slices` list".into()),
+        Some(value) => match value.as_sequence() {
+            Some(slices) => problems.extend(
+                slices
+                    .iter()
+                    .enumerate()
+                    .flat_map(|(index, slice)| slice_problems(index, slice)),
+            ),
+            None => problems.push("`slices` must be a list".into()),
+        },
+    }
+    match record.get("faults") {
+        None => problems.push("the record has no `faults` list (use `faults: []`)".into()),
+        Some(value) if value.as_sequence().is_none() => {
+            problems.push("`faults` must be a list".into());
+        }
+        Some(_) => {}
+    }
+    problems
+}
+
+/// Check that a Milestone QA lane document is complete enough to accept.
+///
+/// Every slice must name its `selector`, `runKey`, `exitCode`, `counts`, `log`
+/// and `failing`, and the record must name the attempt's pin. Returns one line
+/// per problem; an empty list means the record is well formed.
+#[must_use]
+pub fn milestone_qa_evidence_problems(document: &str, attempt_pin_sha: &str) -> Vec<String> {
+    let record = match milestone_qa_record_value(document) {
+        Ok(record) => record,
+        Err(error) => return vec![format!("the QA record cannot be read: {error}")],
+    };
+    let mut problems = Vec::new();
+    let pin = attempt_pin_sha.trim().to_ascii_lowercase();
+    match first_key(&record, PIN_KEYS).and_then(yaml_serde::Value::as_str) {
+        None => problems.push("the record does not name `pinSha`".into()),
+        Some(sha) if sha.trim().to_ascii_lowercase() != pin => {
+            problems.push(format!("`pinSha` does not match the task's pin {pin}"));
+        }
+        Some(_) => {}
+    }
+    problems.extend(record_problems(&record));
+    problems
 }
 
 /// Evaluate a Milestone QA lane document against the attempt's pinned SHA.
@@ -213,7 +329,10 @@ pub fn evaluate_milestone_qa_record(
         return incomplete_eval(Some(pin_lower), "incomplete", slices, faults);
     };
 
-    evaluate_parsed_verdict(verdict, pin_lower, slices, faults)
+    let evidence = milestone_qa_record_value(document)
+        .map(|record| record_problems(&record))
+        .unwrap_or_default();
+    evaluate_parsed_verdict(verdict, pin_lower, slices, faults, evidence)
 }
 
 fn incomplete_eval(
@@ -237,11 +356,19 @@ fn evaluate_parsed_verdict(
     pin_lower: String,
     slices: Vec<MilestoneQaSlice>,
     mut faults: Vec<String>,
+    evidence: Vec<String>,
 ) -> MilestoneQaEvaluation {
     match verdict {
         MilestoneQaVerdict::Pass => {
             if slices.is_empty() {
                 faults.push("QA record declares pass without any slices".into());
+                incomplete_eval(Some(pin_lower), "incomplete", slices, faults)
+            } else if slices.iter().all(|slice| !slice.failing) && !evidence.is_empty() {
+                faults.extend(
+                    evidence
+                        .into_iter()
+                        .map(|problem| format!("incomplete QA evidence: {problem}")),
+                );
                 incomplete_eval(Some(pin_lower), "incomplete", slices, faults)
             } else if slices.iter().any(|slice| slice.failing) {
                 MilestoneQaEvaluation {
@@ -353,5 +480,83 @@ mod tests {
                 "{label} exitCode must mark slice failing"
             );
         }
+    }
+
+    fn record(slice: &str, verdict: &str) -> String {
+        format!(
+            "```yaml\npinSha: {PIN}\nverdict: {verdict}\nslices:\n  - selector: engine:fmt\n{slice}faults: []\n```\n"
+        )
+    }
+
+    const COMPLETE_SLICE: &str = "    runKey: qa-0123456-engine-fmt\n    exitCode: 0\n    counts: \"1 passed\"\n    log: effigy run logs qa-0123456-engine-fmt\n    failing: false\n";
+
+    #[test]
+    fn complete_slice_evidence_has_no_problems() {
+        let doc = record(COMPLETE_SLICE, "pass");
+        assert_eq!(
+            milestone_qa_evidence_problems(&doc, PIN),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn each_missing_slice_field_is_named_and_a_pass_becomes_incomplete() {
+        for field in ["runKey", "exitCode", "counts", "log", "failing"] {
+            let prefix = format!("{field}:");
+            let mut slice = COMPLETE_SLICE
+                .lines()
+                .filter(|line| !line.trim_start().starts_with(&prefix))
+                .collect::<Vec<_>>()
+                .join("\n");
+            slice.push('\n');
+            let doc = record(&slice, "pass");
+            let problems = milestone_qa_evidence_problems(&doc, PIN);
+            assert!(
+                problems
+                    .iter()
+                    .any(|problem| problem.contains(&format!("`{field}`"))
+                        && problem.contains("engine:fmt")),
+                "{field}: {problems:?}"
+            );
+            let eval = evaluate_milestone_qa_record(&doc, PIN, None, None);
+            // A missing exit code is a failure; every other gap is incomplete evidence.
+            let expected = if field == "exitCode" {
+                MilestoneQaVerdict::Fail
+            } else {
+                MilestoneQaVerdict::Incomplete
+            };
+            assert_eq!(eval.verdict, expected, "{field} verdict");
+        }
+    }
+
+    #[test]
+    fn evidence_check_rejects_unreadable_wrong_pin_and_missing_faults() {
+        let problems = milestone_qa_evidence_problems("no record here", PIN);
+        assert!(problems[0].contains("cannot be read"), "{problems:?}");
+
+        let other = "fedcba9876543210fedcba9876543210fedcba98";
+        let wrong = record(COMPLETE_SLICE, "pass").replace(PIN, other);
+        let problems = milestone_qa_evidence_problems(&wrong, PIN);
+        assert!(
+            problems.iter().any(|p| p.contains("does not match")),
+            "{problems:?}"
+        );
+
+        let no_faults = record(COMPLETE_SLICE, "pass").replace("faults: []\n", "");
+        let problems = milestone_qa_evidence_problems(&no_faults, PIN);
+        assert!(
+            problems.iter().any(|p| p.contains("`faults`")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn nonzero_exit_with_failing_false_is_flagged() {
+        let slice = COMPLETE_SLICE.replace("exitCode: 0", "exitCode: 101");
+        let problems = milestone_qa_evidence_problems(&record(&slice, "fail"), PIN);
+        assert!(
+            problems.iter().any(|p| p.contains("`failing` is false")),
+            "{problems:?}"
+        );
     }
 }

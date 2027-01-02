@@ -2811,6 +2811,41 @@ async fn milestone_admits_pinned_qa_and_tells_planner_about_verdict_and_settleme
         "planner thread received one QA readiness notice"
     );
 
+    // An incomplete per-selector record cannot be delivered or accepted.
+    let incomplete_doc = format!(
+        "```yaml\npinSha: {head}\nverdict: pass\nslices:\n  - selector: engine:nextest\n    runKey: qa-partial-nextest\n    exitCode: 0\nfaults: []\n```\n"
+    );
+    assert_eq!(
+        put_as(
+            &api,
+            &format!("{PROJECT}/lanes/qa"),
+            &PLANNER_KEY,
+            &json!({"version": 1, "title": "qa", "aim": "Ship", "document": incomplete_doc}),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
+    {
+        let state = service.state.lock().await;
+        let artifact = state
+            .store
+            .lane(crate::tests::REGISTERED_PROJECT, "qa")
+            .unwrap()
+            .unwrap()
+            .artifact();
+        let task = state.store.row(&qa_task_id).unwrap().unwrap().task;
+        for latest_required in [true, false] {
+            let error = state
+                .verify_report_artifact(&task, &artifact, latest_required)
+                .expect_err("incomplete QA evidence must be refused");
+            let text = error.to_string();
+            for missing in ["`counts`", "`log`", "`failing`", "engine:nextest"] {
+                assert!(text.contains(missing), "{missing} missing from: {text}");
+            }
+        }
+    }
+
     // 2. Accept a failing report and retain its linked task.
     let fail_doc = format!(
         "```yaml\npinSha: {head}\nverdict: fail\nslices:\n  - selector: engine:nextest\n    runKey: qa-fail-nextest\n    exitCode: 101\n    counts: \"1 failed\"\n    log: effigy run logs qa-fail-nextest\n    failing: true\nfaults: []\n```\n"
@@ -2820,7 +2855,7 @@ async fn milestone_admits_pinned_qa_and_tells_planner_about_verdict_and_settleme
             &api,
             &format!("{PROJECT}/lanes/qa"),
             &PLANNER_KEY,
-            &json!({"version": 1, "title": "qa", "aim": "Ship", "document": fail_doc}),
+            &json!({"version": 2, "title": "qa", "aim": "Ship", "document": fail_doc}),
         )
         .await,
     )
@@ -2946,7 +2981,7 @@ async fn milestone_admits_pinned_qa_and_tells_planner_about_verdict_and_settleme
             &api,
             &format!("{PROJECT}/lanes/qa"),
             &PLANNER_KEY,
-            &json!({"version": 2, "title": "qa", "aim": "Ship", "document": pass_doc}),
+            &json!({"version": 3, "title": "qa", "aim": "Ship", "document": pass_doc}),
         )
         .await
         .status(),
