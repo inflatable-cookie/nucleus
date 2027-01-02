@@ -1,0 +1,1 @@
+`released_test_temp_persistent_failure_stays_in_place_and_logs_once` now uses the quiet fixture process census instead of capturing the live host process table, so unrelated processes on a busy host cannot hold the test temp root or mask the expected failure log.
