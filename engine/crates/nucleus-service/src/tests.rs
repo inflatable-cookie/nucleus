@@ -1290,10 +1290,57 @@ async fn a_generic_runless_check_cannot_replace_a_proven_refusal_with_a_fence() 
     let state = service.state.lock().await;
     assert!(matches!(
         state.wait_detail("runless"),
-        Some(crate::WaitDetail::BeforeSend(Some(
-            "Checking whether the checkout is idle."
-        )))
+        Some(WaitDetail::ProcessCheck(
+            nucleus_hosts::ProcessEvidenceFailure::Cwd { pid: 41 }
+        ))
     ));
+}
+
+#[tokio::test]
+async fn a_revoked_run_shows_the_blocking_cwd_pid_on_the_board_and_in_next() {
+    let (_home, service) = fixture(GitHub::new("fixture").unwrap());
+    let id = "stopping-census";
+    let (mut task, _, _) = reservation(id, Entry::Brief, &service.fixture().start);
+    let instance = task.run().unwrap().launch().instance.clone();
+    task.record_send(&instance, 1).unwrap();
+    task.revoke_run();
+    let row = {
+        let mut state = service.state.lock().await;
+        state
+            .store
+            .create_with_facts(
+                &task,
+                &event("fixture"),
+                nucleus_store::TaskAdmissionFacts::default(),
+            )
+            .unwrap();
+        service.lookup(&state, id).unwrap()
+    };
+    let blocked = Err(ServiceError::Host(HostError::ProcessCoverage(
+        nucleus_hosts::ProcessEvidenceFailure::Cwd { pid: 42 },
+    )));
+    service
+        .schedule_result(&row, &blocked, Priority::Decision)
+        .await
+        .unwrap();
+
+    let scope = crate::web::ControllerScope::default();
+    let authority = Authority::Operator {
+        actor: "fixture".into(),
+    };
+    let board = crate::web::task_detail_for(&service, id, &scope, Some(&authority))
+        .await
+        .unwrap();
+    let next = crate::web::task_next_for(&service, id, &scope, &authority)
+        .await
+        .unwrap();
+    for view in [
+        serde_json::to_value(board).unwrap(),
+        serde_json::to_value(next).unwrap(),
+    ] {
+        assert_eq!(view["wait"], "stopping");
+        assert!(view["waitDetail"].as_str().unwrap().contains("PID 42"));
+    }
 }
 
 #[tokio::test]

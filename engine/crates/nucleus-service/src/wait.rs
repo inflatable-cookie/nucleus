@@ -230,11 +230,16 @@ fn host_wait(row: &TaskRow, error: &HostError) -> (Option<WaitReason>, Option<Wa
             )),
         );
     }
+    if let HostError::ProcessCoverage(failure) = error {
+        return (
+            Some(WaitReason::HostUnknown),
+            Some(WaitDetail::ProcessCheck(*failure)),
+        );
+    }
     let cause = match error {
         HostError::Authentication => Some("T3 rejected the configured credential."),
         HostError::Unavailable => Some("Couldn’t reach T3. Checking again."),
         HostError::Timeout => Some("T3 didn’t respond in time. Checking again."),
-        HostError::ProcessCoverage(failure) => Some(process_check_detail(*failure)),
         _ => None,
     };
     let detail = if row.task.run().is_none_or(unsent) {
@@ -348,7 +353,7 @@ pub(super) fn record_incomplete_observation(
     Ok(())
 }
 
-fn process_check_detail(failure: nucleus_hosts::ProcessEvidenceFailure) -> &'static str {
+pub(super) fn process_check_detail(failure: nucleus_hosts::ProcessEvidenceFailure) -> String {
     use nucleus_hosts::ProcessEvidenceFailure;
     match failure {
         ProcessEvidenceFailure::Timeout => "The local process check timed out. Checking again.",
@@ -358,10 +363,14 @@ fn process_check_detail(failure: nucleus_hosts::ProcessEvidenceFailure) -> &'sta
         ProcessEvidenceFailure::Scope => {
             "Couldn’t verify the checkout and scratch paths. Checking again."
         }
-        ProcessEvidenceFailure::Incomplete | ProcessEvidenceFailure::Cwd { .. } => {
-            "Checking whether the checkout is idle."
+        ProcessEvidenceFailure::Incomplete => "Checking whether the checkout is idle.",
+        ProcessEvidenceFailure::Cwd { pid } => {
+            return format!(
+                "The local process check couldn’t verify the working directory of PID {pid}. Checking again."
+            );
         }
     }
+    .into()
 }
 
 impl State {

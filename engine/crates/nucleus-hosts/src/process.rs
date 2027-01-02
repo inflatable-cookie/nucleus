@@ -62,7 +62,7 @@ pub(crate) const fn coverage_error(error: HostError) -> HostError {
 }
 
 /// Snapshot of the local host user's processes. A missing cwd stays unknown to
-/// the writer check unless a follow-up reads it or confirms the process exited.
+/// the writer check until the follow-up supplies evidence about the cwd or process.
 pub(crate) struct Inventory {
     processes: HashMap<u32, ProcessPaths>,
     runtime: Option<(u32, HashMap<u32, RuntimeProcess>)>,
@@ -73,6 +73,8 @@ struct ProcessPaths {
     parent: u32,
     cwd: Option<PathBuf>,
     ambiguous_path: bool,
+    #[cfg(target_os = "macos")]
+    detached_cwd: bool,
 }
 
 impl Inventory {
@@ -271,12 +273,7 @@ impl Inventory {
             .await
                 && let Some(paths) = listing.cwd_followup()
             {
-                for (pid, paths) in paths {
-                    if let Some(existing) = self.processes.get_mut(&pid) {
-                        existing.cwd = paths.cwd;
-                        existing.ambiguous_path = paths.ambiguous_path;
-                    }
-                }
+                self.apply_cwd_followup(paths);
             }
             let departed = exited_pids(
                 &missing
@@ -296,6 +293,22 @@ impl Inventory {
             });
         }
         self.processes.retain(|&pid, _| !gone(pid));
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn apply_cwd_followup(&mut self, paths: HashMap<u32, ProcessPaths>) {
+        for (pid, paths) in paths {
+            if let Some(existing) = self
+                .processes
+                .get_mut(&pid)
+                .filter(|paths| paths.unverified())
+            {
+                *existing = ProcessPaths {
+                    parent: existing.parent,
+                    ..paths
+                };
+            }
+        }
     }
 
     #[cfg(any(not(any(target_os = "macos", target_os = "linux")), test))]
@@ -420,6 +433,10 @@ async fn live_processes(scratch: &Path) -> Result<(Vec<u8>, u32), HostError> {
 
 impl ProcessPaths {
     fn unverified(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.detached_cwd {
+            return false;
+        }
         self.cwd.is_none() || self.ambiguous_path
     }
 
@@ -621,19 +638,27 @@ fn process_paths(stdout: &[u8]) -> Result<HashMap<u32, ProcessPaths>, HostError>
                 is_cwd = false;
             }
             [b'f', file @ ..] => is_cwd = file == b"cwd",
-            [b'n', path @ ..] if is_cwd && path.starts_with(b"/") => {
-                let process = rows.entry(pid.ok_or(HostError::Protocol)?).or_default();
-                let Some(path) = decode_lsof_path(path) else {
-                    process.ambiguous_path = true;
-                    continue;
-                };
-                if process.cwd.replace(path).is_some() {
+            [b'n', name @ ..] if is_cwd => {
+                let mut paths = ProcessPaths::default();
+                if name.starts_with(b"/") {
+                    paths.cwd = decode_lsof_path(name);
+                    paths.ambiguous_path = paths.cwd.is_none();
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    paths.detached_cwd = macos::detached_cwd(name);
+                }
+                if rows
+                    .insert(pid.ok_or(HostError::Protocol)?, paths)
+                    .is_some()
+                {
                     return Err(HostError::Protocol);
                 }
             }
             _ => {}
         }
     }
+    rows.retain(|_, paths| !paths.unverified() || paths.ambiguous_path);
     Ok(rows)
 }
 
@@ -689,8 +714,8 @@ impl Listing {
     #[cfg(any(not(target_os = "linux"), test))]
     fn cwd_followup(&self) -> Option<HashMap<u32, ProcessPaths>> {
         // Darwin returns 1 if a selected PID exited, even when it reports
-        // the other PIDs. Only the returned cwd rows count as evidence.
-        if !matches!(self.exit, Some(0 | 1)) || self.output.is_empty() {
+        // the other PIDs. Only complete cwd rows count as evidence.
+        if !matches!(self.exit, Some(0 | 1)) || !self.output.ends_with(b"\0\n") {
             return None;
         }
         process_paths(&self.output).ok()
@@ -939,6 +964,70 @@ mod tests {
         ));
         assert!(!inventory.trash_clear(&checkout).await);
         child.kill().await.expect("stop fixture child");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn revoked_cwd_evidence_clears_only_the_process_that_reported_it() {
+        let directory = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+            .expect("checkout");
+        let checkout = directory.path().canonicalize().expect("canonical checkout");
+        let roots = [Some(checkout.as_path())];
+        verify_roots(&roots).await.expect("live checkout verifies");
+        let mut inventory = Inventory::unreadable_child_fixture();
+        let runtime = HashSet::new();
+
+        for (exit, output) in [
+            (
+                Some(0),
+                b"p2\0\nfcwd\0ncwd|rtd info error: Permission denied\0\n".as_slice(),
+            ),
+            (Some(0), b"p2\0\n"),
+            (
+                Some(0),
+                b"p2\0\nfcwd\0ncwd|rtd info error: No such file or directory",
+            ),
+            (
+                None,
+                b"p2\0\nfcwd\0ncwd|rtd info error: No such file or directory\0\n",
+            ),
+        ] {
+            let listing = Listing {
+                exit,
+                output: output.to_vec(),
+                pid: 0,
+            };
+            if let Some(paths) = listing.cwd_followup() {
+                inventory.apply_cwd_followup(paths);
+            }
+            assert!(matches!(
+                inventory.writer(&roots, &runtime),
+                Err(HostError::ProcessCoverage(ProcessEvidenceFailure::Cwd {
+                    pid: 2
+                }))
+            ));
+        }
+
+        let revoked = Listing {
+            exit: Some(0),
+            output: b"p2\0\nfcwd\0ncwd|rtd info error: No such file or directory\0\n".to_vec(),
+            pid: 0,
+        };
+        inventory.apply_cwd_followup(revoked.cwd_followup().expect("revoked vnode row"));
+        assert!(matches!(inventory.writer(&roots, &runtime), Ok(None)));
+        assert_eq!(inventory.processes[&2].parent, 1);
+
+        inventory.processes.insert(3, ProcessPaths::default());
+        assert!(matches!(
+            inventory.writer(&roots, &runtime),
+            Err(HostError::ProcessCoverage(ProcessEvidenceFailure::Cwd {
+                pid: 3
+            }))
+        ));
+        inventory.processes.get_mut(&3).unwrap().cwd = Some(checkout.clone());
+        assert!(matches!(inventory.writer(&roots, &runtime), Ok(Some(3))));
     }
 
     #[tokio::test]

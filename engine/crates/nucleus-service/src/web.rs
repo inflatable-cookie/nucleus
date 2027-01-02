@@ -114,7 +114,7 @@ fn preparing_stalled_detail(
     }))
 }
 
-fn board_wait_detail(detail: &crate::WaitDetail) -> Option<&str> {
+fn board_wait_detail(detail: &crate::WaitDetail) -> Option<String> {
     match detail {
         crate::WaitDetail::BeforeSend(message) => *message,
         crate::WaitDetail::ConfirmingDelivery(message)
@@ -124,8 +124,12 @@ fn board_wait_detail(detail: &crate::WaitDetail) -> Option<&str> {
         | crate::WaitDetail::BaseFix(message)
         | crate::WaitDetail::GitHubRunners(message) => Some(message.as_str()),
         crate::WaitDetail::Profile { detail, .. } => Some(detail.as_str()),
+        crate::WaitDetail::ProcessCheck(failure) => {
+            return Some(crate::wait::process_check_detail(*failure));
+        }
         crate::WaitDetail::Archive(_) | crate::WaitDetail::Prerequisites(_) => None,
     }
+    .map(str::to_owned)
 }
 
 #[cfg(test)]
@@ -1922,16 +1926,18 @@ impl Card {
             .or(prerequisite_detail.as_deref())
             .or(base_fix_detail.as_deref())
             .or(batch_exception_detail.as_deref())
+            .map(str::to_owned)
             .or_else(|| {
-                if wait != reason
+                let stopping_for_process_check = wait == Some(WaitReason::Stopping)
+                    && matches!(detail, Some(crate::WaitDetail::ProcessCheck(_)));
+                if (wait != reason && !stopping_for_process_check)
                     || task.hold().is_some()
                     || (task.question().is_some() && wait != Some(WaitReason::ExternalMergeBlocked))
                 {
                     return None;
                 }
                 board_wait_detail(detail?)
-            })
-            .map(str::to_owned);
+            });
         Ok(Self {
             identity: task.identity().clone(),
             title: crate::titles::brief(task),

@@ -168,9 +168,8 @@ impl TrashCensus {
         self.0.trash_clear(entry).await
     }
 
-    /// A test temp root is released only when no listed process works in it and
-    /// every listed process has a readable working directory. Workspace custody
-    /// counts an unreadable process as possibly the run's, so this census does too.
+    /// A test temp root is released only when the custody census rules out every
+    /// listed process working inside it.
     pub async fn can_release(&self, root: &Path) -> bool {
         process::verify_roots(&[Some(root)]).await.is_ok()
             && self
@@ -180,8 +179,8 @@ impl TrashCensus {
     }
 
     /// A candidate checkout path can be claimed only when its nearest existing
-    /// ancestor verifies as an owned canonical directory, no listed process has
-    /// its cwd under the path, and every listed process has a readable cwd.
+    /// ancestor verifies as an owned canonical directory and the custody census
+    /// rules out every listed process working inside it.
     pub async fn can_claim_checkout(&self, path: &Path) -> bool {
         process::verify_custody_roots(&[Some(path)]).await.is_ok()
             && self
@@ -190,7 +189,7 @@ impl TrashCensus {
                 .is_ok_and(|writer| writer.is_none())
     }
 
-    /// Whether the captured census contains any process with an unreadable cwd
+    /// Whether the captured census contains any process with an unresolved cwd
     /// (or no processes at all), meaning no candidate checkout can be proven free.
     #[must_use]
     pub fn has_unverified_process(&self) -> bool {

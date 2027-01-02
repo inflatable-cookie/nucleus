@@ -799,6 +799,9 @@ directories through the kernel for the live processes in the service's user
 account. A targeted follow-up checks paths the first read could not supply,
 and an unverified process that departs during the check, including as a
 zombie, is dropped instead of blocking custody.
+On macOS an explicit missing-vnode diagnostic for a PID's cwd in that
+follow-up clears the PID for custody. An unresolved cwd or failed census
+still blocks custody, and the board and Next show the PID for a cwd wait.
 Pruning removes at most one entry per sweep, oldest first, and yields between
 deletion batches. It retries promptly while making progress and backs off while
 checkout allocation is active. Entry failures are reported without blocking later
