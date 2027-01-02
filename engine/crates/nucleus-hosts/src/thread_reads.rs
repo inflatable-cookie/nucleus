@@ -193,8 +193,6 @@ impl T3 {
         wire: &Wire,
         fence: &ThreadFence,
     ) -> Result<bool, HostError> {
-        let no_pending_turn =
-            |row: &Value| row["handoffBlocked"] != true && row["activityRunStatus"].is_null();
         let matches = |row: &Value| wire.binding.matches_shell_row(row) && no_pending_turn(row);
         if self.projection_quiet(thread, view, matches).await? {
             return Ok(true);
@@ -202,12 +200,45 @@ impl T3 {
         if !self.rpc.uses_held_shell() || !self.rpc.same_thread(thread, fence) {
             return Ok(false);
         }
-        // A stopped turn's exact projection can advance without the held
-        // shell row reflecting the end of its background work.
+        if view.archived() && fence.row.is_none() {
+            return Ok(false); // projection_quiet already read the archive.
+        }
+        self.current_row_quiet(thread, view, wire, fence).await
+    }
+
+    /// Whether a live run's ended turn is quiet although the held row cannot say so.
+    ///
+    /// T3 sends no shell update for a thread event that leaves the row unchanged,
+    /// such as the end of an idle provider session. The held row then stays behind
+    /// the thread for good. Work that T3 still lists needs no further read.
+    pub(super) async fn lagging_row_quiet(
+        &self,
+        thread: &str,
+        view: &Projection,
+        wire: &Wire,
+        fence: &ThreadFence,
+    ) -> Result<bool, HostError> {
+        let lagging = self.rpc.uses_held_shell()
+            && !view.archived()
+            && !fence.at_or_after(view.sequence())
+            && fence.row.as_deref().is_some_and(|row| {
+                row_activity(row) == RowChildren::Quiet || !view.lists_background_work()
+            });
+        Ok(lagging
+            && self.current_row_quiet(thread, view, wire, fence).await?
+            && self.rpc.same_thread(thread, fence))
+    }
+
+    /// Ask T3 for the thread's current row, because an exact projection can
+    /// advance without the held shell row reflecting it.
+    async fn current_row_quiet(
+        &self,
+        thread: &str,
+        view: &Projection,
+        wire: &Wire,
+        fence: &ThreadFence,
+    ) -> Result<bool, HostError> {
         let value = if view.archived() {
-            if fence.row.is_none() {
-                return Ok(false); // projection_quiet already read the archive.
-            }
             self.archived_shell().await?
         } else {
             let reply = self
@@ -303,4 +334,8 @@ impl T3 {
             .map(|_| ())
             .ok_or(HostError::RetainedBindingChanged)
     }
+}
+
+fn no_pending_turn(row: &Value) -> bool {
+    row["handoffBlocked"] != true && row["activityRunStatus"].is_null()
 }

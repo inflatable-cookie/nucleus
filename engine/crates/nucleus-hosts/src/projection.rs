@@ -38,6 +38,11 @@ pub(crate) struct Projection {
     messages: Vec<Message>,
     runtime_requests: Vec<Request>,
     turn_items: Option<Vec<TurnItem>>,
+    /// A compact snapshot moves this thread's own items here.
+    #[serde(default)]
+    visible_turn_items: Value,
+    #[serde(default)]
+    provider_threads: Value,
     #[serde(skip)]
     windowed: bool,
     #[serde(skip)]
@@ -539,6 +544,39 @@ impl Projection {
             .filter(|item| item.run_id.as_ref() == Some(&run.id) && item.status == "running")
             .filter_map(|item| item.activity(checkout))
             .max_by_key(|activity| activity.started_at)
+    }
+
+    /// Whether the snapshot itself still lists a background task or an open tool.
+    pub(crate) fn lists_background_work(&self) -> bool {
+        let open = |kind: Option<&str>, status: Option<&str>| {
+            matches!(
+                kind,
+                Some("command_execution" | "dynamic_tool" | "subagent")
+            ) && matches!(status, Some("pending" | "running" | "waiting"))
+        };
+        self.turn_items
+            .iter()
+            .flatten()
+            .any(|item| open(Some(&item.kind), Some(&item.status)))
+            || self
+                .visible_turn_items
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|row| {
+                    let item = &row["item"];
+                    open(item["type"].as_str(), item["status"].as_str())
+                })
+            || self
+                .provider_threads
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|provider| {
+                    provider["pendingBackgroundTasks"]
+                        .as_array()
+                        .is_some_and(|tasks| !tasks.is_empty())
+                })
     }
 
     pub(crate) fn context_pressure(&self, message_id: &str) -> bool {
