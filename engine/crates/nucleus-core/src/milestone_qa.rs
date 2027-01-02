@@ -183,14 +183,21 @@ fn slice_problems(index: usize, slice: &yaml_serde::Value) -> Vec<String> {
         return vec![format!("{label} must be a mapping")];
     }
     let mut problems = Vec::new();
-    for (name, keys) in [
-        ("selector", SELECTOR_KEYS),
-        ("runKey", RUN_KEY_KEYS),
-        ("counts", COUNTS_KEYS),
-        ("log", LOG_KEYS),
+    for (name, keys, text_only) in [
+        ("selector", SELECTOR_KEYS, true),
+        ("runKey", RUN_KEY_KEYS, true),
+        ("counts", COUNTS_KEYS, false),
+        ("log", LOG_KEYS, true),
     ] {
-        if first_key(slice, keys).is_none_or(is_blank) {
-            problems.push(format!("{label} is missing `{name}`"));
+        match first_key(slice, keys) {
+            None => problems.push(format!("{label} is missing `{name}`")),
+            Some(value) if is_blank(value) => {
+                problems.push(format!("{label} is missing `{name}`"));
+            }
+            Some(value) if text_only && !value.is_string() => {
+                problems.push(format!("{label} `{name}` must be text"));
+            }
+            Some(_) => {}
         }
     }
     let exit_code = first_key(slice, EXIT_CODE_KEYS);
@@ -223,21 +230,31 @@ fn record_problems(record: &yaml_serde::Value) -> Vec<String> {
     match record.get("slices") {
         None => problems.push("the record has no `slices` list".into()),
         Some(value) => match value.as_sequence() {
-            Some(slices) => problems.extend(
-                slices
-                    .iter()
-                    .enumerate()
-                    .flat_map(|(index, slice)| slice_problems(index, slice)),
-            ),
+            Some(slices) => {
+                if slices.is_empty()
+                    && record.get("verdict").and_then(yaml_serde::Value::as_str) == Some("pass")
+                {
+                    problems.push("a `pass` verdict needs at least one slice".into());
+                }
+                problems.extend(
+                    slices
+                        .iter()
+                        .enumerate()
+                        .flat_map(|(index, slice)| slice_problems(index, slice)),
+                );
+            }
             None => problems.push("`slices` must be a list".into()),
         },
     }
     match record.get("faults") {
         None => problems.push("the record has no `faults` list (use `faults: []`)".into()),
-        Some(value) if value.as_sequence().is_none() => {
-            problems.push("`faults` must be a list".into());
-        }
-        Some(_) => {}
+        Some(value) => match value.as_sequence() {
+            None => problems.push("`faults` must be a list".into()),
+            Some(faults) if faults.iter().any(|fault| !fault.is_string()) => {
+                problems.push("each entry in `faults` must be text".into());
+            }
+            Some(_) => {}
+        },
     }
     problems
 }
@@ -255,14 +272,24 @@ pub fn milestone_qa_evidence_problems(document: &str, attempt_pin_sha: &str) -> 
     };
     let mut problems = Vec::new();
     let pin = attempt_pin_sha.trim().to_ascii_lowercase();
-    match first_key(&record, PIN_KEYS).and_then(yaml_serde::Value::as_str) {
+    match first_key(&record, PIN_KEYS) {
         None => problems.push("the record does not name `pinSha`".into()),
-        Some(sha) if sha.trim().to_ascii_lowercase() != pin => {
-            problems.push(format!("`pinSha` does not match the task's pin {pin}"));
-        }
-        Some(_) => {}
+        Some(value) => match value.as_str() {
+            None => problems.push("`pinSha` must be text".into()),
+            Some(sha) if sha.trim().to_ascii_lowercase() != pin => {
+                problems.push(format!("`pinSha` does not match the task's pin {pin}"));
+            }
+            Some(_) => {}
+        },
     }
     problems.extend(record_problems(&record));
+    // The field checks above give the specific diagnostics. The typed record
+    // is what evaluation parses, so anything it rejects must be refused here too.
+    if problems.is_empty()
+        && let Err(error) = yaml_serde::from_value::<MilestoneQaRecord>(record)
+    {
+        problems.push(format!("the record does not match the QA schema: {error}"));
+    }
     problems
 }
 
@@ -558,5 +585,60 @@ mod tests {
             problems.iter().any(|p| p.contains("`failing` is false")),
             "{problems:?}"
         );
+    }
+
+    #[test]
+    fn wrong_field_types_are_refused_with_field_names() {
+        let mapping_log = record(
+            &COMPLETE_SLICE.replace(
+                "log: effigy run logs qa-0123456-engine-fmt",
+                "log:\n      path: x",
+            ),
+            "pass",
+        );
+        let problems = milestone_qa_evidence_problems(&mapping_log, PIN);
+        assert!(
+            problems.iter().any(|p| p.contains("`log` must be text")),
+            "{problems:?}"
+        );
+
+        let mapping_run_key = record(
+            &COMPLETE_SLICE.replace("runKey: qa-0123456-engine-fmt", "runKey:\n      a: b"),
+            "pass",
+        );
+        let problems = milestone_qa_evidence_problems(&mapping_run_key, PIN);
+        assert!(
+            problems.iter().any(|p| p.contains("`runKey` must be text")),
+            "{problems:?}"
+        );
+
+        let mapping_faults =
+            record(COMPLETE_SLICE, "fail").replace("faults: []", "faults:\n  - code: 1");
+        let problems = milestone_qa_evidence_problems(&mapping_faults, PIN);
+        assert!(
+            problems.iter().any(|p| p.contains("`faults` must be text")),
+            "{problems:?}"
+        );
+    }
+
+    #[test]
+    fn empty_pass_is_refused_but_empty_fail_and_incomplete_are_not() {
+        let doc = |verdict: &str| {
+            format!(
+                "```yaml\npinSha: {PIN}\nverdict: {verdict}\nslices: []\nfaults:\n  - runner disk full\n```\n"
+            )
+        };
+        let problems = milestone_qa_evidence_problems(&doc("pass"), PIN);
+        assert!(
+            problems.iter().any(|p| p.contains("at least one slice")),
+            "{problems:?}"
+        );
+        for verdict in ["fail", "incomplete"] {
+            assert_eq!(
+                milestone_qa_evidence_problems(&doc(verdict), PIN),
+                Vec::<String>::new(),
+                "{verdict}"
+            );
+        }
     }
 }

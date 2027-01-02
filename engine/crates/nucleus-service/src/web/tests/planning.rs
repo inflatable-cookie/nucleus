@@ -2811,22 +2811,37 @@ async fn milestone_admits_pinned_qa_and_tells_planner_about_verdict_and_settleme
         "planner thread received one QA readiness notice"
     );
 
-    // An incomplete per-selector record cannot be delivered or accepted.
-    let incomplete_doc = format!(
-        "```yaml\npinSha: {head}\nverdict: pass\nslices:\n  - selector: engine:nextest\n    runKey: qa-partial-nextest\n    exitCode: 0\nfaults: []\n```\n"
-    );
-    assert_eq!(
-        put_as(
-            &api,
-            &format!("{PROJECT}/lanes/qa"),
-            &PLANNER_KEY,
-            &json!({"version": 1, "title": "qa", "aim": "Ship", "document": incomplete_doc}),
-        )
-        .await
-        .status(),
-        StatusCode::OK
-    );
-    {
+    // An incomplete or malformed QA record cannot be delivered or accepted.
+    let bad_records = [
+        (
+            format!(
+                "```yaml\npinSha: {head}\nverdict: pass\nslices:\n  - selector: engine:nextest\n    runKey: qa-partial-nextest\n    exitCode: 0\nfaults: []\n```\n"
+            ),
+            vec!["`counts`", "`log`", "`failing`", "engine:nextest"],
+        ),
+        (
+            format!(
+                "```yaml\npinSha: {head}\nverdict: pass\nslices:\n  - selector: engine:nextest\n    runKey: qa-typed-nextest\n    exitCode: 0\n    counts: \"1 passed\"\n    log:\n      path: x\n    failing: false\nfaults:\n  - code: 1\n```\n"
+            ),
+            vec!["`log` must be text", "`faults` must be text"],
+        ),
+        (
+            format!("```yaml\npinSha: {head}\nverdict: pass\nslices: []\nfaults: []\n```\n"),
+            vec!["at least one slice"],
+        ),
+    ];
+    for (index, (doc, expected)) in bad_records.iter().enumerate() {
+        assert_eq!(
+            put_as(
+                &api,
+                &format!("{PROJECT}/lanes/qa"),
+                &PLANNER_KEY,
+                &json!({"version": index + 1, "title": "qa", "aim": "Ship", "document": doc}),
+            )
+            .await
+            .status(),
+            StatusCode::OK
+        );
         let state = service.state.lock().await;
         let artifact = state
             .store
@@ -2838,10 +2853,10 @@ async fn milestone_admits_pinned_qa_and_tells_planner_about_verdict_and_settleme
         for latest_required in [true, false] {
             let error = state
                 .verify_report_artifact(&task, &artifact, latest_required)
-                .expect_err("incomplete QA evidence must be refused");
+                .expect_err("malformed QA evidence must be refused");
             let text = error.to_string();
-            for missing in ["`counts`", "`log`", "`failing`", "engine:nextest"] {
-                assert!(text.contains(missing), "{missing} missing from: {text}");
+            for needle in expected {
+                assert!(text.contains(needle), "{needle} missing from: {text}");
             }
         }
     }
@@ -2855,7 +2870,7 @@ async fn milestone_admits_pinned_qa_and_tells_planner_about_verdict_and_settleme
             &api,
             &format!("{PROJECT}/lanes/qa"),
             &PLANNER_KEY,
-            &json!({"version": 2, "title": "qa", "aim": "Ship", "document": fail_doc}),
+            &json!({"version": 4, "title": "qa", "aim": "Ship", "document": fail_doc}),
         )
         .await,
     )
@@ -2981,7 +2996,7 @@ async fn milestone_admits_pinned_qa_and_tells_planner_about_verdict_and_settleme
             &api,
             &format!("{PROJECT}/lanes/qa"),
             &PLANNER_KEY,
-            &json!({"version": 3, "title": "qa", "aim": "Ship", "document": pass_doc}),
+            &json!({"version": 5, "title": "qa", "aim": "Ship", "document": pass_doc}),
         )
         .await
         .status(),
